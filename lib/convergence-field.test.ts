@@ -9,11 +9,18 @@ import {
   sampleField,
   type FieldMode,
 } from './convergence-field';
-import { PROTOCOL_STAGES, REFERENCE_GAS_METRICS } from './landing-data';
+import {
+  CONVERGENCE_PHASES,
+  EVIDENCE_ANATOMY_NODES,
+  HERO_CAPABILITIES,
+  PILOT_REFERENCE_FACT,
+  PROTOCOL_STAGES,
+  TASK_DOMAIN_BLUEPRINTS,
+} from './landing-data';
 
 test('createSeededRng is deterministic for identical seeds', () => {
-  const a = createSeededRng(42);
-  const b = createSeededRng(42);
+  const a = createSeededRng(20260401);
+  const b = createSeededRng(20260401);
   for (let i = 0; i < 20; i++) {
     assert.equal(a(), b());
   }
@@ -24,59 +31,72 @@ test('curlNoise and sampleField always produce finite normalized vectors across 
     'hero-basin',
     'interlude-phase',
     'scientific-manifold',
-    'cell-coordination',
-    'cell-commitment',
-    'cell-verification',
-    'cell-settlement',
+    'arch-coordination',
+    'arch-commitment',
+    'arch-verification',
+    'arch-settlement',
   ];
 
-  const c = curlNoise(1.25, 2.5, 0.3);
-  assert.ok(Number.isFinite(c.x) && Number.isFinite(c.y));
-
   for (const mode of modes) {
-    for (let x = 0.1; x <= 0.9; x += 0.2) {
-      for (let y = 0.1; y <= 0.9; y += 0.2) {
-        const s = sampleField(x, y, mode, 0.25);
+    for (let xi = 0; xi <= 4; xi++) {
+      for (let yi = 0; yi <= 4; yi++) {
+        const x = xi / 4;
+        const y = yi / 4;
+        const c = curlNoise(x * 3, y * 3, 0.25);
+        assert.ok(Number.isFinite(c.x) && Number.isFinite(c.y));
+
+        const s = sampleField(x, y, mode, 0.15);
         assert.ok(Number.isFinite(s.vx) && Number.isFinite(s.vy));
-        assert.ok(s.coherence >= 0 && s.coherence <= 1);
+        assert.ok(s.coherence >= 0 && s.coherence <= 1, `coherence out of bounds for ${mode}`);
         const mag = Math.hypot(s.vx, s.vy);
-        assert.ok(Math.abs(mag - 1) < 1e-4, `Expected unit velocity for ${mode}, got ${mag}`);
+        assert.ok(Math.abs(mag - 1) < 1e-6, `velocity not unit length for ${mode}: ${mag}`);
       }
     }
   }
 });
 
-test('interlude-phase coherence increases across the commitment boundary', () => {
-  let leftCoherence = 0;
-  let rightCoherence = 0;
-  const samples = 10;
-  for (let i = 0; i < samples; i++) {
-    const y = 0.1 + (i / samples) * 0.8;
-    leftCoherence += sampleField(0.15, y, 'interlude-phase', 0).coherence;
-    rightCoherence += sampleField(0.82, y, 'interlude-phase', 0).coherence;
-  }
-  assert.ok(rightCoherence > leftCoherence, 'Expected higher coherence after commitment plane');
+test('arch-verification increases coherence past evaluation gate along eigen-channels', () => {
+  const before = sampleField(0.12, 0.41, 'arch-verification', 0);
+  const after = sampleField(0.78, 0.41, 'arch-verification', 0);
+  assert.ok(
+    after.coherence > before.coherence,
+    `expected higher coherence on eigen-channel after gate (${after.coherence} <= ${before.coherence})`,
+  );
 });
 
 test('integrateStreamline and generateStreamlineEnsemble produce bounded trajectories', () => {
-  const line = integrateStreamline(0.5, 0.5, 'hero-basin', 40, 0.008, 0);
-  assert.ok(line.points.length >= 10);
-  assert.ok(line.meanCoherence >= 0 && line.meanCoherence <= 1);
+  const single = integrateStreamline(0.3, 0.4, 'hero-basin', 20, 0.012, 0);
+  assert.ok(single.points.length >= 6);
+  for (const pt of single.points) {
+    assert.ok(pt.x >= -0.05 && pt.x <= 1.05);
+    assert.ok(pt.y >= -0.05 && pt.y <= 1.05);
+  }
 
-  const ensemble = generateStreamlineEnsemble('scientific-manifold', 120, 28, 0.01, 99, 0);
-  assert.ok(ensemble.length >= 80);
+  const ensemble = generateStreamlineEnsemble('interlude-phase', 60, 18, 0.014, 777, 0);
+  assert.ok(ensemble.length > 30);
 });
 
-test('reference gas metrics and protocol lifecycle match repository specifications', () => {
-  const aggregate = REFERENCE_GAS_METRICS.find((m) => m.workload.startsWith('Aggregate'));
-  assert.ok(aggregate);
-  assert.equal(aggregate.baseline, 267162);
-  assert.equal(aggregate.candidate, 121370);
-  const pct = computeGasImprovementPct(aggregate.baseline, aggregate.candidate);
-  assert.ok(Math.abs(pct - 54.5706) < 0.01);
+test('landing data maintains general-purpose positioning and honest pilot reference facts', () => {
+  assert.equal(HERO_CAPABILITIES.length, 4);
+  for (const cap of HERO_CAPABILITIES) {
+    assert.ok(
+      !/solidity|erc-20|sepolia|ethereum/i.test(`${cap.title} ${cap.description}`),
+      `Hero capability should remain general-purpose: ${cap.title}`,
+    );
+  }
 
+  assert.equal(CONVERGENCE_PHASES.length, 4);
+  assert.equal(EVIDENCE_ANATOMY_NODES.length, 6);
   assert.equal(PROTOCOL_STAGES.length, 7);
-  assert.equal(PROTOCOL_STAGES[0].id, 'commit');
-  assert.equal(PROTOCOL_STAGES[5].id, 'review');
-  assert.equal(PROTOCOL_STAGES[6].id, 'settle');
+
+  const illustrative = TASK_DOMAIN_BLUEPRINTS.filter((b) => b.status === 'illustrative');
+  const implemented = TASK_DOMAIN_BLUEPRINTS.filter((b) => b.status === 'implemented');
+  assert.ok(illustrative.length >= 3, 'Expected multiple illustrative general-purpose domains');
+  assert.equal(implemented.length, 1, 'Expected exactly one implemented pilot reference domain');
+
+  const pct = computeGasImprovementPct(
+    PILOT_REFERENCE_FACT.baselineGas,
+    PILOT_REFERENCE_FACT.candidateGas,
+  );
+  assert.equal(Number(pct.toFixed(2)), PILOT_REFERENCE_FACT.improvementPct);
 });

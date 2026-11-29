@@ -1,0 +1,2003 @@
+# VECTOR — Definitive Landing Page Art Direction, Product Repositioning and Design Quality Overhaul
+
+## 1. Mission
+
+Act as a world-class creative director, graphic designer, digital product designer, generative artist, motion designer and senior frontend engineer.
+
+The existing Vector landing page is a significant improvement over previous iterations. Its overall visual identity is approved, but its execution is inconsistent and still exhibits several recognizable AI-generated website design patterns.
+
+Your assignment is to transform the existing website into an exceptionally crafted, original, professionally art-directed AI infrastructure website.
+
+This is not a request to build another generic landing page.
+
+This is not a superficial CSS refinement.
+
+This is not a request to change a few headlines, enlarge some illustrations and add more animations.
+
+This is a comprehensive refinement of product positioning, spatial composition, visual storytelling, typography, graphical richness, interaction design and engineering quality.
+
+Preserve the strongest existing elements. Substantially redesign the weaker sections.
+
+The final result should feel as though an exceptional independent digital design studio designed the entire experience.
+
+---
+
+## 2. Source material and design reference
+
+### Product repository
+
+https://github.com/SudheerKondamuri/vector
+
+Inspect the actual repository, existing application, documentation, architecture, components, assets and implemented capabilities.
+
+### Primary and only approved website reference
+
+https://normalcomputing.com/
+
+Study the actual live Normal Computing website.
+
+Do not substitute outdated screenshots, brand identity presentations, Behance projects, portfolio images or search-engine image results for the actual website.
+
+Analyze the real website's:
+
+- Overall visual composition.
+- Desktop canvas utilization.
+- Hero proportions.
+- Navigation placement.
+- Outer margins.
+- Typography and typographic scale.
+- Editorial layouts.
+- Artwork quality.
+- Scientific graphical language.
+- Section transitions.
+- Visual rhythm.
+- Information density.
+- Negative space.
+- Interaction behavior.
+- Oversized branding.
+- Consistency of craftsmanship throughout the entire page.
+
+Pay particular attention to how Normal Computing uses the entire desktop canvas instead of constraining every composition within a conventional centered SaaS container.
+
+Understand the underlying design principles rather than superficially imitating colors, fonts or individual components.
+
+Do not introduce Resend, Linear, Stripe, Vercel or generic SaaS websites as alternative creative references.
+
+Do not copy Normal Computing's proprietary artwork, hardware imagery, photographs, logo or exact visual assets.
+
+Vector must develop its own recognizable identity.
+
+If live browsing or rendering is unavailable, acknowledge that limitation and follow this detailed creative direction. Do not pretend to have inspected the reference.
+
+---
+
+## 3. Critical product correction
+
+The existing implementation has incorrectly interpreted Vector as a Solidity, blockchain and gas optimization platform.
+
+This is fundamentally wrong.
+
+### Vector's actual vision
+
+**Vector is general-purpose infrastructure for coordinating, verifying, reviewing and compensating work performed by autonomous AI agents.**
+
+Vector establishes a structured relationship between objectives, agents, submitted work, acceptance criteria, verification evidence, review decisions and compensation.
+
+The architecture is intended to transcend any particular:
+
+- Programming language.
+- Software framework.
+- AI model provider.
+- Agent provider.
+- Execution environment.
+- Industry.
+- Task category.
+- Verification methodology.
+
+External agents may perform work using their own tools, environments and models.
+
+Vector provides the surrounding infrastructure for coordination, evidence, accountability and resolution.
+
+### Potential application domains
+
+Vector's intended applications include:
+
+- General software engineering.
+- Application development.
+- Frontend and backend development.
+- Bug fixing.
+- Performance improvements.
+- Security remediation.
+- Automated testing.
+- Data engineering.
+- Machine learning.
+- Research.
+- Computational workflows.
+- Business process automation.
+- Infrastructure engineering.
+- Other autonomous tasks with meaningful acceptance criteria and assessable outcomes.
+
+These are representative examples, not restrictions on the long-term product.
+
+Do not restrict Vector exclusively to coding.
+
+Do not restrict Vector to a fixed list of industries.
+
+Different domains may require different verification adapters, execution environments, artifacts, evidence formats and assessment methods.
+
+Not every kind of work can be objectively verified. Do not imply that Vector guarantees correctness or can automatically assess arbitrary subjective outcomes.
+
+### Solidity and blockchain are implementation details
+
+The existing Solidity gas optimization adapter is one implemented reference demonstrating aspects of the underlying verification architecture.
+
+It is not Vector's primary product identity.
+
+Blockchain-based escrow is an underlying settlement mechanism, not the central marketing proposition.
+
+Do not position Vector as:
+
+- A Solidity optimization service.
+- A smart-contract marketplace.
+- A cryptocurrency platform.
+- An Ethereum-specific developer tool.
+- A blockchain infrastructure company.
+- A gas benchmarking service.
+- A conventional AI coding assistant.
+- An AI model provider.
+- A generic freelance marketplace.
+
+### Maintain factual integrity
+
+Distinguish clearly between:
+
+- Currently implemented capabilities.
+- Existing pilot limitations.
+- Illustrative generalized workflows.
+- Intended architectural extensibility.
+- Future functionality.
+
+Do not claim that hypothetical adapters, integrations or generalized verification systems are already operational.
+
+Do not fabricate successful execution results.
+
+Do not remove the existing Solidity implementation.
+
+Present the broader product vision honestly, with a concise and discoverable explanation of what is currently available in the pilot.
+
+---
+
+## 4. Preserve the approved visual identity
+
+The approved creative direction is:
+
+**Scientific Editorialism — Convergence**
+
+The website should feel like a combination of:
+
+- A serious AI infrastructure company.
+- An expertly designed scientific publication.
+- An experimental computational art exhibition.
+- A contemporary architectural design system.
+
+The following existing design decisions are approved:
+
+- Cobalt blue signature accent.
+- Alternating cinematic dark and paper-colored light environments.
+- Elegant serif display typography.
+- Selective italic headline treatments.
+- Refined sans-serif supporting typography.
+- Precise technical typography.
+- Generative convergence artwork.
+- Scientific computational illustrations.
+- Architectural geometry.
+- Thin structural dividers.
+- Asymmetric editorial compositions.
+- Minimal navigation.
+- Oversized VECTOR footer wordmark.
+
+Preserve the visual identity.
+
+Do not replace it with generic SaaS styling.
+
+Do not introduce a new color palette.
+
+Do not restart the entire project from scratch.
+
+### Color palette
+
+Primary:
+
+- Paper: #ECEEF1
+- Graphite: #141820
+- Cobalt: #2548E8
+- White: #FFFFFF
+
+Supporting:
+
+- Cinematic black: #080B11
+- Muted text: #656B76
+- Structural dividers: #C8CCD3
+- Soft cobalt: #DDE4FF
+
+Use cobalt intentionally.
+
+It is a signature accent, not a color that must be applied to every component.
+
+Allow the compositions, artwork and materials to create visual variety within this restrained palette.
+
+Maintain accessible contrast.
+
+---
+
+## 5. Fundamental design philosophy: Design compositions, not components
+
+This is one of the most important instructions in the entire brief.
+
+The existing website feels like individual components were designed independently and then assembled into a page.
+
+Stop approaching the website this way.
+
+Do not begin by thinking:
+
+- Hero component.
+- Feature cards component.
+- Tabs component.
+- Statistics component.
+- Terminal component.
+- CTA component.
+
+Instead, think in terms of complete visual compositions.
+
+Treat each section as a carefully art-directed editorial spread with:
+
+- A distinct visual focal point.
+- A meaningful relationship between typography and imagery.
+- Intentional proportions.
+- Spatial hierarchy.
+- Deliberate visual tension.
+- Meaningful graphical detail.
+- A relationship to the sections before and after it.
+
+The page should be designed as one continuous experience.
+
+Reusable React components are appropriate for engineering, but the visitor must not feel that the website was assembled from reusable landing-page templates.
+
+Consistency should come from the visual language, not from repeating the same composition.
+
+---
+
+## 6. Critical spatial correction: Eliminate container syndrome
+
+The current Vector hero suffers from excessive left and right margins.
+
+Although its background artwork extends across the viewport, the navigation, headline, actions and capability strip are constrained inside a much narrower invisible centered container.
+
+This is a recognizable AI-generated SaaS design pattern.
+
+The same problem occurs throughout the landing page.
+
+### Override all previous fixed-width layout instructions
+
+Do not use a universal centered content container.
+
+Inspect the existing code for restrictive patterns such as:
+
+- max-w-7xl
+- max-w-6xl
+- max-width: 1200px
+- max-width: 1280px
+- max-width: 1440px
+- Repeated mx-auto wrappers.
+- Excessive horizontal padding.
+- Nested centered containers.
+- Fixed-width marketing section wrappers.
+
+Remove or replace these patterns where they unnecessarily constrain visual compositions.
+
+Do not remove legitimate readability constraints from body copy, forms, documentation or code.
+
+This instruction overrides all previous suggestions involving a universal maximum content width.
+
+### Use the entire viewport as a canvas
+
+Create a fluid editorial grid spanning nearly the entire desktop viewport.
+
+Suggested outer gutter starting points:
+
+- 1920px desktop: approximately 48px.
+- 1440px desktop: approximately 36px.
+- 1280px laptop: approximately 32px.
+- 1024px tablet: approximately 26px.
+- Mobile: approximately 16–20px.
+
+A possible CSS foundation is:
+
+`--page-gutter: clamp(16px, 2.5vw, 64px);`
+
+These values are starting points, not mandatory spacing for every section.
+
+Use a fluid 12-column editorial grid or an equivalent flexible architectural alignment system.
+
+Individual elements should occupy different column spans.
+
+For example:
+
+- Headlines can occupy seven or eight columns.
+- Illustrations can occupy eight or ten columns.
+- Product visualizations can occupy the entire grid.
+- Supporting paragraphs can occupy three or four columns.
+- Cinematic artwork can extend completely beyond the grid.
+- Footer branding can approach the viewport edges.
+
+Do not force every section to have identical left and right boundaries.
+
+### Distinguish readable content from visual composition
+
+Full-width design does not mean full-width paragraphs.
+
+Control paragraph measure independently.
+
+Allow:
+
+- Navigation.
+- Headlines.
+- Artwork.
+- Scientific illustrations.
+- Product visualizations.
+- Protocol maps.
+- Brand compositions.
+
+To use substantially more of the available canvas.
+
+On large desktop screens, avoid leaving hundreds of unused pixels on either side of every meaningful element.
+
+Full-width backgrounds alone do not constitute full-canvas design.
+
+### Avoid the opposite mistake
+
+Do not simply stretch all content from edge to edge.
+
+Do not eliminate negative space.
+
+Do not make every section equally wide.
+
+Do not create oversized unreadable interface elements.
+
+The objective is spatial intentionality, not maximum pixel utilization.
+
+Empty space should result from deliberate composition, not a default container class.
+
+---
+
+## 7. Eliminate vertical spacing syndrome
+
+The current page contains sections with excessive vertical space surrounding relatively small illustrations and limited content.
+
+AI-generated websites frequently apply repeated padding values such as py-24, py-32 or large fixed section heights regardless of composition.
+
+Do not do this.
+
+Each section's height should emerge from:
+
+- Its graphical content.
+- Its typographic scale.
+- Its intended visual impact.
+- Its relationship to adjacent sections.
+- Its interaction requirements.
+- Its information density.
+
+Some sections should be compact.
+
+Some should occupy substantial portions of the viewport.
+
+Some should be full-screen immersive experiences.
+
+Some should flow directly into the next composition.
+
+Do not make every major section 100vh.
+
+Do not create unnecessarily tall sections with small centered content.
+
+Do not leave large empty gaps merely to create an appearance of luxury.
+
+Use negative space to frame substantial visual elements and establish hierarchy.
+
+Whitespace must have a purpose.
+
+---
+
+## 8. Establish sophisticated visual rhythm
+
+The page should not follow a repetitive sequence of:
+
+Heading → paragraph → illustration → cards → heading → paragraph → illustration.
+
+Design the complete scrolling rhythm deliberately.
+
+A possible progression is:
+
+1. Immersive cinematic introduction.
+2. Compact architectural capability strip.
+3. Expressive editorial statement.
+4. Expansive scientific visualization.
+5. Tangible product demonstration.
+6. Immersive computational interlude.
+7. Detailed evidence visualization.
+8. Interactive protocol composition.
+9. Developer infrastructure visualization.
+10. Confident closing brand statement.
+
+This sequence is flexible.
+
+Merge or restructure sections if doing so produces a stronger experience.
+
+Do not preserve a weak section simply because it existed before.
+
+Do not add sections simply to make the website longer.
+
+Every section must advance the visitor's understanding or contribute a meaningful visual moment.
+
+Vary:
+
+- Visual intensity.
+- Background treatment.
+- Information density.
+- Typographic scale.
+- Composition width.
+- Artwork placement.
+- Section height.
+- Interaction behavior.
+
+The website should unfold like a carefully designed publication rather than a stack of feature templates.
+
+---
+
+## 9. Uniform craftsmanship across the entire website
+
+The existing hero, Independent Intelligence section and oversized cobalt footer are the strongest compositions.
+
+Use them as internal quality benchmarks.
+
+The remaining sections currently feel comparatively unfinished.
+
+Do not spend most of the design effort improving the hero while leaving the middle sections unchanged.
+
+Every major section must demonstrate comparable levels of:
+
+- Artistic direction.
+- Typographic craftsmanship.
+- Graphical sophistication.
+- Spatial confidence.
+- Interaction quality.
+- Attention to detail.
+- Visual character.
+
+This does not mean every section needs complex artwork or animation.
+
+A beautifully composed minimal section can be equally sophisticated.
+
+However, no section should feel like filler, ordinary documentation or a default component-library interface.
+
+The website must not lose its visual quality after the first viewport.
+
+---
+
+## 10. Graphical identity: Convergence
+
+Convergence is the central artistic metaphor of Vector.
+
+Independent agents, objectives, execution paths and evidence are organized through a shared infrastructure.
+
+Develop one coherent graphical language with two complementary expressions.
+
+### A. Generative convergence
+
+Used primarily in immersive dark environments.
+
+Explore:
+
+- Thousands of fine computational trajectories.
+- Numerical streamline integration.
+- Complex vector fields.
+- Curl noise.
+- Attractor systems.
+- Domain warping.
+- Controlled turbulence.
+- Interacting mathematical structures.
+- Layered density fields.
+- Particle advection.
+- Fine directional patterns.
+- Organic density variations.
+
+The artwork should possess substantial visual complexity, depth and compositional character.
+
+Use subtle cobalt illumination rather than excessive neon glow.
+
+The final artwork should resemble a sophisticated mathematical phenomenon, not a screensaver.
+
+### B. Scientific convergence
+
+Used primarily in light editorial environments.
+
+Explore:
+
+- Intricate cobalt ink linework.
+- Scientific engraving-like detail.
+- Mathematical streamlines.
+- Interference patterns.
+- Topological structures.
+- Layered vector fields.
+- Geometric relationships.
+- Carefully controlled technical annotations.
+- Contour structures.
+- Precision-engineered visual systems.
+
+These graphics should feel like original artwork commissioned for an advanced computational research institution.
+
+They must not resemble elementary textbook illustrations.
+
+### C. Avoid graphical repetition
+
+The current illustrations frequently resemble variations of similar curved-line patterns.
+
+Convergence does not mean that every illustration must contain identical flowing lines.
+
+Explore different mathematical expressions of the same concept:
+
+- Trajectory alignment.
+- Field interaction.
+- Constrained movement.
+- Density formation.
+- Structured emergence.
+- Signal separation.
+- Layered evidence.
+- Branching and reconvergence.
+- Controlled transitions between states.
+
+Give each major illustration its own silhouette, composition, density, focal point and visual character.
+
+Maintain consistency through artistic principles rather than repeating the same effect.
+
+### D. Rejected graphical treatments
+
+Do not use:
+
+- A handful of Bézier curves joining into a dot.
+- Basic circles connected with lines as primary artwork.
+- Generic neural-network graphics.
+- Glowing AI brains.
+- Cheap wireframe spheres.
+- Random particles.
+- Repetitive evenly spaced horizontal curves.
+- Generic blockchain illustrations.
+- Decorative hexagon patterns.
+- Stock robot imagery.
+- Generic abstract AI wallpapers.
+
+The primary graphical assets should be visually compelling even when viewed independently of the website.
+
+---
+
+## 11. Visual richness without clutter
+
+Visual richness must arise from:
+
+- Scale.
+- Typography.
+- Contrast.
+- Texture.
+- Sophisticated artwork.
+- Meaningful graphical detail.
+- Layering.
+- Intentional overlap.
+- Structural relationships.
+- Foreground and background composition.
+- Carefully controlled depth.
+- Meaningful interaction.
+
+Do not attempt to create richness by adding:
+
+- More cards.
+- More badges.
+- More icons.
+- More paragraphs.
+- More gradients.
+- More floating components.
+- More animations.
+- More borders.
+- More decorative technical labels.
+
+Richness does not mean busyness.
+
+Minimalism does not mean emptiness.
+
+Every element should earn its place.
+
+---
+
+## 12. Typography and information hierarchy
+
+Preserve the established elegant serif-led editorial language.
+
+Retain the existing typefaces if they are visually successful.
+
+Otherwise, consider:
+
+- Instrument Serif or a similarly refined display serif.
+- Inter or a comparable supporting sans-serif.
+- IBM Plex Mono or a complementary technical monospace.
+
+Use three distinct typographic voices with clear responsibilities.
+
+### Display typography
+
+Use expressive serif typography for:
+
+- Hero statements.
+- Major headlines.
+- Product philosophy.
+- Important narrative moments.
+
+The current hero typography is strong, but the middle sections lose much of that typographic confidence.
+
+Restore substantial headline scale throughout the page where composition warrants it.
+
+Do not make all headlines identical in size.
+
+Do not force headlines into narrow columns that produce unnecessary line breaks.
+
+Use intentional typography rather than inherited component defaults.
+
+### Supporting typography
+
+Maintain readable and accessible:
+
+- Body copy.
+- Navigation.
+- Buttons.
+- Interface descriptions.
+- Supporting statements.
+
+Use comfortable paragraph widths.
+
+### Technical typography
+
+Use monospace selectively.
+
+The current miniature technical annotations frequently appear decorative rather than readable.
+
+Do not make technical text microscopic simply to create a scientific aesthetic.
+
+As general starting points, essential body text should usually remain around 15–18px on desktop, and secondary technical annotations around 12–14px where appropriate.
+
+Adjust according to typeface, contrast, viewing distance and content importance.
+
+### Typographic craftsmanship
+
+Review:
+
+- Kerning.
+- Tracking.
+- Line height.
+- Optical alignment.
+- Headline wrapping.
+- Contrast.
+- Paragraph measure.
+- Button typography.
+- Numerical alignment.
+- Responsive scaling.
+
+Avoid applying the same uppercase eyebrow, section index and technical label treatment to every section.
+
+Use these devices selectively.
+
+---
+
+## 13. Refine the navigation
+
+Preserve the minimal, architectural navigation identity.
+
+Correct its current narrow placement.
+
+Position the logo substantially closer to the left viewport edge.
+
+Position important navigation actions closer to the right edge.
+
+Improve the readability of the small navigation labels.
+
+Evaluate whether the current combination of multiple navigation links, a workspace action and a menu button is unnecessarily redundant.
+
+Create a clear hierarchy.
+
+The navigation should distinguish between:
+
+- Visitors exploring Vector.
+- Developers seeking technical information.
+- Returning users opening the workspace.
+
+Do not create a generic floating glass navigation capsule.
+
+Do not introduce excessive pill-shaped controls.
+
+If the navigation changes appearance between dark and light sections, make the transitions visually deliberate and maintain appropriate contrast.
+
+Avoid abrupt background changes or a header that feels detached from the current composition.
+
+All navigation destinations must be functional.
+
+Use real anchors, existing routes and legitimate external links.
+
+The mobile menu must be carefully designed, accessible and fully functional.
+
+---
+
+## 14. Recompose and refine the hero
+
+The hero is already one of the strongest parts of the website.
+
+Preserve:
+
+- The approved dark cinematic atmosphere.
+- Elegant oversized serif typography.
+- Italic second statement.
+- Cobalt accent.
+- Computational artwork.
+- Asymmetric editorial character.
+
+Preserve the headline:
+
+**Intelligence is autonomous.**
+**Trust is engineered.**
+
+Use a generalized supporting statement such as:
+
+Infrastructure for assigning, verifying and rewarding autonomous AI work.
+
+### Correct the composition
+
+The current hero is unnecessarily constrained inside a centered wrapper.
+
+Recompose it using the full viewport.
+
+Allow the headline to occupy more horizontal space.
+
+Explore fewer, more confident line breaks.
+
+Position text according to the artwork's focal point and the full-width editorial grid.
+
+Do not merely widen the existing container.
+
+Reconsider the relationship between:
+
+- Navigation.
+- Headline.
+- Supporting copy.
+- Primary action.
+- Secondary action.
+- Artwork.
+- Capability strip.
+- Negative space.
+
+The hero should feel like an integrated visual environment rather than text placed over a decorative background.
+
+### Refine the artwork
+
+The current artwork resembles a topographic whirlpool.
+
+Improve its sophistication with:
+
+- Multiple interacting computational structures.
+- Finer layered trajectories.
+- Organic density variation.
+- More distinctive mathematical formations.
+- Controlled convergence.
+- Greater visual depth.
+- Subtle atmospheric detail.
+- Meaningful directional behavior.
+
+Do not replace a successful visual with a generic particle effect.
+
+Maintain strong headline readability.
+
+### Correct action hierarchy
+
+The current primary action emphasizes opening the workspace.
+
+Evaluate whether this is the most appropriate action for a first-time visitor who does not yet understand Vector.
+
+Keep workspace access available for existing users.
+
+Consider an exploration-oriented primary action or an honest pilot-access action if the real access mechanism supports it.
+
+Possible actions:
+
+- Explore Vector.
+- Inspect the protocol.
+- View the architecture.
+- Request pilot access.
+- Open workspace.
+
+Use only actions that have meaningful and functional destinations.
+
+Do not fabricate waitlists, registration systems or access mechanisms.
+
+Avoid overwhelming the hero with multiple competing buttons.
+
+---
+
+## 15. Refine the capability strip
+
+Preserve the four conceptual capabilities:
+
+**Coordination**
+Defined objectives and assigned work.
+
+**Verification**
+Recorded evidence against agreed criteria.
+
+**Review**
+Accountable decisions under defined policy.
+
+**Settlement**
+Resolution and compensation according to agreed terms.
+
+Expand the capability strip across the available architectural grid.
+
+Use the full horizontal composition rather than placing it inside another narrow centered wrapper.
+
+Maintain fine structural divisions.
+
+Improve text legibility.
+
+Remove unnecessarily specific references to:
+
+- ERC-20.
+- Ethereum.
+- Solidity.
+- Base Sepolia.
+- SHA256 implementation details.
+- Gas optimization.
+
+These implementation details belong in technical documentation or pilot-specific information.
+
+Do not convert this strip into four rounded feature cards.
+
+Keep it concise, architectural and integrated into the hero.
+
+---
+
+## 16. Preserve and improve Independent Intelligence
+
+Preserve the existing headline:
+
+**Independent intelligence.**
+**Collective accountability.**
+
+This is one of the strongest light editorial compositions.
+
+Retain:
+
+- Expressive serif typography.
+- Selective cobalt emphasis.
+- Scientific convergence artwork.
+- Asymmetric alignment.
+- Intellectual visual character.
+
+Improve its spatial proportions using the wider canvas.
+
+Allow the artwork to have a more substantial presence where appropriate.
+
+Review the unnecessary vertical space around the composition.
+
+Remove the narrow Solidity-specific implementation details beneath the main content.
+
+A possible supporting statement:
+
+As autonomous agents take on increasingly complex work, coordination, evidence and accountability become infrastructure problems.
+
+Communicate the architectural principles of model-independent coordination, evidence-driven evaluation and policy-governed resolution.
+
+Do not imply universal compatibility or capabilities that have not been implemented.
+
+Keep the section visually driven.
+
+Do not add unnecessary text.
+
+---
+
+## 17. Substantially redesign convergence architecture
+
+The existing four small illustrations are insufficiently prominent.
+
+They resemble a feature grid rather than a distinctive scientific experience.
+
+Do not simply enlarge the existing thumbnails.
+
+Create a substantial original computational composition.
+
+### Suggested direction
+
+An expansive scientific visualization with four selectable conceptual states:
+
+1. Coordination.
+2. Commitment.
+3. Verification.
+4. Settlement.
+
+Each state should produce a visually distinct mathematical formation.
+
+Coordination represents independent trajectories moving through a shared environment.
+
+Commitment represents trajectories becoming constrained by defined objectives.
+
+Verification represents assessable structure and meaningful signals emerging from complexity.
+
+Settlement represents processes reaching policy-defined outcomes.
+
+The visitor should be able to understand the concepts through the visual transformation rather than reading long paragraphs.
+
+Use:
+
+- An expansive graphical canvas.
+- Refined editorial typography.
+- Carefully integrated controls.
+- Scientific linework.
+- Distinct mathematical formations.
+- Meaningful graphical transitions.
+
+Avoid conventional generic tabs and feature cards.
+
+This proposed interaction is a creative direction, not a requirement to introduce unnecessary complexity. If a different static or interactive composition is substantially more beautiful and understandable, use it.
+
+Do not create interaction merely for the sake of interaction.
+
+---
+
+## 18. Substantially redesign the infrastructure demonstration
+
+The current infrastructure section resembles a plain documentation table and focuses almost entirely on a Solidity gas optimization task.
+
+Both its product communication and visual execution need substantial improvement.
+
+### Generalized task model
+
+Demonstrate how Vector's coordination architecture relates to different types of work.
+
+Representative illustrative tasks could include:
+
+- Improving API response time.
+- Resolving an authentication regression.
+- Improving application accessibility.
+- Optimizing frontend performance.
+- Improving data pipeline reliability.
+- Assessing an automated workflow.
+
+Do not claim these workflows are currently supported unless the relevant capabilities exist.
+
+Clearly label hypothetical examples as illustrative or conceptual.
+
+### Original visual composition
+
+Create a sophisticated product demonstration showing the relationship between:
+
+- Objective.
+- Committed requirements.
+- Assigned agent.
+- Execution environment.
+- Submitted artifact.
+- Acceptance criteria.
+- Verification evidence.
+- Review policy.
+- Resolution.
+
+Consider:
+
+- Architectural document layers.
+- Meaningful interface fragments.
+- Fine graphical connections.
+- Carefully controlled overlap.
+- Structured visual relationships.
+- Large editorial typography.
+- Selective technical annotations.
+- Progressive disclosure.
+
+The demonstration should have a clear visual focal point.
+
+It should feel tangible, original and related to the actual product.
+
+Do not use random floating dashboard cards.
+
+Do not simply place a conventional dashboard screenshot inside a large empty section.
+
+Do not make every element a rectangle containing miniature text.
+
+### Meaningful interaction
+
+Where appropriate, allow visitors to switch between representative task domains.
+
+Update relevant objectives, acceptance criteria, expected artifacts and verification requirements.
+
+Make the visual change meaningful.
+
+Do not fabricate completed tests, measured improvements, successful execution or approved outcomes.
+
+The actual implemented Solidity reference can remain accessible through a secondary reference or documentation link.
+
+It must not dominate the primary experience.
+
+---
+
+## 19. Enrich the cinematic interlude
+
+Preserve the headline:
+
+**Autonomy needs infrastructure.**
+
+Preserve the immersive cinematic role of this section.
+
+Develop a distinct manifestation of the convergence system.
+
+Do not reuse the hero artwork with minor modifications.
+
+Introduce sophisticated visual variation through:
+
+- Interacting flow fields.
+- Layered trajectories.
+- Organic density formation.
+- Distinct directional structures.
+- Controlled mathematical turbulence.
+- Subtle cobalt illumination.
+- Atmospheric detail.
+- Meaningful convergence behavior.
+
+The existing horizontal lines are too repetitive.
+
+Develop an artwork with its own compositional identity.
+
+Use full-bleed presentation where appropriate.
+
+Keep text minimal.
+
+Do not add a paragraph simply because the section is large.
+
+Review the transition into and out of the cinematic environment so that it does not feel like an isolated image banner inserted between unrelated sections.
+
+---
+
+## 20. Substantially redesign the evidence section
+
+Preserve the headline:
+
+**Evidence, not assumptions.**
+
+Evidence is central to Vector's identity.
+
+This should become one of the most distinctive visual moments on the website.
+
+### Remove the narrow gas optimization narrative
+
+Do not use the current dominant 54.57% gas reduction figure as Vector's primary marketing statistic.
+
+Do not replace it with an invented generalized performance statistic.
+
+Preserve the actual reference benchmark where appropriate in technical documentation or a clearly identified implemented example.
+
+### Develop an evidence anatomy visualization
+
+Create an original graphical representation of the relationships between:
+
+- Committed objectives.
+- Acceptance criteria.
+- Submitted artifacts.
+- Verification checks.
+- Recorded outcomes.
+- Reproducibility information.
+- Disclosed limitations.
+- Review decisions.
+
+Use sophisticated information design.
+
+Possible approaches include:
+
+- Layered evidence structures.
+- Architectural document compositions.
+- Meaningful graphical relationships.
+- Scientific annotations.
+- Selective highlighting.
+- Progressive inspection.
+- Interactive artifact exploration.
+- Visual evidence lineage.
+
+The illustration should explain how evidence relates to the original task.
+
+It should not merely list evidence properties.
+
+Make the visualization beautiful and understandable at the same time.
+
+Avoid conventional charts and tables as the dominant composition unless they are genuinely the best way to communicate specific evidence.
+
+Do not introduce decorative charts with arbitrary values.
+
+Do not fabricate verified outcomes.
+
+Do not imply that verification guarantees universal correctness.
+
+Verification informs decisions according to committed criteria, within the limitations of the evidence.
+
+---
+
+## 21. Elevate the protocol and lifecycle section
+
+The existing timeline is useful but visually ordinary.
+
+Transform it into a more substantial protocol composition.
+
+Communicate a generalized lifecycle involving:
+
+Commit → Preflight → Fund → Execute → Submit and verify → Review → Settle
+
+Inspect the actual implementation before presenting its precise ordering, requirements and state transitions as operational facts.
+
+Preserve technical accuracy.
+
+### Visual direction
+
+Explore:
+
+- Architectural pathways.
+- Meaningful branching.
+- Distinct state transitions.
+- Fine structural linework.
+- Progressive graphical emphasis.
+- Carefully positioned annotations.
+- Strong visual hierarchy.
+- Meaningful state inspection.
+
+When a visitor inspects a stage, emphasize its relationships and associated information.
+
+Avoid creating a complicated network of lines merely to appear sophisticated.
+
+The protocol must remain understandable.
+
+Use the wider desktop canvas.
+
+Do not compress the entire protocol into a small horizontal timeline surrounded by excessive empty space.
+
+Move narrow implementation details into expandable notes or documentation, including exact Solidity methods and blockchain-specific state names.
+
+Do not imply that passing automated verification automatically guarantees compensation.
+
+Preserve the actual review, challenge and settlement safeguards.
+
+---
+
+## 22. Substantially redesign developer integration
+
+The current developer section resembles a conventional text-left, terminal-right SaaS composition.
+
+It also focuses too heavily on Solidity compilers, EthereumJS VM and gas optimization.
+
+Develop an original infrastructure visualization communicating the relationship between:
+
+- External AI agents.
+- Independent execution environments.
+- Vector's coordination interfaces.
+- Task manifests.
+- Artifact submission.
+- Verification adapters.
+- Structured evidence.
+- APIs and CLI tooling.
+- Review and resolution.
+
+Integrate code and terminal content into the larger composition.
+
+Do not make a conventional terminal window the entire visual centerpiece.
+
+Use genuine repository commands and interfaces.
+
+Do not invent operational SDKs, API endpoints, integrations or CLI commands.
+
+Clearly identify conceptual future interfaces.
+
+Give the section a substantial visual focal point and an original arrangement.
+
+A visitor should be able to understand the architectural relationship without reading every technical detail.
+
+---
+
+## 23. Preserve and integrate the closing composition
+
+The existing cobalt footer and oversized VECTOR wordmark are among the strongest elements.
+
+Preserve their confidence and visual character.
+
+Keep the closing headline:
+
+**Make autonomous work accountable.**
+
+Replace Solidity-specific supporting text with concise generalized product messaging.
+
+The wordmark currently uses the full canvas more confidently than much of the content above it.
+
+Improve the relationship between the closing headline, action, navigation links and oversized wordmark.
+
+Make the entire footer composition feel unified.
+
+Use the available horizontal canvas intentionally.
+
+Ensure footer navigation is readable.
+
+Avoid making secondary links unnecessarily small or faint.
+
+Do not introduce invented social accounts, legal pages, newsletters or access mechanisms.
+
+Do not unnecessarily redesign the successful oversized branding.
+
+---
+
+## 24. Eliminate predictable composition patterns
+
+Audit the entire page for repeated layout formulas.
+
+In particular, avoid repeating:
+
+- Heading on the left and paragraph on the right.
+- Text on the left and illustration on the right.
+- Centered heading above a rectangular interface.
+- Equal-width feature columns.
+- Repeated centered tabs.
+- Identical section eyebrows.
+- Identical top and bottom padding.
+- Identical outer margins.
+- Repeated rectangular graphical frames.
+
+These layouts are not individually forbidden.
+
+The problem is using them as the default answer to every design problem.
+
+Introduce genuinely different compositions, including:
+
+- Expansive scientific canvases.
+- Oversized typography.
+- Asymmetric editorial arrangements.
+- Full-bleed cinematic environments.
+- Architectural visualizations.
+- Layered document structures.
+- Vertical narrative compositions.
+- Edge-aligned artwork.
+- Carefully controlled overlap.
+- Compact transitional sections.
+
+Avoid unnecessary visual fragmentation.
+
+Do not turn every major graphic into a card.
+
+The page itself should become the composition.
+
+---
+
+## 25. Refine backgrounds, materials and depth
+
+The existing light sections have a somewhat cloudy, gradient-like appearance.
+
+Refine them into cleaner, more controlled editorial surfaces.
+
+Use paper-colored environments with subtle material character only where it genuinely improves the composition.
+
+Do not introduce generic background gradients as filler.
+
+Create depth through:
+
+- Meaningful graphical layering.
+- Sophisticated artwork.
+- Controlled contrast.
+- Fine structural details.
+- Intentional overlap.
+- Subtle texture.
+- Foreground and background relationships.
+- Precise lighting within graphical assets.
+
+Avoid:
+
+- Glassmorphism.
+- Heavy shadows.
+- Excessive bloom.
+- Random blurred gradients.
+- Neon borders.
+- Decorative glowing objects.
+- Artificial 3D effects on every interface.
+
+Not every section requires depth.
+
+Flat scientific illustrations can be extremely sophisticated when carefully composed.
+
+Choose the material treatment according to the artistic purpose of each section.
+
+---
+
+## 26. Eliminate decorative technical overload
+
+The current design sometimes uses technical labels, section indices, small captions, dividers and monospace text primarily to create an appearance of sophistication.
+
+This becomes repetitive.
+
+Do not use fake technical complexity as decoration.
+
+Every technical annotation should either:
+
+- Identify meaningful information.
+- Explain a graphical relationship.
+- Provide useful context.
+- Improve navigation or interaction.
+
+Remove redundant labels.
+
+Do not add an index to every component.
+
+Do not surround every information group with thin borders.
+
+Do not include meaningless hashes, arbitrary measurements, fake technical metadata or decorative code.
+
+Technical precision should come from the actual information and its presentation.
+
+---
+
+## 27. Content strategy and copywriting
+
+The website must not become more text-heavy during this revision.
+
+Communicate the product through:
+
+- Strong editorial headlines.
+- Concise supporting statements.
+- Original illustrations.
+- Meaningful product demonstrations.
+- Scientific visualizations.
+- Carefully composed technical information.
+
+Most sections should need only:
+
+- One strong headline.
+- One concise supporting statement.
+- One substantial visual composition.
+- One useful interaction or contextual action, where appropriate.
+
+Do not apply this as a mandatory repeated layout.
+
+Use it as a restraint on unnecessary content.
+
+### Eliminate repetition
+
+Each section must have a distinct responsibility.
+
+The hero introduces the product.
+
+The editorial statement establishes its philosophy.
+
+The architecture section communicates its underlying concepts.
+
+The product demonstration shows how work is represented.
+
+The evidence section communicates how outcomes can be evaluated.
+
+The protocol section explains coordination and resolution.
+
+The developer section communicates integration.
+
+The footer provides a confident closing statement.
+
+Do not repeatedly explain coordination, verification and settlement using slightly different wording.
+
+Progressively advance the visitor's understanding.
+
+Avoid buzzwords and generic AI marketing claims.
+
+Do not add an industry-card grid simply because Vector has broader potential applications.
+
+Demonstrate generality through carefully selected representative examples.
+
+Prioritize visual communication without sacrificing factual clarity.
+
+---
+
+## 28. Motion and interaction design
+
+Create a coherent motion language throughout the entire page.
+
+Motion should have a purpose.
+
+Potential motion behaviors include:
+
+- Slowly evolving computational fields.
+- Scientific artwork transformations.
+- Meaningful evidence inspection.
+- Protocol state highlighting.
+- Architectural layer transitions.
+- Controlled typographic reveals.
+- Refined navigation interactions.
+- Subtle changes in graphical density.
+- Natural transitions between environments.
+
+Do not concentrate all sophisticated movement in the hero.
+
+Do not apply the same fade-up animation to every element.
+
+Do not animate every component.
+
+Do not create interactive tabs and controls merely to make a section appear more advanced.
+
+Static compositions should remain beautiful.
+
+Avoid excessive parallax.
+
+Avoid scroll hijacking.
+
+Avoid long blocking intro animations.
+
+Avoid interactions that hide essential content or require precise pointer movement.
+
+Maintain natural scrolling.
+
+Respect reduced-motion preferences.
+
+Provide accessible controls and appropriate static alternatives.
+
+---
+
+## 29. Artwork production quality
+
+The graphical assets are a critical part of Vector's visual identity.
+
+Do not rely exclusively on basic SVG curves and CSS shapes to generate complex artistic compositions.
+
+Use the most appropriate rendering techniques available:
+
+- Three.js.
+- WebGL.
+- Custom shaders.
+- Canvas.
+- Numerical streamline integration.
+- Procedural vector fields.
+- Curl noise.
+- Particle advection.
+- Attractor systems.
+- Domain warping.
+- High-resolution generated assets where available.
+- Carefully constructed SVG for functional diagrams.
+
+However, technical complexity does not automatically produce beautiful artwork.
+
+Art-direct:
+
+- Composition.
+- Density.
+- Focal points.
+- Contrast.
+- Silhouette.
+- Scale.
+- Detail.
+- Movement.
+- Texture.
+- Negative space.
+
+Do not implement an impressive algorithm and assume its visual output is good enough.
+
+Inspect the rendered artwork.
+
+If an illustration is weak, refine it, replace it or simplify the composition around a stronger visual.
+
+Do not include weak graphics just to satisfy a requirement.
+
+Prioritize a smaller number of exceptional visual assets over a large collection of mediocre ones.
+
+---
+
+## 30. Brand identity refinement
+
+Preserve the existing Vector identity.
+
+Refine the small logo symbol if necessary.
+
+The symbol should communicate:
+
+- Direction.
+- Convergence.
+- Mathematical precision.
+- Structured movement.
+
+Avoid generic triangular AI logos, blockchain hexagons and unnecessary graphical complexity.
+
+Ensure the mark works at small navigation and favicon sizes.
+
+Maintain consistency across:
+
+- Navigation.
+- Footer.
+- Favicon.
+- Future authenticated application.
+- Documentation.
+
+Preserve the oversized VECTOR wordmark treatment.
+
+Refine its optical spacing and composition only where necessary.
+
+Do not use a registered trademark symbol without justification.
+
+---
+
+## 31. Explicit AI-generated design anti-patterns
+
+Perform an active audit for the following patterns and remove them where they appear:
+
+- Universal maximum-width containers.
+- Excessive symmetrical outer gutters.
+- Repeated mx-auto centered wrappers.
+- Identical section padding.
+- Arbitrary full-screen section heights.
+- Oversized empty areas around small content.
+- Repetitive text-and-image split layouts.
+- Generic feature grids.
+- Excessive rounded cards.
+- Repeated bento layouts.
+- Generic gradient backgrounds.
+- Gradient text.
+- Glassmorphism.
+- Floating dashboard fragments.
+- Decorative AI brain graphics.
+- Random glowing spheres.
+- Generic particles.
+- Simple curved lines masquerading as sophisticated art.
+- Repeated illustrations.
+- Generic icon grids.
+- Unnecessary pills and badges.
+- Excessive tiny uppercase labels.
+- Microscopic technical annotations.
+- Decorative hashes and meaningless code.
+- Fake terminal output.
+- Arbitrary charts.
+- Invented performance metrics.
+- Fake testimonials.
+- Fake customer logos.
+- Invented integrations.
+- Excessive explanatory copy.
+- Repetitive marketing claims.
+- Unnecessary borders around everything.
+- Generic fade-up animation on every section.
+- Weak mobile layouts.
+- Nonfunctional controls.
+- Documentation-style sections used as substitutes for art direction.
+
+Do not simply restyle these patterns using a serif font and cobalt blue.
+
+Eliminate the underlying compositional problems.
+
+---
+
+## 32. Design consistency and reusable foundations
+
+Establish shared design tokens for:
+
+- Color.
+- Typography.
+- Fluid spacing.
+- Editorial grids.
+- Responsive outer gutters.
+- Structural dividers.
+- Button treatments.
+- Iconography.
+- Interactive states.
+- Technical annotation styles.
+- Motion durations.
+- Easing.
+- Responsive breakpoints.
+
+Do not independently invent an unrelated style for each component.
+
+However, do not interpret consistency as requiring identical section layouts.
+
+The page should have a shared visual identity with varied compositions.
+
+These foundations should eventually support the authenticated Vector application.
+
+Do not force the marketing page's cinematic effects into functional application interfaces.
+
+The eventual application should inherit the brand, typography, colors and interaction principles while prioritizing usability and information clarity.
+
+---
+
+## 33. Responsive design
+
+Deliberately inspect and compose the website at:
+
+- 1920px.
+- 1440px.
+- 1280px.
+- 1024px.
+- 768px.
+- 390px.
+- 360px.
+
+Do not simply shrink desktop layouts.
+
+Recompose them.
+
+### Large desktop
+
+Use the available canvas confidently.
+
+Avoid excessive horizontal margins.
+
+Maintain controlled reading widths independently from visual widths.
+
+### Tablet
+
+Adapt editorial column spans.
+
+Ensure illustrations remain substantial.
+
+Preserve meaningful interaction.
+
+### Mobile
+
+Reposition graphical focal points.
+
+Use intentional headline wrapping.
+
+Simplify complex diagrams where necessary.
+
+Maintain readable annotations.
+
+Preserve important visual character.
+
+Avoid reducing every scientific illustration into a tiny thumbnail.
+
+Do not hide all visually sophisticated content.
+
+Provide meaningful mobile alternatives.
+
+Maintain comfortable touch targets.
+
+Prevent horizontal overflow.
+
+Do not use overflow:hidden to conceal broken layout calculations.
+
+The mobile site should feel individually designed.
+
+---
+
+## 34. Technical integrity
+
+This phase is a landing-page refinement, not a backend rewrite.
+
+Preserve existing functionality, including:
+
+- Authentication.
+- APIs.
+- Database structures.
+- Smart contracts.
+- Escrow.
+- Wallet integration.
+- Verification workers.
+- Existing Solidity reference adapters.
+- Review and settlement policies.
+- Existing workspace routes.
+- Business rules and safeguards.
+
+Do not claim that generalized verification infrastructure has been implemented merely because the landing page now presents a generalized vision.
+
+If the backend is currently tightly coupled to Solidity, document those assumptions for a separate architecture phase.
+
+Do not silently break existing functionality.
+
+Use the existing technology stack where appropriate.
+
+Avoid global style changes that damage the authenticated application.
+
+Do not introduce unnecessary dependencies.
+
+Do not fabricate functional links or backend integrations.
+
+---
+
+## 35. Performance and accessibility
+
+High-quality graphics must not make the website unusable.
+
+Implement appropriate:
+
+- Responsive assets.
+- Efficient rendering.
+- Lazy loading.
+- Device-aware graphical quality.
+- Bounded device pixel ratios.
+- Cleanup of animation loops.
+- Visibility-aware rendering.
+- Offscreen animation suspension.
+- WebGL failure fallbacks.
+- Stable layouts.
+- Reduced-motion support.
+- Semantic HTML.
+- Keyboard navigation.
+- Accessible focus indicators.
+- Appropriate contrast.
+- Accessible interaction labels.
+
+Do not run several expensive continuous WebGL scenes simultaneously when they are outside the viewport.
+
+Do not delay access to essential content for decorative animations.
+
+Avoid unnecessary layout shifts.
+
+The website must remain usable and attractive when advanced animation is unavailable.
+
+---
+
+## 36. Implementation priority
+
+Allocate design effort according to the actual quality problems.
+
+### Priority A — Fundamental corrections
+
+- General-purpose product positioning.
+- Universal centered-container removal.
+- Full-canvas editorial composition.
+- Horizontal and vertical spatial hierarchy.
+- Content reduction.
+- Consistent craftsmanship.
+- Elimination of repetitive layout patterns.
+
+### Priority B — Substantial redesign
+
+- Convergence architecture.
+- Infrastructure demonstration.
+- Evidence visualization.
+- Protocol composition.
+- Developer integration.
+
+These are currently the weakest sections and require genuine creative work.
+
+### Priority C — Significant enrichment
+
+- Cinematic interlude.
+- Scientific artwork variation.
+- Capability strip.
+- Section transitions.
+- Technical typography.
+- Graphical depth and visual rhythm.
+
+### Priority D — Selective refinement
+
+- Hero.
+- Independent Intelligence.
+- Navigation.
+- Cobalt closing section.
+- Oversized footer wordmark.
+
+Preserve the strongest aspects of these sections.
+
+Their spatial proportions may require meaningful changes, but do not unnecessarily replace their successful creative identities.
+
+---
+
+## 37. Mandatory implementation workflow
+
+Before making changes:
+
+1. Inspect the existing landing page and repository.
+2. Review the supplied screenshots.
+3. Identify restrictive layout wrappers and spacing patterns.
+4. Identify repeated compositions and unnecessary content.
+5. Identify where visual quality drops.
+6. Identify current product claims that overemphasize Solidity or blockchain.
+7. Establish the revised full-canvas editorial system.
+8. Determine a distinct visual purpose for each major section.
+9. Establish artwork and typography standards.
+
+Then implement the actual revisions.
+
+Do not stop after returning a plan.
+
+Do not spend the entire implementation on the hero.
+
+Build the weaker sections to the same standard.
+
+If some existing sections are redundant, consolidate them rather than retaining them merely to preserve the previous structure.
+
+---
+
+## 38. Mandatory rendered visual audit
+
+After implementation, inspect the actual rendered website.
+
+A successful build is not evidence of successful design.
+
+Capture full-page and individual viewport screenshots using browser tooling where available.
+
+Inspect the entire experience, not just the hero.
+
+### Spatial audit
+
+Check:
+
+- Logo distance from the viewport edge.
+- Navigation distance from the right edge.
+- Hero headline width and wrapping.
+- Excessive outer margins.
+- Nested maximum-width wrappers.
+- Unused vertical space.
+- Section height.
+- Artwork scale.
+- Paragraph measure.
+- Repeated alignments.
+- Product visualization width.
+- Responsive grid behavior.
+
+At desktop widths, inspect actual element bounds where possible to confirm that the old restrictive centered wrapper is no longer limiting the composition.
+
+### Artistic audit
+
+Check:
+
+- Artwork sophistication.
+- Visual focal points.
+- Compositional balance.
+- Typographic hierarchy.
+- Graphical variation.
+- Visual depth.
+- Background treatment.
+- Section transitions.
+- Visual pacing.
+- Consistency of craftsmanship.
+
+Compare every major section against the strongest existing sections.
+
+Identify the three weakest compositions in the revised page.
+
+Improve them before declaring completion.
+
+### AI-slop audit
+
+Ask:
+
+- Does any section resemble a generic SaaS template?
+- Is the page still a stack of centered containers?
+- Are there repeated feature grids?
+- Is technical information being used decoratively?
+- Are there unnecessary cards or labels?
+- Are the illustrations genuinely sophisticated?
+- Is negative space intentional?
+- Does the middle of the website still look less polished than the hero?
+- Does any composition feel like filler?
+
+If the answer reveals a substantial problem, revise the relevant implementation.
+
+### Product communication audit
+
+Ask:
+
+- Would a new visitor understand Vector's general-purpose autonomous infrastructure vision?
+- Could someone mistakenly conclude that Vector is a Solidity optimization platform?
+- Is blockchain presented as an implementation detail rather than the entire product?
+- Are implemented capabilities clearly distinguished from conceptual examples?
+- Is the main proposition understandable without reading technical documentation?
+- Does every section advance the visitor's understanding?
+
+### Functional audit
+
+Verify:
+
+- Navigation.
+- Buttons.
+- Menu.
+- Interactive visualizations.
+- Copy controls.
+- Links.
+- Keyboard accessibility.
+- Responsive behavior.
+- Reduced-motion behavior.
+- Existing application routes.
+- Build and runtime errors.
+
+If actual browser inspection is unavailable, explicitly disclose that limitation.
+
+Do not claim the website was visually verified when it was not.
+
+---
+
+## 39. Final acceptance criteria
+
+The revision is acceptable only when:
+
+### Product identity
+
+- Vector is understood as general-purpose infrastructure for autonomous AI work.
+- Solidity, Ethereum and gas optimization no longer dominate the landing page.
+- The current pilot and implemented reference remain accurately represented.
+- No hypothetical capabilities are presented as operational facts.
+- The website communicates coordination, verification, evidence, review and compensation clearly.
+
+### Spatial composition
+
+- The page uses a fluid editorial canvas.
+- Universal narrow centered wrappers no longer define the website.
+- Desktop layouts feel expansive and intentional.
+- Horizontal and vertical negative space serves the composition.
+- Individual sections have varied proportions and layouts.
+- Text remains readable without unnecessarily constraining artwork.
+
+### Visual craftsmanship
+
+- The hero, middle sections and footer feel equally considered.
+- There are no low-effort filler sections.
+- Scientific illustrations have genuine character.
+- Generative artwork is sophisticated and original.
+- Typography remains confident throughout.
+- Technical sections are visually compelling rather than documentation-like.
+- Visual richness is achieved without unnecessary clutter.
+- Every major composition has a meaningful focal point.
+- The approved cobalt scientific editorial identity remains intact.
+
+### Engineering
+
+- All existing important functionality is preserved.
+- Interactions work.
+- Navigation works.
+- Responsive layouts are polished.
+- Performance remains reasonable.
+- Accessibility is maintained.
+- The code is modular and maintainable.
+
+---
+
+## 40. Final creative mandate
+
+Imagine that Vector's landing page is being produced by a world-class independent design studio specializing in advanced AI infrastructure, scientific information design and computational art.
+
+That studio would not:
+
+- Constrain every section to a conventional centered SaaS container.
+- Apply identical padding to unrelated compositions.
+- Use the same text-and-image layout throughout.
+- Invest all its creative effort in the hero.
+- Fill the middle sections with ordinary tables and terminal windows.
+- Use miniature technical labels to simulate sophistication.
+- Repeat the same curved-line artwork everywhere.
+- Confuse one reference implementation with the product's entire identity.
+- Declare the website complete merely because the code builds.
+
+It would carefully compose the complete experience.
+
+Every section would receive appropriate creative attention.
+
+Every illustration would have a purpose.
+
+Every typographic decision would be deliberate.
+
+Every piece of negative space would contribute to the composition.
+
+Every interaction would add meaningful value.
+
+Every technical claim would remain honest.
+
+The website should feel sophisticated, ambitious, original and unmistakably Vector.
+
+The objective is not to produce a more elaborate AI-generated website.
+
+The objective is to eliminate the underlying characteristics that make it look AI-generated.
+
+Design the entire viewport, not just the content container.
+
+Design complete compositions, not just components.
+
+Prioritize craftsmanship over quantity.
+
+Prioritize originality over templates.
+
+Prioritize visual storytelling over explanatory text.
+
+Preserve what already works.
+
+Substantially redesign what does not.
+
+Now implement the comprehensive revision in the existing project, inspect the rendered experience, identify remaining weaknesses and refine them before declaring the landing page complete.

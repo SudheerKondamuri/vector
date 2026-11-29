@@ -1,826 +1,807 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   generateStreamlineEnsemble,
-  type FieldMode,
+  type ArchitectureMode,
   type Streamline,
 } from '@/lib/convergence-field';
-import { REFERENCE_GAS_METRICS } from '@/lib/landing-data';
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined') return true;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
+/**
+ * Strokes streamlines in small chunks without round caps/joins so software
+ * rasterizers (Skia / headless Chromium) stay well under 50ms per frame.
+ */
 function strokeBatched(
   ctx: CanvasRenderingContext2D,
-  list: Streamline[],
-  ox: number,
-  oy: number,
+  lines: Streamline[],
   w: number,
   h: number,
-  style: string,
+  strokeStyle: string,
   lineWidth: number,
-  chunkSize = 48,
+  chunkSize = 44,
 ) {
-  if (list.length === 0) return;
-  ctx.strokeStyle = style;
+  ctx.strokeStyle = strokeStyle;
   ctx.lineWidth = lineWidth;
-  for (let start = 0; start < list.length; start += chunkSize) {
-    const end = Math.min(list.length, start + chunkSize);
+
+  for (let start = 0; start < lines.length; start += chunkSize) {
+    const end = Math.min(lines.length, start + chunkSize);
     ctx.beginPath();
     for (let i = start; i < end; i++) {
-      const pts = list[i].points;
+      const pts = lines[i].points;
       if (pts.length < 2) continue;
-      ctx.moveTo(ox + pts[0].x * w, oy + pts[0].y * h);
+      ctx.moveTo(pts[0].x * w, pts[0].y * h);
       for (let j = 1; j < pts.length; j++) {
-        ctx.lineTo(ox + pts[j].x * w, oy + pts[j].y * h);
+        ctx.lineTo(pts[j].x * w, pts[j].y * h);
       }
     }
     ctx.stroke();
   }
 }
 
+interface PulseParticle {
+  lineIndex: number;
+  offset: number;
+  speed: number;
+  cobalt: boolean;
+}
+
+function createPulseParticles(lines: Streamline[], count: number): PulseParticle[] {
+  const particles: PulseParticle[] = [];
+  if (lines.length === 0) return particles;
+  for (let i = 0; i < count; i++) {
+    const lineIndex = (i * 11 + 3) % lines.length;
+    particles.push({
+      lineIndex,
+      offset: (i * 0.173) % 1,
+      speed: 0.011 + (i % 5) * 0.0028,
+      cobalt: lines[lineIndex].accent || i % 3 === 0,
+    });
+  }
+  return particles;
+}
+
+function drawPulses(
+  ctx: CanvasRenderingContext2D,
+  lines: Streamline[],
+  particles: PulseParticle[],
+  w: number,
+  h: number,
+  tick: number,
+  darkSurface: boolean,
+) {
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineWidth = darkSurface ? 1.5 : 1.3;
+
+  ctx.beginPath();
+  ctx.strokeStyle = darkSurface
+    ? 'rgba(116, 152, 255, 0.78)'
+    : 'rgba(37, 72, 232, 0.72)';
+  for (const p of particles) {
+    if (!p.cobalt) continue;
+    const pts = lines[p.lineIndex]?.points;
+    if (!pts || pts.length < 4) continue;
+    const u = (p.offset + tick * p.speed) % 1;
+    const idx = Math.min(pts.length - 3, Math.floor(u * (pts.length - 3)));
+    ctx.moveTo(pts[idx].x * w, pts[idx].y * h);
+    ctx.lineTo(pts[idx + 1].x * w, pts[idx + 1].y * h);
+    ctx.lineTo(pts[idx + 2].x * w, pts[idx + 2].y * h);
+  }
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.strokeStyle = darkSurface
+    ? 'rgba(236, 238, 241, 0.56)'
+    : 'rgba(20, 24, 32, 0.42)';
+  for (const p of particles) {
+    if (p.cobalt) continue;
+    const pts = lines[p.lineIndex]?.points;
+    if (!pts || pts.length < 4) continue;
+    const u = (p.offset + tick * p.speed) % 1;
+    const idx = Math.min(pts.length - 3, Math.floor(u * (pts.length - 3)));
+    ctx.moveTo(pts[idx].x * w, pts[idx].y * h);
+    ctx.lineTo(pts[idx + 1].x * w, pts[idx + 1].y * h);
+    ctx.lineTo(pts[idx + 2].x * w, pts[idx + 2].y * h);
+  }
+  ctx.stroke();
+}
+
 /**
- * Shared high-DPI canvas renderer for dark Generative Convergence artworks
- * (Hero focal basin + Cinematic Interlude laminar phase transition).
- *
- * Pre-renders the streamline field onto a dedicated static canvas once per
- * resize, while a lightweight transparent overlay animates subtle luminous
- * advection pulses along coherent trajectories.
+ * Full-bleed Hero Convergence Canvas — multi-structure interacting trajectories
+ * entering from distributed left origins and interlocking across a twin-attractor
+ * equilibrium manifold on deep obsidian (#080B11).
  */
-function GenerativeFieldCanvas({
-  mode,
-  className,
-  seed,
-  desktopLines,
-  mobileLines,
-  steps,
-  stepSize,
-  scrollLinked = false,
-  testId,
-}: {
-  mode: 'hero-basin' | 'interlude-phase';
-  className?: string;
-  seed: number;
-  desktopLines: number;
-  mobileLines: number;
-  steps: number;
-  stepSize: number;
-  scrollLinked?: boolean;
-  testId: string;
-}) {
-  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pulseCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+export function ConvergenceHeroCanvas() {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const baseCanvasRef = useRef<HTMLCanvasElement>(null);
+  const pulseCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const staticCanvas = staticCanvasRef.current;
+    const wrap = wrapRef.current;
+    const baseCanvas = baseCanvasRef.current;
     const pulseCanvas = pulseCanvasRef.current;
-    const container = containerRef.current;
-    if (!staticCanvas || !pulseCanvas || !container) return;
+    if (!wrap || !baseCanvas || !pulseCanvas) return;
 
-    const sctx = staticCanvas.getContext('2d', { alpha: false });
-    const pctx = pulseCanvas.getContext('2d');
-    if (!sctx || !pctx) return;
+    const baseCtx = baseCanvas.getContext('2d');
+    const pulseCtx = pulseCanvas.getContext('2d');
+    if (!baseCtx || !pulseCtx) return;
 
-    let timerId = 0;
-    let isVisible = true;
-    const reduced = prefersReducedMotion();
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const lines = generateStreamlineEnsemble('hero-basin', 520, 24, 0.0155, 202611, 0.4);
+    const faint = lines.filter((l) => l.meanCoherence < 0.34);
+    const mid = lines.filter((l) => l.meanCoherence >= 0.34 && l.meanCoherence < 0.62);
+    const bright = lines.filter((l) => l.meanCoherence >= 0.62);
+    const particles = createPulseParticles(lines, 54);
+
     let width = 0;
     let height = 0;
-    let lines: Streamline[] = [];
-    let pulseIndices: number[] = [];
-    let scrollOffset = 0;
-    let startedAt = performance.now();
+    let visible = true;
+    let timerId: number | null = null;
+    let tick = 0;
 
-    const buildStaticField = () => {
-      const rect = container.getBoundingClientRect();
-      width = Math.max(320, Math.round(rect.width));
-      height = Math.max(320, Math.round(rect.height));
+    const paintStatic = () => {
+      const rect = wrap.getBoundingClientRect();
+      width = Math.max(320, Math.floor(rect.width));
+      height = Math.max(460, Math.floor(rect.height));
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
-      staticCanvas.width = Math.round(width * dpr);
-      staticCanvas.height = Math.round(height * dpr);
-      pulseCanvas.width = width;
-      pulseCanvas.height = height;
+      baseCanvas.width = Math.floor(width * dpr);
+      baseCanvas.height = Math.floor(height * dpr);
+      pulseCanvas.width = Math.floor(width * dpr);
+      pulseCanvas.height = Math.floor(height * dpr);
 
-      const isCompact = width < 768;
-      const count = isCompact ? mobileLines : desktopLines;
-      lines = generateStreamlineEnsemble(mode, count, steps, stepSize, seed, 0);
+      baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      pulseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      pulseIndices = [];
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].meanCoherence > 0.38 && i % 5 === 0) {
-          pulseIndices.push(i);
-        }
-      }
+      // Deep cinematic black field
+      baseCtx.fillStyle = '#080B11';
+      baseCtx.fillRect(0, 0, width, height);
 
-      sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      sctx.fillStyle = '#080B11';
-      sctx.fillRect(0, 0, width, height);
-
-      if (mode === 'hero-basin') {
-        const fx = width * 0.67;
-        const fy = height * 0.43;
-        const radial = sctx.createRadialGradient(
-          fx,
-          fy,
-          width * 0.02,
-          fx,
-          fy,
-          Math.max(width, height) * 0.56,
-        );
-        radial.addColorStop(0, 'rgba(37, 72, 232, 0.28)');
-        radial.addColorStop(0.28, 'rgba(37, 72, 232, 0.11)');
-        radial.addColorStop(0.62, 'rgba(20, 24, 32, 0.16)');
-        radial.addColorStop(1, 'rgba(8, 11, 17, 0)');
-        sctx.fillStyle = radial;
-        sctx.fillRect(0, 0, width, height);
-      } else {
-        const linear = sctx.createLinearGradient(0, 0, width, 0);
-        linear.addColorStop(0, 'rgba(20, 24, 32, 0.14)');
-        linear.addColorStop(0.48, 'rgba(37, 72, 232, 0.24)');
-        linear.addColorStop(0.78, 'rgba(37, 72, 232, 0.1)');
-        linear.addColorStop(1, 'rgba(8, 11, 17, 0)');
-        sctx.fillStyle = linear;
-        sctx.fillRect(0, 0, width, height);
-      }
-
-      // Faint architectural coordinate hairs
-      sctx.strokeStyle = 'rgba(236, 238, 241, 0.05)';
-      sctx.lineWidth = 0.75;
-      if (mode === 'hero-basin') {
-        const cx = width * 0.67;
-        const cy = height * 0.43;
-        sctx.beginPath();
-        sctx.moveTo(cx, 0);
-        sctx.lineTo(cx, height);
-        sctx.moveTo(0, cy);
-        sctx.lineTo(width, cy);
-        sctx.stroke();
-
-        [0.14, 0.22, 0.34].forEach((factor, idx) => {
-          sctx.beginPath();
-          sctx.strokeStyle =
-            idx === 1
-              ? 'rgba(91, 123, 255, 0.2)'
-              : 'rgba(236, 238, 241, 0.06)';
-          sctx.ellipse(
-            cx,
-            cy,
-            Math.min(width, height) * factor * 1.15,
-            Math.min(width, height) * factor * 0.96,
-            -0.14,
-            0,
-            Math.PI * 2,
-          );
-          sctx.stroke();
-        });
-      } else {
-        const bx = width * 0.48;
-        sctx.beginPath();
-        sctx.strokeStyle = 'rgba(91, 123, 255, 0.28)';
-        sctx.setLineDash([3, 6]);
-        sctx.moveTo(bx, 0);
-        sctx.lineTo(bx, height);
-        sctx.stroke();
-        sctx.setLineDash([]);
-      }
-
-      // Layered streamlines in small batched chunks (no expensive round joins)
-      const buckets: { style: string; width: number; list: Streamline[] }[] = [
-        { style: 'rgba(218, 224, 236, 0.16)', width: 0.65, list: [] },
-        { style: 'rgba(184, 200, 248, 0.32)', width: 0.85, list: [] },
-        { style: 'rgba(58, 102, 255, 0.58)', width: 1.1, list: [] },
-        { style: 'rgba(122, 156, 255, 0.86)', width: 1.35, list: [] },
-      ];
-
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (line.points.length < 4) continue;
-        const c = line.meanCoherence;
-        if (c > 0.66) buckets[3].list.push(line);
-        else if (c > 0.46) buckets[2].list.push(line);
-        else if (c > 0.26) buckets[1].list.push(line);
-        else buckets[0].list.push(line);
-      }
-
-      for (let b = 0; b < buckets.length; b++) {
-        strokeBatched(
-          sctx,
-          buckets[b].list,
-          0,
-          0,
-          width,
-          height,
-          buckets[b].style,
-          buckets[b].width,
-          44,
-        );
-      }
-
-      if (mode === 'hero-basin') {
-        const cx = width * 0.67;
-        const cy = height * 0.43;
-        sctx.strokeStyle = 'rgba(236, 238, 241, 0.56)';
-        sctx.lineWidth = 1;
-        sctx.beginPath();
-        sctx.moveTo(cx - 8, cy);
-        sctx.lineTo(cx + 8, cy);
-        sctx.moveTo(cx, cy - 8);
-        sctx.lineTo(cx, cy + 8);
-        sctx.stroke();
-      }
-    };
-
-    const drawPulses = () => {
-      pctx.clearRect(0, 0, width, height);
-      if (reduced || pulseIndices.length === 0) return;
-
-      const elapsed = performance.now() - startedAt;
-      const t = elapsed * 0.00014 + scrollOffset * 0.32;
-
-      const cobaltPath = new Path2D();
-      const silverPath = new Path2D();
-
-      const maxPulses = Math.min(pulseIndices.length, 48);
-      for (let k = 0; k < maxPulses; k++) {
-        const idx = pulseIndices[k];
-        const line = lines[idx];
-        const pts = line.points;
-        const len = pts.length;
-        if (len < 8) continue;
-
-        const phase = (t * (0.65 + (k % 5) * 0.1) + k * 0.173) % 1;
-        const head = Math.floor(phase * (len - 1));
-        const span = Math.min(5, Math.floor(len * 0.24));
-        const start = Math.max(0, head - span);
-        if (head - start < 2) continue;
-
-        const target = line.meanCoherence > 0.5 ? cobaltPath : silverPath;
-        target.moveTo(pts[start].x * width, pts[start].y * height);
-        for (let j = start + 1; j <= head; j++) {
-          target.lineTo(pts[j].x * width, pts[j].y * height);
-        }
-      }
-
-      pctx.strokeStyle = 'rgba(236, 238, 241, 0.42)';
-      pctx.lineWidth = 1.05;
-      pctx.stroke(silverPath);
-
-      pctx.strokeStyle = 'rgba(138, 170, 255, 0.8)';
-      pctx.lineWidth = 1.55;
-      pctx.stroke(cobaltPath);
-    };
-
-    buildStaticField();
-    drawPulses();
-
-    const onScroll = () => {
-      if (!scrollLinked || !container) return;
-      const rect = container.getBoundingClientRect();
-      const vh = window.innerHeight || 900;
-      scrollOffset = (vh - rect.top) / (vh + rect.height);
-    };
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        isVisible = entries[0]?.isIntersecting ?? false;
-      },
-      { threshold: 0.01 },
-    );
-    observer.observe(container);
-
-    let resizeTimer = 0;
-    const resizeObserver = new ResizeObserver(() => {
-      window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => {
-        startedAt = performance.now();
-        buildStaticField();
-        drawPulses();
-      }, 160);
-    });
-    resizeObserver.observe(container);
-
-    if (scrollLinked) {
-      window.addEventListener('scroll', onScroll, { passive: true });
-      onScroll();
-    }
-
-    const schedulePulse = () => {
-      timerId = window.setTimeout(() => {
-        if (!reduced && isVisible) {
-          drawPulses();
-        }
-        schedulePulse();
-      }, 120);
-    };
-
-    if (!reduced) {
-      schedulePulse();
-    }
-
-    return () => {
-      window.clearTimeout(timerId);
-      window.clearTimeout(resizeTimer);
-      observer.disconnect();
-      resizeObserver.disconnect();
-      if (scrollLinked) {
-        window.removeEventListener('scroll', onScroll);
-      }
-    };
-  }, [desktopLines, mobileLines, mode, scrollLinked, seed, stepSize, steps]);
-
-  return (
-    <div ref={containerRef} className={className} data-testid={testId}>
-      <canvas ref={staticCanvasRef} className="vec-canvas-fill" aria-hidden="true" />
-      <canvas
-        ref={pulseCanvasRef}
-        className="vec-canvas-fill vec-canvas-overlay"
-        aria-hidden="true"
-      />
-    </div>
-  );
-}
-
-export function ConvergenceHeroCanvas() {
-  return (
-    <GenerativeFieldCanvas
-      mode="hero-basin"
-      className="vec-hero-canvas-wrap"
-      seed={20260401}
-      desktopLines={460}
-      mobileLines={240}
-      steps={24}
-      stepSize={0.0135}
-      testId="hero-convergence-canvas"
-    />
-  );
-}
-
-export function ConvergenceInterludeCanvas() {
-  return (
-    <GenerativeFieldCanvas
-      mode="interlude-phase"
-      className="vec-interlude-canvas-wrap"
-      seed={20260819}
-      desktopLines={380}
-      mobileLines={200}
-      steps={24}
-      stepSize={0.0145}
-      scrollLinked
-      testId="interlude-convergence-canvas"
-    />
-  );
-}
-
-/**
- * Light Editorial Scientific Convergence Engraving Plate (Section 3 — Editorial Vision).
- * Uses the exact same RK4 vector-field math rendered as fine cobalt (#2548E8)
- * and graphite (#141820) ink linework on architectural paper (#ECEEF1).
- */
-export function ScientificConvergencePlate() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const renderPlate = () => {
-      const rect = container.getBoundingClientRect();
-      const width = Math.max(280, Math.round(rect.width));
-      const height = Math.max(280, Math.round(rect.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      // Paper background
-      ctx.fillStyle = '#ECEEF1';
-      ctx.fillRect(0, 0, width, height);
-
-      // Fine scientific coordinate grid & border ticks
-      const pad = 28;
-      const plotW = width - pad * 2;
-      const plotH = height - pad * 2;
-
-      ctx.strokeStyle = 'rgba(20, 24, 32, 0.08)';
-      ctx.lineWidth = 0.75;
-      const cols = 8;
-      const rows = 6;
-      ctx.beginPath();
-      for (let i = 0; i <= cols; i++) {
-        const x = pad + (plotW * i) / cols;
-        ctx.moveTo(x, pad);
-        ctx.lineTo(x, height - pad);
-      }
-      for (let j = 0; j <= rows; j++) {
-        const y = pad + (plotH * j) / rows;
-        ctx.moveTo(pad, y);
-        ctx.lineTo(width - pad, y);
-      }
-      ctx.stroke();
-
-      // Precision engraving border
-      ctx.strokeStyle = 'rgba(20, 24, 32, 0.24)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(pad, pad, plotW, plotH);
-
-      // Equipotential dashed reference orbits around twin attractors
-      const f1x = pad + plotW * 0.34;
-      const f1y = pad + plotH * 0.44;
-      const f2x = pad + plotW * 0.68;
-      const f2y = pad + plotH * 0.56;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(pad + 1, pad + 1, plotW - 2, plotH - 2);
-      ctx.clip();
-
-      ctx.strokeStyle = 'rgba(37, 72, 232, 0.24)';
-      ctx.lineWidth = 0.85;
-      ctx.setLineDash([2.5, 4]);
-      [0.11, 0.21].forEach((r) => {
-        ctx.beginPath();
-        ctx.arc(f1x, f1y, Math.min(plotW, plotH) * r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(f2x, f2y, Math.min(plotW, plotH) * r, 0, Math.PI * 2);
-        ctx.stroke();
-      });
-      ctx.setLineDash([]);
-
-      // Render crisp scientific streamlines in small ink chunks
-      const count = width < 520 ? 220 : 340;
-      const ensemble = generateStreamlineEnsemble(
-        'scientific-manifold',
-        count,
-        24,
-        0.0145,
-        202611,
-        0,
+      // Subtle atmospheric depth centered on twin convergence cores
+      const glow1 = baseCtx.createRadialGradient(
+        width * 0.63,
+        height * 0.34,
+        12,
+        width * 0.63,
+        height * 0.34,
+        Math.max(width, height) * 0.46,
       );
+      glow1.addColorStop(0, 'rgba(37, 72, 232, 0.24)');
+      glow1.addColorStop(0.42, 'rgba(26, 46, 128, 0.09)');
+      glow1.addColorStop(1, 'rgba(8, 11, 17, 0)');
+      baseCtx.fillStyle = glow1;
+      baseCtx.fillRect(0, 0, width, height);
 
-      const layers: { style: string; width: number; items: Streamline[] }[] = [
-        { style: 'rgba(20, 24, 32, 0.26)', width: 0.6, items: [] },
-        { style: 'rgba(37, 72, 232, 0.48)', width: 0.85, items: [] },
-        { style: 'rgba(37, 72, 232, 0.88)', width: 1.15, items: [] },
-      ];
+      const glow2 = baseCtx.createRadialGradient(
+        width * 0.81,
+        height * 0.58,
+        8,
+        width * 0.81,
+        height * 0.58,
+        Math.max(width, height) * 0.38,
+      );
+      glow2.addColorStop(0, 'rgba(94, 128, 255, 0.16)');
+      glow2.addColorStop(0.5, 'rgba(24, 38, 92, 0.06)');
+      glow2.addColorStop(1, 'rgba(8, 11, 17, 0)');
+      baseCtx.fillStyle = glow2;
+      baseCtx.fillRect(0, 0, width, height);
 
-      for (let i = 0; i < ensemble.length; i++) {
-        const line = ensemble[i];
-        if (line.points.length < 4) continue;
-        if (line.meanCoherence > 0.62) layers[2].items.push(line);
-        else if (line.meanCoherence > 0.42) layers[1].items.push(line);
-        else layers[0].items.push(line);
+      // Three-tier streamline layering for rich engraving density
+      strokeBatched(baseCtx, faint, width, height, 'rgba(154, 168, 194, 0.22)', 0.85, 44);
+      strokeBatched(baseCtx, mid, width, height, 'rgba(218, 226, 240, 0.46)', 1.0, 44);
+      strokeBatched(baseCtx, bright, width, height, 'rgba(104, 142, 255, 0.72)', 1.15, 44);
+
+      // Subtle precision equilibrium rings marking the interacting twin cores
+      baseCtx.strokeStyle = 'rgba(220, 230, 255, 0.14)';
+      baseCtx.lineWidth = 0.85;
+      baseCtx.beginPath();
+      baseCtx.arc(width * 0.63, height * 0.34, Math.min(width, height) * 0.145, 0, Math.PI * 2);
+      baseCtx.stroke();
+
+      baseCtx.strokeStyle = 'rgba(94, 128, 255, 0.24)';
+      baseCtx.beginPath();
+      baseCtx.arc(width * 0.81, height * 0.58, Math.min(width, height) * 0.115, 0, Math.PI * 2);
+      baseCtx.stroke();
+
+      // Editorial contrast protection for headline & capability legibility
+      if (width < 760) {
+        // Portrait / mobile: subtle full-width editorial veil so white copy stays razor-sharp
+        const mobileVeil = baseCtx.createLinearGradient(0, 0, 0, height);
+        mobileVeil.addColorStop(0, 'rgba(8, 11, 17, 0.78)');
+        mobileVeil.addColorStop(0.45, 'rgba(8, 11, 17, 0.56)');
+        mobileVeil.addColorStop(0.75, 'rgba(8, 11, 17, 0.78)');
+        mobileVeil.addColorStop(1, 'rgba(8, 11, 17, 0.94)');
+        baseCtx.fillStyle = mobileVeil;
+        baseCtx.fillRect(0, 0, width, height);
+      } else {
+        const leftFade = baseCtx.createLinearGradient(0, 0, width * 0.52, 0);
+        leftFade.addColorStop(0, 'rgba(8, 11, 17, 0.84)');
+        leftFade.addColorStop(0.58, 'rgba(8, 11, 17, 0.44)');
+        leftFade.addColorStop(1, 'rgba(8, 11, 17, 0)');
+        baseCtx.fillStyle = leftFade;
+        baseCtx.fillRect(0, 0, width * 0.56, height);
+
+        const bottomFade = baseCtx.createLinearGradient(0, height * 0.68, 0, height);
+        bottomFade.addColorStop(0, 'rgba(8, 11, 17, 0)');
+        bottomFade.addColorStop(0.62, 'rgba(8, 11, 17, 0.72)');
+        bottomFade.addColorStop(1, 'rgba(8, 11, 17, 0.94)');
+        baseCtx.fillStyle = bottomFade;
+        baseCtx.fillRect(0, height * 0.68, width, height * 0.32);
       }
 
-      for (let l = 0; l < layers.length; l++) {
-        strokeBatched(
-          ctx,
-          layers[l].items,
-          pad,
-          pad,
-          plotW,
-          plotH,
-          layers[l].style,
-          layers[l].width,
-          44,
-        );
-      }
-
-      // Draw twin singularity crosshairs and connecting constraint axis
-      ctx.strokeStyle = '#2548E8';
-      ctx.lineWidth = 1.15;
-      ctx.beginPath();
-      ctx.moveTo(f1x, f1y);
-      ctx.lineTo(f2x, f2y);
-      ctx.stroke();
-
-      [
-        { x: f1x, y: f1y, tag: 'Ω₁ COMMIT', dx: 10, dy: -10 },
-        { x: f2x, y: f2y, tag: 'Ω₂ VERIFY', dx: 10, dy: -10 },
-      ].forEach((pt) => {
-        ctx.fillStyle = '#ECEEF1';
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#2548E8';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-
-        ctx.fillStyle = '#2548E8';
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 1.8, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.font = '500 10px "IBM Plex Mono", monospace';
-        const metrics = ctx.measureText(pt.tag);
-        const boxW = Math.ceil(metrics.width) + 10;
-        const boxH = 17;
-        const bx = pt.x + pt.dx;
-        const by = pt.y + pt.dy - 12;
-
-        ctx.fillStyle = 'rgba(236, 238, 241, 0.94)';
-        ctx.fillRect(bx, by, boxW, boxH);
-        ctx.strokeStyle = 'rgba(20, 24, 32, 0.22)';
-        ctx.lineWidth = 0.75;
-        ctx.strokeRect(bx, by, boxW, boxH);
-
-        ctx.fillStyle = '#141820';
-        ctx.fillText(pt.tag, bx + 5, by + 12);
-      });
-
-      ctx.restore();
-
-      // Axis margin labels
-      ctx.fillStyle = '#656B76';
-      ctx.font = '400 10px "IBM Plex Mono", monospace';
-      ctx.fillText('0.00', pad, height - 10);
-      ctx.fillText('MANIFOLD M(t) · INTEGRATED FIELD', pad + 44, height - 10);
-      ctx.fillText('1.00', width - pad - 24, height - 10);
-      ctx.fillText('FIG. 01', pad, 18);
-      ctx.fillText('CONVERGENCE POTENTIAL', width - pad - 134, 18);
+      drawPulses(pulseCtx, lines, particles, width, height, tick, true);
     };
 
-    renderPlate();
-    let timer = 0;
-    const ro = new ResizeObserver(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(renderPlate, 140);
-    });
-    ro.observe(container);
+    paintStatic();
+
+    const ro = new ResizeObserver(paintStatic);
+    ro.observe(wrap);
+
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        visible = entry.isIntersecting;
+      },
+      { threshold: 0.05 },
+    );
+    io.observe(wrap);
+
+    if (!reducedMotion) {
+      const step = () => {
+        if (visible && width > 0) {
+          tick += 1;
+          drawPulses(pulseCtx, lines, particles, width, height, tick, true);
+        }
+        timerId = window.setTimeout(step, 125);
+      };
+      timerId = window.setTimeout(step, 160);
+    }
+
     return () => {
-      window.clearTimeout(timer);
       ro.disconnect();
+      io.disconnect();
+      if (timerId !== null) window.clearTimeout(timerId);
     };
   }, []);
 
   return (
-    <div
-      ref={containerRef}
-      className="vec-scientific-plate"
-      role="img"
-      aria-label="Scientific convergence engraving illustrating mathematical trajectories locking into a constrained dipole manifold"
-      data-testid="scientific-convergence-plate"
-    >
-      <canvas ref={canvasRef} className="vec-canvas-fill" aria-hidden="true" />
+    <div ref={wrapRef} className="vec-canvas-wrap" aria-hidden="true">
+      <canvas ref={baseCanvasRef} className="vec-canvas-layer" />
+      <canvas ref={pulseCanvasRef} className="vec-canvas-layer" />
     </div>
   );
 }
 
 /**
- * Precision scientific micro-plate for the 4-cell architectural Convergence Systems Matrix
- * (Coordination, Commitment, Verification, Settlement).
+ * Full-bleed Cinematic Interlude Canvas — colliding counter-rotating gyres
+ * folding along an oblique shear ridge (distinct silhouette from the hero).
  */
-export function ConvergenceMechanismCanvas({
-  mode,
-  seed,
-}: {
-  mode: Extract<
-    FieldMode,
-    'cell-coordination' | 'cell-commitment' | 'cell-verification' | 'cell-settlement'
-  >;
-  seed: number;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+export function ConvergenceInterludeCanvas() {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const baseCanvasRef = useRef<HTMLCanvasElement>(null);
+  const pulseCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
+    const wrap = wrapRef.current;
+    const baseCanvas = baseCanvasRef.current;
+    const pulseCanvas = pulseCanvasRef.current;
+    if (!wrap || !baseCanvas || !pulseCanvas) return;
 
+    const baseCtx = baseCanvas.getContext('2d');
+    const pulseCtx = pulseCanvas.getContext('2d');
+    if (!baseCtx || !pulseCtx) return;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const lines = generateStreamlineEnsemble('interlude-phase', 460, 24, 0.016, 409621, 0.9);
+    const outer = lines.filter((l) => l.meanCoherence < 0.36);
+    const ridge = lines.filter((l) => l.meanCoherence >= 0.36 && l.meanCoherence < 0.62);
+    const core = lines.filter((l) => l.meanCoherence >= 0.62);
+    const particles = createPulseParticles(lines, 42);
+
+    let width = 0;
+    let height = 0;
+    let visible = false;
+    let timerId: number | null = null;
+    let tick = 0;
+
+    const paintStatic = () => {
+      const rect = wrap.getBoundingClientRect();
+      width = Math.max(320, Math.floor(rect.width));
+      height = Math.max(340, Math.floor(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+      baseCanvas.width = Math.floor(width * dpr);
+      baseCanvas.height = Math.floor(height * dpr);
+      pulseCanvas.width = Math.floor(width * dpr);
+      pulseCanvas.height = Math.floor(height * dpr);
+
+      baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      pulseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      baseCtx.fillStyle = '#090D14';
+      baseCtx.fillRect(0, 0, width, height);
+
+      // Subtle oblique luminous shear wash
+      const wash = baseCtx.createLinearGradient(0, height, width, 0);
+      wash.addColorStop(0, 'rgba(37, 72, 232, 0.12)');
+      wash.addColorStop(0.5, 'rgba(94, 128, 255, 0.16)');
+      wash.addColorStop(1, 'rgba(37, 72, 232, 0.08)');
+      baseCtx.fillStyle = wash;
+      baseCtx.fillRect(0, 0, width, height);
+
+      strokeBatched(baseCtx, outer, width, height, 'rgba(148, 162, 188, 0.24)', 0.85, 44);
+      strokeBatched(baseCtx, ridge, width, height, 'rgba(222, 230, 245, 0.44)', 1.0, 44);
+      strokeBatched(baseCtx, core, width, height, 'rgba(104, 142, 255, 0.72)', 1.2, 44);
+
+      // Editorial vignette preserving crisp center-left typography contrast
+      const vignette = baseCtx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        width * 0.08,
+        width * 0.5,
+        height * 0.5,
+        width * 0.65,
+      );
+      vignette.addColorStop(0, 'rgba(9, 13, 20, 0.54)');
+      vignette.addColorStop(0.58, 'rgba(9, 13, 20, 0.26)');
+      vignette.addColorStop(1, 'rgba(9, 13, 20, 0.76)');
+      baseCtx.fillStyle = vignette;
+      baseCtx.fillRect(0, 0, width, height);
+
+      drawPulses(pulseCtx, lines, particles, width, height, tick, true);
+    };
+
+    paintStatic();
+
+    const ro = new ResizeObserver(paintStatic);
+    ro.observe(wrap);
+
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        visible = entry.isIntersecting;
+      },
+      { threshold: 0.05 },
+    );
+    io.observe(wrap);
+
+    if (!reducedMotion) {
+      const step = () => {
+        if (visible && width > 0) {
+          tick += 1;
+          drawPulses(pulseCtx, lines, particles, width, height, tick, true);
+        }
+        timerId = window.setTimeout(step, 135);
+      };
+      timerId = window.setTimeout(step, 180);
+    }
+
+    return () => {
+      ro.disconnect();
+      io.disconnect();
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, []);
+
+  return (
+    <div ref={wrapRef} className="vec-canvas-wrap" aria-hidden="true">
+      <canvas ref={baseCanvasRef} className="vec-canvas-layer" />
+      <canvas ref={pulseCanvasRef} className="vec-canvas-layer" />
+    </div>
+  );
+}
+
+/**
+ * Editorial Scientific Dipole Engraving — twin-focus topological manifold
+ * rendered on flat paper (#ECEEF1) for the Independent Intelligence spread.
+ */
+export function ScientificConvergencePlate() {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!wrap || !canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const draw = () => {
-      const rect = container.getBoundingClientRect();
-      const width = Math.max(180, Math.round(rect.width));
-      const height = Math.max(150, Math.round(rect.height));
+    const lines = generateStreamlineEnsemble('scientific-manifold', 380, 24, 0.016, 774123, 0.15);
+    const faint = lines.filter((l) => l.meanCoherence < 0.42);
+    const cobalt = lines.filter((l) => l.meanCoherence >= 0.42);
+
+    const paint = () => {
+      const rect = wrap.getBoundingClientRect();
+      const width = Math.max(280, Math.floor(rect.width));
+      const height = Math.max(320, Math.floor(rect.height));
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+      // Flat editorial paper background
       ctx.fillStyle = '#ECEEF1';
       ctx.fillRect(0, 0, width, height);
 
-      const pad = 14;
-      const w = width - pad * 2;
-      const h = height - pad * 2;
-
-      // Subtle architectural crosshair grid
-      ctx.strokeStyle = 'rgba(20, 24, 32, 0.08)';
-      ctx.lineWidth = 0.75;
-      ctx.beginPath();
-      for (let i = 1; i < 4; i++) {
-        ctx.moveTo(pad + (w * i) / 4, pad);
-        ctx.lineTo(pad + (w * i) / 4, height - pad);
-        ctx.moveTo(pad, pad + (h * i) / 4);
-        ctx.lineTo(width - pad, pad + (h * i) / 4);
-      }
-      ctx.stroke();
-
-      // Regime-specific mathematical boundary guides
-      if (mode === 'cell-commitment') {
-        ctx.strokeStyle = 'rgba(37, 72, 232, 0.45)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 3]);
+      // Subtle architectural coordinate hairlines
+      ctx.strokeStyle = 'rgba(20, 24, 32, 0.075)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 6; i++) {
+        const x = Math.round((width * i) / 6) + 0.5;
         ctx.beginPath();
-        ctx.moveTo(pad, pad + h * 0.28);
-        ctx.lineTo(width - pad, pad + h * 0.28);
-        ctx.moveTo(pad, pad + h * 0.72);
-        ctx.lineTo(width - pad, pad + h * 0.72);
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
         ctx.stroke();
-        ctx.setLineDash([]);
-      } else if (mode === 'cell-settlement') {
-        const sx = pad + w * 0.84;
-        [0.34, 0.72].forEach((ny, idx) => {
-          ctx.beginPath();
-          ctx.strokeStyle = idx === 0 ? '#2548E8' : 'rgba(20, 24, 32, 0.55)';
-          ctx.lineWidth = 1.25;
-          ctx.arc(sx, pad + h * ny, 5.5, 0, Math.PI * 2);
-          ctx.stroke();
-        });
+      }
+      for (let j = 1; j < 4; j++) {
+        const y = Math.round((height * j) / 4) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
       }
 
-      const lines = generateStreamlineEnsemble(mode, 110, 20, 0.019, seed, 0);
-      const graphiteLines: Streamline[] = [];
-      const cobaltLines: Streamline[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].points.length < 4) continue;
-        if (lines[i].meanCoherence > 0.5) cobaltLines.push(lines[i]);
-        else graphiteLines.push(lines[i]);
+      // Streamlines: fine graphite engraving + cobalt convergence manifold
+      strokeBatched(ctx, faint, width, height, 'rgba(20, 24, 32, 0.25)', 0.9, 44);
+      strokeBatched(ctx, cobalt, width, height, 'rgba(37, 72, 232, 0.72)', 1.15, 44);
+
+      // Precision dipole focal rings + crosshairs
+      const f1x = width * 0.31;
+      const f1y = height * 0.42;
+      const f2x = width * 0.7;
+      const f2y = height * 0.57;
+
+      ctx.strokeStyle = 'rgba(20, 24, 32, 0.26)';
+      ctx.lineWidth = 1;
+      for (const r of [18, 38, 64]) {
+        ctx.beginPath();
+        ctx.arc(f1x, f1y, r, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
-      strokeBatched(ctx, graphiteLines, pad, pad, w, h, 'rgba(20, 24, 32, 0.34)', 0.65, 36);
-      strokeBatched(ctx, cobaltLines, pad, pad, w, h, 'rgba(37, 72, 232, 0.84)', 1.1, 36);
+      ctx.strokeStyle = 'rgba(37, 72, 232, 0.34)';
+      for (const r of [18, 38, 64]) {
+        ctx.beginPath();
+        ctx.arc(f2x, f2y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Direct coupling axis between objective and verification
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(37, 72, 232, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(f1x, f1y);
+      ctx.lineTo(f2x, f2y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Solid focus markers
+      ctx.fillStyle = '#141820';
+      ctx.beginPath();
+      ctx.arc(f1x, f1y, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#2548E8';
+      ctx.beginPath();
+      ctx.arc(f2x, f2y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Paper-backed readable typographic plates (never obscured by strokes)
+      const drawTag = (tx: number, ty: number, text: string, accent: boolean) => {
+        ctx.font = '500 11.5px "IBM Plex Mono", ui-monospace, monospace';
+        const padX = 8;
+        const boxH = 22;
+        const textW = ctx.measureText(text).width;
+        const boxW = textW + padX * 2;
+        const bx = Math.max(10, Math.min(width - boxW - 10, tx - boxW / 2));
+        const by = Math.max(10, Math.min(height - boxH - 10, ty));
+
+        ctx.fillStyle = '#ECEEF1';
+        ctx.fillRect(bx, by, boxW, boxH);
+        ctx.strokeStyle = accent ? '#2548E8' : '#141820';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 0.5, by + 0.5, boxW - 1, boxH - 1);
+
+        ctx.fillStyle = accent ? '#2548E8' : '#141820';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, bx + padX, by + boxH / 2 + 0.5);
+      };
+
+      drawTag(f1x, f1y - 46, 'COMMITTED OBJECTIVE', false);
+      drawTag(f2x, f2y + 24, 'INDEPENDENT VERIFICATION', true);
     };
 
-    draw();
-    let timer = 0;
-    const ro = new ResizeObserver(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(draw, 120);
-    });
-    ro.observe(container);
-    return () => {
-      window.clearTimeout(timer);
-      ro.disconnect();
-    };
-  }, [mode, seed]);
+    paint();
+    const ro = new ResizeObserver(paint);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, []);
 
   return (
-    <div ref={containerRef} className="vec-matrix-canvas-wrap" aria-hidden="true">
-      <canvas ref={canvasRef} className="vec-canvas-fill" />
+    <div ref={wrapRef} className="vec-plate-canvas-wrap" aria-hidden="true">
+      <canvas ref={canvasRef} className="vec-canvas-layer" />
     </div>
   );
 }
 
+interface ConvergenceObservatoryCanvasProps {
+  mode: ArchitectureMode;
+}
+
 /**
- * Scientific Gas-Delta Engraving for Section 6 (Verification & Evidence).
- * Plots actual measured Shanghai EVM baseline vs candidate gas across the
- * bundled GasTarget.sum(uint256) workloads on a crisp log-proportional scientific grid.
+ * Interactive Convergence Observatory Canvas — renders 4 mathematically distinct
+ * phase portraits (Coordination, Commitment, Verification, Settlement) with
+ * precision scientific annotations for each regime.
  */
-export function VerificationSignalCanvas() {
-  const workloads = REFERENCE_GAS_METRICS.filter(
-    (m) => m.workload.startsWith('sum(') || m.workload === 'Deployment execution',
-  );
-  const maxAxis = 125_000;
-  const ticks = [0, 30_000, 60_000, 90_000, 120_000];
+export function ConvergenceObservatoryCanvas({ mode }: ConvergenceObservatoryCanvasProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const baseCanvasRef = useRef<HTMLCanvasElement>(null);
+  const pulseCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const baseCanvas = baseCanvasRef.current;
+    const pulseCanvas = pulseCanvasRef.current;
+    if (!wrap || !baseCanvas || !pulseCanvas) return;
+
+    const baseCtx = baseCanvas.getContext('2d');
+    const pulseCtx = pulseCanvas.getContext('2d');
+    if (!baseCtx || !pulseCtx) return;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const seedMap: Record<ArchitectureMode, number> = {
+      'arch-coordination': 110421,
+      'arch-commitment': 220831,
+      'arch-verification': 331241,
+      'arch-settlement': 441651,
+    };
+
+    const lines = generateStreamlineEnsemble(mode, 420, 26, 0.0175, seedMap[mode], 0.3);
+    const faint = lines.filter((l) => l.meanCoherence < 0.36);
+    const mid = lines.filter((l) => l.meanCoherence >= 0.36 && l.meanCoherence < 0.62);
+    const bright = lines.filter((l) => l.meanCoherence >= 0.62);
+    const particles = createPulseParticles(lines, 44);
+
+    let width = 0;
+    let height = 0;
+    let visible = true;
+    let timerId: number | null = null;
+    let tick = 0;
+
+    const drawAnnotationTag = (
+      ctx: CanvasRenderingContext2D,
+      x: number,
+      y: number,
+      text: string,
+      accent = false,
+      align: 'left' | 'right' | 'center' = 'left',
+    ) => {
+      ctx.font = '500 11px "IBM Plex Mono", ui-monospace, monospace';
+      const padX = 7;
+      const boxH = 21;
+      const textW = ctx.measureText(text).width;
+      const boxW = textW + padX * 2;
+      let bx = x;
+      if (align === 'center') bx = x - boxW / 2;
+      if (align === 'right') bx = x - boxW;
+      bx = Math.max(12, Math.min(width - boxW - 12, bx));
+      const by = Math.max(12, Math.min(height - boxH - 12, y - boxH / 2));
+
+      ctx.fillStyle = 'rgba(13, 17, 24, 0.92)';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.strokeStyle = accent ? 'rgba(94, 128, 255, 0.72)' : 'rgba(236, 238, 241, 0.24)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 0.5, by + 0.5, boxW - 1, boxH - 1);
+
+      ctx.fillStyle = accent ? '#B4C7FF' : '#ECEEF1';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, bx + padX, by + boxH / 2 + 0.5);
+    };
+
+    const paintStatic = () => {
+      const rect = wrap.getBoundingClientRect();
+      width = Math.max(300, Math.floor(rect.width));
+      height = Math.max(360, Math.floor(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+      baseCanvas.width = Math.floor(width * dpr);
+      baseCanvas.height = Math.floor(height * dpr);
+      pulseCanvas.width = Math.floor(width * dpr);
+      pulseCanvas.height = Math.floor(height * dpr);
+
+      baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      pulseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Precision scientific graphite instrument canvas
+      baseCtx.fillStyle = '#0D1118';
+      baseCtx.fillRect(0, 0, width, height);
+
+      // Calibration grid hairlines
+      baseCtx.strokeStyle = 'rgba(236, 238, 241, 0.055)';
+      baseCtx.lineWidth = 1;
+      const cols = 8;
+      const rows = 5;
+      for (let i = 1; i < cols; i++) {
+        const x = Math.round((width * i) / cols) + 0.5;
+        baseCtx.beginPath();
+        baseCtx.moveTo(x, 0);
+        baseCtx.lineTo(x, height);
+        baseCtx.stroke();
+      }
+      for (let j = 1; j < rows; j++) {
+        const y = Math.round((height * j) / rows) + 0.5;
+        baseCtx.beginPath();
+        baseCtx.moveTo(0, y);
+        baseCtx.lineTo(width, y);
+        baseCtx.stroke();
+      }
+
+      // Base streamline field
+      strokeBatched(baseCtx, faint, width, height, 'rgba(154, 168, 194, 0.24)', 0.9, 44);
+      strokeBatched(baseCtx, mid, width, height, 'rgba(218, 226, 240, 0.48)', 1.05, 44);
+      strokeBatched(baseCtx, bright, width, height, 'rgba(104, 142, 255, 0.82)', 1.2, 44);
+
+      // Mode-specific geometric & mathematical overlays
+      if (mode === 'arch-coordination') {
+        const nodes = [
+          { x: 0.22, y: 0.28, label: 'AGENT A · EXTERNAL' },
+          { x: 0.34, y: 0.68, label: 'AGENT B · LOCAL TOOLS' },
+          { x: 0.68, y: 0.32, label: 'SHARED TASK SPACE' },
+          { x: 0.72, y: 0.68, label: 'AGENT C · INDEPENDENT' },
+        ];
+        baseCtx.strokeStyle = 'rgba(94, 128, 255, 0.36)';
+        baseCtx.lineWidth = 1;
+        for (const n of nodes) {
+          baseCtx.beginPath();
+          baseCtx.arc(n.x * width, n.y * height, 18, 0, Math.PI * 2);
+          baseCtx.stroke();
+          baseCtx.fillStyle = '#5E80FF';
+          baseCtx.beginPath();
+          baseCtx.arc(n.x * width, n.y * height, 3.5, 0, Math.PI * 2);
+          baseCtx.fill();
+          drawAnnotationTag(baseCtx, n.x * width, n.y * height - 28, n.label, n.x > 0.6 && n.y < 0.5, 'center');
+        }
+      } else if (mode === 'arch-commitment') {
+        // Hyperbolic potential throat boundaries matching sampleField('arch-commitment')
+        const drawBoundary = (sign: number) => {
+          baseCtx.beginPath();
+          for (let i = 0; i <= 64; i++) {
+            const nx = i / 64;
+            const halfW = 0.11 + 0.26 * Math.pow(Math.abs(nx - 0.52) * 1.85, 1.6);
+            const ny = Math.max(0.04, Math.min(0.96, 0.5 + sign * halfW));
+            const px = nx * width;
+            const py = ny * height;
+            if (i === 0) baseCtx.moveTo(px, py);
+            else baseCtx.lineTo(px, py);
+          }
+          baseCtx.stroke();
+        };
+
+        baseCtx.setLineDash([6, 4]);
+        baseCtx.strokeStyle = 'rgba(104, 142, 255, 0.78)';
+        baseCtx.lineWidth = 1.3;
+        drawBoundary(-1);
+        drawBoundary(1);
+        baseCtx.setLineDash([]);
+
+        // Vertical throat marker
+        const tx = Math.round(width * 0.52) + 0.5;
+        baseCtx.strokeStyle = 'rgba(236, 238, 241, 0.25)';
+        baseCtx.beginPath();
+        baseCtx.moveTo(tx, height * 0.2);
+        baseCtx.lineTo(tx, height * 0.8);
+        baseCtx.stroke();
+
+        drawAnnotationTag(baseCtx, width * 0.52, height * 0.14, 'FROZEN ACCEPTANCE CORRIDOR', true, 'center');
+        drawAnnotationTag(baseCtx, width * 0.14, height * 0.86, 'OPEN EXECUTION SPACE', false, 'left');
+        drawAnnotationTag(baseCtx, width * 0.86, height * 0.86, 'COMMITTED SCOPE', false, 'right');
+      } else if (mode === 'arch-verification') {
+        // Evaluation gate line at x = 0.36 + 4 quantized eigen-channel rails
+        const gx = Math.round(width * 0.36) + 0.5;
+        baseCtx.setLineDash([4, 4]);
+        baseCtx.strokeStyle = 'rgba(236, 238, 241, 0.42)';
+        baseCtx.lineWidth = 1.1;
+        baseCtx.beginPath();
+        baseCtx.moveTo(gx, 16);
+        baseCtx.lineTo(gx, height - 16);
+        baseCtx.stroke();
+        baseCtx.setLineDash([]);
+
+        const channels = [
+          { y: 0.22, label: 'CHECK 01 · SCOPE BOUNDS' },
+          { y: 0.41, label: 'CHECK 02 · FUNCTIONAL PARITY' },
+          { y: 0.6, label: 'CHECK 03 · MEASURED DELTA' },
+          { y: 0.79, label: 'CHECK 04 · REPLAY DIGEST' },
+        ];
+        for (const ch of channels) {
+          const cy = Math.round(height * ch.y) + 0.5;
+          baseCtx.strokeStyle = 'rgba(104, 142, 255, 0.42)';
+          baseCtx.lineWidth = 1;
+          baseCtx.beginPath();
+          baseCtx.moveTo(gx, cy);
+          baseCtx.lineTo(width - 20, cy);
+          baseCtx.stroke();
+
+          baseCtx.fillStyle = '#5E80FF';
+          baseCtx.beginPath();
+          baseCtx.arc(gx, cy, 3.5, 0, Math.PI * 2);
+          baseCtx.fill();
+
+          drawAnnotationTag(baseCtx, width - 20, cy - 16, ch.label, true, 'right');
+        }
+        drawAnnotationTag(baseCtx, gx, 28, 'VERIFICATION BOUNDARY', false, 'center');
+      } else {
+        // 04 arch-settlement: separatrix split at x = 0.42 + 3 resolution sinks
+        const sx = Math.round(width * 0.42) + 0.5;
+        baseCtx.setLineDash([4, 4]);
+        baseCtx.strokeStyle = 'rgba(236, 238, 241, 0.38)';
+        baseCtx.lineWidth = 1.1;
+        baseCtx.beginPath();
+        baseCtx.moveTo(sx, 16);
+        baseCtx.lineTo(sx, height - 16);
+        baseCtx.stroke();
+        baseCtx.setLineDash([]);
+
+        const sinks = [
+          { y: 0.25, label: 'ACCEPT & COMPENSATE', accent: true },
+          { y: 0.56, label: 'CHALLENGE & REVIEW', accent: false },
+          { y: 0.82, label: 'RETURN TO SPONSOR', accent: false },
+        ];
+        const sinkX = width * 0.84;
+        for (const s of sinks) {
+          const sy = height * s.y;
+          baseCtx.strokeStyle = s.accent ? 'rgba(94, 128, 255, 0.85)' : 'rgba(236, 238, 241, 0.36)';
+          baseCtx.lineWidth = 1.25;
+          baseCtx.beginPath();
+          baseCtx.arc(sinkX, sy, 14, 0, Math.PI * 2);
+          baseCtx.stroke();
+
+          baseCtx.fillStyle = s.accent ? '#5E80FF' : '#ECEEF1';
+          baseCtx.beginPath();
+          baseCtx.arc(sinkX, sy, 4, 0, Math.PI * 2);
+          baseCtx.fill();
+
+          drawAnnotationTag(baseCtx, sinkX - 24, sy, s.label, s.accent, 'right');
+        }
+        drawAnnotationTag(baseCtx, sx, 28, 'POLICY VERDICT GATE', false, 'center');
+      }
+
+      drawPulses(pulseCtx, lines, particles, width, height, tick, true);
+    };
+
+    paintStatic();
+
+    const ro = new ResizeObserver(paintStatic);
+    ro.observe(wrap);
+
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        visible = entry.isIntersecting;
+      },
+      { threshold: 0.05 },
+    );
+    io.observe(wrap);
+
+    if (!reducedMotion) {
+      const step = () => {
+        if (visible && width > 0) {
+          tick += 1;
+          drawPulses(pulseCtx, lines, particles, width, height, tick, true);
+        }
+        timerId = window.setTimeout(step, 130);
+      };
+      timerId = window.setTimeout(step, 160);
+    }
+
+    return () => {
+      ro.disconnect();
+      io.disconnect();
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [mode]);
 
   return (
-    <div
-      className="vec-evidence-diagram"
-      role="img"
-      aria-label="Scientific comparison plot of baseline versus candidate EVM execution gas for bundled GasTarget workloads"
-    >
-      <div className="vec-evidence-diagram-head">
-        <span>FIG. 02 · MEASURED SHANGHAI EVM GAS (LINEAR)</span>
-        <span className="vec-evidence-legend">
-          <span className="vec-legend-swatch vec-legend-swatch--base" /> Baseline
-          <span className="vec-legend-swatch vec-legend-swatch--cand" /> Candidate
-        </span>
-      </div>
-
-      <svg
-        viewBox="0 0 540 276"
-        className="vec-evidence-svg"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        {/* Linear calibration ticks matching bar proportions exactly */}
-        {ticks.map((tick) => {
-          const x = 132 + (tick / maxAxis) * 356;
-          return (
-            <g key={tick}>
-              <line
-                x1={x}
-                y1={14}
-                x2={x}
-                y2={244}
-                stroke="#141820"
-                strokeOpacity={tick === 0 ? 0.28 : 0.09}
-                strokeDasharray={tick === 0 ? undefined : '2 4'}
-              />
-              <text
-                x={x}
-                y={264}
-                textAnchor={tick === 0 ? 'start' : 'middle'}
-                fill="#656B76"
-                fontFamily="var(--vec-font-mono)"
-                fontSize="9.5"
-              >
-                {tick === 0 ? '0' : `${tick / 1000}k`}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Paired baseline & candidate trajectories on honest linear scale */}
-        {workloads.map((item, idx) => {
-          const y = 30 + idx * 36;
-          const baseLen = Math.max(4, (item.baseline / maxAxis) * 356);
-          const candLen = Math.max(3, (item.candidate / maxAxis) * 356);
-
-          return (
-            <g key={item.workload}>
-              <text
-                x={0}
-                y={y + 4}
-                fill="#141820"
-                fontFamily="var(--vec-font-mono)"
-                fontSize="10.5"
-              >
-                {item.workload === 'Deployment execution' ? 'deploy()' : item.workload}
-              </text>
-
-              {/* Baseline hairline + marker */}
-              <line
-                x1={132}
-                y1={y - 4}
-                x2={132 + baseLen}
-                y2={y - 4}
-                stroke="#656B76"
-                strokeWidth="1.5"
-                strokeOpacity="0.6"
-              />
-              <rect
-                x={132 + baseLen - 2}
-                y={y - 7}
-                width="4"
-                height="6"
-                fill="#656B76"
-              />
-
-              {/* Delta bridge */}
-              <line
-                x1={132 + candLen}
-                y1={y + 1}
-                x2={132 + baseLen}
-                y2={y + 1}
-                stroke="#2548E8"
-                strokeOpacity="0.22"
-                strokeWidth="8"
-              />
-
-              {/* Candidate signature cobalt bar */}
-              <line
-                x1={132}
-                y1={y + 5}
-                x2={132 + candLen}
-                y2={y + 5}
-                stroke="#2548E8"
-                strokeWidth="2.4"
-              />
-              <circle cx={132 + candLen} cy={y + 5} r="2.8" fill="#2548E8" />
-
-              {/* Reduction callout */}
-              <text
-                x={538}
-                y={y + 4}
-                textAnchor="end"
-                fill="#2548E8"
-                fontFamily="var(--vec-font-mono)"
-                fontSize="10.5"
-                fontWeight="500"
-              >
-                -{item.improvementPct.toFixed(1)}%
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+    <div ref={wrapRef} className="vec-observatory-canvas-wrap" aria-hidden="true">
+      <canvas ref={baseCanvasRef} className="vec-canvas-layer" />
+      <canvas ref={pulseCanvasRef} className="vec-canvas-layer" />
     </div>
   );
 }

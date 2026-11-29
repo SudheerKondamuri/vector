@@ -1,163 +1,185 @@
 'use client';
 
-import React, { useState } from 'react';
-import {
-  REFERENCE_DIGESTS,
-  REFERENCE_EXECUTED_CHECKS,
-  REFERENCE_GAS_METRICS,
-  REFERENCE_LIMITATIONS,
-} from '@/lib/landing-data';
-import { VerificationSignalCanvas } from './convergence-artwork';
-
-type EvidenceView = 'gas' | 'checks' | 'limits';
+import { useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { EVIDENCE_ANATOMY_NODES, PILOT_REFERENCE_FACT } from '@/lib/landing-data';
 
 export function VerificationEvidence() {
-  const [view, setView] = useState<EvidenceView>('gas');
+  const [selectedId, setSelectedId] = useState<string>(EVIDENCE_ANATOMY_NODES[0].id);
+  const [pilotOpen, setPilotOpen] = useState(false);
+
+  const selected =
+    EVIDENCE_ANATOMY_NODES.find((node) => node.id === selectedId) ?? EVIDENCE_ANATOMY_NODES[0];
+
+  const handleKeyDown = (event: React.KeyboardEvent, idx: number) => {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      setSelectedId(EVIDENCE_ANATOMY_NODES[(idx + 1) % EVIDENCE_ANATOMY_NODES.length].id);
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setSelectedId(
+        EVIDENCE_ANATOMY_NODES[
+          (idx - 1 + EVIDENCE_ANATOMY_NODES.length) % EVIDENCE_ANATOMY_NODES.length
+        ].id,
+      );
+    }
+  };
 
   return (
-    <div className="vec-evidence-grid">
-      <div className="vec-evidence-left">
-        <div className="vec-datum-block">
-          <div className="vec-datum-value">54.57%</div>
-          <div className="vec-datum-meta">
-            <p className="vec-datum-label">
-              Aggregate fixed-call gas reduction · 267,162 → 121,370 gas
-            </p>
-            <p className="vec-datum-sub">
-              Measured bundled fixture (solc 0.8.30 · EthereumJS VM 10.1.3 Shanghai). Not a
-              customer benchmark or universal correctness guarantee.
-            </p>
+    <section
+      id="evidence"
+      className="vec-section vec-section-evidence vec-surface-graphite"
+      aria-labelledby="evidence-heading"
+    >
+      <div className="vec-canvas">
+        <div className="vec-editorial-head vec-editorial-head-dark">
+          <div className="vec-editorial-head-left">
+            <span className="vec-kicker vec-kicker-dark">04 · Evidence Architecture</span>
+            <h2 id="evidence-heading" className="vec-h2 vec-h2-dark">
+              Evidence, not assumptions.
+            </h2>
           </div>
+          <p className="vec-lead vec-lead-dark vec-editorial-head-right">
+            Autonomous agents can write convincing summaries of broken work. Vector binds every
+            review verdict to a six-part provenance chain—linking the committed objective, exact
+            artifact digest, executed checks, replay path and explicitly disclosed limitations.
+          </p>
         </div>
 
-        <VerificationSignalCanvas />
-
-        <div className="vec-evidence-digest">
-          <span>ARTIFACT SHA256</span>
-          <span className="vec-mono">{REFERENCE_DIGESTS.patchSha256.slice(0, 24)}…</span>
-          <span>EXPORTABLE JSON · MARKDOWN</span>
-        </div>
-      </div>
-
-      <div className="vec-evidence-right">
-        <div className="vec-evidence-tabs" role="tablist" aria-label="Recorded evidence views">
-          <button
-            type="button"
-            role="tab"
-            id="tab-ev-gas"
-            aria-selected={view === 'gas'}
-            aria-controls="panel-ev-gas"
-            className={`vec-evidence-tab ${view === 'gas' ? 'vec-evidence-tab--active' : ''}`}
-            onClick={() => setView('gas')}
-          >
-            Gas measurements
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-ev-checks"
-            aria-selected={view === 'checks'}
-            aria-controls="panel-ev-checks"
-            className={`vec-evidence-tab ${view === 'checks' ? 'vec-evidence-tab--active' : ''}`}
-            onClick={() => setView('checks')}
-          >
-            Executed checks
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-ev-limits"
-            aria-selected={view === 'limits'}
-            aria-controls="panel-ev-limits"
-            className={`vec-evidence-tab ${view === 'limits' ? 'vec-evidence-tab--active' : ''}`}
-            onClick={() => setView('limits')}
-          >
-            Disclosed limitations
-          </button>
-        </div>
-
-        {view === 'gas' && (
-          <div
-            id="panel-ev-gas"
-            role="tabpanel"
-            aria-labelledby="tab-ev-gas"
-            className="vec-evidence-table-wrap"
-          >
-            <table className="vec-evidence-table">
-              <thead>
-                <tr>
-                  <th scope="col">Workload</th>
-                  <th scope="col" className="vec-num">Baseline</th>
-                  <th scope="col" className="vec-num">Candidate</th>
-                  <th scope="col" className="vec-num">Delta</th>
-                </tr>
-              </thead>
-              <tbody>
-                {REFERENCE_GAS_METRICS.map((row) => {
-                  const isAggregate = row.workload.startsWith('Aggregate');
-                  return (
-                    <tr
-                      key={row.workload}
-                      className={isAggregate ? 'vec-row-highlight' : undefined}
-                    >
-                      <td>
-                        <span className="vec-mono">{row.workload}</span>
-                        {row.note && <span className="vec-row-note">{row.note}</span>}
-                      </td>
-                      <td className="vec-num vec-mono">{row.baseline.toLocaleString()}</td>
-                      <td className="vec-num vec-mono">{row.candidate.toLocaleString()}</td>
-                      <td className="vec-num vec-mono vec-delta">
-                        -{row.improvementPct.toFixed(2)}%
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {view === 'checks' && (
-          <div
-            id="panel-ev-checks"
-            role="tabpanel"
-            aria-labelledby="tab-ev-checks"
-            className="vec-checks-list"
-          >
-            {REFERENCE_EXECUTED_CHECKS.map((item) => (
-              <div key={item.name} className="vec-check-row">
-                <div className="vec-check-head">
-                  <span className="vec-check-name">{item.name}</span>
-                  <span className="vec-check-status">Pass</span>
+        {/* Full-Canvas 6-Node Visual Evidence Lineage */}
+        <div
+          className="vec-lineage-spine"
+          role="tablist"
+          aria-label="Evidence provenance lineage"
+        >
+          {EVIDENCE_ANATOMY_NODES.map((node, idx) => {
+            const isSelected = node.id === selectedId;
+            return (
+              <button
+                key={node.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                aria-controls={`evidence-panel-${node.id}`}
+                id={`evidence-tab-${node.id}`}
+                className={`vec-lineage-node ${isSelected ? 'is-active' : ''}`}
+                onClick={() => setSelectedId(node.id)}
+                onKeyDown={(e) => handleKeyDown(e, idx)}
+              >
+                <div className="vec-lineage-node-top">
+                  <span className="vec-lineage-step">{node.step}</span>
+                  <span className="vec-lineage-connector" aria-hidden="true" />
                 </div>
-                <p className="vec-check-detail">{item.detail}</p>
-              </div>
-            ))}
-          </div>
-        )}
+                <span className="vec-lineage-title">{node.title}</span>
+                <span className="vec-lineage-role">{node.role}</span>
+              </button>
+            );
+          })}
+        </div>
 
-        {view === 'limits' && (
-          <div
-            id="panel-ev-limits"
-            role="tabpanel"
-            aria-labelledby="tab-ev-limits"
-            className="vec-limits-list"
-          >
-            <p className="vec-limits-intro">
-              Every Vector evidence record explicitly publishes the boundaries of its verification
-              environment alongside test results:
-            </p>
-            <ol className="vec-limits-ol">
-              {REFERENCE_LIMITATIONS.map((limitation, idx) => (
-                <li key={idx}>
-                  <span className="vec-limits-num">{String(idx + 1).padStart(2, '0')}</span>
-                  <span>{limitation}</span>
-                </li>
-              ))}
-            </ol>
+        {/* Full-Canvas Provenance Inspector */}
+        <div
+          className="vec-evidence-inspector"
+          role="tabpanel"
+          id={`evidence-panel-${selected.id}`}
+          aria-labelledby={`evidence-tab-${selected.id}`}
+        >
+          <div className="vec-evidence-main">
+            <div className="vec-evidence-step-meta">
+              <span className="vec-evidence-index">Link {selected.step} of 06</span>
+              <span className="vec-evidence-role-pill">{selected.role}</span>
+            </div>
+            <h3 className="vec-evidence-title">{selected.title}</h3>
+            <p className="vec-evidence-summary">{selected.summary}</p>
           </div>
-        )}
+
+          <div className="vec-evidence-details">
+            <div className="vec-evidence-detail-row">
+              <span className="vec-evidence-detail-label">Lineage binding</span>
+              <p className="vec-evidence-detail-copy">{selected.bindsTo}</p>
+            </div>
+            <div className="vec-evidence-detail-row">
+              <span className="vec-evidence-detail-label">Failure mode prevented</span>
+              <p className="vec-evidence-detail-copy">{selected.prevents}</p>
+            </div>
+            <div className="vec-evidence-detail-row">
+              <span className="vec-evidence-detail-label">Structured record fields</span>
+              <div className="vec-evidence-fields">
+                {selected.recordFields.map((field) => (
+                  <code key={field} className="vec-field-token">
+                    {field}
+                  </code>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Discoverable Pilot Reference Technical Disclosure (Collapsed by default) */}
+        <div className="vec-pilot-disclosure">
+          <button
+            type="button"
+            className="vec-pilot-disclosure-trigger"
+            aria-expanded={pilotOpen}
+            aria-controls="pilot-reference-disclosure"
+            onClick={() => setPilotOpen((prev) => !prev)}
+          >
+            <div className="vec-pilot-disclosure-left">
+              <span className="vec-pilot-disclosure-kicker">Implemented pilot reference</span>
+              <span className="vec-pilot-disclosure-title">
+                Inspect offline Solidity reference verifier measurements &amp; disclosed limitations
+              </span>
+            </div>
+            <span className="vec-pilot-disclosure-action">
+              <span>{pilotOpen ? 'Hide details' : 'Inspect'}</span>
+              {pilotOpen ? (
+                <ChevronUp size={16} aria-hidden="true" />
+              ) : (
+                <ChevronDown size={16} aria-hidden="true" />
+              )}
+            </span>
+          </button>
+
+          {pilotOpen && (
+            <div id="pilot-reference-disclosure" className="vec-pilot-disclosure-body">
+              <div className="vec-pilot-facts-grid">
+                <div className="vec-pilot-fact">
+                  <span className="vec-pilot-fact-label">Reference fixture</span>
+                  <code className="vec-pilot-fact-val">fixtures/reference/src/GasTarget.sol</code>
+                </div>
+                <div className="vec-pilot-fact">
+                  <span className="vec-pilot-fact-label">Aggregate gas delta (13 oracle calls)</span>
+                  <span className="vec-pilot-fact-val">
+                    {PILOT_REFERENCE_FACT.baselineGas.toLocaleString()} →{' '}
+                    {PILOT_REFERENCE_FACT.candidateGas.toLocaleString()} gas (
+                    {PILOT_REFERENCE_FACT.improvementPct.toFixed(2)}% reduction)
+                  </span>
+                </div>
+                <div className="vec-pilot-fact">
+                  <span className="vec-pilot-fact-label">Deployment cost</span>
+                  <span className="vec-pilot-fact-val">
+                    {PILOT_REFERENCE_FACT.deploymentBaseline.toLocaleString()} →{' '}
+                    {PILOT_REFERENCE_FACT.deploymentCandidate.toLocaleString()} gas
+                  </span>
+                </div>
+                <div className="vec-pilot-fact">
+                  <span className="vec-pilot-fact-label">Pinned offline toolchain</span>
+                  <span className="vec-pilot-fact-val">{PILOT_REFERENCE_FACT.toolchain}</span>
+                </div>
+              </div>
+
+              <div className="vec-pilot-limits">
+                <span className="vec-pilot-fact-label">Explicitly disclosed pilot boundaries</span>
+                <ul className="vec-pilot-limits-list">
+                  {PILOT_REFERENCE_FACT.limitations.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </section>
   );
 }

@@ -1,212 +1,196 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, X } from 'lucide-react';
+import { ArrowUpRight, Menu, X } from 'lucide-react';
 import { REPO_URL } from '@/lib/landing-data';
-import { VectorSymbol, VectorWordmark } from './vector-brand';
 
-const NAV_DESTINATIONS = [
-  { label: 'Product', href: '#product', index: '01', detail: 'Committed task records and pilot workflow' },
-  { label: 'Verification', href: '#verification', index: '02', detail: 'Measured EVM gas evidence and replay' },
-  { label: 'Protocol', href: '#protocol', index: '03', detail: 'Seven-stage review and escrow settlement' },
-  { label: 'Developers', href: '#developers', index: '04', detail: 'Offline verifier CLI and JSON schema' },
+type NavTone = 'hero' | 'paper' | 'dark' | 'cobalt';
+
+const NAV_LINKS = [
+  { href: '#architecture', label: 'Architecture' },
+  { href: '#workflows', label: 'Workflows' },
+  { href: '#evidence', label: 'Evidence' },
+  { href: '#protocol', label: 'Protocol' },
 ];
 
-type HeaderSurface = 'hero' | 'paper' | 'dark' | 'cobalt';
-
 export function LandingNav() {
+  const [tone, setTone] = useState<NavTone>('hero');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [surface, setSurface] = useState<HeaderSurface>('hero');
 
   useEffect(() => {
-    const resolveSurface = () => {
+    const updateTone = () => {
       const y = window.scrollY;
       if (y < 48) {
-        setSurface('hero');
+        setTone('hero');
         return;
       }
 
-      const probeY = 34;
-      const bands = document.querySelectorAll<HTMLElement>(
-        '.vec-hero, .vec-surface-paper, .vec-interlude, .vec-surface-graphite, .vec-closing-footer',
+      const probeY = 44;
+      const sections = document.querySelectorAll<HTMLElement>(
+        '.vec-hero, .vec-surface-paper, .vec-surface-paper-alt, .vec-surface-graphite, .vec-interlude, .vec-closing',
       );
-      for (const band of bands) {
-        const rect = band.getBoundingClientRect();
+
+      for (const el of sections) {
+        const rect = el.getBoundingClientRect();
         if (rect.top <= probeY && rect.bottom > probeY) {
-          if (band.classList.contains('vec-closing-footer')) {
-            setSurface('cobalt');
-          } else if (band.classList.contains('vec-surface-paper')) {
-            setSurface('paper');
+          if (el.classList.contains('vec-closing')) {
+            setTone('cobalt');
+          } else if (
+            el.classList.contains('vec-surface-paper') ||
+            el.classList.contains('vec-surface-paper-alt')
+          ) {
+            setTone('paper');
+          } else if (
+            el.classList.contains('vec-surface-graphite') ||
+            el.classList.contains('vec-interlude')
+          ) {
+            setTone('dark');
           } else {
-            setSurface('dark');
+            setTone('hero');
           }
           return;
         }
       }
-      setSurface('dark');
     };
 
-    resolveSurface();
-    window.addEventListener('scroll', resolveSurface, { passive: true });
-    window.addEventListener('resize', resolveSurface, { passive: true });
+    updateTone();
+    window.addEventListener('scroll', updateTone, { passive: true });
+    window.addEventListener('resize', updateTone);
     return () => {
-      window.removeEventListener('scroll', resolveSurface);
-      window.removeEventListener('resize', resolveSurface);
+      window.removeEventListener('scroll', updateTone);
+      window.removeEventListener('resize', updateTone);
     };
   }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
     };
     document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = '';
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKey);
     };
   }, [menuOpen]);
 
-  const brandTone = surface === 'paper' ? 'dark' : 'light';
-
   return (
     <>
-      <header className={`vec-header vec-header--${surface}`}>
-        <div className="vec-header-inner">
-          <Link href="/" className="vec-brand-lockup" aria-label="Vector home">
-            <VectorSymbol tone={brandTone} size={22} />
-            <VectorWordmark tone={brandTone} className="vec-brand-wordmark" />
+      <header className={`vec-nav vec-nav-${tone}`}>
+        <div className="vec-canvas vec-nav-inner">
+          <Link href="/" className="vec-brand" aria-label="Vector home">
+            <span className="vec-brand-mark" aria-hidden="true">
+              <span className="vec-brand-mark-a" />
+              <span className="vec-brand-mark-b" />
+            </span>
+            <span className="vec-brand-word">VECTOR</span>
           </Link>
 
-          <nav className="vec-nav-links" aria-label="Primary">
-            {NAV_DESTINATIONS.map((item) => (
+          <nav className="vec-nav-links" aria-label="Primary navigation">
+            {NAV_LINKS.map((item) => (
               <a key={item.href} href={item.href} className="vec-nav-link">
                 {item.label}
               </a>
             ))}
+            <a href="#developers" className="vec-nav-link">
+              Developers
+            </a>
+            <Link href="/workspace" className="vec-nav-action">
+              <span>Workspace</span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </Link>
           </nav>
 
-          <div className="vec-header-actions">
-            <Link href="/workspace" className="vec-header-workspace">
-              Workspace
-            </Link>
-            <button
-              type="button"
-              className="vec-menu-trigger"
-              onClick={() => setMenuOpen(true)}
-              aria-expanded={menuOpen}
-              aria-controls="vec-fullscreen-menu"
-              aria-label="Open navigation menu"
-            >
-              <span>Menu</span>
-              <span className="vec-menu-bars" aria-hidden="true">
-                <span />
-                <span />
-              </span>
-            </button>
-          </div>
+          <button
+            type="button"
+            className="vec-nav-menu-btn"
+            aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={menuOpen}
+            aria-controls="vec-mobile-overlay"
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            <span>{menuOpen ? 'Close' : 'Menu'}</span>
+            {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
+          </button>
         </div>
       </header>
 
       {menuOpen && (
         <div
-          id="vec-fullscreen-menu"
-          className="vec-menu-overlay"
+          id="vec-mobile-overlay"
+          className="vec-mobile-overlay"
           role="dialog"
           aria-modal="true"
           aria-label="Site navigation"
         >
-          <div className="vec-menu-top">
-            <Link
-              href="/"
-              className="vec-brand-lockup"
-              onClick={() => setMenuOpen(false)}
-              aria-label="Vector home"
-            >
-              <VectorSymbol tone="light" size={22} />
-              <VectorWordmark tone="light" className="vec-brand-wordmark" />
-            </Link>
-
-            <button
-              type="button"
-              className="vec-menu-close"
-              onClick={() => setMenuOpen(false)}
-              aria-label="Close navigation menu"
-            >
-              <span>Close</span>
-              <X size={16} strokeWidth={1.6} aria-hidden="true" />
-            </button>
-          </div>
-
-          <div className="vec-menu-grid">
-            <div className="vec-menu-primary">
-              <p className="vec-menu-kicker">Index</p>
-              <ul className="vec-menu-list">
-                {NAV_DESTINATIONS.map((item) => (
-                  <li key={item.href}>
-                    <a
-                      href={item.href}
-                      className="vec-menu-item"
-                      onClick={() => setMenuOpen(false)}
-                    >
-                      <span className="vec-menu-index">{item.index}</span>
-                      <span className="vec-menu-title">{item.label}</span>
-                      <span className="vec-menu-detail">{item.detail}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
+          <div className="vec-canvas vec-mobile-overlay-inner">
+            <div className="vec-mobile-overlay-head">
+              <span className="vec-brand-word">VECTOR</span>
+              <button
+                type="button"
+                className="vec-mobile-close-btn"
+                onClick={() => setMenuOpen(false)}
+              >
+                <span>Close</span>
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
 
-            <div className="vec-menu-secondary">
-              <div className="vec-menu-block">
-                <p className="vec-menu-kicker">Application</p>
-                <div className="vec-menu-ext-links">
-                  <Link
-                    href="/workspace"
-                    className="vec-menu-ext-link"
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    <span>Open pilot workspace</span>
-                    <ArrowUpRight size={15} strokeWidth={1.6} aria-hidden="true" />
-                  </Link>
-                  <Link
-                    href="/workspace?view=guide"
-                    className="vec-menu-ext-link"
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    <span>Verification guide</span>
-                    <ArrowUpRight size={15} strokeWidth={1.6} aria-hidden="true" />
-                  </Link>
-                  <Link
-                    href="/arena"
-                    className="vec-menu-ext-link"
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    <span>Preserved browser simulation</span>
-                    <ArrowUpRight size={15} strokeWidth={1.6} aria-hidden="true" />
-                  </Link>
-                </div>
-              </div>
+            <div className="vec-mobile-overlay-links">
+              <a href="#thesis" className="vec-mobile-link" onClick={() => setMenuOpen(false)}>
+                <span>01</span>
+                <strong>Thesis</strong>
+              </a>
+              <a href="#architecture" className="vec-mobile-link" onClick={() => setMenuOpen(false)}>
+                <span>02</span>
+                <strong>Convergence Architecture</strong>
+              </a>
+              <a href="#workflows" className="vec-mobile-link" onClick={() => setMenuOpen(false)}>
+                <span>03</span>
+                <strong>Task Architecture</strong>
+              </a>
+              <a href="#evidence" className="vec-mobile-link" onClick={() => setMenuOpen(false)}>
+                <span>04</span>
+                <strong>Evidence Lineage</strong>
+              </a>
+              <a href="#protocol" className="vec-mobile-link" onClick={() => setMenuOpen(false)}>
+                <span>05</span>
+                <strong>Protocol Lifecycle</strong>
+              </a>
+              <a href="#developers" className="vec-mobile-link" onClick={() => setMenuOpen(false)}>
+                <span>06</span>
+                <strong>Infrastructure &amp; Replay</strong>
+              </a>
+            </div>
 
-              <div className="vec-menu-block">
-                <p className="vec-menu-kicker">Repository</p>
-                <a
-                  href={REPO_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="vec-menu-ext-link"
-                >
-                  <span>github.com/SudheerKondamuri/vector</span>
-                  <ArrowUpRight size={15} strokeWidth={1.6} aria-hidden="true" />
-                </a>
-                <p className="vec-menu-note">
-                  First release: invite-only pilot supporting the controlled Solidity reference
-                  adapter, one assigned agent per task, and precommitted review policy.
-                </p>
-              </div>
+            <div className="vec-mobile-overlay-actions">
+              <Link
+                href="/workspace"
+                className="vec-btn vec-btn-light"
+                onClick={() => setMenuOpen(false)}
+              >
+                <span>Open pilot workspace</span>
+                <ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
+              <Link
+                href="/arena"
+                className="vec-btn vec-btn-ghost-dark"
+                onClick={() => setMenuOpen(false)}
+              >
+                <span>Explore live arena</span>
+                <ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
+              <a
+                href={REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="vec-mobile-repo-link"
+              >
+                <span>GitHub repository</span>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
             </div>
           </div>
         </div>

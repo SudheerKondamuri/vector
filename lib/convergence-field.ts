@@ -1,11 +1,18 @@
 /**
  * Mathematical Convergence Vector-Field Engine
  *
- * Shared mathematical language powering both dark Generative Convergence
- * artworks and light Scientific Convergence engraving plates.
+ * Powers Vector's distinct graphical manifestations of Convergence:
+ *  - hero-basin: multi-structure interacting trajectories sweeping from
+ *    distributed autonomous origins into a bifurcated equilibrium manifold.
+ *  - interlude-phase: colliding counter-rotating computational gyres folding
+ *    along an oblique shear convergence ridge (distinct from hero).
+ *  - scientific-manifold: twin-focus topological dipole & contour engraving.
+ *  - arch-coordination: independent autonomous agents traversing a shared space.
+ *  - arch-commitment: hyperbolic potential envelope constraining free trajectories.
+ *  - arch-verification: spectral interference lattice extracting discrete signals.
+ *  - arch-settlement: separatrix bifurcation into policy-defined resolution basins.
  *
- * Pure, deterministic functions (no DOM dependencies) so rendering behavior
- * can be verified cleanly with unit tests.
+ * Pure, deterministic functions (zero DOM dependencies) verified by unit tests.
  */
 
 export interface Vec2 {
@@ -28,16 +35,19 @@ export interface Streamline {
   accent: boolean;
 }
 
+export type ArchitectureMode =
+  | 'arch-coordination'
+  | 'arch-commitment'
+  | 'arch-verification'
+  | 'arch-settlement';
+
 export type FieldMode =
   | 'hero-basin'
   | 'interlude-phase'
   | 'scientific-manifold'
-  | 'cell-coordination'
-  | 'cell-commitment'
-  | 'cell-verification'
-  | 'cell-settlement';
+  | ArchitectureMode;
 
-/** Fast deterministic PRNG (Mulberry32) so artwork is reproducible and crisp on first paint. */
+/** Fast deterministic PRNG (Mulberry32) so artwork is reproducible on every paint. */
 export function createSeededRng(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -48,7 +58,7 @@ export function createSeededRng(seed: number): () => number {
   };
 }
 
-/** Smooth 2D trigonometric pseudo-potential used to derive divergence-free curl fields. */
+/** Smooth 2D trigonometric pseudo-potential for divergence-free curl fields. */
 export function potentialNoise(x: number, y: number, phase = 0): number {
   const s1 = Math.sin(x * 1.37 + phase * 0.6) * Math.cos(y * 1.19 - phase * 0.45);
   const s2 =
@@ -63,7 +73,7 @@ export function potentialNoise(x: number, y: number, phase = 0): number {
   return s1 + s2 + s3 + s4;
 }
 
-/** Exact analytical curl (dPsi/dy, -dPsi/dx) — 4x faster than finite differences. */
+/** Exact analytical curl (dPsi/dy, -dPsi/dx) for fast, smooth vector evaluation. */
 export function curlNoise(x: number, y: number, phase = 0): Vec2 {
   const a1 = x * 1.37 + phase * 0.6;
   const b1 = y * 1.19 - phase * 0.45;
@@ -110,8 +120,8 @@ function clamp01(v: number): number {
 }
 
 /**
- * Evaluates the normalized velocity vector and local coherence scalar in [0, 1]
- * for coordinates (nx, ny) in [0, 1] x [0, 1].
+ * Evaluates normalized velocity (vx, vy) and convergence coherence scalar in [0, 1]
+ * across normalized [0, 1]^2 coordinates.
  */
 export function sampleField(
   nx: number,
@@ -120,85 +130,126 @@ export function sampleField(
   phase = 0,
 ): { vx: number; vy: number; coherence: number } {
   if (mode === 'hero-basin') {
-    // Asymmetric focal convergence basin in upper-right so lower-left headline breathes cleanly.
-    const cx = 0.67;
-    const cy = 0.43;
-    const dx = nx - cx;
-    const dy = (ny - cy) * 0.82;
-    const r = Math.hypot(dx, dy) + 1e-4;
+    // Multi-structure interacting convergence field:
+    // Sweeping trajectories enter from left/top-left, braid through a saddle point,
+    // and interlock across an asymmetric twin-core convergence ridge on the right.
+    const a1x = 0.63;
+    const a1y = 0.34;
+    const a2x = 0.81;
+    const a2y = 0.58;
 
-    // Swirl + gentle radial convergence toward an elliptical equilibrium manifold (r ≈ 0.19)
-    const targetR = 0.19;
-    const radialPull = (targetR - r) * 2.85;
-    const swirl = 1.65 / (0.18 + r * 1.45);
+    const d1x = nx - a1x;
+    const d1y = (ny - a1y) * 0.88;
+    const r1 = Math.hypot(d1x, d1y) + 0.02;
 
-    const ux = dx / r;
-    const uy = dy / r;
-    const tx = -uy;
-    const ty = ux;
+    const d2x = nx - a2x;
+    const d2y = (ny - a2y) * 0.88;
+    const r2 = Math.hypot(d2x, d2y) + 0.02;
 
-    // Domain-warped curl turbulence scaled down inside the coherent ring
-    const warp = curlNoise(nx * 2.5 + 0.4, ny * 2.5 - 0.3, phase);
-    const curl = curlNoise(nx * 3.2 + warp.x * 0.22, ny * 3.2 + warp.y * 0.22, phase * 0.7);
+    // Asymmetric orbital + radial pull around twin interacting attractors
+    const ring1 = 0.145;
+    const pull1 = (ring1 - r1) * 1.9 * Math.exp(-r1 * 2.1);
+    const swirl1 = 1.25 / (0.14 + r1 * 1.9);
 
-    const ringProximity = Math.exp(-Math.pow((r - targetR) / 0.145, 2));
-    const turbulenceWeight = 0.52 * (1 - 0.55 * ringProximity);
+    const ring2 = 0.12;
+    const pull2 = (ring2 - r2) * 1.7 * Math.exp(-r2 * 2.3);
+    const swirl2 = -1.05 / (0.15 + r2 * 2.0); // counter-rotating saddle interaction
 
-    // Subtle secondary diagonal current entering from top-left toward the focal basin
-    const inflowX = 0.38 * Math.exp(-r * 1.1);
-    const inflowY = 0.12 * Math.sin(nx * Math.PI * 1.8 + phase * 0.3);
+    // Domain-warped curl turbulence for rich organic density filaments
+    const warp = curlNoise(nx * 2.4 + 0.5, ny * 2.2 - 0.2, phase);
+    const curl = curlNoise(nx * 3.1 + warp.x * 0.26, ny * 2.9 + warp.y * 0.26, phase * 0.6);
 
-    let vx = tx * swirl + ux * radialPull + curl.x * turbulenceWeight + inflowX;
-    let vy = ty * swirl + uy * radialPull + curl.y * turbulenceWeight + inflowY;
+    // Sweeping diagonal stream from left canvas toward the twin manifold
+    const ridgeY = 0.26 + nx * 0.36 + 0.07 * Math.sin(nx * Math.PI * 2.4);
+    const distToRidge = ny - ridgeY;
+    const ridgeAttract = -distToRidge * 1.45 * Math.exp(-Math.pow(distToRidge / 0.32, 2));
+
+    let vx =
+      (-d1y / r1) * swirl1 +
+      (d1x / r1) * pull1 +
+      (-d2y / r2) * swirl2 +
+      (d2x / r2) * pull2 +
+      0.88 +
+      curl.x * 0.44;
+    let vy =
+      (d1x / r1) * swirl1 +
+      (d1y / r1) * pull1 +
+      (d2x / r2) * swirl2 +
+      (d2y / r2) * pull2 +
+      0.32 +
+      ridgeAttract +
+      curl.y * 0.44;
 
     const mag = Math.hypot(vx, vy) || 1;
     vx /= mag;
     vy /= mag;
 
-    // Coherence peaks along the convergence manifold ridge & subtle harmonic ripples
-    const ripple = 0.5 + 0.5 * Math.cos(r * 34 - Math.atan2(dy, dx) * 3 - phase * 1.2);
-    const coherence = clamp01(ringProximity * 0.82 + ripple * ringProximity * 0.28);
+    const ridgeGlow = Math.exp(-Math.pow(distToRidge / 0.13, 2)) * clamp01((nx - 0.15) * 1.4);
+    const core1Glow = Math.exp(-Math.pow((r1 - ring1) / 0.11, 2));
+    const core2Glow = Math.exp(-Math.pow((r2 - ring2) / 0.1, 2));
+    const harmonic = 0.5 + 0.5 * Math.sin((r1 - r2) * 26 - phase);
+    const coherence = clamp01(
+      Math.max(ridgeGlow * 0.85, core1Glow * 0.88, core2Glow * 0.8) * (0.72 + 0.28 * harmonic),
+    );
     return { vx, vy, coherence };
   }
 
   if (mode === 'interlude-phase') {
-    // Left-to-right phase transition: turbulent autonomous trajectories cross a
-    // vertical commitment plane (x ≈ 0.48) and organize into coherent laminar harmonics.
-    const boundaryX = 0.48;
-    const transition = 1 / (1 + Math.exp(-(nx - boundaryX) * 9.5)); // sigmoid in [0, 1]
-    const curl = curlNoise(nx * 4.4, ny * 4.2, phase);
+    // Colliding counter-rotating computational gyres folding along an oblique
+    // shear convergence ridge — dramatically different silhouette from the hero.
+    const g1x = 0.28;
+    const g1y = 0.26;
+    const g2x = 0.74;
+    const g2y = 0.72;
 
-    // Target harmonic strata on the right side
-    const waveSlope =
-      0.19 * Math.cos(nx * Math.PI * 3.2 - phase * 0.5) * Math.sin(ny * Math.PI * 2.0);
-    const laneAttraction = -Math.sin((ny - 0.5) * Math.PI * 6.0) * 0.36;
+    const dx1 = nx - g1x;
+    const dy1 = ny - g1y;
+    const r1 = Math.hypot(dx1, dy1) + 0.03;
 
-    const laminarX = 1.0;
-    const laminarY = waveSlope + laneAttraction * transition;
+    const dx2 = nx - g2x;
+    const dy2 = ny - g2y;
+    const r2 = Math.hypot(dx2, dy2) + 0.03;
 
-    const turbulentX = 0.62 + curl.x * 0.92;
-    const turbulentY = curl.y * 1.15;
+    // Oblique shear seam from bottom-left (0.05, 0.88) to top-right (0.95, 0.14)
+    const seamY = 0.84 - 0.68 * nx + 0.06 * Math.sin(nx * Math.PI * 3.0);
+    const distSeam = ny - seamY;
+    const seamEnvelope = Math.exp(-Math.pow(distSeam / 0.14, 2));
 
-    let vx = turbulentX * (1 - transition) + laminarX * transition;
-    let vy = turbulentY * (1 - transition) + laminarY * transition;
+    // Tangential shear vector along the seam
+    const seamTx = 0.83;
+    const seamTy = -0.56 + 0.14 * Math.cos(nx * Math.PI * 3.0);
+
+    const curl = curlNoise(nx * 3.8, ny * 3.6, phase);
+    const w1 = 0.55 / (r1 * r1 + 0.09);
+    const w2 = 0.55 / (r2 * r2 + 0.09);
+
+    let vx =
+      (-dy1 * 0.72 - dx1 * 0.12) * w1 * 0.22 +
+      (dy2 * 0.72 - dx2 * 0.12) * w2 * 0.22 +
+      seamTx * (0.45 + 1.65 * seamEnvelope) +
+      curl.x * (0.62 * (1 - 0.55 * seamEnvelope));
+    let vy =
+      (dx1 * 0.72 - dy1 * 0.12) * w1 * 0.22 +
+      (-dx2 * 0.72 - dy2 * 0.12) * w2 * 0.22 +
+      seamTy * (0.45 + 1.65 * seamEnvelope) -
+      distSeam * 2.2 * seamEnvelope +
+      curl.y * (0.62 * (1 - 0.55 * seamEnvelope));
 
     const mag = Math.hypot(vx, vy) || 1;
     vx /= mag;
     vy /= mag;
 
-    const boundaryGlow = Math.exp(-Math.pow((nx - boundaryX) / 0.09, 2));
-    const strataRidge = Math.pow(0.5 + 0.5 * Math.cos((ny - 0.5) * Math.PI * 6.0), 4);
-    const coherence = clamp01(transition * (0.35 + 0.65 * strataRidge) + boundaryGlow * 0.45);
+    const striations = Math.pow(0.5 + 0.5 * Math.cos(distSeam * 42 - phase), 2);
+    const coherence = clamp01(seamEnvelope * (0.65 + 0.35 * striations) + Math.exp(-r1 * 5) * 0.25);
     return { vx, vy, coherence };
   }
 
   if (mode === 'scientific-manifold') {
-    // Twin-focus convergence portrait (like a mathematical phase-space engraving):
-    // independent trajectories enter from periphery and lock into a constrained dipole manifold.
-    const f1x = 0.34;
-    const f1y = 0.44;
-    const f2x = 0.68;
-    const f2y = 0.56;
+    // Precision twin-focus topological dipole engraving on paper
+    const f1x = 0.31;
+    const f1y = 0.42;
+    const f2x = 0.7;
+    const f2y = 0.57;
 
     const d1x = nx - f1x;
     const d1y = ny - f1y;
@@ -208,78 +259,103 @@ export function sampleField(
     const d2y = ny - f2y;
     const r2 = Math.hypot(d2x, d2y) + 0.025;
 
-    // Saddle-spiral dipole superposition
     const w1 = 1 / (r1 * r1 + 0.045);
     const w2 = 1 / (r2 * r2 + 0.045);
-
-    const curl = curlNoise(nx * 3.1, ny * 3.1, phase);
+    const curl = curlNoise(nx * 2.9, ny * 2.9, phase);
 
     let vx =
-      (-d1y * 0.95 - d1x * 0.42) * w1 * 0.18 +
-      (d2y * 0.95 - d2x * 0.48) * w2 * 0.18 +
-      0.55 +
-      curl.x * 0.24;
+      (-d1y * 0.92 - d1x * 0.4) * w1 * 0.18 +
+      (d2y * 0.92 - d2x * 0.46) * w2 * 0.18 +
+      0.58 +
+      curl.x * 0.22;
     let vy =
-      (d1x * 0.95 - d1y * 0.42) * w1 * 0.18 +
-      (-d2x * 0.95 - d2y * 0.48) * w2 * 0.18 +
-      curl.y * 0.24;
+      (d1x * 0.92 - d1y * 0.4) * w1 * 0.18 +
+      (-d2x * 0.92 - d2y * 0.46) * w2 * 0.18 +
+      curl.y * 0.22;
 
     const mag = Math.hypot(vx, vy) || 1;
     vx /= mag;
     vy /= mag;
 
-    const bridgeDist = Math.abs((ny - 0.5) - 0.35 * (nx - 0.5));
+    const bridgeDist = Math.abs(ny - 0.5 - 0.38 * (nx - 0.5));
     const manifoldLine = Math.exp(-Math.pow(bridgeDist / 0.11, 2));
     const coreGlow = Math.exp(-r1 * 4.5) + Math.exp(-r2 * 4.5);
     const coherence = clamp01(manifoldLine * 0.65 + coreGlow * 0.55);
     return { vx, vy, coherence };
   }
 
-  if (mode === 'cell-coordination') {
-    const curl = curlNoise(nx * 3.6, ny * 3.6, phase);
-    let vx = 0.72 + curl.x * 0.68;
-    let vy = curl.y * 0.78;
+  if (mode === 'arch-coordination') {
+    // 01 Coordination: Multiple independent autonomous trajectories traversing
+    // a shared coordinate field with localized interaction eddies.
+    const curl = curlNoise(nx * 3.8 + 0.3, ny * 3.4 - 0.2, phase);
+    const swirlA = Math.exp(-Math.hypot(nx - 0.32, ny - 0.35) * 4.2);
+    const swirlB = Math.exp(-Math.hypot(nx - 0.68, ny - 0.64) * 4.2);
+    let vx = 0.55 + curl.x * 0.92 + (ny - 0.35) * swirlA * 1.4 - (ny - 0.64) * swirlB * 1.4;
+    let vy = curl.y * 0.96 - (nx - 0.32) * swirlA * 1.4 + (nx - 0.68) * swirlB * 1.4;
     const mag = Math.hypot(vx, vy) || 1;
-    return { vx: vx / mag, vy: vy / mag, coherence: clamp01(0.3 + 0.45 * Math.abs(curl.x)) };
+    const coherence = clamp01(0.24 + 0.55 * (swirlA + swirlB) + 0.22 * Math.abs(curl.x));
+    return { vx: vx / mag, vy: vy / mag, coherence };
   }
 
-  if (mode === 'cell-commitment') {
-    // Bounded corridor constraint: trajectories channel cleanly inside |y - 0.5| <= 0.22
+  if (mode === 'arch-commitment') {
+    // 02 Commitment: Hyperbolic potential throat compressing dispersed trajectories
+    // through an agreed scope corridor at x ∈ [0.35, 0.72].
+    const throatCenter = 0.52;
+    const halfWidth = 0.11 + 0.26 * Math.pow(Math.abs(nx - throatCenter) * 1.85, 1.6);
     const dy = ny - 0.5;
-    const pull = -dy * (Math.abs(dy) > 0.2 ? 3.2 : 0.9);
-    const curl = curlNoise(nx * 3.2, ny * 3.2, phase);
-    let vx = 1.0;
-    let vy = pull + curl.y * (Math.abs(dy) > 0.22 ? 0.55 : 0.16);
+    const outside = Math.max(0, Math.abs(dy) - halfWidth);
+    const restore = -Math.sign(dy) * (outside * 5.2 + Math.abs(dy) * 0.95);
+    const curl = curlNoise(nx * 2.8, ny * 2.8, phase);
+    const damp = Math.exp(-Math.pow((nx - throatCenter) / 0.28, 2));
+    let vx = 1.0 + 0.45 * damp;
+    let vy = restore + curl.y * (0.48 * (1 - 0.78 * damp));
     const mag = Math.hypot(vx, vy) || 1;
-    const inside = Math.exp(-Math.pow(dy / 0.18, 2));
-    return { vx: vx / mag, vy: vy / mag, coherence: clamp01(inside) };
+    const insideCorridor = Math.exp(-Math.pow(dy / Math.max(0.08, halfWidth), 2));
+    return { vx: vx / mag, vy: vy / mag, coherence: clamp01(insideCorridor * (0.45 + 0.55 * damp)) };
   }
 
-  if (mode === 'cell-verification') {
-    // Discrete spectral resonances emerging from an input wave field
-    const freq = 5 * Math.PI;
-    const harmonic = -0.55 * Math.sin((ny - 0.5) * freq) * Math.cos(nx * Math.PI * 2);
-    let vx = 1.0;
-    let vy = harmonic;
+  if (mode === 'arch-verification') {
+    // 03 Verification: Spectral signal separation — dispersed incoming flow locks
+    // into 4 quantized, measurable eigen-channels past the evaluation boundary x = 0.38.
+    const gate = 1 / (1 + Math.exp(-(nx - 0.36) * 11));
+    const channels = [0.22, 0.41, 0.6, 0.79];
+    let nearest = channels[0];
+    let minD = Math.abs(ny - channels[0]);
+    for (let i = 1; i < channels.length; i++) {
+      const d = Math.abs(ny - channels[i]);
+      if (d < minD) {
+        minD = d;
+        nearest = channels[i];
+      }
+    }
+    const curl = curlNoise(nx * 4.2, ny * 4.0, phase);
+    const pullY = (nearest - ny) * 6.8;
+    let vx = 0.78 + 0.52 * gate + curl.x * (0.45 * (1 - gate));
+    let vy = pullY * gate + curl.y * (0.85 * (1 - gate));
     const mag = Math.hypot(vx, vy) || 1;
-    const resonance = Math.pow(0.5 + 0.5 * Math.cos((ny - 0.5) * freq), 3);
-    return { vx: vx / mag, vy: vy / mag, coherence: clamp01(resonance) };
+    const channelLock = Math.exp(-Math.pow(minD / 0.045, 2));
+    return { vx: vx / mag, vy: vy / mag, coherence: clamp01(gate * channelLock) };
   }
 
-  // cell-settlement: bifurcated absorbing states (Release vs Refund/Challenge)
-  const targetY = ny < 0.54 ? 0.34 : 0.72;
-  const dx = 0.86 - nx;
+  // 04 arch-settlement: Separatrix bifurcation routing verified work into
+  // distinct policy-defined resolution basins (Accept & Compensate / Review Challenge / Return).
+  const splitX = 0.42;
+  const postSplit = 1 / (1 + Math.exp(-(nx - splitX) * 9.5));
+  const targetY = ny < 0.48 ? 0.25 : ny < 0.72 ? 0.56 : 0.82;
+  const sinkX = 0.84;
+  const dx = sinkX - nx;
   const dy = targetY - ny;
-  let vx = Math.max(0.35, dx * 1.4);
-  let vy = dy * 2.1 * Math.pow(clamp01(nx * 1.25), 1.4);
+  let vx = (1 - postSplit) * 1.0 + postSplit * Math.max(0.35, dx * 1.55);
+  let vy = (1 - postSplit) * ((0.5 - ny) * 0.45) + postSplit * (dy * 2.45);
   const mag = Math.hypot(vx, vy) || 1;
-  const settled = clamp01(Math.exp(-Math.hypot(nx - 0.82, ny - targetY) * 3.2) + nx * 0.4);
-  return { vx: vx / mag, vy: vy / mag, coherence: settled };
+  const basinDist = Math.hypot(nx - sinkX, ny - targetY);
+  const coherence = clamp01(
+    postSplit * (Math.exp(-basinDist * 2.8) * 0.82 + (targetY === 0.25 ? 0.35 : 0.15)),
+  );
+  return { vx: vx / mag, vy: vy / mag, coherence };
 }
 
-/**
- * Fourth-order Runge-Kutta (RK4) streamline integrator over normalized [0, 1]^2 domain.
- */
+/** Fourth-order Runge-Kutta (RK4) streamline integrator over normalized [0, 1]^2. */
 export function integrateStreamline(
   startX: number,
   startY: number,
@@ -320,9 +396,7 @@ export function integrateStreamline(
   };
 }
 
-/**
- * Generates a stratified, non-clumping ensemble of RK4 streamlines for high-density rendering.
- */
+/** Generates a stratified, non-clumping ensemble of RK4 streamlines. */
 export function generateStreamlineEnsemble(
   mode: FieldMode,
   count: number,
@@ -334,8 +408,7 @@ export function generateStreamlineEnsemble(
   const rng = createSeededRng(seed);
   const lines: Streamline[] = [];
 
-  // Stratified grid jitter ensures even spatial coverage without accidental bald spots.
-  const cols = Math.max(1, Math.round(Math.sqrt(count * 1.4)));
+  const cols = Math.max(1, Math.round(Math.sqrt(count * 1.45)));
   const rows = Math.max(1, Math.ceil(count / cols));
 
   for (let i = 0; i < count; i++) {
@@ -345,15 +418,30 @@ export function generateStreamlineEnsemble(
     let sx = (col + rng()) / cols;
     let sy = (row + rng()) / rows;
 
-    if (mode === 'hero-basin' && i % 4 === 0) {
-      // Seed additional fine trajectories near the focal convergence ring for exquisite density
-      const angle = rng() * Math.PI * 2;
-      const radius = 0.08 + rng() * 0.34;
-      sx = clamp01(0.67 + Math.cos(angle) * radius);
-      sy = clamp01(0.43 + Math.sin(angle) * radius * 0.9);
+    if (mode === 'hero-basin' && i % 3 === 0) {
+      // Seed concentrated streams flowing from left-center into the twin-attractor ridge
+      if (i % 6 === 0) {
+        sx = 0.08 + rng() * 0.42;
+        sy = 0.14 + rng() * 0.62;
+      } else {
+        const anchorX = i % 2 === 0 ? 0.63 : 0.81;
+        const anchorY = i % 2 === 0 ? 0.34 : 0.58;
+        const angle = rng() * Math.PI * 2;
+        const radius = 0.06 + rng() * 0.28;
+        sx = clamp01(anchorX + Math.cos(angle) * radius);
+        sy = clamp01(anchorY + Math.sin(angle) * radius);
+      }
     } else if (mode === 'interlude-phase' && i % 3 === 0) {
-      // Seed extra flow starting on the left boundary so streams traverse the transition plane
-      sx = rng() * 0.38;
+      // Concentrate density near the oblique diagonal shear ridge
+      sx = rng();
+      const seamY = 0.84 - 0.68 * sx;
+      sy = clamp01(seamY + (rng() - 0.5) * 0.34);
+    } else if (
+      (mode === 'arch-commitment' || mode === 'arch-verification' || mode === 'arch-settlement') &&
+      i % 2 === 0
+    ) {
+      // Seed clean left-edge entrants so trajectories visibly traverse the full transformation
+      sx = rng() * 0.26;
       sy = 0.06 + rng() * 0.88;
     }
 
@@ -366,7 +454,7 @@ export function generateStreamlineEnsemble(
   return lines;
 }
 
-/** Computes aggregate improvement percentage using the exact formula from lib/pilot-verifier/evidence.ts */
+/** Computes aggregate improvement percentage matching lib/pilot-verifier/evidence.ts. */
 export function computeGasImprovementPct(baseline: number, candidate: number): number {
   if (baseline <= 0) return 0;
   return ((baseline - candidate) / baseline) * 100;

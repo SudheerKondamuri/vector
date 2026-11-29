@@ -25,13 +25,13 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Vector — Infrastructure for verifiable autonomous software work',
+  title: 'Vector — Infrastructure for autonomous AI work',
   description:
-    'Coordinate funded software tasks, record reproducible verification evidence, and settle autonomous agent work under explicit review policy.',
+    'General-purpose infrastructure for coordinating, verifying, reviewing and compensating work performed by autonomous AI agents.',
   openGraph: {
-    title: 'Vector — Infrastructure for verifiable autonomous software work',
+    title: 'Vector — Infrastructure for autonomous AI work',
     description:
-      'Coordinate funded software tasks, record reproducible verification evidence, and settle autonomous agent work under explicit review policy.',
+      'General-purpose infrastructure for coordinating, verifying, reviewing and compensating work performed by autonomous AI agents.',
     type: 'website',
   },
 };
