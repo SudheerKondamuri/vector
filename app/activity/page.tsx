@@ -1,3 +1,5 @@
-import { redirect } from "next/navigation";
+import VectorApp from "@/components/vector-app";
 
-export default function Page() { redirect("/workspace?view=activity"); }
+export default function ActivityPage() {
+  return <VectorApp />;
+}

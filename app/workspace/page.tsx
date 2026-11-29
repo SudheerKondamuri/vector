@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import Workspace, { WorkspaceLoading } from "@/components/vector/workspace";
+import Workspace, { WorkspaceLoading } from "@/components/pilot/workspace";
 
 export const metadata: Metadata = {
   title: "Workspace — VECTOR",
-  description: "Committed software tasks, portable evidence, bounded review and confirmed settlement.",
+  description: "Persistent task briefs, invited operators, reference verification and a recorded review trail.",
 };
 
 export default function WorkspacePage() {

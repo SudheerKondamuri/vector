@@ -1,0 +1,52 @@
+/*
+ * Vector Design Foundations — Scientific Editorialism (Convergence)
+ * Reusable design tokens scoped via --vec-* custom properties so existing
+ * /workspace and /arena stylesheets remain completely unaffected.
+ */
+
+:root {
+  /* Core Palette */
+  --vec-paper: #ECEEF1;
+  --vec-paper-elevated: #F5F6F8;
+  --vec-white: #FFFFFF;
+  --vec-graphite: #141820;
+  --vec-graphite-surface: #1B202B;
+  --vec-black: #080B11;
+  --vec-cobalt: #2548E8;
+  --vec-cobalt-hover: #1C3BD0;
+  --vec-cobalt-bright: #5B7BFF;
+  --vec-cobalt-soft: #DDE4FF;
+
+  /* Ink & Dividers */
+  --vec-ink: #141820;
+  --vec-muted: #656B76;
+  --vec-muted-on-dark: #9BA3B0;
+  --vec-ink-on-dark: #ECEEF1;
+  --vec-divider: #C8CCD3;
+  --vec-divider-subtle: rgba(20, 24, 32, 0.12);
+  --vec-divider-on-dark: rgba(236, 238, 241, 0.16);
+  --vec-divider-on-cobalt: rgba(255, 255, 255, 0.24);
+
+  /* Typography Voices */
+  --vec-font-serif: var(--font-vec-serif), 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  --vec-font-sans: var(--font-vec-sans), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --vec-font-mono: var(--font-vec-mono), 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Editorial Grid & Spacing Scale */
+  --vec-gutter: clamp(20px, 4.2vw, 64px);
+  --vec-max-width: 1440px;
+  --vec-section-y: clamp(80px, 10vw, 148px);
+  --vec-section-y-tight: clamp(56px, 7vw, 104px);
+
+  /* Radii — Crisp Architectural Geometry */
+  --vec-radius-none: 0px;
+  --vec-radius-xs: 2px;
+  --vec-radius-sm: 4px;
+
+  /* Motion Tokens */
+  --vec-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --vec-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --vec-duration-fast: 160ms;
+  --vec-duration-base: 320ms;
+  --vec-duration-slow: 640ms;
+}

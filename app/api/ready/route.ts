@@ -1,12 +1,20 @@
-import { getPilotStore } from "../../../lib/pilot-server/store";
-import { validateRuntime } from "../../../lib/vector/runtime";
+import { getProductionConfig } from "../../../lib/production/config";
+import { checkPostgresHealth, createPostgresPilotStore } from "../../../lib/pilot-server/store";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
-    const config = validateRuntime(); const store = getPilotStore();
-    if ("postgres" in store) { await store.health(); if (!await store.workerReady(120_000)) throw new Error("Worker heartbeat stale"); }
-    else await store.read();
-    return Response.json({ status: "ready", storage: "postgres" in store ? "postgres" : "development-json", chainConfigured: config.configured, time: new Date().toISOString() }, { headers: { "cache-control": "no-store" } });
-  } catch { return Response.json({ status: "not_ready" }, { status: 503, headers: { "cache-control": "no-store" } }); }
+    const config = getProductionConfig();
+    if (config.storage === "postgres") {
+      await checkPostgresHealth(config.databaseUrl);
+      if (process.env.NODE_ENV === "production" && !(await createPostgresPilotStore(config.databaseUrl!).workerReady(Number(process.env.VECTOR_WORKER_HEARTBEAT_MAX_AGE_MS || 120_000)))) throw new Error("worker heartbeat is stale");
+    }
+    return Response.json({ status: "ready", storage: config.storage, time: new Date().toISOString() }, {
+      headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
+    });
+  } catch {
+    return Response.json({ status: "not_ready" }, { status: 503, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  }
 }

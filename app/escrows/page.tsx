@@ -1,3 +1,5 @@
-import { redirect } from "next/navigation";
+import VectorApp from "@/components/vector-app";
 
-export default function Page() { redirect("/workspace?view=escrows"); }
+export default function EscrowsPage() {
+  return <VectorApp />;
+}
