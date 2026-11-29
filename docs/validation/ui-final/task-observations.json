@@ -1,0 +1,100 @@
+{
+  "taskId": "a84bfaa9-00da-4376-ae5f-9f10e7d5a124",
+  "observations": [
+    {
+      "name": "real-task-state",
+      "status": "submitted",
+      "chainStatus": 2,
+      "submission": true,
+      "evidenceRoot": true
+    },
+    {
+      "name": "task-overview-desktop",
+      "viewport": "1440x900",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "accessibility": []
+    },
+    {
+      "name": "task-overview-mobile",
+      "viewport": "390x844",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "accessibility": []
+    },
+    {
+      "name": "manifest-download",
+      "bytes": 2893
+    },
+    {
+      "name": "task-evidence-mobile",
+      "viewport": "390x844",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "accessibility": []
+    },
+    {
+      "name": "task-evidence-desktop",
+      "viewport": "1440x900",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0
+    },
+    {
+      "name": "task-review-mobile",
+      "viewport": "390x844",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "accessibility": []
+    },
+    {
+      "name": "task-review-desktop",
+      "viewport": "1440x900",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0
+    },
+    {
+      "name": "task-settlement-mobile",
+      "viewport": "390x844",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "accessibility": []
+    },
+    {
+      "name": "task-settlement-desktop",
+      "viewport": "1440x900",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0
+    },
+    {
+      "name": "task-history-mobile",
+      "viewport": "390x844",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "accessibility": []
+    },
+    {
+      "name": "task-history-desktop",
+      "viewport": "1440x900",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0
+    },
+    {
+      "name": "task-draft-restored-mobile",
+      "viewport": "390x844",
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0
+    }
+  ],
+  "errors": []
+}

@@ -170,10 +170,10 @@ async function reserveAttempt(operation: "login" | "register", email: string): P
   if (blocked) throw new PilotError(429, "Too many sign-in attempts. Try again later.", undefined, blocked);
 }
 
-export async function register(value: unknown): Promise<{ user: PilotUser; token: string }> {
+export async function register(value: unknown, forceInviteOnly = false): Promise<{ user: PilotUser; token: string }> {
   const input = credentials(value, true);
   await reserveAttempt("register", input.email);
-  if (inviteOnly()) {
+  if (forceInviteOnly || inviteOnly()) {
     const invitation = input.invitationToken ? (await getPilotStore().read()).invitations.find(item => item.email === input.email && item.tokenHash === sha256(input.invitationToken!) && !item.usedAt && Date.parse(item.expiresAt) > Date.now()) : undefined;
     if (!invitation) throw new PilotError(403, "This account requires a valid invitation.");
   }
@@ -182,11 +182,11 @@ export async function register(value: unknown): Promise<{ user: PilotUser; token
     if (state.users.some(user => user.email === input.email)) throw new PilotError(409, "Unable to create an account with those details. Try signing in.");
     if (state.users.length >= 10_000) throw new PilotError(503, "This pilot has reached its account capacity.");
     const invitation = input.invitationToken ? state.invitations.find(item => item.email === input.email && item.tokenHash === sha256(input.invitationToken!) && !item.usedAt && Date.parse(item.expiresAt) > Date.now()) : undefined;
-    if (inviteOnly() && !invitation) throw new PilotError(403, "This account requires a valid invitation.");
+    if ((forceInviteOnly || inviteOnly()) && !invitation) throw new PilotError(403, "This account requires a valid invitation.");
     if (invitation) invitation.usedAt = new Date().toISOString();
     const verificationToken = createToken();
     const now = new Date().toISOString();
-    const verifiedInDevelopment = process.env.NODE_ENV !== "production" && !inviteOnly();
+    const verifiedInDevelopment = process.env.NODE_ENV !== "production" && !forceInviteOnly && !inviteOnly();
     const stored: StoredUser = { id: randomUUID(), name: input.name!, email: input.email, passwordHash, role: invitation?.role || "member", createdAt: now, ...(verifiedInDevelopment ? { emailVerifiedAt: now } : { emailVerificationTokenHash: sha256(verificationToken), emailVerificationExpiresAt: new Date(Date.now() + TOKEN_SECONDS * 1000).toISOString(), emailVerificationSentAt: now }) };
     state.users.push(stored);
     const user = publicUser(stored);

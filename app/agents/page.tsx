@@ -1,5 +1,3 @@
-import VectorApp from "@/components/vector-app";
+import { redirect } from "next/navigation";
 
-export default function AgentsPage() {
-  return <VectorApp />;
-}
+export default function Page() { redirect("/workspace?view=settings"); }

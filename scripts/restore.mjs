@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createDecipheriv, scryptSync } from "node:crypto";
-import { chmod, mkdtemp, read, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";

@@ -7,3 +7,7 @@ test-results
 .git
 .env*
 *.log
+
+.vector
+backups
+.next-dev

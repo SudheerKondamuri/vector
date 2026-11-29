@@ -1,0 +1,269 @@
+{
+  "run": "1791993068936_6d808056",
+  "schema": "vector_workflow_1791993068936_6d808056",
+  "mode": "local-integration",
+  "postgres": true,
+  "runnerImage": "sha256:a0f16ddb7d369c4f05ffcf802e170666914e707c8b25feee7acd0b92f8afbcf6",
+  "rpcUrl": "http://127.0.0.1:18547",
+  "http": true,
+  "cli": [
+    "task reserve",
+    "task list",
+    "task inspect",
+    "task download",
+    "submission create",
+    "submission create",
+    "submission status",
+    "evidence export",
+    "transaction plan",
+    "transaction record",
+    "task reserve",
+    "submission create",
+    "submission create",
+    "submission status",
+    "evidence export",
+    "transaction plan",
+    "transaction record",
+    "task reserve",
+    "submission create",
+    "submission create",
+    "submission status",
+    "evidence export",
+    "transaction plan",
+    "transaction record",
+    "challenge open",
+    "task reserve",
+    "submission create",
+    "submission create",
+    "submission status",
+    "evidence export",
+    "transaction plan",
+    "transaction record"
+  ],
+  "scenarios": [
+    {
+      "scenario": "release",
+      "taskId": "744820f3-0ed2-4e83-b87e-296ea96da30b",
+      "deadlines": {
+        "backup": "2026-10-14T16:34:50.000Z",
+        "primary": "2026-10-14T16:34:02.000Z",
+        "proposal": "2026-10-14T16:32:50.000Z",
+        "challenge": "2026-10-14T16:33:14.000Z",
+        "submission": "2026-10-14T16:32:02.000Z",
+        "verification": "2026-10-14T16:32:26.000Z"
+      },
+      "evidenceRoot": "sha256:08bac69f286d0116e2d1d0d3352b419b724dc7e62bd44f85463dee0ba95a6f8e",
+      "outcome": "passed",
+      "status": "released",
+      "transactions": [
+        {
+          "action": "approve",
+          "hash": "0xe43f47ab8169113897287a338f29db53f2789bfee7b5f769f9457d90f7dd0a5b",
+          "status": "confirmed"
+        },
+        {
+          "action": "fund",
+          "hash": "0x086a6039439f5a32dc33745b8693d0fd61e62f3cf6f7982d27c587d2e20164be",
+          "status": "confirmed"
+        },
+        {
+          "action": "reserve",
+          "hash": "0x0d97651adabda3b14d1bc84e5d80196726f444ff47b2a2773a289ab1ec217373",
+          "status": "confirmed"
+        },
+        {
+          "action": "submit",
+          "hash": "0xd6298687ca7caf2f59c81615582ec4df970a1d48140c0d96174421d71c647c4d",
+          "status": "confirmed"
+        },
+        {
+          "action": "attest",
+          "hash": "0x9e3dcde7d64ddec27b90646d9a30fffde27f0e06dc6eab8ce2d2f0e93fe6fa31",
+          "status": "confirmed"
+        },
+        {
+          "action": "propose",
+          "hash": "0xe644bfcc4b23617d69bc5ea65ce670d693cabfb30008e8c772d7844ff4ec0db2",
+          "status": "confirmed"
+        },
+        {
+          "action": "finalize",
+          "hash": "0x5c9f411a71ef721749396cd393e53026bd3c2dcd77dd59de1aec907b592b76f1",
+          "status": "confirmed"
+        }
+      ],
+      "checks": 35,
+      "metrics": 15
+    },
+    {
+      "scenario": "rejection_refund",
+      "taskId": "acccbbb3-65a5-4ccb-8c10-e774647b9fd7",
+      "deadlines": {
+        "backup": "2026-10-14T16:34:50.000Z",
+        "primary": "2026-10-14T16:34:02.000Z",
+        "proposal": "2026-10-14T16:32:50.000Z",
+        "challenge": "2026-10-14T16:33:14.000Z",
+        "submission": "2026-10-14T16:32:02.000Z",
+        "verification": "2026-10-14T16:32:26.000Z"
+      },
+      "evidenceRoot": "sha256:7f9cb8857d7063b824dbd118db79b73fdb0481409f3863ab20ed5903e54b37c7",
+      "outcome": "failed",
+      "status": "refunded",
+      "transactions": [
+        {
+          "action": "approve",
+          "hash": "0xe5eba722790c2d974c6f2569551e6e4665c97808510273a61dee75a533fbd4e5",
+          "status": "confirmed"
+        },
+        {
+          "action": "fund",
+          "hash": "0xb64fa2528dd81aaf8e51d403805517be429f8625dc62736aa974f0eef046f9da",
+          "status": "confirmed"
+        },
+        {
+          "action": "reserve",
+          "hash": "0x5c0dee4abebb411d52ef5bf40085097b4b0a9ae7e6ea813019127b61520c67ca",
+          "status": "confirmed"
+        },
+        {
+          "action": "submit",
+          "hash": "0x166198ceaa40258e02aea879a5869fafe069f59d15b47a5bee869f1e50b00010",
+          "status": "confirmed"
+        },
+        {
+          "action": "attest",
+          "hash": "0xce0e1eb1cb1debc905b050e987d252d60cbb5d2247748c64c5e9d9c9ccf0126a",
+          "status": "confirmed"
+        },
+        {
+          "action": "propose",
+          "hash": "0xff64fd9e91d5b8d99489101e3968f1f5f48bce1ac4abc625090edf282d12141a",
+          "status": "confirmed"
+        },
+        {
+          "action": "finalize",
+          "hash": "0xbd9b8411881cf1ab9c8904e23fb70807a94d5e05fe6227638ff77305dc420870",
+          "status": "confirmed"
+        }
+      ],
+      "checks": 35,
+      "metrics": 15
+    },
+    {
+      "scenario": "reviewed_release",
+      "taskId": "1bb10e25-fc1a-4abb-b7ec-c442c5629b5d",
+      "deadlines": {
+        "backup": "2026-10-14T16:34:50.000Z",
+        "primary": "2026-10-14T16:34:02.000Z",
+        "proposal": "2026-10-14T16:32:50.000Z",
+        "challenge": "2026-10-14T16:33:14.000Z",
+        "submission": "2026-10-14T16:32:02.000Z",
+        "verification": "2026-10-14T16:32:26.000Z"
+      },
+      "evidenceRoot": "sha256:ff5c3ae83fe0e2692ec05658713b8caf8e2d8778d3fc32e4216629d4862a3c33",
+      "outcome": "passed",
+      "status": "released",
+      "transactions": [
+        {
+          "action": "approve",
+          "hash": "0xb3515dd4f105e5cb17bdbedd154b1391e2f3b15c2120139591591ebc976d4e3f",
+          "status": "confirmed"
+        },
+        {
+          "action": "fund",
+          "hash": "0x4df009baa704af57e2d9c6c8b308c44eebd3039a0640d336f2ecf50310001775",
+          "status": "confirmed"
+        },
+        {
+          "action": "reserve",
+          "hash": "0x716aab2b2417ee2d7289671cefa80d05ba97299488bb257a892cf0b8b971d76f",
+          "status": "confirmed"
+        },
+        {
+          "action": "submit",
+          "hash": "0x1957ac01b7beb9ffa6b62f6d0a2ed2f9db71c7cdcd1278bbb37bed9ddee6c289",
+          "status": "confirmed"
+        },
+        {
+          "action": "attest",
+          "hash": "0xf89854f3e15466bd7d31e6030ac8571118ce99faafe97ece1bb64257d60507fa",
+          "status": "confirmed"
+        },
+        {
+          "action": "propose",
+          "hash": "0x517650199740f0a52811326a642a1a7cc02d7c6fd85b78bf4eda8d99e41aaa9a",
+          "status": "confirmed"
+        },
+        {
+          "action": "challenge",
+          "hash": "0xfa68ecfae796fb114e1438de7b12307f4ffa83502a81f478d872d29c7827bd7c",
+          "status": "confirmed"
+        },
+        {
+          "action": "adjudicate",
+          "hash": "0x8ea2ef8932ba1e4ed0da75d4b68b791a10779c989fb5a215af835035d9410db1",
+          "status": "confirmed"
+        }
+      ],
+      "checks": 35,
+      "metrics": 15
+    },
+    {
+      "scenario": "unresolved_timeout",
+      "taskId": "c62d3bc0-50c9-488b-af07-67c01795fb3e",
+      "deadlines": {
+        "backup": "2026-10-14T16:34:50.000Z",
+        "primary": "2026-10-14T16:34:02.000Z",
+        "proposal": "2026-10-14T16:32:50.000Z",
+        "challenge": "2026-10-14T16:33:14.000Z",
+        "submission": "2026-10-14T16:32:02.000Z",
+        "verification": "2026-10-14T16:32:26.000Z"
+      },
+      "evidenceRoot": "sha256:19008f594c4a3256d9660350b1d21b79645302fa7457d7dfd813374efd6c640c",
+      "outcome": "passed",
+      "status": "unresolved_timeout",
+      "transactions": [
+        {
+          "action": "approve",
+          "hash": "0x49fe740d8a71bca9f5e2a92f5957155cd212feef390d95b9eb135eab1389ad19",
+          "status": "confirmed"
+        },
+        {
+          "action": "fund",
+          "hash": "0x6d842484d09f066783040a402f95adbd24fafada0eb0c4c74ca3cbd495fbd91a",
+          "status": "confirmed"
+        },
+        {
+          "action": "reserve",
+          "hash": "0x5253c8400a07079b34ea5921052620114143de3c78674cd77d08aff9019bbbd2",
+          "status": "confirmed"
+        },
+        {
+          "action": "submit",
+          "hash": "0xbbc542b4fd7b84870887e31dd6941e20dbc0677e41a6f661f15df9b8d34a3049",
+          "status": "confirmed"
+        },
+        {
+          "action": "timeout",
+          "hash": "0x0abd046057dfa08b424cd3eb1e068b2e2c3b651e240345395d06e263a431d24f",
+          "status": "confirmed"
+        }
+      ]
+    }
+  ],
+  "passed": true,
+  "escrowAddress": "0x851356ae760d987e095750cceb3bc6014560891c",
+  "tokenAddress": "0x1613beb3b2c4f22ee086b2b38c1476a3ce7f78e8",
+  "httpOrigin": "http://127.0.0.1:33753",
+  "unauthenticatedAccessRejected": true,
+  "earlyFinalizationRejected": true,
+  "balanceDeltas": {
+    "sponsor": "265000000",
+    "agent": "200000000",
+    "primary": "7000000",
+    "backup": "0"
+  },
+  "escrowBalanceAtomic": "0",
+  "uploadRetryIdempotency": true,
+  "completedAt": "2026-10-14T15:53:08.497Z"
+}

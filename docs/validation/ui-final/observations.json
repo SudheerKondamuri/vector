@@ -1,0 +1,515 @@
+{
+  "observations": [
+    {
+      "name": "home-desktop",
+      "url": "http://127.0.0.1:3000/",
+      "viewport": "1440x900",
+      "scrollWidth": 1440,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "Workflow",
+          "width": 81,
+          "height": 14
+        },
+        {
+          "text": "Workspace",
+          "width": 87,
+          "height": 14
+        },
+        {
+          "text": "Why Vector",
+          "width": 91,
+          "height": 14
+        },
+        {
+          "text": "How it works ↓",
+          "width": 92,
+          "height": 23
+        },
+        {
+          "text": "WORKFLOW GUIDE ↗",
+          "width": 435,
+          "height": 19
+        }
+      ],
+      "accessibility": []
+    },
+    {
+      "name": "keyboard-focus",
+      "text": "Show",
+      "outline": "solid"
+    },
+    {
+      "name": "auth-desktop",
+      "url": "http://127.0.0.1:3000/workspace?view=escrows",
+      "viewport": "1440x900",
+      "scrollWidth": 1440,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "About Vector",
+          "width": 95,
+          "height": 14
+        }
+      ],
+      "accessibility": []
+    },
+    {
+      "name": "local-inbox",
+      "url": "http://127.0.0.1:8025",
+      "status": 200
+    },
+    {
+      "name": "invitation-desktop",
+      "url": "http://127.0.0.1:3000/workspace?view=escrows",
+      "viewport": "1440x900",
+      "scrollWidth": 1440,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "About Vector",
+          "width": 95,
+          "height": 14
+        },
+        {
+          "text": "Open local inbox (opens in a new tab)",
+          "width": 117,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "name": "recovery-desktop",
+      "url": "http://127.0.0.1:3000/workspace?view=escrows",
+      "viewport": "1440x900",
+      "scrollWidth": 1440,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "About Vector",
+          "width": 95,
+          "height": 14
+        },
+        {
+          "text": "Open local inbox (opens in a new tab)",
+          "width": 117,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "name": "home-mobile",
+      "url": "http://127.0.0.1:3000/",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "How it works ↓",
+          "width": 92,
+          "height": 23
+        },
+        {
+          "text": "WORKFLOW GUIDE ↗",
+          "width": 350,
+          "height": 19
+        }
+      ],
+      "accessibility": []
+    },
+    {
+      "name": "auth-mobile",
+      "url": "http://127.0.0.1:3000/workspace",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "About Vector",
+          "width": 95,
+          "height": 14
+        }
+      ],
+      "accessibility": []
+    },
+    {
+      "name": "workspace-mobile",
+      "url": "http://127.0.0.1:3000/workspace",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        },
+        {
+          "text": "Workspace",
+          "width": 50,
+          "height": 11
+        },
+        {
+          "text": "Connect your wallet and role",
+          "width": 240,
+          "height": 14
+        },
+        {
+          "text": "Invite your participants",
+          "width": 212,
+          "height": 14
+        },
+        {
+          "text": "Open participation settings",
+          "width": 175,
+          "height": 14
+        }
+      ],
+      "accessibility": []
+    },
+    {
+      "name": "tasks-mobile",
+      "url": "http://127.0.0.1:3000/workspace?view=tasks",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        },
+        {
+          "text": "Workspace",
+          "width": 50,
+          "height": 11
+        },
+        {
+          "text": "participation profile",
+          "width": 112,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "name": "escrows-mobile",
+      "url": "http://127.0.0.1:3000/workspace?view=escrows",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        },
+        {
+          "text": "Workspace",
+          "width": 50,
+          "height": 11
+        }
+      ]
+    },
+    {
+      "name": "evidence-mobile",
+      "url": "http://127.0.0.1:3000/workspace?view=evidence",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        },
+        {
+          "text": "Workspace",
+          "width": 50,
+          "height": 11
+        }
+      ]
+    },
+    {
+      "name": "settings-desktop",
+      "url": "http://127.0.0.1:3000/workspace?view=settings",
+      "viewport": "1440x900",
+      "scrollWidth": 1440,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "Understand the workflow",
+          "width": 138,
+          "height": 17
+        },
+        {
+          "text": "Workspace",
+          "width": 60,
+          "height": 14
+        },
+        {
+          "text": "Connect the Vector CLI",
+          "width": 642,
+          "height": 18
+        },
+        {
+          "text": "Open local inbox (opens in a new tab)",
+          "width": 117,
+          "height": 20
+        },
+        {
+          "text": "Open local development inbox (opens in a new tab)",
+          "width": 194,
+          "height": 21
+        },
+        {
+          "text": "Network details",
+          "width": 368,
+          "height": 16
+        },
+        {
+          "text": "Open tasks",
+          "width": 85,
+          "height": 14
+        }
+      ],
+      "accessibility": []
+    },
+    {
+      "name": "settings-mobile",
+      "url": "http://127.0.0.1:3000/workspace?view=settings",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        },
+        {
+          "text": "Workspace",
+          "width": 50,
+          "height": 11
+        },
+        {
+          "text": "Connect the Vector CLI",
+          "width": 318,
+          "height": 18
+        },
+        {
+          "text": "Open local inbox (opens in a new tab)",
+          "width": 117,
+          "height": 20
+        },
+        {
+          "text": "Open local development inbox (opens in a new tab)",
+          "width": 194,
+          "height": 21
+        },
+        {
+          "text": "Network details",
+          "width": 318,
+          "height": 16
+        },
+        {
+          "text": "Open tasks",
+          "width": 85,
+          "height": 14
+        }
+      ],
+      "accessibility": []
+    },
+    {
+      "name": "settings-partial-mobile",
+      "url": "http://127.0.0.1:3000/workspace?view=settings",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        },
+        {
+          "text": "Workspace",
+          "width": 50,
+          "height": 11
+        },
+        {
+          "text": "Connect the Vector CLI",
+          "width": 318,
+          "height": 18
+        },
+        {
+          "text": "Open local inbox (opens in a new tab)",
+          "width": 117,
+          "height": 20
+        },
+        {
+          "text": "Open local development inbox (opens in a new tab)",
+          "width": 194,
+          "height": 21
+        },
+        {
+          "text": "Network details",
+          "width": 318,
+          "height": 16
+        },
+        {
+          "text": "Open tasks",
+          "width": 85,
+          "height": 14
+        }
+      ]
+    },
+    {
+      "name": "settings-recovered-mobile",
+      "url": "http://127.0.0.1:3000/workspace?view=settings",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        },
+        {
+          "text": "Workspace",
+          "width": 50,
+          "height": 11
+        },
+        {
+          "text": "Connect the Vector CLI",
+          "width": 318,
+          "height": 18
+        },
+        {
+          "text": "Open local inbox (opens in a new tab)",
+          "width": 117,
+          "height": 20
+        },
+        {
+          "text": "Open local development inbox (opens in a new tab)",
+          "width": 194,
+          "height": 21
+        },
+        {
+          "text": "Network details",
+          "width": 318,
+          "height": 16
+        },
+        {
+          "text": "Open tasks",
+          "width": 85,
+          "height": 14
+        }
+      ]
+    },
+    {
+      "name": "loading-mobile",
+      "url": "http://127.0.0.1:3000/workspace",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        }
+      ]
+    },
+    {
+      "name": "task-access-error-mobile",
+      "url": "http://127.0.0.1:3000/workspace?task=00000000-0000-0000-0000-000000000000",
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "VECTOR.",
+          "width": 23,
+          "height": 27
+        },
+        {
+          "text": "Workspace",
+          "width": 50,
+          "height": 11
+        }
+      ]
+    },
+    {
+      "name": "workspace-desktop",
+      "url": "http://127.0.0.1:3000/workspace?view=overview",
+      "viewport": "1440x900",
+      "scrollWidth": 1440,
+      "horizontalOverflow": false,
+      "reducedMotion": true,
+      "activeAnimations": 0,
+      "undersizedControls": [
+        {
+          "text": "Understand the workflow",
+          "width": 138,
+          "height": 17
+        },
+        {
+          "text": "Workspace",
+          "width": 60,
+          "height": 14
+        },
+        {
+          "text": "Connect your wallet and role",
+          "width": 240,
+          "height": 14
+        },
+        {
+          "text": "Invite your participants",
+          "width": 212,
+          "height": 14
+        },
+        {
+          "text": "Open participation settings",
+          "width": 175,
+          "height": 14
+        }
+      ],
+      "accessibility": []
+    }
+  ],
+  "errors": []
+}

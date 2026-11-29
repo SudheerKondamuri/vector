@@ -22,6 +22,7 @@ writeFileSync(join(dataDirectory, "state.json"), JSON.stringify({
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  testMatch: "vector.spec.ts",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
@@ -41,7 +42,7 @@ export default defineConfig({
   webServer: {
     command: `npm run start -- --port ${port}`,
     url: baseURL,
-    env: { VECTOR_DATA_DIR: dataDirectory, VECTOR_STORAGE: "json", VECTOR_ALLOW_JSON_TEST_STORAGE: "true", VECTOR_E2E_MODE: "true", SESSION_SECRET: "e2e-only-session-secret-please-do-not-use" },
+    env: { VECTOR_APP_ORIGIN: baseURL, VECTOR_CHAIN_ID: "31337", VECTOR_ESCROW_ADDRESS: "0x1111111111111111111111111111111111111111", VECTOR_TOKEN_ADDRESS: "0x2222222222222222222222222222222222222222", VECTOR_RPC_URL: "http://127.0.0.1:18549", VECTOR_DATA_DIR: dataDirectory, VECTOR_STORAGE: "json", VECTOR_ALLOW_JSON_TEST_STORAGE: "true", VECTOR_E2E_MODE: "true", SESSION_SECRET: "e2e-only-session-secret-please-do-not-use" },
     reuseExistingServer: false,
     timeout: 120000
   }

@@ -1,0 +1,43 @@
+{
+  "date": "2026-10-14",
+  "scope": "invite-only reference software-work application",
+  "recordScope": "Earlier full-suite baseline preserved below; latestRebuild links bounded execution of the final source.",
+  "latestRebuild": {
+    "typecheck": "passed",
+    "scopedLint": "passed",
+    "productionBuild": "passed",
+    "browser": "bounded desktop/mobile rendered review passed; ui-final/evidence.json",
+    "workflow": "actual full CLI release passed; current-cli-workflow.json",
+    "runtime": "ready with normal policy restored; current-runtime.json",
+    "applicationImage": "existing container images predate final source"
+  },
+  "lint": "passed",
+  "typecheck": "passed",
+  "vitest": {
+    "files": 25,
+    "passed": 407
+  },
+  "legacyNodeTests": 4,
+  "foundry": {
+    "passed": 31,
+    "canonicalPolicyTests": 28,
+    "populatedInvariantCalls": 4096
+  },
+  "playwright": {
+    "passed": 10,
+    "viewports": [
+      "1440 desktop",
+      "iPhone13 mobile"
+    ],
+    "journeys": "real invited account, wallet ownership, tokens, committed draft/consent and downloads; separately mocked settlement display boundaries",
+    "axe": "landing,auth,task WCAG A/AA scans passed",
+    "keyboard": "focus checks passed",
+    "overflow": "none in covered pages"
+  },
+  "productionBuild": "passed",
+  "localSetup": "passed",
+  "composeConfiguration": "passed with synthetic settings",
+  "externalTestnet": "not executed",
+  "comparativeResearch": "not executed",
+  "independentHumanReplayStudy": "not executed"
+}

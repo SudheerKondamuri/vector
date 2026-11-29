@@ -1,0 +1,9 @@
+{
+  "taskId": "a84bfaa9-00da-4376-ae5f-9f10e7d5a124",
+  "distribution": "Settlement distribution\n\nAmounts follow the contract’s terminal state at the last confirmed checkpoint.\n\nReward paid to agent\n10 Test USDC\nReward recipient\n0xa89a2aea65a585237737115bb924a12b72538367\nPrimary reviewer fee paid\n0 Test USDC\nPrimary reviewer wallet\n0x4aaf58d6fad046b1269045f907437687150925b1\nBackup reviewer fee paid\n0 Test USDC\nBackup reviewer wallet\n0x66da6f2b5c87cf3d4fab7994389935e02c53b28b\nUnused fees refunded to sponsor\n2 Test USDC\nSponsor refund wallet\n0x7071b597e7b95d74ca4c995099bed8cfd23cebb7\n\nReview fees are paid only for an authorized decision recorded on chain, and transfer when the escrow settles. The last confirmed block is an observation checkpoint, not necessarily the settlement transaction’s block.",
+  "accessibility": [],
+  "viewport": "390x844",
+  "horizontalOverflow": false,
+  "policyBanner": "Accelerated local demonstration policy: each policy hour lasts 1 seconds. The exact committed deadlines below govern this task.",
+  "errors": []
+}

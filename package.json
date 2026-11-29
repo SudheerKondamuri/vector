@@ -13,14 +13,22 @@
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
-    "migrate": "node scripts/migrate.mjs",
+    "migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
     "backup": "node scripts/backup.mjs",
     "restore": "node scripts/restore.mjs",
-    "admin:create": "node scripts/create-admin.mjs",
-    "worker": "node --experimental-strip-types worker/index.ts",
-    "worker:once": "node --experimental-strip-types worker/index.ts --once",
+    "admin:create": "node --env-file-if-exists=.env.local scripts/create-admin.mjs",
+    "worker": "node --env-file-if-exists=.env.local --no-warnings worker/index.ts",
+    "worker:once": "node --env-file-if-exists=.env.local --no-warnings worker/index.ts --once",
     "verify:reference": "node scripts/reference-verify.mjs",
-    "check": "npm run lint && npm run typecheck && npm test"
+    "check": "npm run lint && npm run typecheck && npm test",
+    "vector": "node --no-warnings cli/vector.ts",
+    "chain:deploy": "node scripts/deploy-local.mjs",
+    "test:evidence:container": "node --no-warnings scripts/vector-evidence-smoke.mjs",
+    "test:workflow": "node --no-warnings scripts/vector-workflow-smoke.mjs",
+    "setup:local": "node --no-warnings scripts/setup-local.mjs",
+    "stop:local": "node --no-warnings scripts/stop-local.mjs",
+    "test:backup": "node --no-warnings scripts/vector-backup-smoke.mjs",
+    "abstract:pdf": "node --no-warnings scripts/generate-abstract-pdf.mjs"
   },
   "engines": {
     "node": ">=25.0.0"
@@ -42,8 +50,10 @@
     "pg": "^8.23.1",
     "react": "19.1.1",
     "react-dom": "19.1.1",
+    "shaders": "^4.0.4",
     "solc": "0.8.30",
     "tar": "^7.5.22",
+    "three": "^0.186.1",
     "viem": "^2.57.3"
   },
   "devDependencies": {
@@ -53,10 +63,11 @@
     "@types/pg": "^8.23.1",
     "@types/react": "19.1.16",
     "@types/react-dom": "19.1.9",
-    "@vitest/coverage-v8": "4.0.18",
+    "@types/three": "^0.186.0",
+    "@vitest/coverage-v8": "4.1.11",
     "eslint": "9.39.5",
     "eslint-config-next": "15.5.27",
     "typescript": "5.9.2",
-    "vitest": "4.0.18"
+    "vitest": "4.1.11"
   }
 }

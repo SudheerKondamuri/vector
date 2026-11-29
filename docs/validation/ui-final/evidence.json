@@ -1,0 +1,104 @@
+{
+  "date": "2026-10-14",
+  "contract": "contract.md: Follow the invited software workflow with visible next actions, frozen terms, inspectable evidence and confirmed settlement. Preserve the approved theme, readable long identifiers, accessible controls and responsive 1440x900 / 390x844 layouts.",
+  "targetViewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "scope": "Bounded local rendered review of the current application, using real operator and CLI demonstration participants. Browser interception was used only for loading and unavailable credential-service states. No persisted tasks, profiles, reviewer decisions or chain transactions were mutated by this review. A temporary unsigned browser draft was restored and then cleared.",
+  "accessibility": {
+    "status": "pass",
+    "evidence": "Local axe WCAG A/AA scans passed for home, auth, workspace, settings, task overview, evidence, review, settlement and history at the recorded viewports. The two low-contrast work-record label styles were corrected and the home scans passed afterward. Keyboard Tab from email reaches the password-visibility button with a visible solid focus outline. Input labels are connected. Reduced-motion emulation is active and captured surfaces have no running animations. Primary controls have suitable touch areas; small text links are separated from adjacent targets. See observations.json and task-observations.json. The terminal payout screen also passed its scoped mobile axe scan; see final-observations.json."
+  },
+  "responsive": {
+    "status": "pass",
+    "evidence": "Every captured page had document scrollWidth at or below its viewport width. Desktop columns become single-column mobile forms and records. Long task titles, UUIDs, addresses and transaction hashes wrap. Mobile workspace navigation scrolls within its own strip and all destinations were reached. Full-page screenshots and contact sheets were visually inspected."
+  },
+  "contentStates": {
+    "loading": {
+      "status": "pass",
+      "evidence": "A controlled 1.8-second bootstrap response delay rendered the stable workspace skeleton with aria-busy and loading label, then the real workspace. Artifact: loading-mobile.png."
+    },
+    "empty": {
+      "status": "pass",
+      "evidence": "The real operator account has no assigned tasks or profile. Tasks, Escrows and Evidence explain missing records and provide task/setup navigation. Artifacts: tasks-mobile.png, escrows-mobile.png, evidence-mobile.png."
+    },
+    "error": {
+      "status": "pass",
+      "evidence": "An inaccessible task ID displayed a specific API error and Retry while retaining workspace navigation. Returning to Overview succeeded. Artifact: task-access-error-mobile.png."
+    },
+    "partial": {
+      "status": "pass",
+      "evidence": "A controlled credential-list HTTP503 left account/profile/settings content visible, showed the credential error with Retry, and successfully loaded the real credential list after interception was removed. Artifacts: settings-partial-mobile.png and settings-recovered-mobile.png."
+    },
+    "success": {
+      "status": "pass",
+      "evidence": "Real operator and sponsor sign-in succeeded. Sponsor sign-in retained the requested task. The committed manifest downloaded successfully. The unsigned brief survived navigation to settings and a full reload, displayed its restored notice, and was cleared. The actual task showed passed verification, confirmed evidence commitment and a matching saved participant replay report. Artifacts: workspace-desktop.png, task-evidence-mobile.png, task-draft-restored-mobile.png. After natural local-chain finalization, the terminal panel displayed 10 Test USDC paid to the agent, zero reviewer fees paid, and 2 Test USDC in unused fees returned to the sponsor, matching this task\u2019s 1+1 reviewer budgets."
+    },
+    "permission": {
+      "status": "pass",
+      "evidence": "The home Settlement link opens the canonical Escrows destination, and unauthenticated access is gated by sign-in while preserving that destination. Invitation mode names the required invited email and verification; registration/recovery show the configured local inbox link, whose endpoint returned HTTP200. No wallet signatures or participation profile changes were requested by the review. Artifacts: auth-desktop.png, invitation-desktop.png, recovery-desktop.png."
+    }
+  },
+  "renderedEvidence": [
+    {
+      "viewport": "1440x900",
+      "artifact": "home-desktop.png",
+      "observation": "Corrected work-record contrast, meaningful workflow illustration and canonical Settlement link; no overflow."
+    },
+    {
+      "viewport": "390x844",
+      "artifact": "home-mobile.png",
+      "observation": "Home sections stack and text fits the narrow viewport."
+    },
+    {
+      "viewport": "1440x900",
+      "artifact": "workspace-desktop.png",
+      "observation": "Real operator workspace, setup guidance and empty counts."
+    },
+    {
+      "viewport": "390x844",
+      "artifact": "mobile-contact-sheet.png",
+      "observation": "Viewport crops of home, sign-in, workspace and settings; full captures remain adjacent."
+    },
+    {
+      "viewport": "1440x900",
+      "artifact": "task-overview-desktop.png",
+      "observation": "Real committed accelerated task with fixed scope, reviewers and passing baseline."
+    },
+    {
+      "viewport": "390x844",
+      "artifact": "task-content-contact-sheet.png",
+      "observation": "Real task brief, evidence, transaction settlement and complete history content with wrapping identifiers."
+    },
+    {
+      "viewport": "1440x900",
+      "artifact": "task-evidence-desktop.png",
+      "observation": "Actual verification and saved same-host participant replay comparison, with independence limitations visible."
+    },
+    {
+      "viewport": "390x844",
+      "artifact": "task-history-mobile.png",
+      "observation": "Complete chronological event history and export control remain usable on mobile."
+    },
+    {
+      "viewport": "1440x900",
+      "artifact": "task-final-desktop.png",
+      "observation": "Real released task with confirmed terminal distribution and transaction record."
+    },
+    {
+      "viewport": "390x844",
+      "artifact": "payouts-mobile.png",
+      "observation": "Final distribution: agent reward10TestUSDC, reviewer fees0+0, sponsor unused-fee refund2TestUSDC; wallet identifiers wrap."
+    }
+  ],
+  "limitations": [
+    "This record does not assert a comprehensive regression suite, external testnet acceptance, independent human replay or independent agent solving.",
+    "Wallet-extension signing and transaction execution were not performed in this browser review; the companion CLI demonstration exercises the real local chain separately.",
+    "Email verification and recovery links were inspected but were not consumed through this browser review. The local invitation and verification workflow is exercised by the companion CLI demonstration.",
+    "Screenshots show the Next development server, including its development overlay button."
+  ],
+  "validationNotes": [
+    "The first terminal-capture login attempt received HTTP503; immediate availability check and subsequent complete capture succeeded. No new browser runtime errors were observed."
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "date": "2026-10-14T18:12:10.434Z",
+  "passed": true,
+  "app": "http://127.0.0.1:3000",
+  "homeHttpStatus": 200,
+  "readiness": {
+    "status": "ready",
+    "storage": "postgres",
+    "chainConfigured": true,
+    "time": "2026-10-14T18:11:59.904Z"
+  },
+  "policyUnitSeconds": 3600,
+  "localInboxUrl": "http://127.0.0.1:8025",
+  "taskId": "a84bfaa9-00da-4376-ae5f-9f10e7d5a124",
+  "taskStatus": "released",
+  "typecheck": "passed",
+  "scopedLint": "passed",
+  "productionBuild": "passed",
+  "workspaceFirstLoadKb": 150,
+  "developmentOutput": ".next-dev/3000",
+  "productionOutput": ".next",
+  "applicationContainerImages": "not rebuilt from final source",
+  "cliEvidence": "current-cli-workflow.json",
+  "uiEvidence": "ui-final/evidence.json"
+}

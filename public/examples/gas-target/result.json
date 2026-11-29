@@ -1,0 +1,345 @@
+{
+  "id": "f163486a-1dd4-4afc-b60c-c952a3760c39",
+  "source": "reference-run",
+  "outcome": "passed",
+  "engine": "EthereumJS VM 10.1.3 / EVM 10.1.3 (real offline message execution)",
+  "environment": "Node v26.8.1; solc 0.8.30+commit.73712a01.Emscripten.clang; @ethereumjs/common 10.1.3; @ethereumjs/util 10.1.3; optimizer enabled/runs=200; viaIR=false; EVM shanghai / mainnet Shanghai; metadata hash=none/CBOR=false",
+  "generatedAt": "2026-11-22T10:06:05.330Z",
+  "artifactHash": "0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352",
+  "checks": [
+    {
+      "name": "Reference fixture eligibility",
+      "passed": true,
+      "detail": "Local execution is restricted to the built-in reference fixture and a submission belonging to the requested task."
+    },
+    {
+      "name": "Immutable reference base label",
+      "passed": true,
+      "detail": "Task and patch must use the bundled synthetic reference label 1111111111111111111111111111111111111111; source integrity is separately checked by SHA256."
+    },
+    {
+      "name": "Immutable reference source scope",
+      "passed": true,
+      "detail": "The local reference scope must be exactly [src/GasTarget.sol]."
+    },
+    {
+      "name": "Finite improvement threshold",
+      "passed": true,
+      "detail": "Threshold must be a finite percentage from 0 to 100; a strictly positive measured saving is always required."
+    },
+    {
+      "name": "Submission artifact SHA256",
+      "passed": true,
+      "detail": "UTF-8 patch SHA256 0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352; artifact bound 100KB."
+    },
+    {
+      "name": "Patch hunk and loop-only scope validation",
+      "passed": true,
+      "detail": "Unified hunks match the pinned fixture; immutable contract, pragma, pure interface and n <= 1000 guard are retained."
+    },
+    {
+      "name": "Pinned compiler and EVM versions",
+      "passed": true,
+      "detail": "solc 0.8.30+commit.73712a01; EthereumJS VM/EVM/Common/Util 10.1.3; Shanghai."
+    },
+    {
+      "name": "Pinned fixture SHA256 and loop-only scope",
+      "passed": true,
+      "detail": "baseline source SHA256 ebfd7c3bdd5c3d7456a97f667c90d16e8e3f025a3b5b217f77d2284f5c3fdfc5; only src/GasTarget.sol's sum loop is editable."
+    },
+    {
+      "name": "Baseline compilation",
+      "passed": true,
+      "detail": "Pinned solc produced ABI, creation and runtime bytecode using identical fixed settings."
+    },
+    {
+      "name": "Candidate compilation",
+      "passed": true,
+      "detail": "Pinned solc produced ABI, creation and runtime bytecode using identical fixed settings."
+    },
+    {
+      "name": "ABI and selector matching",
+      "passed": true,
+      "detail": "Candidate must preserve the baseline's pure sum(uint256) -> uint256 ABI and method selectors."
+    },
+    {
+      "name": "No external calls or mutable state",
+      "passed": true,
+      "detail": "Runtime opcode scan (skipping PUSH data) found no calls, creates, storage, logs or self-destruct."
+    },
+    {
+      "name": "Creation bytecode deployment",
+      "passed": true,
+      "detail": "Creation bytecode executed in separate identical fresh VMs; stored runtime matches compiler output."
+    },
+    {
+      "name": "Deployment gas no regression",
+      "passed": true,
+      "detail": "Baseline 46697; candidate 38285 EVM gas."
+    },
+    {
+      "name": "Behavior sum(0)",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(0)",
+      "passed": true,
+      "detail": "Baseline 309; candidate 309 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(1)",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(1)",
+      "passed": true,
+      "detail": "Baseline 432; candidate 364 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(2)",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(2)",
+      "passed": true,
+      "detail": "Baseline 555; candidate 419 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(10)",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(10)",
+      "passed": true,
+      "detail": "Baseline 1539; candidate 859 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(32)",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(32)",
+      "passed": true,
+      "detail": "Baseline 4245; candidate 2069 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(100)",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(100)",
+      "passed": true,
+      "detail": "Baseline 12609; candidate 5809 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(999)",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(999)",
+      "passed": true,
+      "detail": "Baseline 123186; candidate 55254 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(1000)",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(1000)",
+      "passed": true,
+      "detail": "Baseline 123309; candidate 55309 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(1001) revert",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(1001) revert",
+      "passed": true,
+      "detail": "Baseline 326; candidate 326 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior sum(uint256 max) revert",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression sum(uint256 max) revert",
+      "passed": true,
+      "detail": "Baseline 326; candidate 326 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior empty calldata revert",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression empty calldata revert",
+      "passed": true,
+      "detail": "Baseline 68; candidate 68 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior truncated argument revert",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression truncated argument revert",
+      "passed": true,
+      "detail": "Baseline 157; candidate 157 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Behavior unknown selector revert",
+      "passed": true,
+      "detail": "Both outputs and exceptions match each other and the independently calculated arithmetic/revert oracle."
+    },
+    {
+      "name": "Gas no regression unknown selector revert",
+      "passed": true,
+      "detail": "Baseline 101; candidate 101 execution gas; fixed 1,000,000 gas limit."
+    },
+    {
+      "name": "Aggregate improvement threshold",
+      "passed": true,
+      "detail": "Sum of 13 fixed-call execution gas (equal weight per call; deployment excluded): 267162 -> 121370, 54.570635%; requires a positive saving and >= 10%."
+    },
+    {
+      "name": "Measured reference result eligibility",
+      "passed": true,
+      "detail": "Pass requires actual complete metrics, a correct aggregate, a positive threshold-qualified saving, no per-case regression and every behavioral/compiler check passing."
+    }
+  ],
+  "metrics": [
+    {
+      "name": "Deployment execution (includes code deposit)",
+      "baseline": 46697,
+      "candidate": 38285,
+      "improvementPct": 18.01400518234576
+    },
+    {
+      "name": "sum(0)",
+      "baseline": 309,
+      "candidate": 309,
+      "improvementPct": 0
+    },
+    {
+      "name": "sum(1)",
+      "baseline": 432,
+      "candidate": 364,
+      "improvementPct": 15.74074074074074
+    },
+    {
+      "name": "sum(2)",
+      "baseline": 555,
+      "candidate": 419,
+      "improvementPct": 24.504504504504503
+    },
+    {
+      "name": "sum(10)",
+      "baseline": 1539,
+      "candidate": 859,
+      "improvementPct": 44.184535412605584
+    },
+    {
+      "name": "sum(32)",
+      "baseline": 4245,
+      "candidate": 2069,
+      "improvementPct": 51.2603062426384
+    },
+    {
+      "name": "sum(100)",
+      "baseline": 12609,
+      "candidate": 5809,
+      "improvementPct": 53.929732730589265
+    },
+    {
+      "name": "sum(999)",
+      "baseline": 123186,
+      "candidate": 55254,
+      "improvementPct": 55.14587696653841
+    },
+    {
+      "name": "sum(1000)",
+      "baseline": 123309,
+      "candidate": 55309,
+      "improvementPct": 55.14601529490953
+    },
+    {
+      "name": "sum(1001) revert",
+      "baseline": 326,
+      "candidate": 326,
+      "improvementPct": 0
+    },
+    {
+      "name": "sum(uint256 max) revert",
+      "baseline": 326,
+      "candidate": 326,
+      "improvementPct": 0
+    },
+    {
+      "name": "empty calldata revert",
+      "baseline": 68,
+      "candidate": 68,
+      "improvementPct": 0
+    },
+    {
+      "name": "truncated argument revert",
+      "baseline": 157,
+      "candidate": 157,
+      "improvementPct": 0
+    },
+    {
+      "name": "unknown selector revert",
+      "baseline": 101,
+      "candidate": 101,
+      "improvementPct": 0
+    },
+    {
+      "name": "Aggregate fixed calls",
+      "baseline": 267162,
+      "candidate": 121370,
+      "improvementPct": 54.57063504540316
+    }
+  ],
+  "logs": [
+    "{\"event\":\"environment\",\"versions\":{\"node\":\"v26.8.1\",\"solc\":\"0.8.30+commit.73712a01.Emscripten.clang\",\"vm\":\"10.1.3\",\"evm\":\"10.1.3\",\"common\":\"10.1.3\",\"util\":\"10.1.3\"},\"settings\":{\"optimizer\":{\"enabled\":true,\"runs\":200},\"viaIR\":false,\"evmVersion\":\"shanghai\",\"metadata\":{\"bytecodeHash\":\"none\",\"appendCBOR\":false},\"outputSelection\":{\"*\":{\"*\":[\"abi\",\"evm.bytecode.object\",\"evm.deployedBytecode.object\",\"evm.methodIdentifiers\"]}}},\"settingsSha256\":\"6ce5d2456bf1adc390906512a060719b8d983ff94b9c4ccd75be1d726ce725db\",\"environmentKeys\":[\"LANG\",\"LC_ALL\",\"NODE_ENV\",\"TZ\"]}",
+    "{\"event\":\"source-integrity\",\"referenceCommit\":\"1111111111111111111111111111111111111111\",\"commitIsSyntheticLabel\":true,\"path\":\"src/GasTarget.sol\",\"artifactSha256\":\"0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352\",\"baselineSourceSha256\":\"ebfd7c3bdd5c3d7456a97f667c90d16e8e3f025a3b5b217f77d2284f5c3fdfc5\",\"candidateSourceSha256\":\"735d0e2bcffe86d58c17a995d7bfd70db116faa26d4d9c277f5ebfd8ef7294d8\"}",
+    "{\"event\":\"compiled\",\"source\":\"Baseline\",\"creationBytes\":260,\"runtimeBytes\":233,\"runtimeHexSha256\":\"6a54c9592132b04b84f0226aed16260157d4b9fa238dab5b3c6b619546bce7c8\"}",
+    "{\"event\":\"compiled\",\"source\":\"Candidate\",\"creationBytes\":217,\"runtimeBytes\":191,\"runtimeHexSha256\":\"4c086de045e94fe91da25dc676eaa7ebc0e946a9447f0b2cc2765eec497f39e2\"}",
+    "{\"event\":\"deployment\",\"source\":\"Baseline\",\"gas\":46697,\"address\":\"0x351888951695dc68547cfda22ae5d8bae8ab3b7a\",\"runtimeMatchesCompiler\":true}",
+    "{\"event\":\"deployment\",\"source\":\"Candidate\",\"gas\":38285,\"address\":\"0x351888951695dc68547cfda22ae5d8bae8ab3b7a\",\"runtimeMatchesCompiler\":true}",
+    "{\"event\":\"case\",\"name\":\"sum(0)\",\"equivalent\":true,\"expectedOutput\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"expectedException\":null,\"baseline\":{\"gas\":309,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"exception\":null},\"candidate\":{\"gas\":309,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"exception\":null}}",
+    "{\"event\":\"case\",\"name\":\"sum(1)\",\"equivalent\":true,\"expectedOutput\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"expectedException\":null,\"baseline\":{\"gas\":432,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"exception\":null},\"candidate\":{\"gas\":364,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"exception\":null}}",
+    "{\"event\":\"case\",\"name\":\"sum(2)\",\"equivalent\":true,\"expectedOutput\":\"0x0000000000000000000000000000000000000000000000000000000000000001\",\"expectedException\":null,\"baseline\":{\"gas\":555,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000000001\",\"exception\":null},\"candidate\":{\"gas\":419,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000000001\",\"exception\":null}}",
+    "{\"event\":\"case\",\"name\":\"sum(10)\",\"equivalent\":true,\"expectedOutput\":\"0x000000000000000000000000000000000000000000000000000000000000002d\",\"expectedException\":null,\"baseline\":{\"gas\":1539,\"output\":\"0x000000000000000000000000000000000000000000000000000000000000002d\",\"exception\":null},\"candidate\":{\"gas\":859,\"output\":\"0x000000000000000000000000000000000000000000000000000000000000002d\",\"exception\":null}}",
+    "{\"event\":\"case\",\"name\":\"sum(32)\",\"equivalent\":true,\"expectedOutput\":\"0x00000000000000000000000000000000000000000000000000000000000001f0\",\"expectedException\":null,\"baseline\":{\"gas\":4245,\"output\":\"0x00000000000000000000000000000000000000000000000000000000000001f0\",\"exception\":null},\"candidate\":{\"gas\":2069,\"output\":\"0x00000000000000000000000000000000000000000000000000000000000001f0\",\"exception\":null}}",
+    "{\"event\":\"case\",\"name\":\"sum(100)\",\"equivalent\":true,\"expectedOutput\":\"0x0000000000000000000000000000000000000000000000000000000000001356\",\"expectedException\":null,\"baseline\":{\"gas\":12609,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000001356\",\"exception\":null},\"candidate\":{\"gas\":5809,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000001356\",\"exception\":null}}",
+    "{\"event\":\"case\",\"name\":\"sum(999)\",\"equivalent\":true,\"expectedOutput\":\"0x0000000000000000000000000000000000000000000000000000000000079b45\",\"expectedException\":null,\"baseline\":{\"gas\":123186,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000079b45\",\"exception\":null},\"candidate\":{\"gas\":55254,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000079b45\",\"exception\":null}}",
+    "{\"event\":\"case\",\"name\":\"sum(1000)\",\"equivalent\":true,\"expectedOutput\":\"0x0000000000000000000000000000000000000000000000000000000000079f2c\",\"expectedException\":null,\"baseline\":{\"gas\":123309,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000079f2c\",\"exception\":null},\"candidate\":{\"gas\":55309,\"output\":\"0x0000000000000000000000000000000000000000000000000000000000079f2c\",\"exception\":null}}",
+    "{\"event\":\"case\",\"name\":\"sum(1001) revert\",\"equivalent\":true,\"expectedOutput\":\"0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000b6e20746f6f206c61726765000000000000000000000000000000000000000000\",\"expectedException\":\"revert\",\"baseline\":{\"gas\":326,\"output\":\"0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000b6e20746f6f206c61726765000000000000000000000000000000000000000000\",\"exception\":\"revert\"},\"candidate\":{\"gas\":326,\"output\":\"0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000b6e20746f6f206c61726765000000000000000000000000000000000000000000\",\"exception\":\"revert\"}}",
+    "{\"event\":\"case\",\"name\":\"sum(uint256 max) revert\",\"equivalent\":true,\"expectedOutput\":\"0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000b6e20746f6f206c61726765000000000000000000000000000000000000000000\",\"expectedException\":\"revert\",\"baseline\":{\"gas\":326,\"output\":\"0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000b6e20746f6f206c61726765000000000000000000000000000000000000000000\",\"exception\":\"revert\"},\"candidate\":{\"gas\":326,\"output\":\"0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000b6e20746f6f206c61726765000000000000000000000000000000000000000000\",\"exception\":\"revert\"}}",
+    "{\"event\":\"case\",\"name\":\"empty calldata revert\",\"equivalent\":true,\"expectedOutput\":\"0x\",\"expectedException\":\"revert\",\"baseline\":{\"gas\":68,\"output\":\"0x\",\"exception\":\"revert\"},\"candidate\":{\"gas\":68,\"output\":\"0x\",\"exception\":\"revert\"}}",
+    "{\"event\":\"case\",\"name\":\"truncated argument revert\",\"equivalent\":true,\"expectedOutput\":\"0x\",\"expectedException\":\"revert\",\"baseline\":{\"gas\":157,\"output\":\"0x\",\"exception\":\"revert\"},\"candidate\":{\"gas\":157,\"output\":\"0x\",\"exception\":\"revert\"}}",
+    "{\"event\":\"case\",\"name\":\"unknown selector revert\",\"equivalent\":true,\"expectedOutput\":\"0x\",\"expectedException\":\"revert\",\"baseline\":{\"gas\":101,\"output\":\"0x\",\"exception\":\"revert\"},\"candidate\":{\"gas\":101,\"output\":\"0x\",\"exception\":\"revert\"}}",
+    "{\"event\":\"aggregate\",\"caseCount\":13,\"baseline\":267162,\"candidate\":121370,\"improvementPct\":54.57063504540316,\"minImprovementPct\":10,\"weighting\":\"sum of fixed calls; equal weight per call; deployment excluded\"}"
+  ],
+  "limitations": [
+    "Controlled bundled reference verifier: not a hostile-code sandbox or security audit; do not expose it as arbitrary public code execution.",
+    "Only the pinned built-in GasTarget sum loop is locally runnable. No repository fetching, imports, shell scripts, git apply or network installations are executed.",
+    "Finite fixed arithmetic and revert cases do not prove correctness for arbitrary code. Sponsor review remains required.",
+    "Gas is actual Shanghai EVM message execution gas; calls exclude transaction intrinsic/calldata gas and fees. Deployment code-deposit gas is shown separately.",
+    "The 111… reference commit is a synthetic fixture label, not a fetched Git commit. Baseline SHA256 is pinned and recorded independently.",
+    "Child process has a 30-second deadline, 512MiB Node heap limit, capped stdin/stdout/stderr and a minimal environment. This is not OS-level CPU, RSS or filesystem isolation."
+  ],
+  "replayCommand": "node scripts/reference-verify.mjs --patch ./downloaded.patch --min-improvement 10 --artifact-sha256 0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352",
+  "elapsedMs": 3136
+}

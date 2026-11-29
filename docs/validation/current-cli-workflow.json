@@ -1,0 +1,615 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-10-14T18:19:07.883Z",
+  "passed": true,
+  "validation": "Actual CLI processes against the existing local application, PostgreSQL, Mailpit, pinned Docker verifier and Anvil. Existing installation and records retained.",
+  "scope": {
+    "localOnly": true,
+    "fixtureArtifact": true,
+    "independentAgentSolving": false,
+    "independentOperators": false,
+    "replayOnSameHost": true,
+    "publicTestnet": false
+  },
+  "task": {
+    "id": "a84bfaa9-00da-4376-ae5f-9f10e7d5a124",
+    "status": "released",
+    "manifestHash": "0xdc20202da79b9782cff3d20f4a8bca36d50d4b7397e25c82463c8658ee027ad1",
+    "submissionId": "7d62a5bc-51bf-49cc-94fb-1a604d81b83a",
+    "evidenceRoot": "sha256:af7a299e21319847939d990c60473e6fae6d62d7521d0c9989fa5814f0190bf6"
+  },
+  "services": {
+    "app": "http://127.0.0.1:3000",
+    "inbox": "http://127.0.0.1:8025",
+    "rpc": "http://127.0.0.1:8545",
+    "verifierImage": "sha256:4a92b55ee871fdb64e364bc06579b6d0cd71582da2dac874c3be25bc57242b0d"
+  },
+  "onboarding": {
+    "source": ".vector/cli-demo-1792000709025-4718ad/report.json",
+    "realInvitations": 4,
+    "realRegistrations": 4,
+    "emailsVerified": 4,
+    "distinctWalletProfiles": 4,
+    "delivery": "Actual SMTP delivery to owned local Mailpit inbox; registration and verification tokens consumed from delivered messages",
+    "accounts": {
+      "sponsor": {
+        "id": "ee05f5d9-12e7-4119-98f0-dfd26801a334",
+        "address": "0x7071b597e7b95D74ca4c995099BED8Cfd23CEbB7",
+        "email": "cli-sponsor-1792000709025-4718ad@vector.local.test"
+      },
+      "agent": {
+        "id": "03636fc2-be99-4601-91ce-3f6da7637dd4",
+        "address": "0xA89A2AeA65A585237737115bb924a12b72538367",
+        "email": "cli-agent-1792000709025-4718ad@vector.local.test"
+      },
+      "primary": {
+        "id": "94afde47-b3c7-40f3-bc66-965379f106e7",
+        "address": "0x4AaF58D6fad046b1269045F907437687150925b1",
+        "email": "cli-primary-1792000709025-4718ad@vector.local.test"
+      },
+      "backup": {
+        "id": "4ef55cdf-956f-4f86-82bc-aba37f701fb1",
+        "address": "0x66da6f2B5c87cF3D4FAB7994389935e02c53b28B",
+        "email": "cli-backup-1792000709025-4718ad@vector.local.test"
+      }
+    },
+    "commands": [
+      {
+        "index": 1,
+        "role": "admin",
+        "command": "account login"
+      },
+      {
+        "index": 2,
+        "role": "admin",
+        "command": "invitation create"
+      },
+      {
+        "index": 3,
+        "role": "sponsor",
+        "command": "account register"
+      },
+      {
+        "index": 4,
+        "role": "sponsor",
+        "command": "account verify-email"
+      },
+      {
+        "index": 5,
+        "role": "sponsor",
+        "command": "auth status"
+      },
+      {
+        "index": 6,
+        "role": "admin",
+        "command": "invitation create"
+      },
+      {
+        "index": 7,
+        "role": "agent",
+        "command": "account register"
+      },
+      {
+        "index": 8,
+        "role": "agent",
+        "command": "account verify-email"
+      },
+      {
+        "index": 9,
+        "role": "agent",
+        "command": "auth status"
+      },
+      {
+        "index": 10,
+        "role": "admin",
+        "command": "invitation create"
+      },
+      {
+        "index": 11,
+        "role": "primary",
+        "command": "account register"
+      },
+      {
+        "index": 12,
+        "role": "primary",
+        "command": "account verify-email"
+      },
+      {
+        "index": 13,
+        "role": "primary",
+        "command": "auth status"
+      },
+      {
+        "index": 14,
+        "role": "admin",
+        "command": "invitation create"
+      },
+      {
+        "index": 15,
+        "role": "backup",
+        "command": "account register"
+      },
+      {
+        "index": 16,
+        "role": "backup",
+        "command": "account verify-email"
+      },
+      {
+        "index": 17,
+        "role": "backup",
+        "command": "auth status"
+      },
+      {
+        "index": 18,
+        "role": "sponsor",
+        "command": "profile challenge"
+      },
+      {
+        "index": 19,
+        "role": "sponsor",
+        "command": "profile save"
+      },
+      {
+        "index": 20,
+        "role": "agent",
+        "command": "profile challenge"
+      },
+      {
+        "index": 21,
+        "role": "agent",
+        "command": "profile save"
+      },
+      {
+        "index": 22,
+        "role": "primary",
+        "command": "profile challenge"
+      },
+      {
+        "index": 23,
+        "role": "primary",
+        "command": "profile save"
+      },
+      {
+        "index": 24,
+        "role": "backup",
+        "command": "profile challenge"
+      },
+      {
+        "index": 25,
+        "role": "backup",
+        "command": "profile save"
+      }
+    ]
+  },
+  "lifecycle": {
+    "startedAt": "2026-10-14T18:02:02.700Z",
+    "completedAt": "2026-10-14T18:06:42.816Z",
+    "stages": [
+      {
+        "stage": "checking existing local services and operator login",
+        "at": "2026-10-14T18:02:02.700Z"
+      },
+      {
+        "stage": "reusing the four accounts already registered and email-verified by the preceding real CLI run",
+        "at": "2026-10-14T18:02:11.758Z"
+      },
+      {
+        "stage": "checking the already linked external test wallets",
+        "at": "2026-10-14T18:02:18.378Z"
+      },
+      {
+        "stage": "creating a real immutable task and recording both reviewer consents",
+        "at": "2026-10-14T18:02:23.686Z"
+      },
+      {
+        "stage": "signing and confirming token approval, escrow funding and reservation",
+        "at": "2026-10-14T18:02:34.354Z"
+      },
+      {
+        "stage": "uploading the actual artifact and waiting for the installed pinned verifier",
+        "at": "2026-10-14T18:02:43.231Z"
+      },
+      {
+        "stage": "replaying the exported evidence and saving a real comparison report",
+        "at": "2026-10-14T18:02:59.356Z"
+      },
+      {
+        "stage": "externally signing verification and recording the sponsor acceptance proposal",
+        "at": "2026-10-14T18:03:06.169Z"
+      },
+      {
+        "stage": "waiting for the actual accelerated challenge deadline without changing chain time",
+        "at": "2026-10-14T18:03:14.159Z"
+      },
+      {
+        "stage": "finalizing the actual escrow and exporting complete persisted history",
+        "at": "2026-10-14T18:06:35.068Z"
+      },
+      {
+        "stage": "complete: task a84bfaa9-00da-4376-ae5f-9f10e7d5a124, released with 7 confirmed transactions",
+        "at": "2026-10-14T18:06:42.816Z"
+      }
+    ],
+    "commands": [
+      {
+        "index": 1,
+        "role": "admin",
+        "command": "account login"
+      },
+      {
+        "index": 2,
+        "role": "sponsor",
+        "command": "auth status"
+      },
+      {
+        "index": 3,
+        "role": "agent",
+        "command": "auth status"
+      },
+      {
+        "index": 4,
+        "role": "primary",
+        "command": "auth status"
+      },
+      {
+        "index": 5,
+        "role": "backup",
+        "command": "auth status"
+      },
+      {
+        "index": 6,
+        "role": "sponsor",
+        "command": "profile inspect"
+      },
+      {
+        "index": 7,
+        "role": "agent",
+        "command": "profile inspect"
+      },
+      {
+        "index": 8,
+        "role": "primary",
+        "command": "profile inspect"
+      },
+      {
+        "index": 9,
+        "role": "backup",
+        "command": "profile inspect"
+      },
+      {
+        "index": 10,
+        "role": "sponsor",
+        "command": "directory list"
+      },
+      {
+        "index": 11,
+        "role": "sponsor",
+        "command": "task create"
+      },
+      {
+        "index": 12,
+        "role": "primary",
+        "command": "task consent"
+      },
+      {
+        "index": 13,
+        "role": "backup",
+        "command": "task consent"
+      },
+      {
+        "index": 14,
+        "role": "sponsor",
+        "command": "task inspect"
+      },
+      {
+        "index": 15,
+        "role": "sponsor",
+        "command": "task inspect"
+      },
+      {
+        "index": 16,
+        "role": "sponsor",
+        "command": "task inspect"
+      },
+      {
+        "index": 17,
+        "role": "sponsor",
+        "command": "task inspect"
+      },
+      {
+        "index": 18,
+        "role": "sponsor",
+        "command": "escrow approve"
+      },
+      {
+        "index": 19,
+        "role": "sponsor",
+        "command": "transaction record"
+      },
+      {
+        "index": 20,
+        "role": "sponsor",
+        "command": "task sync"
+      },
+      {
+        "index": 21,
+        "role": "sponsor",
+        "command": "escrow fund"
+      },
+      {
+        "index": 22,
+        "role": "sponsor",
+        "command": "transaction record"
+      },
+      {
+        "index": 23,
+        "role": "sponsor",
+        "command": "task sync"
+      },
+      {
+        "index": 24,
+        "role": "agent",
+        "command": "task reserve"
+      },
+      {
+        "index": 25,
+        "role": "agent",
+        "command": "transaction record"
+      },
+      {
+        "index": 26,
+        "role": "agent",
+        "command": "task sync"
+      },
+      {
+        "index": 27,
+        "role": "agent",
+        "command": "task download"
+      },
+      {
+        "index": 28,
+        "role": "agent",
+        "command": "task manifest"
+      },
+      {
+        "index": 29,
+        "role": "agent",
+        "command": "submission create"
+      },
+      {
+        "index": 30,
+        "role": "sponsor",
+        "command": "task inspect"
+      },
+      {
+        "index": 31,
+        "role": "sponsor",
+        "command": "task inspect"
+      },
+      {
+        "index": 32,
+        "role": "sponsor",
+        "command": "task inspect"
+      },
+      {
+        "index": 33,
+        "role": "sponsor",
+        "command": "task inspect"
+      },
+      {
+        "index": 34,
+        "role": "agent",
+        "command": "submission status"
+      },
+      {
+        "index": 35,
+        "role": "agent",
+        "command": "evidence export"
+      },
+      {
+        "index": 36,
+        "role": "agent",
+        "command": "submission commit"
+      },
+      {
+        "index": 37,
+        "role": "agent",
+        "command": "transaction record"
+      },
+      {
+        "index": 38,
+        "role": "agent",
+        "command": "task sync"
+      },
+      {
+        "index": 39,
+        "role": "primary",
+        "command": "evidence replay"
+      },
+      {
+        "index": 40,
+        "role": "primary",
+        "command": "evidence import"
+      },
+      {
+        "index": 41,
+        "role": "primary",
+        "command": "review attest"
+      },
+      {
+        "index": 42,
+        "role": "primary",
+        "command": "transaction plan"
+      },
+      {
+        "index": 43,
+        "role": "primary",
+        "command": "transaction record"
+      },
+      {
+        "index": 44,
+        "role": "primary",
+        "command": "task sync"
+      },
+      {
+        "index": 45,
+        "role": "sponsor",
+        "command": "proposal create"
+      },
+      {
+        "index": 46,
+        "role": "sponsor",
+        "command": "transaction record"
+      },
+      {
+        "index": 47,
+        "role": "sponsor",
+        "command": "task sync"
+      },
+      {
+        "index": 48,
+        "role": "backup",
+        "command": "escrow finalize"
+      },
+      {
+        "index": 49,
+        "role": "backup",
+        "command": "transaction record"
+      },
+      {
+        "index": 50,
+        "role": "backup",
+        "command": "task sync"
+      },
+      {
+        "index": 51,
+        "role": "sponsor",
+        "command": "escrow inspect"
+      },
+      {
+        "index": 52,
+        "role": "sponsor",
+        "command": "task history"
+      },
+      {
+        "index": 53,
+        "role": "agent",
+        "command": "evidence export"
+      }
+    ],
+    "confirmedTransactions": 7,
+    "transactions": [
+      {
+        "action": "approve",
+        "role": "sponsor",
+        "hash": "0x4ef3111a6e74fdad8d000e8eb1cf8f03c14ce807344cfc1ce582352e94444145",
+        "blockNumber": "21",
+        "status": "confirmed"
+      },
+      {
+        "action": "fund",
+        "role": "sponsor",
+        "hash": "0xe68024452eb09749efdc3be3548b6f82fe3b4f730a15a42ca62fb5363e0f058a",
+        "blockNumber": "22",
+        "status": "confirmed"
+      },
+      {
+        "action": "reserve",
+        "role": "agent",
+        "hash": "0xa23fd9d94bf37fa5ca9c9b94aaae0271711dcfe3e62749b013a39a66f9d22385",
+        "blockNumber": "23",
+        "status": "confirmed"
+      },
+      {
+        "action": "submit",
+        "role": "agent",
+        "hash": "0x0aca70d440891c0e201f8104faec304e401cb076637e3b15287ac41a4632ed96",
+        "blockNumber": "24",
+        "status": "confirmed"
+      },
+      {
+        "action": "attest",
+        "role": "primary",
+        "hash": "0x9565bc77ece898fb281f472fd3b47fb7a7c0c91e4c654a58f65e164ac83297c9",
+        "blockNumber": "25",
+        "status": "confirmed"
+      },
+      {
+        "action": "propose",
+        "role": "sponsor",
+        "hash": "0x6b9541d598c849520cbe10ef159de7827159af884bc0fab2379cc9c300f7af84",
+        "blockNumber": "26",
+        "status": "confirmed"
+      },
+      {
+        "action": "finalize",
+        "role": "backup",
+        "hash": "0x8b9f2728ca727f402e01d66ade9002e1aa28d1398bfd302f5140b4afcb36d8fc",
+        "blockNumber": "28",
+        "status": "confirmed"
+      }
+    ]
+  },
+  "verification": {
+    "outcome": "passed",
+    "checks": 35,
+    "metrics": 15,
+    "attempts": 1,
+    "runnerMode": "container"
+  },
+  "preflight": {
+    "status": "passed",
+    "attempts": 1,
+    "runnerMode": "container"
+  },
+  "replay": {
+    "diagnosis": "matching",
+    "recordId": "e1b02ff9-38e9-4467-a65d-36fc8d8a25c9",
+    "independentOperator": false,
+    "sameHost": true
+  },
+  "settlement": {
+    "agentRewardAtomic": "10000000",
+    "unusedReviewerFeesReturnedAtomic": "2000000",
+    "sponsorNetCostAtomic": "10000000"
+  },
+  "timing": {
+    "policyUnitSeconds": 1,
+    "processOnlyOverride": true,
+    "environmentFileUnchanged": true,
+    "actualChallengeWaitMs": 200890,
+    "chainTimeAdvancedSeconds": "0",
+    "chainWarpUsed": false
+  },
+  "evidence": {
+    "frozenEvidenceUnchanged": true,
+    "historyEvents": 27,
+    "fullHistoryExport": true,
+    "artifactSource": "fixtures/reference/optimized.patch",
+    "patch": ".vector/cli-demo-1792000922664-fb30cc/solution.patch",
+    "bundle": ".vector/cli-demo-1792000922664-fb30cc/evidence.json",
+    "replayedResult": ".vector/cli-demo-1792000922664-fb30cc/replayed.json",
+    "history": ".vector/cli-demo-1792000922664-fb30cc/history.json",
+    "privateRunReport": ".vector/cli-demo-1792000922664-fb30cc/report.json"
+  },
+  "interruptedTask": {
+    "id": "dcfde849-e01a-41d6-8659-c758ff6ef635",
+    "status": "refunded",
+    "onChainSubmitted": false,
+    "artifactUploaded": true,
+    "reason": "Application restart interrupted the first demonstration after funding, reservation and artifact upload; its immutable normal-policy task is retained.",
+    "submissionCutoff": "2026-10-14T18:19:02.000Z",
+    "refund": {
+      "status": "confirmed",
+      "method": "Wait until the original no-submission cutoff, then externally sign the CLI refund plan and confirm it on chain.",
+      "notBefore": "2026-10-14T18:19:02.000Z",
+      "watcherReport": ".vector/cli-demo-1792000709025-4718ad/recovery-report.json",
+      "hash": "0x0b4e927bd0dfcf830390e40175ec30511cc431fb24e09a654be028bc4acb397c",
+      "blockNumber": "30",
+      "returnedAtomic": "12000000",
+      "completedAt": "2026-10-14T18:19:07.860Z"
+    }
+  },
+  "privacy": "Passwords, session cookies, invitation/verification tokens and local test-wallet private keys remain only in private .vector artifacts; no secrets are included in this report.",
+  "allDemonstrationEscrowsTerminal": true
+}

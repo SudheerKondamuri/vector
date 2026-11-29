@@ -1,0 +1,142 @@
+{
+  "mode": "local-postgresql-backup-drill",
+  "sourceDatabase": "vector_integration",
+  "restoredDatabase": "vector_restore_test",
+  "passed": true,
+  "sourceSnapshot": [
+    {
+      "schema": "vector_workflow_1791992630720_bd322187",
+      "id": 1,
+      "payloadSha256": "63b5bf0082867872a55b8a25b7a8be8e31a5006886000ec4cea8590e8cb8eb0e",
+      "users": 0,
+      "taskCount": 0,
+      "eventCount": 0,
+      "commitments": []
+    },
+    {
+      "schema": "vector_workflow_1791992834176_ffe9227c",
+      "id": 1,
+      "payloadSha256": "a25715607b001c7100ccfbf8b6ea2d72c22548a0f4a69fbe04abac6c9e0122f5",
+      "users": 4,
+      "taskCount": 4,
+      "eventCount": 67,
+      "commitments": [
+        {
+          "taskId": "0cb96dc2-c59b-4560-a3ff-d47903a88ba1",
+          "status": "released",
+          "manifestHash": "0xd01afa4c66624e72df640077efc4a3ac46683b6a0d8f0cafcf3c9f05d9daae02",
+          "artifactHash": "0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352",
+          "evidenceRoot": "sha256:99fb3bede90696e4510190021f10c5d4c24faf2d42d4fe5d7396c78aae87d8bf",
+          "historyHash": "d1c2e2988577131eec37fb5591a33f824fe3e43e61b666a3d7b84c558a43065b",
+          "transactions": 7,
+          "challenges": 0,
+          "reviews": 0
+        },
+        {
+          "taskId": "2dd4ce4a-ba63-4016-9dd3-134895ab2f84",
+          "status": "refunded",
+          "manifestHash": "0x81511cc0efccf7e96541700298fb17400615eafb73a03156300a6899dc38fa20",
+          "artifactHash": "632e0a00760833b3d9304606f84b520d701e887808a7ee11f88a4801e10ce626",
+          "evidenceRoot": "sha256:62ad3973e481af8f0a69fe4f7770c3b511f4887e16380686969278b49ad738a9",
+          "historyHash": "1752051b327aa8b835b7e1c9d6aefe9219d8a0d61d1766d066f4b7e70f7667d7",
+          "transactions": 7,
+          "challenges": 0,
+          "reviews": 0
+        },
+        {
+          "taskId": "e2ff22b1-9391-4db7-a284-397a28d865cb",
+          "status": "released",
+          "manifestHash": "0x3083b474c85fc2731eb7a5c9542d8a11a4e3284c73924b2c0fb0c3d93b3221ae",
+          "artifactHash": "0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352",
+          "evidenceRoot": "sha256:c9d637d3608b09b914abe976418df42cc6cfeb0befd0de2f4e4ea71f952fef82",
+          "historyHash": "44dc7d7a55e829f9a15e0b84af538fb086c74caa3308ecaa2caf70076ecf185b",
+          "transactions": 8,
+          "challenges": 1,
+          "reviews": 1
+        },
+        {
+          "taskId": "2cc8cff6-64ca-4a1f-a0c6-e8070e1beff3",
+          "status": "unresolved_timeout",
+          "manifestHash": "0x32edccbd044021fcec5a73712dee2242cda096a0734fc3394651ade0bdc07e7a",
+          "artifactHash": "0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352",
+          "evidenceRoot": "sha256:f3a09f1c4d1cb6f12f02c3a2bfa370eb9311756b1f493ff20e676fa3878372aa",
+          "historyHash": "0198343b926269af16f872aafd6d9e0ba9fbbfb6cdb2c37d520e0c5884c69d87",
+          "transactions": 5,
+          "challenges": 0,
+          "reviews": 0
+        }
+      ]
+    },
+    {
+      "schema": "vector_workflow_1791993068936_6d808056",
+      "id": 1,
+      "payloadSha256": "9641d55645d29128105898ed195f54102c4cbf3039513bd31a0ef577bc0c4026",
+      "users": 4,
+      "taskCount": 4,
+      "eventCount": 67,
+      "commitments": [
+        {
+          "taskId": "744820f3-0ed2-4e83-b87e-296ea96da30b",
+          "status": "released",
+          "manifestHash": "0x9a06a1caadc10881afccf3a00824b0ef231fa369a7f25f3f62ee6078268ce223",
+          "artifactHash": "0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352",
+          "evidenceRoot": "sha256:08bac69f286d0116e2d1d0d3352b419b724dc7e62bd44f85463dee0ba95a6f8e",
+          "historyHash": "6cfafe1920ffff11da4da506e398f239ab05065dd1b15fe2b223cde27aba85cb",
+          "transactions": 7,
+          "challenges": 0,
+          "reviews": 0
+        },
+        {
+          "taskId": "acccbbb3-65a5-4ccb-8c10-e774647b9fd7",
+          "status": "refunded",
+          "manifestHash": "0x876595a0081494c9f41e0eb4396ceab8da090ef694882eb20cb567dde48ce43a",
+          "artifactHash": "632e0a00760833b3d9304606f84b520d701e887808a7ee11f88a4801e10ce626",
+          "evidenceRoot": "sha256:7f9cb8857d7063b824dbd118db79b73fdb0481409f3863ab20ed5903e54b37c7",
+          "historyHash": "86ae0aaa8b64aabdde22d0120296448ebf816c647cd1d9ba42b68ded0f48cef4",
+          "transactions": 7,
+          "challenges": 0,
+          "reviews": 0
+        },
+        {
+          "taskId": "1bb10e25-fc1a-4abb-b7ec-c442c5629b5d",
+          "status": "released",
+          "manifestHash": "0xc535d9825b60a5dc9e4c83135de23a3b5ea94f87d47d5cf71322069f79b7b55d",
+          "artifactHash": "0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352",
+          "evidenceRoot": "sha256:ff5c3ae83fe0e2692ec05658713b8caf8e2d8778d3fc32e4216629d4862a3c33",
+          "historyHash": "450bbe97a885a495e756a78ce9dafa4d78ee6ae9ebb40dcc637d2c9a74350aee",
+          "transactions": 8,
+          "challenges": 1,
+          "reviews": 1
+        },
+        {
+          "taskId": "c62d3bc0-50c9-488b-af07-67c01795fb3e",
+          "status": "unresolved_timeout",
+          "manifestHash": "0x52e09a6e489481f23a7dd3e61b0f7fac5d74d8668f5df94b02c382e0b34dc1dd",
+          "artifactHash": "0b4ed02817cfbcd02b098c2927f8f0a6a567ab18176e042525f307c0e8afd352",
+          "evidenceRoot": "sha256:19008f594c4a3256d9660350b1d21b79645302fa7457d7dfd813374efd6c640c",
+          "historyHash": "567d9fc3af33ec69161b526307ee80ce117ccd8fa8e6082469d4cbdf6bd8a6c2",
+          "transactions": 5,
+          "challenges": 0,
+          "reviews": 0
+        }
+      ]
+    }
+  ],
+  "postgresTools": "actual container pg_dump/pg_restore, streamed by temporary local adapters",
+  "backupFile": "/tmp/vector-backup-smoke/run-qaBpnk/vector-20261014T164007Z.dump.enc",
+  "backupBytes": 828672,
+  "wrongPassphraseRejectedBeforeRestore": true,
+  "tamperedCiphertextRejectedBeforeRestore": true,
+  "restoredSchemas": [
+    "vector_workflow_1791992630720_bd322187",
+    "vector_workflow_1791992834176_ffe9227c",
+    "vector_workflow_1791993068936_6d808056"
+  ],
+  "restoredTasks": 8,
+  "restoredEvidenceBundles": 8,
+  "exactPayloadHashesMatch": true,
+  "sourceUnchanged": true,
+  "algorithm": "aes-256-gcm",
+  "completedAt": "2026-10-14T16:40:12.037Z",
+  "applicationStoreReadValidated": true
+}

@@ -4,6 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import type { EscrowEventRecord, EscrowRecord, MarketplaceProfile, PilotEvent, PilotSubmission, PilotTask, PilotUser, ReviewChallenge, VerificationJob } from "../pilot-types.ts";
 import { PilotError, unavailable } from "./errors.ts";
+import type { VectorState } from "../vector/types.ts";
+import { validateVectorState } from "../vector/model.ts";
 import { credentials, ledgerInput, normalizedEmail, reviewInput, submissionInput, taskInput, TASK_FIELDS } from "./validation.ts";
 
 export type AccountRole = "admin" | "member";
@@ -16,6 +18,7 @@ export interface StoredReservation { id: string; taskId: string; operatorId: str
 export interface OutboxMessage { id: string; type: "email-verification" | "password-reset" | "invitation"; to: string; payload: Record<string, string>; createdAt: string; sentAt?: string; attempts: number; lockedBy?: string; lockedAt?: string; errorMessage?: string }
 export interface AuditEvent extends PilotEvent { privateOperatorId?: string; accountId?: string }
 export interface PilotState {
+  vector?: VectorState;
   version: 1;
   users: StoredUser[];
   sessions: StoredSession[];
@@ -84,7 +87,8 @@ function validateState(value: unknown): PilotState {
     if (!Array.isArray(value.challenges)) value.challenges = [];
     if (!Array.isArray(value.escrows)) value.escrows = [];
     if (!Array.isArray(value.escrowEvents)) value.escrowEvents = [];
-    keys(value, ["version", "users", "sessions", "apiTokens", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events"]);
+    keys(value, ["version", "users", "sessions", "apiTokens", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events", "vector"]);
+    if (value.vector !== undefined) validateVectorState(value.vector);
     for (const key of ["users", "sessions", "apiTokens", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events"]) assert(Array.isArray(value[key]) && (value[key] as unknown[]).length <= 100_000);
     const state = value as unknown as PilotState;
     for (const user of state.users) {
@@ -327,6 +331,8 @@ export interface PilotStore {
 
 export interface PostgresPilotStore extends PilotStore {
   postgres: true;
+  health(): Promise<void>;
+  close(): Promise<void>;
   claimVerificationJob(workerId: string): Promise<{ id: string; attempts: number } | null>;
   finishVerificationJob(jobId: string, workerId: string, status: "succeeded" | "failed" | "cancelled", availableAt?: string, errorMessage?: string): Promise<void>;
   heartbeat(workerId: string, version: string, capabilities: Record<string, string>): Promise<void>;

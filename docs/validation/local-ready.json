@@ -1,0 +1,22 @@
+{
+  "date": "2026-10-14",
+  "origin": "http://127.0.0.1:3000",
+  "passed": true,
+  "/api/health": {
+    "status": "ok",
+    "service": "vector-web",
+    "time": "2026-10-14T17:12:59.571Z"
+  },
+  "/api/ready": {
+    "status": "ready",
+    "storage": "postgres",
+    "chainConfigured": true,
+    "time": "2026-10-14T17:12:59.734Z"
+  },
+  "operatorLogin": true,
+  "configured": true,
+  "chainId": 31337,
+  "runnerMode": "container",
+  "verifierImage": "sha256:4a92b55ee871fdb64e364bc06579b6d0cd71582da2dac874c3be25bc57242b0d",
+  "tasks": 0
+}

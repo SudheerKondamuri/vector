@@ -78,7 +78,7 @@ function supportedMethod(request: Request, methods: string[]): void {
 }
 
 /** Framework-independent request entry point, exercised against isolated storage in tests. */
-export async function handlePilotRequest(request: Request): Promise<Response> {
+export async function handlePilotRequest(request: Request, forceInviteOnly = false): Promise<Response> {
   try {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/pilot/")) throw new PilotError(404, "Endpoint not found.");
@@ -96,11 +96,11 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     if (path === "auth") {
       supportedMethod(request, ["GET"]);
       const state = await getPilotStore().read();
-      return json({ user: sessionUser(state, token) });
+      return json({ user: sessionUser(state, token), ...(localInboxUrl() ? { localInboxUrl: localInboxUrl() } : {}) });
     }
     if (path === "auth/register" || path === "auth/login") {
       supportedMethod(request, ["POST"]);
-      const result = path === "auth/register" ? await register(value) : await login(value);
+      const result = path === "auth/register" ? await register(value, forceInviteOnly) : await login(value);
       return json({ user: result.user }, path === "auth/register" ? 201 : 200, { "set-cookie": sessionCookie(request, result.token) });
     }
     if (path === "auth/logout") {
@@ -240,3 +240,4 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     return json({ error: "The pilot request could not be completed. Please try again." }, 500);
   }
 }
+import { localInboxUrl } from "../production/local-inbox.ts";

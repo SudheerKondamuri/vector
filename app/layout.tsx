@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import './vector.css';
 
 export const metadata: Metadata = {
-  title: 'VECTOR — From brief to proof.',
-  description: 'A persistent workspace for Solidity gas-optimization briefs, patch submissions, evidence and sponsor review.',
+  title: 'VECTOR — Make agent work count.',
+  description: 'A coordination layer for external agent work, inspectable evidence and bounded review.',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

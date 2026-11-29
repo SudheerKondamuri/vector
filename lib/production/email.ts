@@ -28,9 +28,10 @@ async function send(message: OutboxMessage): Promise<void> {
   const user = process.env.SMTP_USER;
   const password = process.env.SMTP_PASSWORD;
   const from = process.env.EMAIL_FROM;
-  if (!host || !Number.isInteger(port) || !user || !password || !from) throw new Error("SMTP email configuration is incomplete");
-  const transport = nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass: password } });
-  await transport.sendMail({ from, to: message.to, subject: subject(message.type), text: body(message.type, payload) });
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !password || !from) throw new Error("SMTP email configuration is incomplete");
+  const transport = nodemailer.createTransport({ host, port, secure: port === 465, requireTLS: process.env.NODE_ENV === "production" && port !== 465, auth: { user, pass: password }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000 });
+  try { await transport.sendMail({ from, to: message.to, subject: subject(message.type), text: body(message.type, payload) }); }
+  finally { transport.close(); }
 }
 
 export async function drainOneOutbox(workerId: string): Promise<boolean> {

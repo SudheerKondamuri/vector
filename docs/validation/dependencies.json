@@ -1,0 +1,17 @@
+{
+  "date": "2026-10-14",
+  "productionAudit": {
+    "total": 0
+  },
+  "updatedDevelopmentTools": {
+    "vitest": "4.1.11",
+    "@vitest/coverage-v8": "4.1.11"
+  },
+  "remainingDevelopmentAdvisories": {
+    "high": 5,
+    "critical": 0,
+    "moderate": 0,
+    "chain": "eslint-config-next / @next/eslint-plugin-next / fast-glob / micromatch / braces",
+    "limitation": "The advisory covers braces<=3.0.3; no supported patched version is available in the pinned Next lint chain. No public Vitest UI server is used. Runtime container prunes dev dependencies."
+  }
+}
