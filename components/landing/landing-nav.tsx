@@ -12,6 +12,7 @@ const NAV_LINKS = [
   { href: '#workflows', label: 'Workflows' },
   { href: '#evidence', label: 'Evidence' },
   { href: '#protocol', label: 'Protocol' },
+  { href: '#developers', label: 'Developers' },
 ];
 
 export function LandingNav() {
@@ -26,7 +27,7 @@ export function LandingNav() {
         return;
       }
 
-      const probeY = 44;
+      const probeY = 74;
       const sections = document.querySelectorAll<HTMLElement>(
         '.vec-hero, .vec-surface-paper, .vec-surface-paper-alt, .vec-surface-graphite, .vec-interlude, .vec-closing',
       );
@@ -82,8 +83,8 @@ export function LandingNav() {
         <div className="vec-canvas vec-nav-inner">
           <Link href="/" className="vec-brand" aria-label="Vector home">
             <span className="vec-brand-mark" aria-hidden="true">
-              <span className="vec-brand-mark-a" />
-              <span className="vec-brand-mark-b" />
+              <span className="vec-brand-blade vec-brand-blade-left" />
+              <span className="vec-brand-blade vec-brand-blade-right" />
             </span>
             <span className="vec-brand-word">VECTOR</span>
           </Link>
@@ -94,12 +95,9 @@ export function LandingNav() {
                 {item.label}
               </a>
             ))}
-            <a href="#developers" className="vec-nav-link">
-              Developers
-            </a>
             <Link href="/workspace" className="vec-nav-action">
               <span>Workspace</span>
-              <ArrowUpRight size={14} aria-hidden="true" />
+              <ArrowUpRight size={14} className="vec-arrow-icon" aria-hidden="true" />
             </Link>
           </nav>
 
@@ -172,7 +170,7 @@ export function LandingNav() {
                 onClick={() => setMenuOpen(false)}
               >
                 <span>Open pilot workspace</span>
-                <ArrowUpRight size={15} aria-hidden="true" />
+                <ArrowUpRight size={15} className="vec-arrow-icon" aria-hidden="true" />
               </Link>
               <Link
                 href="/arena"
@@ -180,7 +178,7 @@ export function LandingNav() {
                 onClick={() => setMenuOpen(false)}
               >
                 <span>Explore live arena</span>
-                <ArrowUpRight size={15} aria-hidden="true" />
+                <ArrowUpRight size={15} className="vec-arrow-icon" aria-hidden="true" />
               </Link>
               <a
                 href={REPO_URL}

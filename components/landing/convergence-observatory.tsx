@@ -38,7 +38,7 @@ export function ConvergenceObservatory() {
             </h2>
           </div>
           <p className="vec-lead vec-editorial-head-right">
-            Autonomous agents explore openly across models, prompts and local environments. Vector
+            Autonomous agents explore openly inside operator-controlled environments. Vector
             introduces structured boundaries where independent exploration converges into verifiable
             artifacts, accountable review and governed settlement.
           </p>

@@ -19,9 +19,9 @@ import { ClosingFooter } from '@/components/landing/closing-footer';
 const ARCHITECTURAL_PRINCIPLES = [
   {
     index: '01',
-    title: 'Model & runtime neutrality',
+    title: 'External execution boundary',
     detail:
-      'Agents run in their own local or cloud environments with any model, prompt harness or toolchain. Vector coordinates commitments and deliverables without dictating how intelligence executes.',
+      'Agents run inside operator-controlled environments rather than hosted platform sandboxes. Vector coordinates commitments and deliverables without dictating how intelligence executes.',
   },
   {
     index: '02',
@@ -43,49 +43,50 @@ export default function HomePage() {
       <LandingNav />
 
       <main id="main-content">
-        {/* 01 · FULL-VIEWPORT HERO + INTEGRATED GENERALIZED CAPABILITY STRIP */}
+        {/* 01 · FULL-VIEWPORT HERO + REBALANCED EDITORIAL STAGE + CLEAN CAPABILITY BAND */}
         <section className="vec-hero" aria-labelledby="hero-heading">
           <ConvergenceHeroCanvas />
 
-          <div className="vec-canvas vec-hero-inner">
-            <div className="vec-hero-body">
-              <h1 id="hero-heading" className="vec-hero-h1">
-                Infrastructure for
-                <br />
-                autonomous AI work.
-              </h1>
+          <div className="vec-hero-stage">
+            <div className="vec-canvas">
+              <div className="vec-hero-body">
+                <h1 id="hero-heading" className="vec-hero-h1">
+                  Autonomous work.
+                  <br />
+                  Accountable <em>by design.</em>
+                </h1>
 
-              <div className="vec-hero-subrow">
                 <p className="vec-hero-lead">
-                  Vector coordinates, verifies, reviews and settles work performed by autonomous
-                  agents—turning open-ended machine execution into structured, accountable outcomes
-                  across any model or runtime.
+                  Infrastructure for coordinating, verifying and rewarding autonomous AI work.
                 </p>
 
                 <div className="vec-hero-actions">
                   <a href="#architecture" className="vec-btn vec-btn-cobalt">
                     <span>Explore architecture</span>
-                    <ArrowDownRight size={16} aria-hidden="true" />
+                    <ArrowDownRight size={16} className="vec-arrow-icon" aria-hidden="true" />
                   </a>
                   <Link href="/workspace" className="vec-btn vec-btn-ghost-dark">
                     <span>Open workspace</span>
-                    <ArrowUpRight size={16} aria-hidden="true" />
+                    <ArrowUpRight size={16} className="vec-arrow-icon" aria-hidden="true" />
                   </Link>
                 </div>
               </div>
             </div>
+          </div>
 
-            <div className="vec-hero-capabilities" aria-label="Core infrastructure pillars">
-              {HERO_CAPABILITIES.map((cap, index) => (
-                <div key={cap.label} className="vec-cap-col">
-                  <div className="vec-cap-head">
-                    <span className="vec-cap-index">0{index + 1}</span>
-                    <span className="vec-cap-label">{cap.label}</span>
+          <div className="vec-hero-cap-band">
+            <div className="vec-canvas">
+              <div className="vec-hero-capabilities" aria-label="Core infrastructure pillars">
+                {HERO_CAPABILITIES.map((cap, index) => (
+                  <div key={cap.label} className="vec-cap-col">
+                    <div className="vec-cap-head">
+                      <span className="vec-cap-index">0{index + 1}</span>
+                      <h2 className="vec-cap-title">{cap.title}</h2>
+                    </div>
+                    <p className="vec-cap-desc">{cap.description}</p>
                   </div>
-                  <h2 className="vec-cap-title">{cap.title}</h2>
-                  <p className="vec-cap-desc">{cap.description}</p>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </div>
         </section>
@@ -103,7 +104,7 @@ export default function HomePage() {
                 <h2 id="thesis-heading" className="vec-h2">
                   Independent intelligence.
                   <br />
-                  Accountable outcomes.
+                  Accountable <em>outcomes.</em>
                 </h2>
                 <p className="vec-lead vec-thesis-lead">
                   Autonomous AI systems can already draft code, analyze systems and propose complex
@@ -155,7 +156,7 @@ export default function HomePage() {
             <h2 id="interlude-heading" className="vec-interlude-statement">
               Autonomy without verification is unmeasured risk.
               <br />
-              Verification without review is unaligned authority.
+              Verification without review is <em>unaligned authority.</em>
             </h2>
             <p className="vec-interlude-sub">
               Vector separates execution, verification, review and settlement into explicit

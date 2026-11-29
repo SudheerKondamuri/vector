@@ -130,122 +130,108 @@ export function sampleField(
   phase = 0,
 ): { vx: number; vy: number; coherence: number } {
   if (mode === 'hero-basin') {
-    // Multi-structure interacting convergence field:
-    // Sweeping trajectories enter from left/top-left, braid through a saddle point,
-    // and interlock across an asymmetric twin-core convergence ridge on the right.
-    const a1x = 0.63;
-    const a1y = 0.34;
-    const a2x = 0.81;
-    const a2y = 0.58;
+    // One dominant, sculptural analytical convergence formation:
+    // Smooth laminar trajectories sweep cleanly from mid-canvas and contract into
+    // a single asymmetric phase-space singularity on the right with a quiet dark eye,
+    // modulated by a subtle harmonic wave for fine-art caustic density bands.
+    const fx = 0.77;
+    const fy = 0.44;
 
-    const d1x = nx - a1x;
-    const d1y = (ny - a1y) * 0.88;
-    const r1 = Math.hypot(d1x, d1y) + 0.02;
+    const dx = nx - fx;
+    const dy = (ny - fy) * 1.14;
+    const r = Math.hypot(dx, dy) + 0.008;
+    const theta = Math.atan2(dy, dx);
 
-    const d2x = nx - a2x;
-    const d2y = (ny - a2y) * 0.88;
-    const r2 = Math.hypot(d2x, d2y) + 0.02;
+    // Smooth radial blend from far-field laminar sweep to near-field logarithmic spiral
+    const capture = Math.exp(-Math.pow(r / 0.43, 1.85));
+    const coreRing = 0.092;
+    const harmonic = 0.052 * Math.sin(theta * 2 - r * 15 + phase * 0.45);
 
-    // Asymmetric orbital + radial pull around twin interacting attractors
-    const ring1 = 0.145;
-    const pull1 = (ring1 - r1) * 1.9 * Math.exp(-r1 * 2.1);
-    const swirl1 = 1.25 / (0.14 + r1 * 1.9);
+    // Tangential counter-clockwise orbital velocity + graceful inward contraction
+    const tangX = -dy / r;
+    const tangY = dx / r;
+    const radX = -dx / r;
+    const radY = -dy / r;
 
-    const ring2 = 0.12;
-    const pull2 = (ring2 - r2) * 1.7 * Math.exp(-r2 * 2.3);
-    const swirl2 = -1.05 / (0.15 + r2 * 2.0); // counter-rotating saddle interaction
+    const spiralWeight = capture * (1.32 + harmonic);
+    const inwardPull = capture * (0.36 + 0.36 * Math.tanh((r - coreRing) * 6.5));
 
-    // Domain-warped curl turbulence for rich organic density filaments
-    const warp = curlNoise(nx * 2.4 + 0.5, ny * 2.2 - 0.2, phase);
-    const curl = curlNoise(nx * 3.1 + warp.x * 0.26, ny * 2.9 + warp.y * 0.26, phase * 0.6);
+    // Gentle far-field sweeping laminar inflow guiding curves smoothly toward the focal basin
+    const sweepAngle = -0.16 + 0.32 * Math.sin((ny - 0.45) * 2.1);
+    const sweepWeight = (1 - capture) * 0.92;
 
-    // Sweeping diagonal stream from left canvas toward the twin manifold
-    const ridgeY = 0.26 + nx * 0.36 + 0.07 * Math.sin(nx * Math.PI * 2.4);
-    const distToRidge = ny - ridgeY;
-    const ridgeAttract = -distToRidge * 1.45 * Math.exp(-Math.pow(distToRidge / 0.32, 2));
-
-    let vx =
-      (-d1y / r1) * swirl1 +
-      (d1x / r1) * pull1 +
-      (-d2y / r2) * swirl2 +
-      (d2x / r2) * pull2 +
-      0.88 +
-      curl.x * 0.44;
-    let vy =
-      (d1x / r1) * swirl1 +
-      (d1y / r1) * pull1 +
-      (d2x / r2) * swirl2 +
-      (d2y / r2) * pull2 +
-      0.32 +
-      ridgeAttract +
-      curl.y * 0.44;
+    let vx = tangX * spiralWeight + radX * inwardPull + Math.cos(sweepAngle) * sweepWeight;
+    let vy = tangY * spiralWeight + radY * inwardPull + Math.sin(sweepAngle) * sweepWeight;
 
     const mag = Math.hypot(vx, vy) || 1;
     vx /= mag;
     vy /= mag;
 
-    const ridgeGlow = Math.exp(-Math.pow(distToRidge / 0.13, 2)) * clamp01((nx - 0.15) * 1.4);
-    const core1Glow = Math.exp(-Math.pow((r1 - ring1) / 0.11, 2));
-    const core2Glow = Math.exp(-Math.pow((r2 - ring2) / 0.1, 2));
-    const harmonic = 0.5 + 0.5 * Math.sin((r1 - r2) * 26 - phase);
+    // Controlled coherence: peaks along the luminous convergence shell (r ≈ 0.14) while
+    // keeping a refined dark center eye and quiet left/bottom typography sanctuaries.
+    const shell = Math.exp(-Math.pow((r - 0.145) / 0.105, 2));
+    const eyeFade = clamp01((r - 0.048) / 0.045);
+    const caustic = 0.58 + 0.42 * Math.cos(theta * 2 - r * 18);
+    const leftQuiet = clamp01((nx - 0.32) / 0.28);
+    const bottomQuiet = clamp01((0.84 - ny) / 0.22);
+
     const coherence = clamp01(
-      Math.max(ridgeGlow * 0.85, core1Glow * 0.88, core2Glow * 0.8) * (0.72 + 0.28 * harmonic),
+      shell * (0.68 + 0.32 * caustic) * eyeFade * (0.2 + 0.8 * leftQuiet) * (0.3 + 0.7 * bottomQuiet),
     );
     return { vx, vy, coherence };
   }
 
   if (mode === 'interlude-phase') {
     // Colliding counter-rotating computational gyres folding along an oblique
-    // shear convergence ridge — dramatically different silhouette from the hero.
-    const g1x = 0.28;
-    const g1y = 0.26;
-    const g2x = 0.74;
-    const g2y = 0.72;
+    // shear convergence ridge — refined low-noise analytical flow distinct from hero.
+    const g1x = 0.26;
+    const g1y = 0.24;
+    const g2x = 0.76;
+    const g2y = 0.74;
 
     const dx1 = nx - g1x;
     const dy1 = ny - g1y;
-    const r1 = Math.hypot(dx1, dy1) + 0.03;
+    const r1 = Math.hypot(dx1, dy1) + 0.04;
 
     const dx2 = nx - g2x;
     const dy2 = ny - g2y;
-    const r2 = Math.hypot(dx2, dy2) + 0.03;
+    const r2 = Math.hypot(dx2, dy2) + 0.04;
 
-    // Oblique shear seam from bottom-left (0.05, 0.88) to top-right (0.95, 0.14)
-    const seamY = 0.84 - 0.68 * nx + 0.06 * Math.sin(nx * Math.PI * 3.0);
+    // Oblique shear seam from bottom-left (0.04, 0.86) to top-right (0.96, 0.14)
+    const seamY = 0.84 - 0.7 * nx + 0.045 * Math.sin(nx * Math.PI * 2.4);
     const distSeam = ny - seamY;
-    const seamEnvelope = Math.exp(-Math.pow(distSeam / 0.14, 2));
+    const seamEnvelope = Math.exp(-Math.pow(distSeam / 0.15, 2));
 
-    // Tangential shear vector along the seam
-    const seamTx = 0.83;
-    const seamTy = -0.56 + 0.14 * Math.cos(nx * Math.PI * 3.0);
+    const seamTx = 0.82;
+    const seamTy = -0.57 + 0.1 * Math.cos(nx * Math.PI * 2.4);
 
-    const curl = curlNoise(nx * 3.8, ny * 3.6, phase);
-    const w1 = 0.55 / (r1 * r1 + 0.09);
-    const w2 = 0.55 / (r2 * r2 + 0.09);
+    const curl = curlNoise(nx * 2.2, ny * 2.1, phase);
+    const w1 = 0.52 / (r1 * r1 + 0.11);
+    const w2 = 0.52 / (r2 * r2 + 0.11);
 
     let vx =
-      (-dy1 * 0.72 - dx1 * 0.12) * w1 * 0.22 +
-      (dy2 * 0.72 - dx2 * 0.12) * w2 * 0.22 +
-      seamTx * (0.45 + 1.65 * seamEnvelope) +
-      curl.x * (0.62 * (1 - 0.55 * seamEnvelope));
+      (-dy1 * 0.68 - dx1 * 0.1) * w1 * 0.2 +
+      (dy2 * 0.68 - dx2 * 0.1) * w2 * 0.2 +
+      seamTx * (0.55 + 1.65 * seamEnvelope) +
+      curl.x * (0.18 * (1 - 0.6 * seamEnvelope));
     let vy =
-      (dx1 * 0.72 - dy1 * 0.12) * w1 * 0.22 +
-      (-dx2 * 0.72 - dy2 * 0.12) * w2 * 0.22 +
-      seamTy * (0.45 + 1.65 * seamEnvelope) -
-      distSeam * 2.2 * seamEnvelope +
-      curl.y * (0.62 * (1 - 0.55 * seamEnvelope));
+      (dx1 * 0.68 - dy1 * 0.1) * w1 * 0.2 +
+      (-dx2 * 0.68 - dy2 * 0.1) * w2 * 0.2 +
+      seamTy * (0.55 + 1.65 * seamEnvelope) -
+      distSeam * 2.1 * seamEnvelope +
+      curl.y * (0.18 * (1 - 0.6 * seamEnvelope));
 
     const mag = Math.hypot(vx, vy) || 1;
     vx /= mag;
     vy /= mag;
 
-    const striations = Math.pow(0.5 + 0.5 * Math.cos(distSeam * 42 - phase), 2);
-    const coherence = clamp01(seamEnvelope * (0.65 + 0.35 * striations) + Math.exp(-r1 * 5) * 0.25);
+    const striations = Math.pow(0.5 + 0.5 * Math.cos(distSeam * 36 - phase), 2);
+    const coherence = clamp01(seamEnvelope * (0.68 + 0.32 * striations) + Math.exp(-r1 * 4.8) * 0.2);
     return { vx, vy, coherence };
   }
 
   if (mode === 'scientific-manifold') {
-    // Precision twin-focus topological dipole engraving on paper
+    // Precision twin-focus topological dipole engraving on paper (silky laminar flow)
     const f1x = 0.31;
     const f1y = 0.42;
     const f2x = 0.7;
@@ -253,25 +239,25 @@ export function sampleField(
 
     const d1x = nx - f1x;
     const d1y = ny - f1y;
-    const r1 = Math.hypot(d1x, d1y) + 0.025;
+    const r1 = Math.hypot(d1x, d1y) + 0.03;
 
     const d2x = nx - f2x;
     const d2y = ny - f2y;
-    const r2 = Math.hypot(d2x, d2y) + 0.025;
+    const r2 = Math.hypot(d2x, d2y) + 0.03;
 
-    const w1 = 1 / (r1 * r1 + 0.045);
-    const w2 = 1 / (r2 * r2 + 0.045);
-    const curl = curlNoise(nx * 2.9, ny * 2.9, phase);
+    const w1 = 1 / (r1 * r1 + 0.05);
+    const w2 = 1 / (r2 * r2 + 0.05);
+    const curl = curlNoise(nx * 2.0, ny * 2.0, phase);
 
     let vx =
-      (-d1y * 0.92 - d1x * 0.4) * w1 * 0.18 +
-      (d2y * 0.92 - d2x * 0.46) * w2 * 0.18 +
-      0.58 +
-      curl.x * 0.22;
+      (-d1y * 0.9 - d1x * 0.38) * w1 * 0.17 +
+      (d2y * 0.9 - d2x * 0.44) * w2 * 0.17 +
+      0.62 +
+      curl.x * 0.09;
     let vy =
-      (d1x * 0.92 - d1y * 0.4) * w1 * 0.18 +
-      (-d2x * 0.92 - d2y * 0.46) * w2 * 0.18 +
-      curl.y * 0.22;
+      (d1x * 0.9 - d1y * 0.38) * w1 * 0.17 +
+      (-d2x * 0.9 - d2y * 0.44) * w2 * 0.17 +
+      curl.y * 0.09;
 
     const mag = Math.hypot(vx, vy) || 1;
     vx /= mag;
@@ -280,7 +266,7 @@ export function sampleField(
     const bridgeDist = Math.abs(ny - 0.5 - 0.38 * (nx - 0.5));
     const manifoldLine = Math.exp(-Math.pow(bridgeDist / 0.11, 2));
     const coreGlow = Math.exp(-r1 * 4.5) + Math.exp(-r2 * 4.5);
-    const coherence = clamp01(manifoldLine * 0.65 + coreGlow * 0.55);
+    const coherence = clamp01(manifoldLine * 0.68 + coreGlow * 0.52);
     return { vx, vy, coherence };
   }
 
@@ -371,6 +357,10 @@ export function integrateStreamline(
 
   for (let i = 0; i < steps; i++) {
     if (x < -0.04 || x > 1.04 || y < -0.04 || y > 1.04) break;
+    if (mode === 'hero-basin') {
+      const distEye = Math.hypot(x - 0.77, (y - 0.44) * 1.14);
+      if (distEye < 0.056) break;
+    }
 
     const k1 = sampleField(x, y, mode, phase);
     const k2 = sampleField(x + 0.5 * stepSize * k1.vx, y + 0.5 * stepSize * k1.vy, mode, phase);
@@ -408,6 +398,61 @@ export function generateStreamlineEnsemble(
   const rng = createSeededRng(seed);
   const lines: Streamline[] = [];
 
+  if (mode === 'hero-basin') {
+    const fx = 0.77;
+    const fy = 0.44;
+
+    // 1. Outer laminar sheaf (~40%): sweeping trajectories entering cleanly from mid-canvas & top/right
+    const outerCount = Math.max(12, Math.round(count * 0.4));
+    for (let i = 0; i < outerCount; i++) {
+      const t = (i + 0.5) / outerCount;
+      let sx: number;
+      let sy: number;
+      if (i % 3 === 0) {
+        sx = 0.34 + t * 0.65;
+        sy = 0.02 + (rng() - 0.5) * 0.05;
+      } else if (i % 3 === 1) {
+        sx = 0.38 + rng() * 0.14;
+        sy = 0.08 + t * 0.7;
+      } else {
+        sx = 0.48 + t * 0.5;
+        sy = 0.8 + (rng() - 0.5) * 0.05;
+      }
+      const line = integrateStreamline(clamp01(sx), clamp01(sy), mode, steps, stepSize, phase);
+      if (line.points.length >= 10) lines.push(line);
+    }
+
+    // 2. Sculptural caustic spiral ribbons (~38%): harmonically spaced concentric rings
+    const midCount = Math.max(12, Math.round(count * 0.38));
+    const ringCount = 6;
+    for (let i = 0; i < midCount; i++) {
+      const ringIdx = i % ringCount;
+      const posInRing = Math.floor(i / ringCount) / Math.max(1, Math.ceil(midCount / ringCount));
+      const baseAngle = posInRing * Math.PI * 2 + ringIdx * 0.42;
+      const angle = baseAngle + 0.14 * Math.sin(baseAngle * 2);
+      const radius = 0.165 + (ringIdx / (ringCount - 1)) * 0.3 + (rng() - 0.5) * 0.012;
+      const sx = fx + Math.cos(angle) * radius;
+      const sy = fy + (Math.sin(angle) * radius) / 1.14;
+      if (sx < 0.3 || sx > 1.02 || sy < -0.02 || sy > 0.9) continue;
+      const line = integrateStreamline(sx, sy, mode, steps, stepSize, phase);
+      if (line.points.length >= 10) lines.push(line);
+    }
+
+    // 3. Inner luminous focal harmonics (~22%): tight cobalt shell orbiting the quiet eye
+    const innerCount = Math.max(8, count - outerCount - midCount);
+    for (let i = 0; i < innerCount; i++) {
+      const u = i / innerCount;
+      const angle = u * Math.PI * 2 * 2 + 0.16 * Math.sin(u * Math.PI * 4);
+      const radius = 0.082 + (i % 5) * 0.02 + (rng() - 0.5) * 0.006;
+      const sx = fx + Math.cos(angle) * radius;
+      const sy = fy + (Math.sin(angle) * radius) / 1.14;
+      const line = integrateStreamline(sx, sy, mode, Math.round(steps * 0.72), stepSize, phase);
+      if (line.points.length >= 8) lines.push(line);
+    }
+
+    return lines;
+  }
+
   const cols = Math.max(1, Math.round(Math.sqrt(count * 1.45)));
   const rows = Math.max(1, Math.ceil(count / cols));
 
@@ -418,24 +463,11 @@ export function generateStreamlineEnsemble(
     let sx = (col + rng()) / cols;
     let sy = (row + rng()) / rows;
 
-    if (mode === 'hero-basin' && i % 3 === 0) {
-      // Seed concentrated streams flowing from left-center into the twin-attractor ridge
-      if (i % 6 === 0) {
-        sx = 0.08 + rng() * 0.42;
-        sy = 0.14 + rng() * 0.62;
-      } else {
-        const anchorX = i % 2 === 0 ? 0.63 : 0.81;
-        const anchorY = i % 2 === 0 ? 0.34 : 0.58;
-        const angle = rng() * Math.PI * 2;
-        const radius = 0.06 + rng() * 0.28;
-        sx = clamp01(anchorX + Math.cos(angle) * radius);
-        sy = clamp01(anchorY + Math.sin(angle) * radius);
-      }
-    } else if (mode === 'interlude-phase' && i % 3 === 0) {
+    if (mode === 'interlude-phase' && i % 3 === 0) {
       // Concentrate density near the oblique diagonal shear ridge
       sx = rng();
-      const seamY = 0.84 - 0.68 * sx;
-      sy = clamp01(seamY + (rng() - 0.5) * 0.34);
+      const seamY = 0.84 - 0.7 * sx;
+      sy = clamp01(seamY + (rng() - 0.5) * 0.3);
     } else if (
       (mode === 'arch-commitment' || mode === 'arch-verification' || mode === 'arch-settlement') &&
       i % 2 === 0

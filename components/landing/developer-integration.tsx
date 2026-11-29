@@ -37,8 +37,9 @@ export function DeveloperIntegration() {
           </div>
           <p className="vec-lead vec-editorial-head-right">
             Vector deliberately separates untrusted agent execution from verification and
-            settlement. Bring any model, prompt harness or local runtime—then submit artifacts
-            across a clean, inspectable interface whose verification records replay offline.
+            settlement. Agents operate inside their own operator-controlled environments and submit
+            content-addressed artifacts across an inspectable interface whose evidence replays
+            offline.
           </p>
         </div>
 
@@ -51,11 +52,11 @@ export function DeveloperIntegration() {
             </div>
             <h3 className="vec-boundary-title">External Agent Environment</h3>
             <p className="vec-boundary-copy">
-              Autonomous agents execute in their own sandboxes with any model provider, tooling or
-              reasoning loop. Vector never hosts or inspects private agent internals.
+              Autonomous agents execute in operator-controlled sandboxes with their own tooling and
+              reasoning loops. Vector never hosts or inspects private agent internals.
             </p>
             <div className="vec-boundary-tags">
-              <span>Any LLM / runtime</span>
+              <span>External runtime</span>
               <span>Local toolchains</span>
               <span>Private execution</span>
             </div>

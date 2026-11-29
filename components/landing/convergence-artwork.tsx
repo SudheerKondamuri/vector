@@ -106,9 +106,9 @@ function drawPulses(
 }
 
 /**
- * Full-bleed Hero Convergence Canvas — multi-structure interacting trajectories
- * entering from distributed left origins and interlocking across a twin-attractor
- * equilibrium manifold on deep obsidian (#080B11).
+ * Full-bleed Hero Convergence Canvas — one dominant, sculptural analytical
+ * convergence formation with layered depth, smooth long-step trajectories,
+ * refined focal luminescence and strict quiet zones behind typography & capability strip.
  */
 export function ConvergenceHeroCanvas() {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -126,11 +126,17 @@ export function ConvergenceHeroCanvas() {
     if (!baseCtx || !pulseCtx) return;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const lines = generateStreamlineEnsemble('hero-basin', 520, 24, 0.0155, 202611, 0.4);
-    const faint = lines.filter((l) => l.meanCoherence < 0.34);
-    const mid = lines.filter((l) => l.meanCoherence >= 0.34 && l.meanCoherence < 0.62);
-    const bright = lines.filter((l) => l.meanCoherence >= 0.62);
-    const particles = createPulseParticles(lines, 54);
+    // Curated, ultra-smooth long trajectories (72 short RK4 steps) — zero jagged noise
+    const lines = generateStreamlineEnsemble('hero-basin', 280, 72, 0.0085, 202619, 0.25);
+    const deep = lines.filter((l) => l.meanCoherence < 0.22);
+    const silver = lines.filter((l) => l.meanCoherence >= 0.22 && l.meanCoherence < 0.44);
+    const luminous = lines.filter((l) => l.meanCoherence >= 0.44 && l.meanCoherence < 0.64);
+    const cobaltCore = lines.filter((l) => l.meanCoherence >= 0.64);
+    const particles = createPulseParticles(
+      [...luminous, ...cobaltCore].length > 16 ? [...luminous, ...cobaltCore] : lines,
+      34,
+    );
+    const pulsePool = [...luminous, ...cobaltCore].length > 16 ? [...luminous, ...cobaltCore] : lines;
 
     let width = 0;
     let height = 0;
@@ -142,7 +148,7 @@ export function ConvergenceHeroCanvas() {
       const rect = wrap.getBoundingClientRect();
       width = Math.max(320, Math.floor(rect.width));
       height = Math.max(460, Math.floor(rect.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
       baseCanvas.width = Math.floor(width * dpr);
       baseCanvas.height = Math.floor(height * dpr);
@@ -152,83 +158,97 @@ export function ConvergenceHeroCanvas() {
       baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       pulseCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Deep cinematic black field
+      // Deep architectural obsidian background
       baseCtx.fillStyle = '#080B11';
       baseCtx.fillRect(0, 0, width, height);
 
-      // Subtle atmospheric depth centered on twin convergence cores
-      const glow1 = baseCtx.createRadialGradient(
-        width * 0.63,
-        height * 0.34,
-        12,
-        width * 0.63,
-        height * 0.34,
-        Math.max(width, height) * 0.46,
-      );
-      glow1.addColorStop(0, 'rgba(37, 72, 232, 0.24)');
-      glow1.addColorStop(0.42, 'rgba(26, 46, 128, 0.09)');
-      glow1.addColorStop(1, 'rgba(8, 11, 17, 0)');
-      baseCtx.fillStyle = glow1;
+      const fx = width * 0.77;
+      const fy = height * 0.44;
+      const minDim = Math.min(width, height);
+
+      // Refined atmospheric cobalt depth centered strictly on the single focal singularity
+      const outerHalo = baseCtx.createRadialGradient(fx, fy, minDim * 0.04, fx, fy, Math.max(width, height) * 0.44);
+      outerHalo.addColorStop(0, 'rgba(37, 72, 232, 0.22)');
+      outerHalo.addColorStop(0.32, 'rgba(32, 62, 198, 0.1)');
+      outerHalo.addColorStop(0.66, 'rgba(18, 30, 74, 0.03)');
+      outerHalo.addColorStop(1, 'rgba(8, 11, 17, 0)');
+      baseCtx.fillStyle = outerHalo;
       baseCtx.fillRect(0, 0, width, height);
 
-      const glow2 = baseCtx.createRadialGradient(
-        width * 0.81,
-        height * 0.58,
-        8,
-        width * 0.81,
-        height * 0.58,
-        Math.max(width, height) * 0.38,
-      );
-      glow2.addColorStop(0, 'rgba(94, 128, 255, 0.16)');
-      glow2.addColorStop(0.5, 'rgba(24, 38, 92, 0.06)');
-      glow2.addColorStop(1, 'rgba(8, 11, 17, 0)');
-      baseCtx.fillStyle = glow2;
-      baseCtx.fillRect(0, 0, width, height);
+      // Four-layer fine-art trajectory depth (hairlines → luminous alabaster → electric cobalt shell)
+      strokeBatched(baseCtx, deep, width, height, 'rgba(130, 148, 182, 0.14)', 0.58, 24);
+      strokeBatched(baseCtx, silver, width, height, 'rgba(196, 208, 230, 0.3)', 0.76, 24);
+      strokeBatched(baseCtx, luminous, width, height, 'rgba(226, 234, 248, 0.5)', 0.9, 24);
+      strokeBatched(baseCtx, cobaltCore, width, height, 'rgba(88, 130, 255, 0.74)', 1.05, 24);
 
-      // Three-tier streamline layering for rich engraving density
-      strokeBatched(baseCtx, faint, width, height, 'rgba(154, 168, 194, 0.22)', 0.85, 44);
-      strokeBatched(baseCtx, mid, width, height, 'rgba(218, 226, 240, 0.46)', 1.0, 44);
-      strokeBatched(baseCtx, bright, width, height, 'rgba(104, 142, 255, 0.72)', 1.15, 44);
-
-      // Subtle precision equilibrium rings marking the interacting twin cores
-      baseCtx.strokeStyle = 'rgba(220, 230, 255, 0.14)';
-      baseCtx.lineWidth = 0.85;
+      // Quiet obsidian eye at singularity center (prevents central stroke clumping & creates sculptural depth)
+      const eyeRadius = minDim * 0.095;
+      const darkEye = baseCtx.createRadialGradient(fx, fy, 2, fx, fy, eyeRadius);
+      darkEye.addColorStop(0, 'rgba(8, 11, 17, 0.96)');
+      darkEye.addColorStop(0.55, 'rgba(8, 11, 17, 0.82)');
+      darkEye.addColorStop(0.84, 'rgba(16, 26, 64, 0.25)');
+      darkEye.addColorStop(1, 'rgba(8, 11, 17, 0)');
+      baseCtx.fillStyle = darkEye;
       baseCtx.beginPath();
-      baseCtx.arc(width * 0.63, height * 0.34, Math.min(width, height) * 0.145, 0, Math.PI * 2);
-      baseCtx.stroke();
+      baseCtx.arc(fx, fy, eyeRadius, 0, Math.PI * 2);
+      baseCtx.fill();
 
-      baseCtx.strokeStyle = 'rgba(94, 128, 255, 0.24)';
-      baseCtx.beginPath();
-      baseCtx.arc(width * 0.81, height * 0.58, Math.min(width, height) * 0.115, 0, Math.PI * 2);
-      baseCtx.stroke();
+      // Precision micro-architectural singularity geometry inside the calm eye
+      if (width >= 760) {
+        baseCtx.save();
+        baseCtx.strokeStyle = 'rgba(142, 174, 255, 0.28)';
+        baseCtx.lineWidth = 0.75;
+        baseCtx.setLineDash([3, 5]);
+        baseCtx.beginPath();
+        baseCtx.arc(fx, fy, minDim * 0.088, 0, Math.PI * 2);
+        baseCtx.stroke();
+        baseCtx.setLineDash([]);
 
-      // Editorial contrast protection for headline & capability legibility
+        const tickLen = 11;
+        baseCtx.strokeStyle = 'rgba(194, 212, 255, 0.48)';
+        baseCtx.beginPath();
+        baseCtx.moveTo(fx - tickLen, fy);
+        baseCtx.lineTo(fx + tickLen, fy);
+        baseCtx.moveTo(fx, fy - tickLen);
+        baseCtx.lineTo(fx, fy + tickLen);
+        baseCtx.stroke();
+
+        baseCtx.fillStyle = '#DCE5FF';
+        baseCtx.beginPath();
+        baseCtx.arc(fx, fy, 2.2, 0, Math.PI * 2);
+        baseCtx.fill();
+        baseCtx.restore();
+      }
+
+      // Strict editorial quiet zones protecting headline, copy and capability strip
       if (width < 760) {
-        // Portrait / mobile: subtle full-width editorial veil so white copy stays razor-sharp
         const mobileVeil = baseCtx.createLinearGradient(0, 0, 0, height);
-        mobileVeil.addColorStop(0, 'rgba(8, 11, 17, 0.78)');
-        mobileVeil.addColorStop(0.45, 'rgba(8, 11, 17, 0.56)');
-        mobileVeil.addColorStop(0.75, 'rgba(8, 11, 17, 0.78)');
-        mobileVeil.addColorStop(1, 'rgba(8, 11, 17, 0.94)');
+        mobileVeil.addColorStop(0, 'rgba(8, 11, 17, 0.82)');
+        mobileVeil.addColorStop(0.42, 'rgba(8, 11, 17, 0.62)');
+        mobileVeil.addColorStop(0.75, 'rgba(8, 11, 17, 0.84)');
+        mobileVeil.addColorStop(1, 'rgba(8, 11, 17, 0.98)');
         baseCtx.fillStyle = mobileVeil;
         baseCtx.fillRect(0, 0, width, height);
       } else {
-        const leftFade = baseCtx.createLinearGradient(0, 0, width * 0.52, 0);
-        leftFade.addColorStop(0, 'rgba(8, 11, 17, 0.84)');
-        leftFade.addColorStop(0.58, 'rgba(8, 11, 17, 0.44)');
+        // Left typography sanctuary extending smoothly past the italic headline tail
+        const leftFade = baseCtx.createLinearGradient(0, 0, width * 0.55, 0);
+        leftFade.addColorStop(0, 'rgba(8, 11, 17, 0.98)');
+        leftFade.addColorStop(0.58, 'rgba(8, 11, 17, 0.86)');
+        leftFade.addColorStop(0.84, 'rgba(8, 11, 17, 0.36)');
         leftFade.addColorStop(1, 'rgba(8, 11, 17, 0)');
         baseCtx.fillStyle = leftFade;
         baseCtx.fillRect(0, 0, width * 0.56, height);
 
-        const bottomFade = baseCtx.createLinearGradient(0, height * 0.68, 0, height);
+        // Clean solid bottom transition into capability band
+        const bottomFade = baseCtx.createLinearGradient(0, height * 0.74, 0, height);
         bottomFade.addColorStop(0, 'rgba(8, 11, 17, 0)');
-        bottomFade.addColorStop(0.62, 'rgba(8, 11, 17, 0.72)');
-        bottomFade.addColorStop(1, 'rgba(8, 11, 17, 0.94)');
+        bottomFade.addColorStop(0.55, 'rgba(8, 11, 17, 0.86)');
+        bottomFade.addColorStop(1, 'rgba(8, 11, 17, 1)');
         baseCtx.fillStyle = bottomFade;
-        baseCtx.fillRect(0, height * 0.68, width, height * 0.32);
+        baseCtx.fillRect(0, height * 0.74, width, height * 0.26);
       }
 
-      drawPulses(pulseCtx, lines, particles, width, height, tick, true);
+      drawPulses(pulseCtx, pulsePool, particles, width, height, tick, true);
     };
 
     paintStatic();
@@ -248,11 +268,11 @@ export function ConvergenceHeroCanvas() {
       const step = () => {
         if (visible && width > 0) {
           tick += 1;
-          drawPulses(pulseCtx, lines, particles, width, height, tick, true);
+          drawPulses(pulseCtx, pulsePool, particles, width, height, tick, true);
         }
-        timerId = window.setTimeout(step, 125);
+        timerId = window.setTimeout(step, 130);
       };
-      timerId = window.setTimeout(step, 160);
+      timerId = window.setTimeout(step, 180);
     }
 
     return () => {
@@ -272,7 +292,7 @@ export function ConvergenceHeroCanvas() {
 
 /**
  * Full-bleed Cinematic Interlude Canvas — colliding counter-rotating gyres
- * folding along an oblique shear ridge (distinct silhouette from the hero).
+ * folding along an oblique shear ridge (silky 46-step curves, distinct from hero).
  */
 export function ConvergenceInterludeCanvas() {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -290,11 +310,11 @@ export function ConvergenceInterludeCanvas() {
     if (!baseCtx || !pulseCtx) return;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const lines = generateStreamlineEnsemble('interlude-phase', 460, 24, 0.016, 409621, 0.9);
+    const lines = generateStreamlineEnsemble('interlude-phase', 310, 46, 0.011, 409621, 0.9);
     const outer = lines.filter((l) => l.meanCoherence < 0.36);
     const ridge = lines.filter((l) => l.meanCoherence >= 0.36 && l.meanCoherence < 0.62);
     const core = lines.filter((l) => l.meanCoherence >= 0.62);
-    const particles = createPulseParticles(lines, 42);
+    const particles = createPulseParticles(lines, 32);
 
     let width = 0;
     let height = 0;
@@ -306,7 +326,7 @@ export function ConvergenceInterludeCanvas() {
       const rect = wrap.getBoundingClientRect();
       width = Math.max(320, Math.floor(rect.width));
       height = Math.max(340, Math.floor(rect.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
       baseCanvas.width = Math.floor(width * dpr);
       baseCanvas.height = Math.floor(height * dpr);
@@ -319,32 +339,24 @@ export function ConvergenceInterludeCanvas() {
       baseCtx.fillStyle = '#090D14';
       baseCtx.fillRect(0, 0, width, height);
 
-      // Subtle oblique luminous shear wash
       const wash = baseCtx.createLinearGradient(0, height, width, 0);
-      wash.addColorStop(0, 'rgba(37, 72, 232, 0.12)');
-      wash.addColorStop(0.5, 'rgba(94, 128, 255, 0.16)');
+      wash.addColorStop(0, 'rgba(37, 72, 232, 0.11)');
+      wash.addColorStop(0.5, 'rgba(94, 128, 255, 0.15)');
       wash.addColorStop(1, 'rgba(37, 72, 232, 0.08)');
       baseCtx.fillStyle = wash;
       baseCtx.fillRect(0, 0, width, height);
 
-      strokeBatched(baseCtx, outer, width, height, 'rgba(148, 162, 188, 0.24)', 0.85, 44);
-      strokeBatched(baseCtx, ridge, width, height, 'rgba(222, 230, 245, 0.44)', 1.0, 44);
-      strokeBatched(baseCtx, core, width, height, 'rgba(104, 142, 255, 0.72)', 1.2, 44);
+      strokeBatched(baseCtx, outer, width, height, 'rgba(148, 162, 188, 0.2)', 0.72, 28);
+      strokeBatched(baseCtx, ridge, width, height, 'rgba(222, 230, 245, 0.4)', 0.9, 28);
+      strokeBatched(baseCtx, core, width, height, 'rgba(96, 136, 255, 0.72)', 1.1, 28);
 
-      // Editorial vignette preserving crisp center-left typography contrast
-      const vignette = baseCtx.createRadialGradient(
-        width * 0.5,
-        height * 0.5,
-        width * 0.08,
-        width * 0.5,
-        height * 0.5,
-        width * 0.65,
-      );
-      vignette.addColorStop(0, 'rgba(9, 13, 20, 0.54)');
-      vignette.addColorStop(0.58, 'rgba(9, 13, 20, 0.26)');
-      vignette.addColorStop(1, 'rgba(9, 13, 20, 0.76)');
-      baseCtx.fillStyle = vignette;
-      baseCtx.fillRect(0, 0, width, height);
+      // Left-side typography sanctuary preserving crisp statement readability
+      const leftScrim = baseCtx.createLinearGradient(0, 0, width * 0.62, 0);
+      leftScrim.addColorStop(0, 'rgba(9, 13, 20, 0.82)');
+      leftScrim.addColorStop(0.65, 'rgba(9, 13, 20, 0.42)');
+      leftScrim.addColorStop(1, 'rgba(9, 13, 20, 0)');
+      baseCtx.fillStyle = leftScrim;
+      baseCtx.fillRect(0, 0, width * 0.65, height);
 
       drawPulses(pulseCtx, lines, particles, width, height, tick, true);
     };
@@ -368,7 +380,7 @@ export function ConvergenceInterludeCanvas() {
           tick += 1;
           drawPulses(pulseCtx, lines, particles, width, height, tick, true);
         }
-        timerId = window.setTimeout(step, 135);
+        timerId = window.setTimeout(step, 140);
       };
       timerId = window.setTimeout(step, 180);
     }
@@ -390,7 +402,7 @@ export function ConvergenceInterludeCanvas() {
 
 /**
  * Editorial Scientific Dipole Engraving — twin-focus topological manifold
- * rendered on flat paper (#ECEEF1) for the Independent Intelligence spread.
+ * rendered on flat paper (#ECEEF1) with silky 44-step laminar curves.
  */
 export function ScientificConvergencePlate() {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -403,7 +415,7 @@ export function ScientificConvergencePlate() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const lines = generateStreamlineEnsemble('scientific-manifold', 380, 24, 0.016, 774123, 0.15);
+    const lines = generateStreamlineEnsemble('scientific-manifold', 280, 44, 0.011, 774123, 0.15);
     const faint = lines.filter((l) => l.meanCoherence < 0.42);
     const cobalt = lines.filter((l) => l.meanCoherence >= 0.42);
 

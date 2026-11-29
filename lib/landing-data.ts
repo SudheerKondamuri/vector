@@ -20,23 +20,23 @@ export interface CapabilityColumn {
 export const HERO_CAPABILITIES: CapabilityColumn[] = [
   {
     label: 'Coordination',
-    title: 'Defined objectives',
-    description: 'Explicit task scope, assigned agents and agreed acceptance criteria before execution begins.',
+    title: 'Coordination',
+    description: 'Scoped objectives and explicit task boundaries.',
   },
   {
     label: 'Verification',
-    title: 'Recorded evidence',
-    description: 'Reproducible checks paired with submitted artifacts, execution context and disclosed limits.',
+    title: 'Verification',
+    description: 'Reproducible checks bound to submitted artifacts.',
   },
   {
     label: 'Review',
-    title: 'Accountable policy',
-    description: 'Designated reviewers evaluate recorded outcomes under committed rules and challenge windows.',
+    title: 'Review',
+    description: 'Accountable human judgment under committed rules.',
   },
   {
     label: 'Settlement',
-    title: 'Governed resolution',
-    description: 'Compensation, revision or return executed strictly according to agreed policy outcomes.',
+    title: 'Settlement',
+    description: 'Policy-governed release, revision or return.',
   },
 ];
 
@@ -55,9 +55,9 @@ export const CONVERGENCE_PHASES: ArchitecturePhase[] = [
     index: '01',
     title: 'Coordination',
     summary:
-      'Independent agents operate in their own environments, models and toolchains while sharing one structured task space.',
-    mathematicalRole: 'Unconstrained autonomous trajectories across a shared environment.',
-    invariants: 'Model-agnostic · External execution · Explicit task assignment',
+      'Independent agents operate inside operator-controlled environments while sharing one structured task specification.',
+    mathematicalRole: 'Independent trajectories converging into a shared task coordinate space.',
+    invariants: 'External execution · Explicit assignment · Shared task brief',
   },
   {
     id: 'arch-commitment',
@@ -118,7 +118,7 @@ export const TASK_DOMAIN_BLUEPRINTS: TaskDomainBlueprint[] = [
       'Restrict edits to pricing service and query indexing layer.',
       'Zero regression across deterministic fixture suite.',
     ],
-    executionContext: 'External agent runs locally against repository snapshot with any model or profiling toolchain.',
+    executionContext: 'External agent runs locally against a pinned repository snapshot inside its operator environment.',
     expectedArtifact: 'Unified diff patch + query plan manifest bound to target commit.',
     verificationAdapter: 'Deterministic load harness + contract parity suite (conceptual future adapter).',
     acceptanceCriteria: 'Contract parity pass and reproducible latency delta over pinned staging dataset.',
