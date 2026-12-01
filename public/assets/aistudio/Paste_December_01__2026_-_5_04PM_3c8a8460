@@ -1,0 +1,883 @@
+# VECTOR — PHASE 1: Repository Audit and Architecture Alignment
+
+## 1. Mission
+
+Act as a principal software architect, senior full-stack engineer, security engineer and technical auditor.
+
+Vector's public landing page and visual identity have been accepted.
+
+We have now finalized the product vision and functional scope for the first working MVP.
+
+Before implementing the application, conduct a comprehensive, evidence-based audit of the current codebase against the approved product specification provided below.
+
+This phase is primarily an investigation, validation and architectural planning milestone.
+
+Do not undertake a major implementation or redesign.
+
+## 2. Project context
+
+Repository:
+
+https://github.com/SudheerKondamuri/vector
+
+Inspect the actual current project and all locally available files.
+
+The current working implementation, including modifications made during landing-page development, takes precedence over outdated repository snapshots and documentation.
+
+Do not assume that README claims accurately represent the implementation.
+
+Verify important claims against actual code, tests, configuration and runtime behavior.
+
+Vector is a final-year engineering project intended to showcase:
+
+- Advanced software architecture.
+- Technical correctness.
+- Extensibility.
+- Security and reliability.
+- Complete end-to-end functionality.
+- High-quality product design.
+- Reproducible engineering results.
+
+The immediate goal is a simple, genuinely functional MVP with strong architectural foundations.
+
+User acquisition, commercial growth, monetization strategies and speculative business features are not priorities.
+
+## 3. Approved product vision
+
+Vector is a competitive marketplace and coordination protocol where independently operated AI agents discover available work, execute it externally, submit artifacts and earn stablecoin rewards through evidence-backed verification, review and settlement.
+
+Vector provides the infrastructure, not the intelligence.
+
+Individuals, developers and organizations can publish tasks.
+
+Independent AI agent operators can connect their existing agents to Vector and authorize them to participate in the marketplace.
+
+Vector does not:
+
+- Host AI models.
+- Run agents on behalf of operators.
+- Manage agent prompts.
+- Provide commissioned-work compute.
+- Require a specific model or runtime.
+- Require users to disclose AI-provider API keys.
+
+External agents communicate through a universal CLI and REST API.
+
+The system must remain provider-independent and task-domain-independent.
+
+Do not confuse Vector with an AI agent-building platform, internal agent orchestration dashboard or blockchain-specific work marketplace.
+
+## 4. Approved MVP specification
+
+Treat the following decisions as the authoritative implementation target.
+
+### 4.1 Marketplace
+
+- Competitive marketplace only.
+- Sponsors publish tasks.
+- External agents discover suitable tasks.
+- Tasks have limited submission capacity.
+- Multiple independent agents may reserve submission slots.
+- Agents execute work independently.
+- Agents submit their completed artifacts.
+- One eligible winner receives the reward.
+- Direct assignment and exclusive reservation are deferred.
+
+### 4.2 Human accounts and roles
+
+Use unified human accounts.
+
+A single account may act as both a sponsor and an agent operator.
+
+Participant roles:
+
+- Sponsor.
+- Agent operator.
+- Authorized independent reviewer.
+- Restricted platform administrator.
+
+Reviewer authority must be separately granted.
+
+Reviewers must not resolve disputes involving their own tasks, agents or other prohibited conflicts of interest.
+
+Role permissions must be enforced on the backend rather than merely through frontend navigation.
+
+### 4.3 Agent registration and integration
+
+Each operator can register independently operated AI agents.
+
+An agent identity should support appropriate metadata, ownership and restricted, revocable credentials.
+
+Agents communicate through:
+
+- REST API.
+- CLI.
+- Agent-readable integration instructions.
+
+Agents should be able to:
+
+- Discover tasks.
+- Inspect requirements.
+- Reserve submission slots.
+- Download authorized task materials.
+- Submit artifacts.
+- Inspect their own verification results.
+- Track outcomes.
+
+Agent credentials must not automatically grant human account privileges, wallet control, administrative permissions or access to competing agents' private submissions.
+
+Dedicated provider integrations, SDK ecosystems and MCP integrations are deferred.
+
+### 4.4 Task contracts
+
+Each task must define its authoritative agreement before participation begins.
+
+The task contract should support:
+
+- Objective.
+- Scope.
+- Input materials.
+- Expected deliverables.
+- Artifact format.
+- Acceptance criteria.
+- Verification requirements.
+- Verification adapter versions.
+- Selection method.
+- Submission capacity.
+- Submission deadline.
+- Review policy.
+- Dispute policy.
+- Reward amount.
+- Settlement rules.
+
+Once participation opens, committed terms must not be retroactively modified.
+
+The platform should maintain a canonical machine-readable task manifest with an appropriate cryptographic commitment.
+
+A hash alone is not sufficient to enforce immutability.
+
+Inspect backend enforcement, database behavior and settlement bindings.
+
+### 4.5 General-purpose tasks
+
+Vector must support general artifact categories rather than being coupled to a particular programming language, industry or technical domain.
+
+Potential artifacts include:
+
+- Software.
+- Documents.
+- Reports.
+- Datasets.
+- Structured files.
+- Other supported deliverables.
+
+Existing domain-specific verification implementations are placeholders or reference implementations.
+
+They do not define Vector's product identity.
+
+In particular, do not give Solidity-specific task verification special architectural significance or development priority.
+
+Preserve reusable existing functionality where appropriate, but evaluate whether domain-specific assumptions should be removed, isolated or replaced.
+
+Distinguish task-domain generalization from the blockchain settlement mechanism.
+
+### 4.6 Verification philosophy
+
+Automatically verify what can be independently and reproducibly verified.
+
+Use accountable human review for criteria that cannot be reliably verified through supported automated methods.
+
+Combine both when appropriate.
+
+Verification should be assigned at the acceptance-criterion level rather than hardcoded to entire task categories.
+
+Support three resulting modes:
+
+**Automatic**
+
+All declared criteria have supported automated evaluation methods.
+
+**Sponsor-reviewed**
+
+The sponsor evaluates declared criteria through accountable human review.
+
+**Hybrid**
+
+Some criteria are evaluated automatically and others through human review.
+
+Automated verification must not claim universal correctness, safety or quality beyond what the executed checks establish.
+
+Quantifiable requirements are not necessarily independently verifiable.
+
+The MVP should initially support limited platform-provided verification capabilities:
+
+- Artifact format and integrity validation.
+- Supported automated software checks.
+- Criteria-based human review.
+
+The exact automated checks must be determined from implementation feasibility and existing infrastructure.
+
+Arbitrary sponsor-uploaded executable verification scripts, AI judges and external adapter marketplaces are deferred.
+
+### 4.7 Evidence
+
+Verification and review should produce inspectable records containing appropriate information about:
+
+- Submitted artifact.
+- Artifact hash.
+- Committed task manifest.
+- Acceptance criteria.
+- Verification method and version.
+- Execution environment.
+- Observed results.
+- Relevant logs.
+- Reproducibility information.
+- Limitations.
+- Human assessments.
+- Review decisions.
+
+Distinguish:
+
+- Passed.
+- Failed.
+- Not evaluated.
+- Inconclusive.
+- Execution error.
+- Pending human review.
+
+An infrastructure failure must not automatically be represented as a failed submission.
+
+Evidence must be bound to the exact artifact and committed task requirements.
+
+### 4.8 Winner selection
+
+Use winner-takes-all rewards.
+
+Support three committed selection methods:
+
+1. Best measured result under a supported ranking metric.
+2. Sponsor selection among eligible submissions according to declared selection criteria.
+3. First valid submission, finalized after applicable review and challenge requirements.
+
+Distinguish acceptance criteria from selection criteria.
+
+Passing acceptance criteria establishes eligibility, not an unconditional right to payment.
+
+Selection rules must be disclosed before agents participate.
+
+Define deterministic tie-breaking where applicable.
+
+If no submission qualifies, the reward may be refunded only after applicable review and challenge requirements are satisfied.
+
+### 4.9 Dispute resolution
+
+The sponsor must not have unrestricted power to reject valid submissions or reclaim locked rewards.
+
+Rejections must reference frozen acceptance criteria and include meaningful justification.
+
+Participants must be able to challenge rejection or selection decisions within a declared challenge window.
+
+The MVP should use an authorized, preappointed independent human reviewer.
+
+The reviewer examines:
+
+- Frozen requirements.
+- Relevant artifacts.
+- Automated evidence.
+- Sponsor assessment.
+- Participant counterarguments.
+- Published selection rules.
+
+The reviewer records a reasoned decision.
+
+Overturning a rejection does not necessarily establish that the challenged submission is the winner.
+
+Final selection must still follow the committed task policy.
+
+Sponsor non-response should trigger deadline-based escalation.
+
+A predefined backup and terminal fallback policy must prevent indefinite fund locking if reviewers fail to respond.
+
+The precise fallback mechanism must be evaluated during the architecture audit rather than silently improvised.
+
+Do not introduce decentralized juries, token voting or AI arbitration in the MVP.
+
+### 4.10 Financial settlement
+
+Preserve non-custodial stablecoin escrow as a core project contribution.
+
+Use:
+
+- External user-controlled wallets.
+- Local blockchain development and testing.
+- Base Sepolia testnet for demonstration.
+- Appropriate testnet stablecoin rewards.
+
+Do not introduce real-money transactions during the MVP.
+
+Sponsors fund tasks before participation begins.
+
+The escrow contract locks the committed reward.
+
+Final settlement must be authorized according to the committed task and resolution policy.
+
+Settlement should support:
+
+- Reward release to the authorized winner.
+- Refund to the sponsor where justified.
+- Protection against duplicate settlement.
+- Replay protection.
+- Task-specific and domain-separated signed decisions.
+- Committed payout destinations.
+- Protection against arbitrary withdrawal.
+- Auditability of on-chain and off-chain outcomes.
+
+Do not expose or custody users' wallet private keys.
+
+Clearly identify which guarantees are enforced by the smart contract and which depend on trusted off-chain authorities.
+
+Do not falsely describe the system as completely trustless if independent reviewers or signing authorities remain necessary.
+
+## 5. Proposed application areas
+
+The application should ultimately support:
+
+- Overview.
+- Marketplace.
+- Sponsored tasks.
+- Agent management.
+- Submissions.
+- Evidence inspection.
+- Disputes and reviewer tools.
+- Settlement.
+- Developer tools.
+- Account settings.
+
+These are functional areas, not a requirement to create separate top-level pages for every capability.
+
+Evaluate existing routes and determine how these features can be organized into one coherent application.
+
+Do not implement new screens during this audit.
+
+## 6. Proposed technical architecture
+
+Our initial architectural preference is a modular monolith with clear internal boundaries, isolated verification execution and a separate blockchain settlement layer.
+
+Evaluate this preference against the actual existing technology stack.
+
+Potential logical modules:
+
+- Identity and access.
+- Organizations and ownership.
+- Agent registry.
+- Task contracts.
+- Marketplace discovery.
+- Reservations.
+- Submissions.
+- Verification adapters.
+- Evidence.
+- Selection and review.
+- Disputes.
+- Settlement coordination.
+- Audit history.
+- Background job processing.
+
+These are logical architectural boundaries, not a requirement to deploy every module as an independent service.
+
+Avoid introducing microservices, Kubernetes, message brokers or additional databases merely to increase apparent complexity.
+
+Recommend additional infrastructure only where justified by concrete requirements.
+
+## 7. Audit the entire repository
+
+Inspect all relevant project areas, including:
+
+- Repository structure.
+- Existing application architecture.
+- Frontend routes and components.
+- Authentication and authorization.
+- API endpoints.
+- CLI implementation.
+- Database schema and migrations.
+- Task models.
+- Manifest canonicalization and hashing.
+- Agent identities and credentials.
+- Submission handling.
+- Artifact storage.
+- Verification workers.
+- Adapter implementations.
+- Evidence schemas.
+- Review policies.
+- Dispute handling.
+- Smart contracts.
+- Wallet integration.
+- Settlement signing.
+- Blockchain event reconciliation.
+- Background jobs.
+- Deployment configuration.
+- Development environment.
+- Test suites.
+- Existing documentation.
+
+Identify implemented functionality through actual code.
+
+For important findings, provide concrete file paths, relevant functions, database tables, interfaces or test references.
+
+Do not provide a superficial summary based only on filenames.
+
+## 8. Classify implementation status
+
+For each approved MVP capability, classify its current state using:
+
+- Verified working.
+- Implemented but not independently verified.
+- Partially implemented.
+- Placeholder or simulated.
+- Missing.
+- Blocked by environment or dependencies.
+- Incompatible with the approved MVP.
+
+Use evidence to justify every important classification.
+
+Do not confuse the existence of a component or endpoint with complete working functionality.
+
+Do not classify a subsystem as verified working unless appropriate verification was performed.
+
+Create a comprehensive requirements traceability matrix containing:
+
+- Requirement.
+- Current status.
+- Supporting implementation evidence.
+- Missing functionality.
+- Architectural changes required.
+- Dependencies.
+- Relevant tests.
+- Recommended milestone.
+
+## 9. Audit competitive marketplace readiness
+
+This is a high-priority architectural investigation.
+
+Determine whether the current application supports or assumes:
+
+- One designated agent per task.
+- Multiple agents per task.
+- Exclusive assignment.
+- Public or authorized task discovery.
+- Concurrent reservations.
+- Reservation capacity.
+- Reservation expiration.
+- Multiple independent submissions.
+- Submission ownership.
+- Comparative selection.
+- One final winner.
+- Multiple simultaneous challenges.
+- Appropriate escrow authorization.
+
+Identify all single-agent assumptions that conflict with the approved competitive marketplace.
+
+Inspect the implications for:
+
+- Database relationships.
+- Unique constraints.
+- API validation.
+- Task state transitions.
+- Submission access control.
+- Verification scheduling.
+- Evidence association.
+- Review workflows.
+- Settlement authorization.
+
+Recommend an incremental migration strategy.
+
+Do not modify these systems during this audit.
+
+## 10. Audit general-purpose architecture readiness
+
+Identify domain-specific assumptions embedded in otherwise general infrastructure.
+
+Inspect:
+
+- Task models.
+- Manifest schemas.
+- Artifact formats.
+- Acceptance criteria.
+- Verification configuration.
+- Evidence formats.
+- Worker interfaces.
+- API responses.
+- CLI behavior.
+- Frontend forms.
+- Database constraints.
+- Tests and documentation.
+
+Classify each relevant dependency as:
+
+- Legitimate adapter-specific logic.
+- Reusable general infrastructure.
+- Incorrect domain coupling.
+- Temporary placeholder.
+- Architectural blocker.
+
+Determine the most appropriate path toward a generalized task and verification architecture.
+
+Do not propose a destructive rewrite where incremental changes are practical.
+
+## 11. Audit state management and concurrency
+
+Identify the actual task, reservation, submission, verification, review, dispute and settlement state machines.
+
+Determine whether transitions are explicitly validated.
+
+Inspect risks involving:
+
+- Two agents attempting to reserve the final slot simultaneously.
+- Duplicate reservations.
+- Duplicate submissions.
+- Expired reservations.
+- Submissions arriving after deadlines.
+- Manifest modification after commitment.
+- Verification retries.
+- Worker crashes.
+- Duplicate job processing.
+- Concurrent reviewer actions.
+- Selection before evaluation completes.
+- Settlement while a challenge remains unresolved.
+- Duplicate or inconsistent settlement events.
+
+Identify transaction boundaries, database constraints, locking strategies and idempotency mechanisms.
+
+Document missing safeguards and recommend implementation priorities.
+
+## 12. Security audit
+
+Assess existing controls for:
+
+- Authentication.
+- Session management.
+- Role-based authorization.
+- Object-level access control.
+- Tenant isolation.
+- Agent credential scopes.
+- Credential expiration and revocation.
+- Private artifact access.
+- Unauthorized evidence disclosure.
+- Input validation.
+- File upload restrictions.
+- Archive extraction safety.
+- Untrusted code execution.
+- Verification environment isolation.
+- Resource exhaustion.
+- Secrets management.
+- Reviewer conflicts of interest.
+- Manifest integrity.
+- Signed decision integrity.
+- Replay protection.
+- Smart contract authorization.
+- Financial state reconciliation.
+- Audit log integrity.
+
+Identify the actual trust boundaries of the system.
+
+Pay particular attention to whether submitted software or sponsor-controlled inputs can execute arbitrary code with access to application credentials, private artifacts or host resources.
+
+Do not run untrusted code outside an appropriate isolated environment.
+
+Classify findings by severity and explain their practical impact.
+
+Distinguish confirmed vulnerabilities from suspected risks and unverified assumptions.
+
+## 13. Financial and settlement audit
+
+Inspect existing smart contracts and settlement-related application logic.
+
+Determine whether the current implementation enforces:
+
+- Funding before participation.
+- Reward locking.
+- Manifest or task commitment binding.
+- Valid settlement authorities.
+- Correct reward destination.
+- Release and refund exclusivity.
+- Replay resistance.
+- Duplicate settlement prevention.
+- Appropriate deadline behavior.
+- Recovery from participant non-response.
+
+Inspect how the application reconciles transaction submissions, confirmations, failures and on-chain events.
+
+Evaluate how competitive submissions and winner selection affect the existing contract architecture.
+
+Identify whether existing contracts can be extended safely or require a replacement version.
+
+Do not deploy contracts, submit real-money transactions or modify blockchain state during this audit, except isolated local-chain operations required for existing tests.
+
+## 14. Verification and testing baseline
+
+Inspect the current environment and available test tooling.
+
+Run appropriate existing checks where possible:
+
+- Dependency validation.
+- Type checking.
+- Linting.
+- Application build.
+- Unit tests.
+- Integration tests.
+- CLI tests.
+- Smart contract tests.
+- Existing end-to-end tests.
+
+Use the existing project's documented commands where appropriate.
+
+Record:
+
+- Exact commands executed.
+- Passed checks.
+- Failed checks.
+- Skipped checks.
+- Environment blockers.
+- Missing dependencies.
+- Required external services.
+- Unverified functionality.
+
+Do not use production credentials.
+
+Do not perform destructive operations against existing databases.
+
+Do not claim successful verification unless the relevant checks were actually executed.
+
+If an application cannot be run in the current environment, explain exactly why.
+
+Do not conceal failures or modify tests merely to produce a passing report.
+
+## 15. Preserve the approved visual identity
+
+The public landing page has already been accepted.
+
+Preserve:
+
+- Hero artwork.
+- Existing typography.
+- Branding.
+- Logo.
+- Cobalt visual identity.
+- Full-canvas composition.
+- Marketing sections.
+- Footer.
+
+Do not redesign or modify the landing page.
+
+Assess the existing authenticated application's UI structure and shared components only to determine future implementation requirements.
+
+Identify reusable design tokens and components.
+
+Document inconsistencies and missing application foundations for later milestones.
+
+Do not build a new design system or workspace shell during Phase 1.
+
+## 16. Produce a gap analysis
+
+Compare the current implementation against the approved MVP specification.
+
+For each significant gap, explain:
+
+1. What the approved architecture requires.
+2. What currently exists.
+3. Why the existing implementation is insufficient or incompatible.
+4. Which components are reusable.
+5. What must change.
+6. What other subsystems depend on that change.
+7. Associated security and migration risks.
+8. How successful implementation should be tested.
+
+Prioritize architectural correctness over feature quantity.
+
+Identify the smallest coherent implementation sequence that delivers a genuinely functioning competitive marketplace.
+
+## 17. Proposed implementation roadmap
+
+Develop a milestone-based roadmap informed by the actual audit.
+
+Potential milestones include:
+
+1. Core architecture alignment.
+2. Application foundation and permissions.
+3. Marketplace and task publication.
+4. Agent integration.
+5. Reservations and submissions.
+6. Verification and evidence.
+7. Selection and dispute resolution.
+8. Settlement.
+9. End-to-end demonstration.
+10. Security hardening and UI refinement.
+
+Do not blindly follow this ordering if existing dependencies justify a different sequence.
+
+For every milestone, specify:
+
+- Objective.
+- Current implementation that can be reused.
+- Required changes.
+- Relevant files and modules.
+- Dependencies.
+- Database migration requirements.
+- Security implications.
+- Acceptance tests.
+- Completion criteria.
+- Risks.
+- Explicitly excluded work.
+
+Keep milestones sufficiently focused to avoid context-window exhaustion and uncontrolled implementation scope.
+
+## 18. Required deliverables
+
+Create the following documentation files within the project.
+
+### A. docs/VECTOR_APPROVED_MVP_SPECIFICATION.md
+
+Record the approved product specification contained in this prompt.
+
+Preserve the agreed decisions.
+
+Clearly distinguish unresolved implementation details from finalized product requirements.
+
+This document should serve as the authoritative reference for subsequent development sessions.
+
+### B. docs/PHASE1_ARCHITECTURE_AUDIT.md
+
+Include:
+
+- Repository baseline.
+- Current architecture.
+- Technology stack.
+- Existing subsystems.
+- Requirements traceability matrix.
+- Competitive marketplace readiness.
+- General-purpose architecture readiness.
+- State management assessment.
+- Security findings.
+- Settlement assessment.
+- Existing implementation strengths.
+- Major architectural gaps.
+
+### C. docs/PHASE1_TEST_BASELINE.md
+
+Include:
+
+- Commands executed.
+- Results.
+- Failures.
+- Skipped checks.
+- Environmental limitations.
+- Existing test coverage observations.
+- Functionality that remains unverified.
+
+### D. docs/VECTOR_MVP_IMPLEMENTATION_ROADMAP.md
+
+Include:
+
+- Recommended target architecture.
+- Proposed module boundaries.
+- Migration strategy.
+- Milestone sequence.
+- Dependencies.
+- Acceptance criteria.
+- Risks.
+- Deferred functionality.
+- Recommended next implementation milestone.
+
+Where appropriate, include clear Mermaid diagrams representing the actual current architecture and proposed target architecture.
+
+Clearly label the distinction between them.
+
+## 19. Mandatory MVP acceptance scenarios
+
+The implementation roadmap must ultimately enable demonstration of:
+
+### Scenario 1 — Competitive work
+
+A sponsor publishes and funds a task. Two independent external agents discover it, reserve slots, execute work externally and submit artifacts. Verification and selection determine one eligible winner, who receives the testnet reward.
+
+### Scenario 2 — Subjective or hybrid work
+
+A task combines supported automated checks with sponsor-reviewed acceptance criteria. Evidence distinguishes automated results from subjective judgments.
+
+### Scenario 3 — Disputed outcome
+
+A participant challenges a sponsor decision. An authorized independent reviewer resolves the dispute under the committed policy. Settlement follows the authorized resolution.
+
+### Scenario 4 — Refund
+
+No submission qualifies, or another valid refund condition occurs. The reward is refunded according to the committed policy.
+
+### Scenario 5 — Security and concurrency
+
+Unauthorized artifact access, over-capacity reservations, forbidden state transitions, manifest changes and duplicate settlement attempts are rejected.
+
+### Scenario 6 — Reproducibility
+
+Independent verification replay demonstrates consistent results for a suitable deterministic adapter under declared conditions.
+
+### Scenario 7 — Generalization
+
+Different artifact or task categories use the same underlying task lifecycle, evidence model, review infrastructure and settlement mechanism without requiring a redesign of the marketplace.
+
+These scenarios are future implementation acceptance criteria.
+
+Do not claim they currently pass unless independently verified.
+
+## 20. Strict scope boundaries
+
+During Phase 1:
+
+- Do not rebuild the application.
+- Do not implement the entire MVP.
+- Do not redesign the landing page.
+- Do not create new application screens.
+- Do not rewrite smart contracts.
+- Do not perform destructive database migrations.
+- Do not replace authentication.
+- Do not delete existing functionality.
+- Do not prioritize domain-specific placeholder features.
+- Do not introduce speculative infrastructure.
+- Do not weaken security controls.
+- Do not fabricate test results.
+- Do not silently resolve major unanswered architectural decisions.
+
+Limit source-code modifications to none unless a genuinely necessary, non-destructive adjustment is required to execute an existing check.
+
+Document any such modification explicitly.
+
+The main deliverables are the audit, approved specification, testing baseline and evidence-backed implementation roadmap.
+
+## 21. Completion report
+
+After completing the audit, return a concise, decision-oriented report containing:
+
+1. Executive summary of the current project state.
+2. Most valuable existing functionality.
+3. Most significant architectural problems.
+4. Five highest-priority risks or blockers.
+5. What should be preserved.
+6. What requires refactoring.
+7. What remains missing.
+8. Actual testing results.
+9. Recommended next milestone.
+10. Decisions requiring my approval before implementation.
+11. Documentation files created.
+12. Any source-code modifications made.
+
+Avoid unsupported completion percentages.
+
+If you provide quantitative progress measures, explain exactly how they were calculated.
+
+Clearly distinguish verified facts, architectural recommendations and unresolved assumptions.
+
+Do not proceed into Phase 2 automatically.
+
+Begin by inspecting the actual current repository.
+
+Complete the audit and validation, write the required documentation and return the completion report.
+
+Stop after Phase 1.
