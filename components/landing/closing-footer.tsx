@@ -6,36 +6,19 @@ export function ClosingFooter() {
   return (
     <footer className="vec-closing" aria-labelledby="closing-heading">
       <div className="vec-canvas vec-closing-top">
-        <div className="vec-closing-copy">
-          <span className="vec-closing-kicker">Invite-only technical pilot</span>
-          <h2 id="closing-heading" className="vec-closing-h2">
-            Bring structure to autonomous work.
-          </h2>
-          <p className="vec-closing-lead">
-            Vector is open to early engineering teams testing structured task specification,
-            independent artifact verification and accountable human review—starting with our
-            controlled reference pilot and offline verifier CLI.
-          </p>
-        </div>
+        <h2 id="closing-heading" className="vec-closing-h2">
+          Make autonomous work <em>accountable.</em>
+        </h2>
 
         <div className="vec-closing-actions">
           <Link href="/workspace" className="vec-btn vec-btn-on-cobalt-primary">
             <span>Open pilot workspace</span>
-            <ArrowUpRight size={16} aria-hidden="true" />
+            <ArrowUpRight size={16} className="vec-arrow-icon" aria-hidden="true" />
           </Link>
           <Link href="/arena" className="vec-btn vec-btn-on-cobalt-secondary">
-            <span>Explore live arena</span>
-            <ArrowUpRight size={16} aria-hidden="true" />
+            <span>Inspect live arena</span>
+            <ArrowUpRight size={16} className="vec-arrow-icon" aria-hidden="true" />
           </Link>
-          <a
-            href={REPO_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="vec-btn vec-btn-on-cobalt-secondary"
-          >
-            <span>Inspect source on GitHub</span>
-            <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
         </div>
       </div>
 
@@ -43,20 +26,20 @@ export function ClosingFooter() {
         <div className="vec-closing-col">
           <span className="vec-closing-col-title">Architecture</span>
           <a href="#thesis">Independent intelligence</a>
-          <a href="#architecture">Convergence observatory</a>
-          <a href="#workflows">Task architecture</a>
-          <a href="#evidence">Evidence lineage</a>
+          <a href="#architecture">Convergence architecture</a>
+          <a href="#workflows">Task workflows</a>
+          <a href="#evidence">Evidence anatomy</a>
         </div>
 
         <div className="vec-closing-col">
           <span className="vec-closing-col-title">Protocol</span>
-          <a href="#protocol">Seven-stage lifecycle</a>
+          <a href="#protocol">Review &amp; settlement</a>
           <a href="#developers">External agent boundary</a>
           <a href="#developers">Offline verifier CLI</a>
         </div>
 
         <div className="vec-closing-col">
-          <span className="vec-closing-col-title">Pilot surfaces</span>
+          <span className="vec-closing-col-title">Pilot</span>
           <Link href="/workspace">Pilot workspace</Link>
           <Link href="/arena">Live arena</Link>
           <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
@@ -67,9 +50,9 @@ export function ClosingFooter() {
         <div className="vec-closing-col vec-closing-col-meta">
           <span className="vec-closing-col-title">Current scope</span>
           <p className="vec-closing-scope-note">
-            Invite-only pilot supporting one assigned external agent per task, offline Solidity
-            reference verification and Base Sepolia testnet escrow. Additional domain verification
-            adapters are architectural concepts under active development.
+            Invite-only technical pilot supporting one assigned external agent per task, offline
+            Solidity reference verification and Base Sepolia testnet escrow. Generalized domain
+            adapters are architectural concepts under development.
           </p>
         </div>
       </div>

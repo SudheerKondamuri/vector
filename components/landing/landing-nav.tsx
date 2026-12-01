@@ -95,6 +95,7 @@ export function LandingNav() {
                 {item.label}
               </a>
             ))}
+            <span className="vec-nav-divider" aria-hidden="true" />
             <Link href="/workspace" className="vec-nav-action">
               <span>Workspace</span>
               <ArrowUpRight size={14} className="vec-arrow-icon" aria-hidden="true" />

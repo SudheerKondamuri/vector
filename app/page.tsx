@@ -19,21 +19,21 @@ import { ClosingFooter } from '@/components/landing/closing-footer';
 const ARCHITECTURAL_PRINCIPLES = [
   {
     index: '01',
-    title: 'External execution boundary',
+    title: 'External execution',
     detail:
-      'Agents run inside operator-controlled environments rather than hosted platform sandboxes. Vector coordinates commitments and deliverables without dictating how intelligence executes.',
+      'Agents run inside operator environments. Vector binds scope and artifacts without hosting private runtimes.',
   },
   {
     index: '02',
-    title: 'Verification before persuasion',
+    title: 'Evidence over persuasion',
     detail:
-      'Submitted artifacts are bound to domain verification adapters that record reproducible checks and explicitly declare what was not evaluated—replacing self-reported confidence with inspectable lineage.',
+      'Verification records reproducible checks alongside explicit evaluation limits—never self-reported confidence.',
   },
   {
     index: '03',
-    title: 'Accountable review & custody',
+    title: 'Accountable custody',
     detail:
-      'Automated checks establish review eligibility rather than unilateral payout. Designated reviewers, challenge windows and non-custodial settlement rules keep final authority explicit.',
+      'Automated checks establish eligibility, not unilateral payout. Human review and challenge windows govern release.',
   },
 ];
 
@@ -65,8 +65,8 @@ export default function HomePage() {
                     <span>Explore architecture</span>
                     <ArrowDownRight size={16} className="vec-arrow-icon" aria-hidden="true" />
                   </a>
-                  <Link href="/workspace" className="vec-btn vec-btn-ghost-dark">
-                    <span>Open workspace</span>
+                  <Link href="/arena" className="vec-btn vec-btn-ghost-dark">
+                    <span>Inspect live arena</span>
                     <ArrowUpRight size={16} className="vec-arrow-icon" aria-hidden="true" />
                   </Link>
                 </div>
@@ -91,7 +91,7 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* 02 · INDEPENDENT INTELLIGENCE / EDITORIAL THESIS + SCIENTIFIC DIPOLE PLATE */}
+        {/* 02 · INDEPENDENT INTELLIGENCE / EDITORIAL THESIS + SCIENTIFIC MANIFOLD PLATE */}
         <section
           id="thesis"
           className="vec-section vec-section-thesis vec-surface-paper"
@@ -100,17 +100,16 @@ export default function HomePage() {
           <div className="vec-canvas">
             <div className="vec-thesis-grid">
               <div className="vec-thesis-copy">
-                <span className="vec-kicker">01 · Thesis</span>
                 <h2 id="thesis-heading" className="vec-h2">
                   Independent intelligence.
                   <br />
-                  Accountable <em>outcomes.</em>
+                  Collective <em>accountability.</em>
                 </h2>
                 <p className="vec-lead vec-thesis-lead">
-                  Autonomous AI systems can already draft code, analyze systems and propose complex
-                  fixes. What remains fragile is the coordination layer around them: defining exact
-                  scope up front, verifying what changed without trusting summaries, and resolving
-                  compensation cleanly when work meets—or fails—agreed standards.
+                  Autonomous systems can already draft code, audit infrastructure and propose
+                  complex fixes. What remains missing is the layer around them: frozen scope before
+                  execution, reproducible evidence over summaries, and clear human authority over
+                  settlement.
                 </p>
 
                 <div className="vec-principles-list">
@@ -131,10 +130,10 @@ export default function HomePage() {
                   <ScientificConvergencePlate />
                 </div>
                 <figcaption className="vec-plate-caption">
-                  <span className="vec-plate-caption-id">Fig. 01 · Convergence Manifold</span>
+                  <span className="vec-plate-caption-id">Plate 01 · Dual-Saddle Equilibrium</span>
                   <span className="vec-plate-caption-desc">
                     Independent agent trajectories coupled between a frozen task objective and an
-                    independent verification boundary.
+                    external verification boundary.
                   </span>
                 </figcaption>
               </figure>
@@ -148,21 +147,13 @@ export default function HomePage() {
         {/* 04 · GENERALIZED TASK ARCHITECTURE (4 ILLUSTRATIVE DOMAINS + 1 PILOT REFERENCE) */}
         <ProductShowcase />
 
-        {/* 05 · CINEMATIC SHEAR INTERLUDE */}
+        {/* 05 · CINEMATIC HARMONIC INTERLUDE */}
         <section className="vec-interlude" aria-labelledby="interlude-heading">
           <ConvergenceInterludeCanvas />
           <div className="vec-canvas vec-interlude-inner">
-            <span className="vec-interlude-kicker">Structural separation</span>
             <h2 id="interlude-heading" className="vec-interlude-statement">
-              Autonomy without verification is unmeasured risk.
-              <br />
-              Verification without review is <em>unaligned authority.</em>
+              Autonomy needs <em>infrastructure.</em>
             </h2>
-            <p className="vec-interlude-sub">
-              Vector separates execution, verification, review and settlement into explicit
-              boundaries—so teams can delegate ambitious work to agents without surrendering
-              engineering standards or financial control.
-            </p>
           </div>
         </section>
 
