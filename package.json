@@ -44,6 +44,7 @@
     "react-dom": "19.1.1",
     "solc": "0.8.30",
     "tar": "^7.5.22",
+    "three": "^0.187.0",
     "viem": "^2.57.3"
   },
   "devDependencies": {
@@ -53,6 +54,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "19.1.16",
     "@types/react-dom": "19.1.9",
+    "@types/three": "^0.187.0",
     "@vitest/coverage-v8": "4.0.18",
     "eslint": "9.39.5",
     "eslint-config-next": "15.5.27",
