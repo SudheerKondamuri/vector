@@ -3,6 +3,8 @@ import { join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import type { EscrowEventRecord, EscrowRecord, MarketplaceProfile, PilotEvent, PilotSubmission, PilotTask, PilotUser, ReviewChallenge, VerificationJob } from "../pilot-types.ts";
+import { validateVectorState } from "../vector/model.ts";
+import type { VectorState } from "../vector/types.ts";
 import { PilotError, unavailable } from "./errors.ts";
 import { credentials, ledgerInput, normalizedEmail, reviewInput, submissionInput, taskInput, TASK_FIELDS } from "./validation.ts";
 
@@ -32,6 +34,7 @@ export interface PilotState {
   tasks: PilotTask[];
   submissions: PilotSubmission[];
   events: AuditEvent[];
+  vector?: VectorState;
 }
 
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
@@ -84,7 +87,8 @@ function validateState(value: unknown): PilotState {
     if (!Array.isArray(value.challenges)) value.challenges = [];
     if (!Array.isArray(value.escrows)) value.escrows = [];
     if (!Array.isArray(value.escrowEvents)) value.escrowEvents = [];
-    keys(value, ["version", "users", "sessions", "apiTokens", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events"]);
+    keys(value, ["version", "users", "sessions", "apiTokens", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events", "vector"]);
+    if (value.vector !== undefined) validateVectorState(value.vector);
     for (const key of ["users", "sessions", "apiTokens", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events"]) assert(Array.isArray(value[key]) && (value[key] as unknown[]).length <= 100_000);
     const state = value as unknown as PilotState;
     for (const user of state.users) {
