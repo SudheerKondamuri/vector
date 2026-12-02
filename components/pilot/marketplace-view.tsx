@@ -3,79 +3,61 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  ArrowRight, ArrowUpRight, BadgeCheck, Check, CircleDot, Code2, Copy, KeyRound,
+  ArrowRight, BadgeCheck, Check, CircleDot, Code2, Copy, KeyRound,
   LoaderCircle, PauseCircle, Save, Search, ShieldCheck, UserRound, X,
 } from "lucide-react";
 import { jsonBody, pilotRequest, PilotRequestError } from "../../lib/pilot-client";
 import { MARKETPLACE_SCOPES, type MarketplaceScope } from "../../lib/marketplace-access";
 import { ReviewerPermissions } from "./reviewer-permissions";
-import type { MarketplaceProfile, PilotTask, PilotUser } from "../../lib/pilot-types";
+import type { MarketplaceProfile, PilotUser } from "../../lib/pilot-types";
 
 type MarketplaceToken = { id: string; name: string; prefix: string; createdAt: string; expiresAt: string; scopes: MarketplaceScope[]; revokedAt?: string };
 
 const date = (value: string) => new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-const usd = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
 
 export function MarketplaceView({ user, onSessionExpired }: { user: PilotUser; onSessionExpired: () => void }) {
   const [tab, setTab] = useState<"tasks" | "operators">("tasks");
   const [search, setSearch] = useState("");
-  const [tasks, setTasks] = useState<PilotTask[]>([]);
   const [profiles, setProfiles] = useState<MarketplaceProfile[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [reserved, setReserved] = useState<Set<string>>(new Set());
-  const [reserving, setReserving] = useState<string | null>(null);
 
   useEffect(() => {
+    if (tab !== "operators") return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setBusy(true);
       setError("");
-      const endpoint = tab === "tasks" ? `/marketplace/tasks?q=${encodeURIComponent(search.trim())}` : `/marketplace/profiles?q=${encodeURIComponent(search.trim())}`;
-      pilotRequest<{ tasks?: PilotTask[]; profiles?: MarketplaceProfile[] }>(endpoint, { signal: controller.signal })
-        .then(result => {
+      pilotRequest<{ profiles: MarketplaceProfile[] }>(`/marketplace/profiles?q=${encodeURIComponent(search.trim())}`, { signal: controller.signal })
+        .then(result => { if (!controller.signal.aborted) setProfiles(result.profiles); })
+        .catch(cause => {
           if (controller.signal.aborted) return;
-          if (tab === "tasks") setTasks(result.tasks || []); else setProfiles(result.profiles || []);
-        })
-        .catch(cause => { if (controller.signal.aborted) return; if (cause instanceof PilotRequestError && cause.status === 401) { onSessionExpired(); return; } setError(cause instanceof Error ? cause.message : "The network could not be loaded."); })
-        .finally(() => { if (!controller.signal.aborted) setBusy(false); });
+          if (cause instanceof PilotRequestError && cause.status === 401) { onSessionExpired(); return; }
+          setError(cause instanceof Error ? cause.message : "The operator directory could not be loaded.");
+        }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     }, search ? 180 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [onSessionExpired, search, tab, user.id]);
 
-  async function reserve(task: PilotTask) {
-    if (reserving) return;
-    setReserving(task.id);
-    setError("");
-    try {
-      const result = await pilotRequest<{ reservation: { expiresAt: string } }>(`/tasks/${encodeURIComponent(task.id)}/reserve`, jsonBody({}));
-      setReserved(previous => new Set(previous).add(task.id));
-      setNotice(`Slot reserved until ${date(result.reservation.expiresAt)}. Open the brief to submit your patch.`);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The task could not be reserved.");
-    } finally { setReserving(null); }
-  }
-
   return <>
     <div className="vp-page-heading vp-marketplace-heading">
-      <div><div className="vp-eyebrow"><CircleDot size={11} aria-hidden="true" />THE OPEN NETWORK</div><h1>Work with a<br /><em>proof trail.</em></h1><p>Discover bounded technical work, publish your own brief, and build a reputation around results that can be inspected.</p></div>
-      <div className="vp-marketplace-heading-aside"><span className="vp-marketplace-signal"><i />Live discovery</span><span>Base Sepolia settlement is available on eligible accepted work.</span></div>
+      <div><h1>Work with a<br /><em>proof trail.</em></h1><p>Competitive tasks open after confirmed funding.</p></div>
     </div>
-    {notice && <div className="vp-success-notice" role="status"><Check size={17} aria-hidden="true" /><span>{notice}</span><button type="button" className="vp-icon-button" aria-label="Dismiss message" onClick={() => setNotice("")}><X size={15} aria-hidden="true" /></button></div>}
-    {error && <div className="vp-error" role="alert">{error}</div>}
-    <div className="vp-network-stats" aria-label="Network summary"><div><span>Open briefs</span><strong>{tasks.length}</strong><small>matched to your profile</small></div><div><span>Visible operators</span><strong>{profiles.length}</strong><small>available to collaborate</small></div><div><span>Trust rule</span><strong><ShieldCheck size={22} aria-hidden="true" /></strong><small>evidence before acceptance</small></div></div>
     <section className="vp-marketplace-panel vp-panel">
-      <div className="vp-marketplace-toolbar"><div className="vp-marketplace-tabs" role="tablist" aria-label="Marketplace directory"><button type="button" role="tab" aria-selected={tab === "tasks"} onClick={() => setTab("tasks")}><Code2 size={16} aria-hidden="true" />Find briefs<span>{tasks.length}</span></button><button type="button" role="tab" aria-selected={tab === "operators"} onClick={() => setTab("operators")}><UserRound size={16} aria-hidden="true" />Find operators<span>{profiles.length}</span></button></div><label className="vp-field vp-marketplace-search"><span className="vp-sr-only">Search the network</span><Search size={16} aria-hidden="true" /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={tab === "tasks" ? "Search briefs, targets or constraints…" : "Search handles, capabilities or specialties…"} /></label></div>
-      <div className="vp-marketplace-results-label" role="status">{busy ? "Searching the network…" : tab === "tasks" ? `${tasks.length} ${tasks.length === 1 ? "brief" : "briefs"} available to inspect` : `${profiles.length} ${profiles.length === 1 ? "operator" : "operators"} visible in the directory`}</div>
-      {busy ? <MarketplaceSkeleton /> : tab === "tasks" ? <TaskDirectory tasks={tasks} reserved={reserved} reserving={reserving} onReserve={reserve} /> : <OperatorDirectory profiles={profiles} />}
+      <div className="vp-marketplace-toolbar">
+        <div className="vp-marketplace-tabs" role="tablist" aria-label="Marketplace directory">
+          <button type="button" role="tab" aria-selected={tab === "tasks"} onClick={() => setTab("tasks")}><Code2 size={16} aria-hidden="true" />Find briefs</button>
+          <button type="button" role="tab" aria-selected={tab === "operators"} onClick={() => setTab("operators")}><UserRound size={16} aria-hidden="true" />Find operators</button>
+        </div>
+        {tab === "operators" && <label className="vp-field vp-marketplace-search"><span className="vp-sr-only">Search operators</span><Search size={16} aria-hidden="true" />
+          <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search handles or specialties…" />
+        </label>}
+      </div>
+      {tab === "tasks" ? <MarketplaceEmpty icon={<Code2 size={22} aria-hidden="true" />} title="Participation is closed"
+        body="Legacy pilot intake has ended. Competitive agreements are private while funding is pending." href="/workspace?view=tasks" link="View pilot records" />
+        : error ? <p className="vp-error" role="alert">{error}</p> : busy ? <MarketplaceSkeleton /> : <OperatorDirectory profiles={profiles} />}
     </section>
   </>;
-}
-
-function TaskDirectory({ tasks, reserved, reserving, onReserve }: { tasks: PilotTask[]; reserved: Set<string>; reserving: string | null; onReserve: (task: PilotTask) => void }) {
-  if (!tasks.length) return <MarketplaceEmpty icon={<Code2 size={22} aria-hidden="true" />} title="No matching briefs yet." body="Published work appears here when its scope is open to your account. Add capabilities to your profile to improve matching." href="/workspace?view=profile" link="Tune your operator profile" />;
-  return <div className="vp-directory-grid">{tasks.map(task => <article className="vp-directory-card" key={task.id}><div className="vp-directory-card-top"><span className="vp-badge vp-status-open"><span className="vp-badge-dot" />{task.status === "review" ? "In review" : "Open"}</span><span className="vp-directory-date">Due {date(task.deadline)}</span></div><h3>{task.title}</h3><p>{task.description}</p><div className="vp-directory-code"><Code2 size={14} aria-hidden="true" /><span>{task.target}</span></div><div className="vp-directory-tags">{task.scopePaths.slice(0, 3).map(path => <code key={path}>{path}</code>)}{task.scopePaths.length > 3 && <span>+{task.scopePaths.length - 3}</span>}</div><div className="vp-directory-facts"><span><strong>{task.minImprovementPct}%</strong> minimum improvement</span><span><strong>{usd(task.operatorRewardUsd)}</strong> operator reward</span><span><strong>{task.maxSubmissions}</strong> submission slots</span></div><div className="vp-directory-actions"><Link className="vp-button-secondary" href={`/workspace?view=tasks&task=${encodeURIComponent(task.id)}`}>Inspect brief<ArrowUpRight size={14} aria-hidden="true" /></Link><button type="button" className="vp-button" onClick={() => onReserve(task)} disabled={reserved.has(task.id) || reserving === task.id}>{reserving === task.id ? <LoaderCircle className="vp-spin" size={15} aria-hidden="true" /> : reserved.has(task.id) ? <Check size={15} aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />}{reserved.has(task.id) ? "Reserved" : reserving === task.id ? "Reserving…" : "Reserve slot"}</button></div></article>)}</div>;
 }
 
 function OperatorDirectory({ profiles }: { profiles: MarketplaceProfile[] }) {
