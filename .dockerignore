@@ -1,6 +1,8 @@
 node_modules
 .next
 .data
+.vector
+.next-dev
 coverage
 playwright-report
 test-results
