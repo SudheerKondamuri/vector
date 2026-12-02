@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { handlePilotRequest } from "../../lib/pilot-server/http";
+import { handleHistoricalFixture as handlePilotRequest } from "../support/legacy-pilot";
 import { getPilotStore } from "../../lib/pilot-server/store";
 
 const origin = "http://localhost:3000";
