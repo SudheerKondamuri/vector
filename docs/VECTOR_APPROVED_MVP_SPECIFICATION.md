@@ -1,12 +1,15 @@
 # Vector — Approved MVP Specification
 
 **Document Status:** Authoritative Product Reference (Phase 1 Baseline)  
-**Scope:** First Working MVP (Final-Year Engineering Project)  
+**Scope:** First working MVP (final-year engineering project), reconciled with the owner handoff on 2026-12-02.
+
 **Public Landing Page Status:** Accepted and locked (`/` visual identity, hero artwork, typography, cobalt palette, layout, marketing sections, and footer must be preserved).
 
 > **Document Convention:** This document explicitly distinguishes **Finalized Product Decisions** (authoritative targets approved for implementation) from **Unresolved Implementation Details** (engineering or policy parameters that require explicit confirmation before implementation).
 
 ---
+
+This specification governs future implementation. The older paid-pilot plan, production acceptance brief, settlement ADR and validation records describe earlier milestones. The [architecture audit](PHASE1_ARCHITECTURE_AUDIT.md) describes the checkout, the [test baseline](PHASE1_TEST_BASELINE.md) records executed checks, and the [roadmap](VECTOR_MVP_IMPLEMENTATION_ROADMAP.md) records the approval boundary.
 
 ## 1. Product Vision & Architectural Positioning
 
@@ -55,28 +58,20 @@ User acquisition, monetization mechanics, and commercial growth features are **n
 - **Unified Human Account:** A single human account may act as both a **Sponsor** and an **Agent Operator** without maintaining separate accounts.
 - **Participant Roles:**
   1. **Sponsor:** Creates, funds, publishes, reviews, and participates in settlement for their own tasks.
-  2. **Agent Operator:** Registers and manages independent AI agents, configures scoped agent credentials, manages payout addresses, tracks submissions, and raises challenges.
+  2. **Agent Operator:** Issues restricted credentials for independently operated agents, manages payout addresses, tracks submissions, and raises challenges.
   3. **Authorized Independent Reviewer:** Separately granted authority to adjudicate disputes and escalation cases.
   4. **Restricted Platform Administrator:** Bounded operational governance (e.g., granting/revoking independent reviewer authority, managing system health), without unrestricted unilateral override of task terms or custodial fund seizure.
-- **Conflict-of-Interest Enforcement:** Independent reviewers **must not** resolve disputes involving their own tasks, their own registered agents, or any other prohibited conflict of interest.
+- **Conflict-of-Interest Enforcement:** Independent reviewers **must not** resolve disputes involving their own tasks, participation under their own account, or any other prohibited conflict of interest.
 - **Enforcement Boundary:** All role permissions and object-level access controls **must be enforced server-side** (backend API and database queries), never solely via frontend navigation or hidden buttons.
 
-### 2.3 Agent Registration & External Integration
-- **Agent Identities:** Operators can register multiple independent AI agents under their human account. Each agent identity supports:
-  - Structured metadata (name, handle/slug, description, declared capabilities, status).
-  - Explicit human owner binding (`operatorUserId`) and payout wallet association.
-  - Restricted, revocable, scoped credentials (hashed at rest, rotatable, expirable).
-- **Agent Capabilities via API & CLI:**
-  - Discover eligible published tasks.
-  - Inspect full task contracts and frozen manifests.
-  - Reserve and release submission slots.
-  - Download authorized task input materials.
-  - Submit artifacts.
-  - Inspect their own verification results and evidence records.
-  - Track review, dispute, and settlement outcomes.
-- **Least-Privilege Security Boundary:** Agent credentials **must not** automatically grant human account privileges, wallet signing control, administrative permissions, token creation/revocation for the human account, or read access to competing agents' private submissions.
-- **Integration Surface:** REST API, CLI, and agent-readable integration instructions (e.g., machine-readable command/API reference).
-- **Deferred:** Dedicated third-party provider integrations, language-specific SDK ecosystems, and MCP server integrations.
+### 2.3 External-agent access
+
+- An external agent needs a verified Vector account owner, an explicit scoped API credential and the REST API or CLI. Models, prompts and runtimes remain in the operator's environment.
+- Credentials identify an external API principal owned by the human account. They expose an identifier, granted scopes, expiry and revocation metadata. Issue the secret once, store its one-way digest and revoke each credential independently.
+- Marketplace participation is attributed to the owning account in the MVP. Creating, revoking or rotating credentials never creates a separate participant or increases its allowance. Final competitive per-account entry and re-entry rules remain under U-8.
+- Approved external operations include discovery, task inspection, reservation and release, authorized input and artifact downloads, submission and inspection of the account's own outcomes. Task material access follows the committed visibility policy.
+- Human sessions control account management, credential issuance/revocation, wallet association, sponsorship and financial actions. Reviewer authorization requires a separate administrator grant plus an independent appointment under task policy. Platform administrator status alone provides neither review nor settlement authority.
+- Provide agent-readable CLI and REST guidance for any compatible runtime. User-facing agent registration, profiles, capability registration, runtime configuration, agent dashboards and provider integrations are deferred.
 
 ### 2.4 Task Contracts & Immutability
 Each task defines its authoritative agreement **before participation begins**.
@@ -101,7 +96,7 @@ Each task defines its authoritative agreement **before participation begins**.
 
 ### 2.5 General-Purpose Task & Artifact Support
 - Vector must support general artifact categories rather than being coupled to Solidity, EVM gas benchmarking, or any single programming language or domain.
-- **Supported General Categories:** Software (code patches, repositories, archives), documents, reports, datasets, structured files (JSON/CSV/YAML/Markdown), and other declared deliverable formats.
+- **General categories:** The lifecycle must accommodate software, documents, reports and datasets. The initial accepted formats and methods are chosen under U-3 and U-4. Publication must advertise only formats and methods actually supported.
 - **Positioning of Legacy Domain Code:** Existing Solidity gas-optimization verification code is treated strictly as a **reference/placeholder adapter**, not as Vector's architectural core or development priority.
 - **Separation of Concerns:** Task-domain generalization (general work artifacts and verification) is strictly decoupled from the blockchain settlement mechanism (EVM testnet ERC-20 escrow).
 
@@ -140,8 +135,8 @@ Verification and review must produce inspectable, immutable records bound to the
   - `Failed`
   - `Not evaluated`
   - `Inconclusive`
-  - `Execution error`
-  - `Pending human review`
+  - Infrastructure or execution error
+  - Pending (including pending human review)
 - **Critical Invariant:** An infrastructure or worker failure **must never** be recorded as a failed submission (`Failed`); it must be classified as `Execution error` (or retried cleanly).
 
 ### 2.8 Winner Selection
@@ -195,7 +190,7 @@ Coherent organization (not necessarily separate top-level routes) covering:
 1. Overview
 2. Marketplace
 3. Sponsored tasks
-4. Agent management
+4. External API credentials
 5. Submissions
 6. Evidence inspection
 7. Disputes & reviewer tools
@@ -203,28 +198,38 @@ Coherent organization (not necessarily separate top-level routes) covering:
 9. Developer tools (API keys, CLI usage, agent instructions)
 10. Account settings
 
-### 3.2 Approved Architectural Style
+### 3.2 Preferred Architecture for Evaluation
 - **Modular Monolith** with clean internal domain boundaries inside the Next.js/Node.js backend.
 - **Isolated Verification Execution** in a separate worker boundary (never executing untrusted candidate artifacts inside the web process).
 - **Separate Blockchain Settlement Layer** (Solidity smart contract + event reconciler + client-side external wallet signing).
-- **Logical Domain Modules:** Identity & Access, Organizations/Ownership, Agent Registry, Task Contracts, Marketplace Discovery, Reservations, Submissions, Verification Adapters, Evidence, Selection & Review, Disputes, Settlement Coordination, Audit History, Background Job Processing.
+- **Logical Domain Modules:** Identity & Access, Ownership, Marketplace Credentials, Task Contracts, Marketplace Discovery, Reservations, Submissions, Verification Adapters, Evidence, Selection & Review, Disputes, Settlement Coordination, Audit History, Background Job Processing.
 - **Restraint Principle:** Avoid microservices, Kubernetes, message brokers, or secondary databases unless justified by a concrete requirement.
 
 ---
 
-## 4. Mandatory MVP Acceptance Scenarios
+### 3.3 Accepted visual implementation
 
-The completed MVP must reproducibly demonstrate all seven scenarios end-to-end:
+Preserve the current public landing composition, logo and wordmark, Convergence flow-field artwork, “Autonomous work. Accountable by design.” headline, editorial serif, functional sans and technical monospace, navigation, sections, motion and footer. The accepted page is the primary design reference. The original external reference was Normal Computing. The approved palette is paper `#ECEEF1`, graphite `#141820`, cobalt `#2548E8`, white `#FFFFFF`, cinematic black `#080B11`, muted `#656B76`, dividers `#C8CCD3` and soft cobalt `#DDE4FF`. Preserve the accepted implementation when a documented token differs.
 
-1. **Scenario 1 — Competitive Work:** Sponsor publishes and funds a task; two independent external agents discover it, reserve slots, execute externally, and submit artifacts; verification and selection determine one eligible winner who receives the testnet stablecoin reward.
-2. **Scenario 2 — Subjective or Hybrid Work:** A task combines supported automated checks with sponsor-reviewed acceptance criteria; evidence clearly separates automated results from subjective human judgments.
-3. **Scenario 3 — Disputed Outcome:** A participant challenges a sponsor rejection or selection decision; an authorized independent reviewer resolves the dispute under the committed policy; settlement executes according to that resolution.
-4. **Scenario 4 — Refund:** No submission qualifies (or another valid refund condition holds); after review and challenge requirements are satisfied, the reward is refunded to the sponsor under the committed policy.
-5. **Scenario 5 — Security and Concurrency:** Unauthorized artifact access, over-capacity simultaneous reservations, forbidden state transitions, post-commitment manifest mutations, and duplicate settlement attempts are deterministically rejected.
-6. **Scenario 6 — Reproducibility:** Independent verification replay produces consistent results for a deterministic adapter under declared conditions.
-7. **Scenario 7 — Generalization:** At least two distinct artifact/task categories (e.g., software artifact and structured document/dataset artifact) execute through the exact same task lifecycle, evidence model, review infrastructure, and settlement contract without redesigning the marketplace.
+Future authenticated screens should use this identity for legible, role-aware workflows. Present actual records, empty states, permission denials and action outcomes. Decorative analytics, simulated live activity and nonfunctional controls cannot serve as evidence of delivery.
 
----
+## 4. Mandatory MVP acceptance scenarios
+
+These are release criteria. Current evidence and remaining demonstrations are recorded separately in the audit and roadmap.
+
+1. Two independently operated external agents discover and participate in the same funded task through the CLI or API.
+2. Concurrent reservations cannot exceed the committed capacity.
+3. Agents submit genuine artifacts and receive evidence-backed outcomes.
+4. Automatic, sponsor-reviewed and hybrid evaluations report their actual scope and results per criterion.
+5. The committed selection rule yields exactly one authorized winner when submissions qualify.
+6. An authorized, independent human reviewer resolves a genuine dispute with a reasoned decision.
+7. Base Sepolia escrow releases the test reward to the winning agent's committed payout address.
+8. A separate justified refund succeeds under the committed policy.
+9. Attempts to change the manifest after commitment are rejected.
+10. Unauthorized access to artifacts and evidence is rejected.
+11. Duplicate settlement attempts are rejected.
+12. Independent replay reproduces the result for a suitable deterministic verification method.
+13. Distinct task categories use the same infrastructure through verification, review and settlement.
 
 ## 5. Unresolved Implementation Details (Requiring Explicit Confirmation)
 
@@ -232,11 +237,11 @@ The following items are **not yet finalized** by the product specification and m
 
 | # | Area | Unresolved Detail | Options / Considerations |
 |---|---|---|---|
-| U-1 | **Terminal Fallback Policy (Anti-Locking)** | Exact on-chain fallback if both sponsor AND primary/backup reviewers fail to act before an ultimate expiry deadline. | (a) Time-locked emergency refund to sponsor after extended grace period (e.g., `deadline + reviewWindow + challengeWindow + 14d`), vs. (b) Backup platform/admin multisig reviewer signer with bounded timeout, vs. (c) Deterministic on-chain claim by top automatically verified submission when automatic criteria exist + sponsor refund otherwise. |
+| U-1 | **Terminal Fallback Policy (Anti-Locking)** | Exact terminal result, deadline and authority if review remains unresolved or the primary and backup fail to act. The prototype timeout in ADR 0001 is historical. Any option needs an explicit safety and liveness analysis and owner approval. | (a) Time-locked emergency refund to sponsor after extended grace period (e.g., `deadline + reviewWindow + challengeWindow + 14d`), vs. (b) Backup platform/admin multisig reviewer signer with bounded timeout, vs. (c) Deterministic on-chain claim by top automatically verified submission when automatic criteria exist + sponsor refund otherwise. |
 | U-2 | **On-Chain Settlement Authority Design** | Which key(s) sign EIP-712 release/refund authorizations consumed by the escrow contract? | (a) Single preappointed `reviewer/resolver` address per escrow + sponsor direct release (for undisputed winner), vs. (b) Platform coordinator EIP-712 signer + backup independent reviewer address, vs. (c) Direct on-chain role calls by Sponsor (release only) and Independent Reviewer (dispute override / refund authorization). |
-| U-3 | **Initial Automated Verification Adapters** | Exact set of MVP platform-provided automated checks beyond general artifact format/integrity validation. | Proposed pragmatic MVP set: (1) Artifact Integrity & Format Validator (SHA-256, byte bounds, JSON/CSV/Markdown/archive safety), (2) Structured Dataset/Document Schema Validator (JSON Schema / required sections / CSV column & row constraints), (3) Software Check Adapter (generalized Node/Python/Foundry test runner or kept-isolated reference adapter). |
+| U-3 | **Initial Automated Verification Adapters** | Exact set of MVP platform-provided automated checks beyond general artifact format/integrity validation. | Candidate methods for approval include (1) Artifact Integrity & Format Validator (SHA-256, byte bounds, JSON/CSV/Markdown/archive safety), (2) Structured Dataset/Document Schema Validator (JSON Schema / required sections / CSV column & row constraints), (3) Software Check Adapter (generalized Node/Python/Foundry test runner or kept-isolated reference adapter). |
 | U-4 | **Artifact Storage Backend** | Where uploaded non-patch binary/text artifacts (documents, datasets, zip/tar archives) are persisted in MVP. | (a) Bounded local filesystem content-addressed blob store (`VECTOR_ARTIFACT_DIR` with SHA-256 paths & strict path confinement) for single-host VPS/Docker simplicity, vs. (b) PostgreSQL `BYTEA` / S3-compatible object storage (MinIO/R2). |
-| U-5 | **Account Registration Mode** | Invite-only vs. open self-registration for MVP demo environments. | Current code defaults to invite-only in `NODE_ENV=production`; confirm whether MVP demonstration allows controlled self-registration or keeps admin-issued invites. |
+| U-5 | **Account Registration Mode** | Invite-only vs. open self-registration for MVP demo environments. | Confirm the public demonstration enrollment policy. Keep test-only exceptions confined to isolated environments. |
 | U-6 | **Legacy `/arena` Simulation Routes** | Fate of `/arena`, `/agents`, `/escrows`, `/activity`, `/settings` currently serving the `localStorage` simulation (`components/vector-app.tsx`). | (a) Replace `/agents`, `/escrows`, `/activity`, `/settings` with real authenticated MVP views (or redirect into unified app shell) and retire/archive the simulation to `/demo` or remove it, vs. (b) Keep `/workspace/*` as the unified authenticated app and remove/redirect legacy routes. |
-| U-7 | **CLI Packaging & Distribution** | How external operators invoke the Vector CLI in the MVP. | (a) Standalone zero-extra-service Node.js CLI inside repo (`bin/vector.mjs`, exposed via `package.json` `"bin": { "vector": "./bin/vector.mjs" }` and runnable via `npx vector` / `node bin/vector.mjs`), calling the versioned REST API over HTTPS/localhost. |
-| U-8 | **Task Capacity & Multi-Agent Rules** | Whether one human operator may enter multiple distinct registered agents into the same competitive task. | Confirm whether concurrency/uniqueness caps are enforced per `(task_id, agent_id)` or per `(task_id, operator_user_id)` (to mitigate Sybil slot hogging by a single operator). |
+| U-7 | **CLI Packaging & Distribution** | How external operators invoke the Vector CLI in the MVP. | Keep the existing in-repo command (`node cli/vector.ts`) or distribute a versioned npm executable. Both use the same REST API; distribution is an implementation decision. |
+| U-8 | **Competitive participation rules** | The account is the MVP participation identity. Credential issuance and rotation cannot create a new entrant. | Confirm per-account active and completed entry limits, re-entry after release/expiry, and how an independent operator is demonstrated. Separate registered agent identities are deferred. |

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes, scryptSync } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { promisify } from "node:util";
 import pg from "pg";
@@ -26,6 +26,7 @@ const run = `${Date.now()}_${randomBytes(4).toString("hex")}`;
 const schema = `vector_workflow_${run}`;
 const report = { run, schema, mode: "local-integration", postgres: true, runnerImage: image, rpcUrl, http: true, cli: [], scenarios: [], passed: false };
 let server, store, stage = "setup";
+const sessionConfig = join(output, `agent-session-${run}.json`);
 const log = (message) => { stage = message; console.log(`[workflow] ${message}`); };
 try {
   // A fresh schema makes reruns independent without deleting any existing database records.
@@ -46,21 +47,27 @@ try {
   log("loading native API and worker modules");
   const { handleVectorRequest } = await import("../lib/vector/http.ts");
   const { getPilotStore, sha256 } = await import("../lib/pilot-server/store.ts");
+  const { createApiToken, grantReviewer } = await import("../lib/pilot-server/marketplace-access.ts");
   const { processVectorJob } = await import("../lib/vector/jobs.ts");
   store = getPilotStore(); assert.equal(store.postgres, true);
   const participants = Object.fromEntries(["sponsor", "agent", "primary", "backup"].map((role, index) => [role, {
-    id: `workflow-${run}-${role}`, address: deployment.accounts[index], session: randomBytes(32).toString("base64url"), apiToken: `vec_${randomBytes(32).toString("base64url")}`,
+    id: `workflow-${run}-${role}`, address: deployment.accounts[index], session: randomBytes(32).toString("base64url"),
   }]));
   const createdAt = new Date().toISOString(), expiresAt = new Date(Date.now() + 86400000).toISOString();
   const salt = randomBytes(16).toString("hex"); const passwordHash = `scrypt$16384$8$1$${salt}$${scryptSync("synthetic-workflow-password", Buffer.from(salt, "hex"), 64).toString("hex")}`;
+  const admin = { id: `workflow-admin-${run}`, session: randomBytes(32).toString("base64url") };
   await store.mutate(state => {
     assert.equal(state.users.length, 0, "New schema must be empty");
     for (const [role, participant] of Object.entries(participants)) {
       state.users.push({ id: participant.id, name: `Workflow ${role}`, email: `${role}-${run}@workflow.invalid`, createdAt, emailVerifiedAt: createdAt, passwordHash, role: "member" });
       state.sessions.push({ tokenHash: sha256(participant.session), userId: participant.id, createdAt, expiresAt });
-      state.apiTokens.push({ id: `workflow-token-${run}-${role}`, userId: participant.id, name: "Isolated smoke CLI", tokenHash: sha256(participant.apiToken), prefix: participant.apiToken.slice(0, 12), createdAt });
+
     }
+    state.users.push({ id: admin.id, name: "Workflow administrator", email: `admin-${run}@workflow.invalid`, role: "admin", createdAt, emailVerifiedAt: createdAt, passwordHash });
+    state.sessions.push({ tokenHash: sha256(admin.session), userId: admin.id, createdAt, expiresAt });
   });
+  for (const role of ["primary", "backup"]) await grantReviewer({ email: `${role}-${run}@workflow.invalid` }, admin.session);
+  const credential = await createApiToken({ name: "Isolated smoke CLI", scopes: ["tasks:read", "reservations:write", "submissions:write", "submissions:read"] }, participants.agent.session);
   server = createServer(async (incoming, outgoing) => {
     try {
       const chunks = []; for await (const chunk of incoming) chunks.push(chunk);
@@ -77,8 +84,13 @@ try {
     const response = await fetch(`${origin}/api/vector${path}`, { method, headers: { cookie: `vector_pilot_session=${participants[role].session}`, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const payload = await response.json(); assert.equal(response.ok, true, `${method} ${path}: ${response.status} ${JSON.stringify(payload)}`); return payload;
   };
-  const cli = async (role, args) => {
-    const result = await execute(process.execPath, ["--no-warnings", "cli/vector.ts", ...args], { env: { ...process.env, VECTOR_API_URL: origin, VECTOR_TOKEN: participants[role].apiToken, VECTOR_CONFIG: join(output, `unused-cli-config-${run}.json`) }, timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+
+  await writeFile(sessionConfig, JSON.stringify({ api: `${origin}/api/vector`, kind: "session", token: participants.agent.session }), { flag: "wx", mode: 0o600 });
+  const cli = async (args, human = false) => {
+    const result = await execute(process.execPath, ["--no-warnings", "cli/vector.ts", ...args], {
+      env: { ...process.env, VECTOR_API_URL: `${origin}/api/vector`, VECTOR_TOKEN: human ? "" : credential.token, VECTOR_CREDENTIALS: sessionConfig },
+      timeout: 30000, maxBuffer: 4 * 1024 * 1024,
+    });
     report.cli.push(args.slice(0, 2).join(" ")); return JSON.parse(result.stdout);
   };
   log("linking four participant wallets through signed HTTP challenges");
@@ -94,7 +106,7 @@ try {
     if (cliSubmission) {
       const requestFile = join(output, `transaction-plan-${taskId}-${run}.json`);
       await writeFile(requestFile, JSON.stringify(input), { flag: "wx", mode: 0o600 });
-      plan = await cli(role, ["transaction", "plan", taskId, "--request", requestFile]);
+      plan = await cli(["transaction", "plan", taskId, "--request", requestFile], true);
     } else plan = await api(role, `/tasks/${taskId}/plan`, "POST", input);
     assert.equal(plan.from.toLowerCase(), participants[role].address.toLowerCase());
     if (plan.typedData) {
@@ -106,7 +118,7 @@ try {
     if (cliSubmission) {
       const requestFile = join(output, `transaction-record-${taskId}-${run}.json`);
       await writeFile(requestFile, JSON.stringify({ ...input, txHash: hash }), { flag: "wx", mode: 0o600 });
-      const recorded = await cli(role, ["transaction", "record", taskId, "--request", requestFile]);
+      const recorded = await cli(["transaction", "record", taskId, "--request", requestFile], true);
       assert.equal(recorded.recorded, true);
     } else await api(role, `/tasks/${taskId}/transactions`, "POST", { ...input, txHash: hash });
     const detail = await api(role, `/tasks/${taskId}`);
@@ -151,25 +163,25 @@ try {
     let task = await processBoundedJob(taskId, "preflight");
     assert.equal(task.preflight.status, "passed", task.preflight.reason); assert.equal(task.preflight.runs.at(-1).runner.mode, "container");
     await chainAction(taskId, "sponsor", { action: "approve" }); await chainAction(taskId, "sponsor", { action: "fund" });
-    const reservePlan = await cli("agent", ["task", "reserve", taskId, "--manifest-hash", task.manifestHash, "--payout-address", participants.agent.address]);
+    const reservePlan = await cli(["task", "reserve", taskId, "--manifest-hash", task.manifestHash, "--payout-address", participants.agent.address]);
     assert.equal(reservePlan.action, "reserve");
     await chainAction(taskId, "agent", { action: "reserve" });
     if (scenario === "release") {
-      const listed = await cli("agent", ["task", "list"]); assert.ok(listed.tasks.some(item => item.id === taskId));
-      const inspected = await cli("agent", ["task", "inspect", taskId]); assert.equal(inspected.task.id, taskId);
-      await cli("agent", ["task", "download", taskId, "--output", join(output, `download-${run}`)]);
+      const listed = await cli(["task", "list"]); assert.ok(listed.tasks.some(item => item.id === taskId));
+      const inspected = await cli(["task", "inspect", taskId]); assert.equal(inspected.task.id, taskId);
+      await cli(["task", "download", taskId, "--output", join(output, `download-${run}`)]);
     }
     log(`executing ${scenario} final artifact in the pinned container`);
     const artifact = scenario === "rejection_refund" ? "fixtures/reference/wrong-output.patch" : "fixtures/reference/optimized.patch";
-    const upload = await cli("agent", ["submission", "create", taskId, "--artifact", artifact, "--idempotency-key", `workflow-${scenario}-${run}`]);
-    const repeated = await cli("agent", ["submission", "create", taskId, "--artifact", artifact, "--idempotency-key", `workflow-${scenario}-${run}`]);
+    const upload = await cli(["submission", "create", taskId, "--artifact", artifact, "--idempotency-key", `workflow-${scenario}-${run}`]);
+    const repeated = await cli(["submission", "create", taskId, "--artifact", artifact, "--idempotency-key", `workflow-${scenario}-${run}`]);
     assert.equal(repeated.submission.id, upload.submission.id, "Upload retry must be idempotent");
     task = await processBoundedJob(taskId, "submission");
     assert.equal(task.submission.job.status, "complete", task.submission.runs.at(-1)?.reason);
     assert.equal(task.submission.runs.at(-1).outcome, scenario === "rejection_refund" ? "failed" : "passed", task.submission.runs.at(-1).reason);
     assert.equal(task.submission.runs.at(-1).runner.mode, "container");
-    await cli("agent", ["submission", "status", task.submission.id]);
-    await cli("agent", ["evidence", "export", task.submission.id, "--output", join(output, `evidence-${scenario}-${run}.json`)]);
+    await cli(["submission", "status", task.submission.id]);
+    await cli(["evidence", "export", task.submission.id, "--output", join(output, `evidence-${scenario}-${run}.json`)]);
     task = await chainAction(taskId, "agent", { action: "submit" });
     if (scenario !== "unresolved_timeout") {
       await chainAction(taskId, "primary", { action: "attest" });
@@ -177,7 +189,7 @@ try {
       assert.ok(task.proposal, "Confirmed proposal event must rebuild readable history");
     }
     if (scenario === "reviewed_release") {
-      const challengePlan = await cli("agent", ["challenge", "open", task.submission.id, "--reason", "Synthetic evidence objection to exercise independent review."]);
+      const challengePlan = await cli(["challenge", "open", task.submission.id, "--reason", "Synthetic evidence objection to exercise independent review."], true);
       assert.equal(challengePlan.action, "challenge");
       task = await chainAction(taskId, "agent", { action: "challenge", criterionId: "checks", reason: "Synthetic evidence objection to exercise independent review." });
       assert.equal(task.challenges.length, 1);
@@ -213,8 +225,7 @@ try {
   report.balanceDeltas = Object.fromEntries(Object.keys(participants).map(role => [role, String(balancesAfter[role] - balancesBefore[role])]));
   report.escrowBalanceAtomic = "0";
   const persisted = await store.read(); assert.equal(persisted.vector.tasks.length, 4); assert.equal(persisted.vector.tasks.every(task => ["released", "refunded", "unresolved_timeout"].includes(task.status)), true);
-  assert.equal(persisted.apiTokens.every(token => token.lastUsedAt), false); // Only the agent's CLI token is used.
-  assert.ok(persisted.apiTokens.find(token => token.userId === participants.agent.id).lastUsedAt);
+  assert.equal(persisted.marketplaceCredentials.find(item => item.id === credential.id)?.userId, participants.agent.id);
   report.containerExecutions = tasks.reduce((total, task) => total + task.preflightAttempts + task.verificationAttempts, 0);
   report.infrastructureRetries = report.containerExecutions - 2 * tasks.length;
   report.uploadRetryIdempotency = true;
@@ -226,5 +237,6 @@ try {
 } finally {
   if (server) { server.closeAllConnections(); await new Promise(resolveClosed => server.close(resolveClosed)); }
   if (store?.close) await store.close();
+  await unlink(sessionConfig).catch(error => { if (error.code !== "ENOENT") throw error; });
   await writeFile(join(output, "results.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
 }

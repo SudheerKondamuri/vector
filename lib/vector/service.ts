@@ -3,12 +3,15 @@ import { readFile } from "node:fs/promises";
 import { isAddress, verifyMessage, type Hex } from "viem";
 import { getPilotStore, type PilotState } from "../pilot-server/store.ts";
 import { requireUser } from "../pilot-server/auth.ts";
+import { hasReviewerGrant, requireMarketplace } from "../pilot-server/marketplace-access.ts";
+import { requireTaskReviewer } from "./reviewer.ts";
 import { PilotError } from "../pilot-server/errors.ts";
 import { validatePatch } from "../pilot-verifier/patch.ts";
 import { canonicalJson, sha256 } from "./canonical.ts";
 import { referenceMetadata, RUNNER_LIMITS } from "./runner.ts";
 import { compareEvidence, parseRunResult } from "./evidence.ts";
 import { atomicAmount, criterionHash, emptyVectorState, hexHash, inputObject, MAX_REPLAY_COMPARISONS, requiredText, taskPhase, taskRole, taskTime, vectorConfig, ZERO_ADDRESS } from "./model.ts";
+import type { MarketplaceScope } from "../marketplace-access.ts";
 import type { PilotUser } from "../pilot-types.ts";
 import type { VectorEvent, VectorManifest, VectorProfile, VectorReplayComparison, VectorRole, VectorState, VectorTask, VectorTaskDetail, VectorTaskHistory } from "./types.ts";
 
@@ -22,6 +25,24 @@ export function accessibleTask(state: PilotState, id: string, userId: string): V
   if (!task || !taskRole(task, userId)) throw new PilotError(404, "Task not found.");
   return task;
 }
+export function participantTask(state: PilotState, id: string, token: string | undefined, scope: MarketplaceScope) {
+  const principal = requireMarketplace(state, token, scope);
+  const task = accessibleTask(state, id, principal.user.id);
+  if (principal.credential && (task.agentId !== principal.user.id || task.status === "draft")) {
+    throw new PilotError(404, "Task not found.");
+  }
+  return { ...principal, task };
+}
+
+export async function listAccessibleTasks(token?: string) {
+  const state = await getPilotStore().read();
+  const { user, credential } = requireMarketplace(state, token, "tasks:read");
+  const tasks = protocol(state).tasks.filter(task => credential
+    ? task.agentId === user.id && task.status !== "draft"
+    : taskRole(task, user.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { tasks };
+}
+
 export function limit(state: PilotState, userId: string, operation: string, maximum = 60, windowMs = 60_000): void {
   const key = sha256(`vector:${operation}:${userId}`);
   const now = Date.now();
@@ -36,11 +57,12 @@ export async function bootstrap(token?: string) {
   const tasks = data.tasks.filter(task => taskRole(task, user.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const ids = new Set(tasks.map(task => task.id));
   return { user: { ...user, isAdmin: state.users.find(item => item.id === user.id)?.role === "admin" }, profile: data.profiles.find(p => p.userId === user.id) ?? null, config: vectorConfig(),
-    reviewers: data.profiles.filter(p => p.role === "reviewer"), agents: data.profiles.filter(p => p.role === "agent"),
+    reviewers: data.profiles.filter(p => p.role === "reviewer" && hasReviewerGrant(state, p.userId)), agents: data.profiles.filter(p => p.role === "agent"),
     tasks, events: data.events.filter(item => ids.has(item.taskId)).slice(-200).reverse() };
 }
 export async function getTask(id: string, token?: string): Promise<VectorTaskDetail> {
-  const state = await getPilotStore().read(); const user = requireUser(state, token); const task = accessibleTask(state, id, user.id);
+  const state = await getPilotStore().read();
+  const { user, task } = participantTask(state, id, token, "tasks:read");
   return { task, role: taskRole(task, user.id)!, phase: taskPhase(task), events: protocol(state).events.filter(e => e.taskId === id).slice(-200).reverse(), config: vectorConfig() };
 }
 /** Full export is separate from the bounded activity feed and never changes the evidence commitment. */
@@ -88,6 +110,7 @@ export async function saveProfile(value: unknown, token?: string) {
     if (data.profiles.some(item => item.userId !== user.id && item.walletAddress.toLowerCase() === challenge.address.toLowerCase())) throw new PilotError(409, "This wallet is already linked to another account.");
     const current = data.profiles.find(item => item.userId === user.id);
     if (current && current.walletAddress.toLowerCase() !== challenge.address.toLowerCase() && data.tasks.some(t => taskRole(t, user.id) && !["released", "refunded", "unresolved_timeout"].includes(t.status))) throw new PilotError(409, "Your wallet is committed to an active task and cannot be changed.");
+    if (input.role === "reviewer" && !hasReviewerGrant(state, user.id)) throw new PilotError(403, "Reviewer permission must be granted by a platform administrator.");
     const profile: VectorProfile = { userId: user.id, name: user.name, walletAddress: challenge.address.toLowerCase(), role: input.role as VectorProfile["role"], conflictStatement, updatedAt: new Date().toISOString() };
     data.profiles = [...data.profiles.filter(item => item.userId !== user.id), profile];
     data.walletChallenges = data.walletChallenges.filter(item => item.id !== challenge.id);
@@ -110,8 +133,8 @@ export async function createTask(value: unknown, token?: string) {
     const user = requireUser(state, token); const data = protocol(state); limit(state, user.id, "create-task", 10, 3600_000);
     const sponsor = data.profiles.find(p => p.userId === user.id && p.role === "sponsor");
     const agent = data.profiles.find(p => p.userId === input.agentId && p.role === "agent");
-    const primary = data.profiles.find(p => p.userId === input.primaryReviewerId && p.role === "reviewer");
-    const backup = data.profiles.find(p => p.userId === input.backupReviewerId && p.role === "reviewer");
+    const primary = data.profiles.find(p => p.userId === input.primaryReviewerId && p.role === "reviewer" && hasReviewerGrant(state, p.userId));
+    const backup = data.profiles.find(p => p.userId === input.backupReviewerId && p.role === "reviewer" && hasReviewerGrant(state, p.userId));
     if (!sponsor || !agent || !primary || !backup) throw new PilotError(400, "Link your wallet and choose a registered agent and two reviewers.");
     if (new Set([user.id, agent.userId, primary.userId, backup.userId]).size !== 4) throw new PilotError(400, "Sponsor, agent, primary reviewer and backup must be separate accounts.");
     if (new Set([sponsor.walletAddress, agent.walletAddress, primary.walletAddress, backup.walletAddress].map(address => address.toLowerCase())).size !== 4) throw new PilotError(400, "Each task participant must use a distinct wallet.");
@@ -140,6 +163,7 @@ export async function consentTask(id: string, value: unknown, token?: string) {
   return getPilotStore().mutate(state => {
     const user = requireUser(state, token); const task = accessibleTask(state, id, user.id);
     if (![task.primaryReviewerId, task.backupReviewerId].includes(user.id)) throw new PilotError(403, "Only the nominated reviewers can consent.");
+    requireTaskReviewer(state, task, user.id, user.id === task.primaryReviewerId ? "primary" : "backup");
     if (task.status !== "draft" || input.manifestHash !== task.manifestHash) throw new PilotError(409, "Consent must match the unfunded task manifest.");
     if (!task.consents.some(c => c.userId === user.id)) {
       const assignment = user.id === task.primaryReviewerId ? task.manifest.reviewers.primary : task.manifest.reviewers.backup;
@@ -160,7 +184,7 @@ export async function createSubmission(id: string, value: unknown, key: string |
   const method = requiredText(input.method, "Method summary", 4000);
   try { validatePatch(patch, ["src/GasTarget.sol"]); } catch (e) { throw new PilotError(400, e instanceof Error ? e.message : "Invalid patch"); }
   return getPilotStore().mutate(state => {
-    const user = requireUser(state, token); const data = protocol(state); const task = accessibleTask(state, id, user.id);
+    const { user, task } = participantTask(state, id, token, "submissions:write"); const data = protocol(state);
     if (user.id !== task.agentId) throw new PilotError(403, "Only the assigned agent can submit.");
     if (input.manifestHash !== task.manifestHash) throw new PilotError(409, "The submission must accept the exact task manifest.");
     const digest = sha256(canonicalJson({ id, patch, method, manifestHash: input.manifestHash }));
@@ -181,8 +205,9 @@ export async function createSubmission(id: string, value: unknown, key: string |
   });
 }
 export async function submissionDetail(id: string, token?: string) {
-  const state = await getPilotStore().read(); const user = requireUser(state, token);
-  const task = protocol(state).tasks.find(t => t.submission?.id === id && taskRole(t, user.id));
+  const state = await getPilotStore().read();
+  const { user, credential } = requireMarketplace(state, token, "submissions:read");
+  const task = protocol(state).tasks.find(t => t.submission?.id === id && (credential ? t.agentId === user.id && t.status !== "draft" : taskRole(t, user.id)));
   if (!task?.submission) throw new PilotError(404, "Submission not found.");
   return { submission: task.submission, task };
 }

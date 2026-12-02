@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { createPublicClient, decodeEventLog, decodeFunctionData, encodeFunctionData, erc20Abi, http, type Address, type Hex } from "viem";
 import { getPilotStore } from "../pilot-server/store.ts";
+import type { MarketplaceScope } from "../marketplace-access.ts";
+import { requireFundingReviewers, requireTaskReviewer } from "./reviewer.ts";
 import { requireUser } from "../pilot-server/auth.ts";
 import { PilotError } from "../pilot-server/errors.ts";
-import { accessibleTask, event, protocol } from "./service.ts";
+import { accessibleTask, event, participantTask, protocol } from "./service.ts";
 import { inputObject, requiredText, taskRole, textHash, vectorConfig, ZERO_ADDRESS } from "./model.ts";
 import { canonicalJson } from "./canonical.ts";
 import { decisionTypes, policyDomain, vectorPolicyEscrowAbi, verificationTypes, type PolicyDecision, type PolicyTerms, type VerificationAttestation } from "./chain-contract.ts";
@@ -43,9 +45,9 @@ export function termsFor(task: VectorTask): PolicyTerms {
     submissionDeadline: seconds(m.deadlines.submission), verificationDeadline: seconds(m.deadlines.verification), proposalDeadline: seconds(m.deadlines.proposal),
     challengeDeadline: seconds(m.deadlines.challenge), primaryDeadline: seconds(m.deadlines.primary), backupDeadline: seconds(m.deadlines.backup) };
 }
-export async function synchronizeTask(id: string, token?: string, system = false): Promise<void> {
+export async function synchronizeTask(id: string, token?: string, system = false, scope?: MarketplaceScope): Promise<void> {
   const store = getPilotStore(); const snapshot = await store.read();
-  const task = system ? protocol(snapshot).tasks.find(t => t.id === id) : accessibleTask(snapshot, id, requireUser(snapshot, token).id);
+  const task = system ? protocol(snapshot).tasks.find(t => t.id === id) : scope ? participantTask(snapshot, id, token, scope).task : accessibleTask(snapshot, id, requireUser(snapshot, token).id);
   if (!task) return;
   const config = vectorConfig();
   if (!config.configured) return;
@@ -200,11 +202,36 @@ export async function synchronizeTask(id: string, token?: string, system = false
     await store.mutate(state => { const current = protocol(state).tasks.find(t => t.id === id); if (current) current.syncError = error instanceof Error && /differs|match|different chain/.test(error.message) ? error.message : "Chain confirmation is unavailable. Stored status may be stale; settlement actions are disabled until reconciliation succeeds."; });
   }
 }
-export async function transactionPlan(id: string, value: unknown, token?: string): Promise<VectorTransactionPlan> {
+export async function transactionPlan(id: string, value: unknown, token?: string, reservationRoute?: { reservation?: Record<string, unknown> }): Promise<VectorTransactionPlan> {
   const input = inputObject(value, ["action", "release", "reason", "criterionId", "outcome", "signature", "nonce", "expiry"]);
   const action = requiredText(input.action, "Action", 30);
-  await synchronizeTask(id, token);
-  const state = await getPilotStore().read(); const user = requireUser(state, token); const task = accessibleTask(state, id, user.id); const role = taskRole(task, user.id)!;
+  const scope = reservationRoute && (action === "reserve" || action === "release") ? "reservations:write" : undefined;
+  const state = await getPilotStore().read();
+  const getParticipant = (current: typeof state) => {
+    if (scope) return participantTask(current, id, token, scope);
+    const user = requireUser(current, token);
+    return { user, task: accessibleTask(current, id, user.id) };
+  };
+  const authorize = (current: typeof state) => {
+    const { user, task } = getParticipant(current);
+    const role = taskRole(task, user.id)!;
+    if (action === "attest") requireTaskReviewer(current, task, user.id, "primary");
+    if (action === "adjudicate") {
+      if (role !== "primary" && role !== "backup") throw new PilotError(403, "Only an appointed reviewer can adjudicate.");
+      requireTaskReviewer(current, task, user.id, role);
+    }
+    if ((action === "approve" || action === "fund") && role === "sponsor" && task.status === "draft") requireFundingReviewers(current, task);
+    return { task, role };
+  };
+  authorize(state);
+  await synchronizeTask(id, token, false, scope);
+  const { task, role } = authorize(await getPilotStore().read());
+  if (reservationRoute?.reservation) {
+    const { manifestHash, payoutAddress } = reservationRoute.reservation;
+    if (manifestHash !== task.manifestHash || typeof payoutAddress !== "string" || !sameHex(payoutAddress, task.manifest.agent.address)) {
+      throw new PilotError(409, "Reservation must accept the exact manifest and assigned payout wallet.");
+    }
+  }
   const config = vectorConfig();
   if (!config.configured || task.syncError) throw new PilotError(503, task.syncError || "Configure the policy escrow before signing transactions.");
   const client = chainClient(); const now = (await client.getBlock()).timestamp;
@@ -222,7 +249,6 @@ export async function transactionPlan(id: string, value: unknown, token?: string
     requireRole("sponsor"); requireBefore(m.deadlines.submission);
     if (task.status !== "draft") throw new PilotError(409, "The task is already funded.");
     if (task.preflight.status !== "passed") throw new PilotError(409, "Baseline preflight must pass before funding.");
-    if (![task.primaryReviewerId, task.backupReviewerId].every(id => task.consents.some(c => c.userId === id && c.manifestHash === task.manifestHash))) throw new PilotError(409, "Both reviewers must consent to the exact manifest before funding.");
     if (action === "approve") { plan.to = m.settlement.tokenAddress; plan.data = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [contractAddress, BigInt(m.settlement.rewardAtomic) + BigInt(m.reviewers.primary.feeAtomic) + BigInt(m.reviewers.backup.feeAtomic)] }); }
     else plan.data = encodeFunctionData({ abi: vectorPolicyEscrowAbi, functionName: "createEscrow", args: [termsFor(task)] });
   } else {
@@ -297,6 +323,7 @@ export async function transactionPlan(id: string, value: unknown, token?: string
     try { await client.call({ account: from, to: plan.to as Address, data: plan.data as Hex }); }
     catch { throw new PilotError(409, "The chain rejected this action. Check the current task stage, wallet balance, token allowance and reviewer authority, then refresh."); }
   }
+  authorize(await getPilotStore().read());
   return plan;
 }
 function parseUnsigned(value: unknown, label: string): bigint {
@@ -315,6 +342,20 @@ export async function recordTransaction(id: string, value: unknown, token?: stri
   const hash = requiredText(input.txHash, "Transaction hash", 66);
   if (!/^0x[a-fA-F0-9]{64}$/.test(hash)) throw new PilotError(400, "Invalid transaction hash.");
   const state = await getPilotStore().read(); const user = requireUser(state, token); const task = accessibleTask(state, id, user.id);
+  const requireActionAuthority = (current: typeof state, item: VectorTask) => {
+    if (requestedAction === "attest") requireTaskReviewer(current, item, user.id, "primary");
+    if (requestedAction === "adjudicate") {
+      const assigned = taskRole(item, user.id);
+      if (assigned !== "primary" && assigned !== "backup") throw new PilotError(403, "Only an appointed reviewer can adjudicate.");
+      requireTaskReviewer(current, item, user.id, assigned);
+    }
+    if ((requestedAction === "fund" || requestedAction === "approve") && !item.chain) requireFundingReviewers(current, item);
+  };
+  if (task.transactions.some(item => sameHex(item.hash, hash) && item.userId === user.id && item.action === requestedAction)) {
+    await synchronizeTask(id, token);
+    return { recorded: true, txHash: hash };
+  }
+  requireActionAuthority(state, task);
   if (!vectorConfig().configured) throw new PilotError(503, "Configure the policy escrow before recording transactions.");
   const client = chainClient();
   if (await client.getChainId() !== task.manifest.settlement.chainId) throw new PilotError(503, "Configured RPC is connected to a different chain.");
@@ -382,6 +423,7 @@ export async function recordTransaction(id: string, value: unknown, token?: stri
   await getPilotStore().mutate(current => {
     requireUser(current, token); const item = accessibleTask(current, id, user.id);
     if (item.transactions.some(t => sameHex(t.hash, hash))) return;
+    requireActionAuthority(current, item);
     if (item.transactions.length >= 500) throw new PilotError(429, "This task has reached its transaction record limit.");
     const at = new Date().toISOString(); item.transactions.push({ hash, action, status: "pending", at, userId: user.id, ...(reasonCommitment ? { reason: requiredText(input.reason, "Decision reason") } : {}), ...(action === "propose" ? { release: input.release as boolean } : {}), ...(action === "adjudicate" ? { outcome: input.outcome as "release" | "refund" | "unresolved" } : {}) }); item.lastTxHash = hash;
     if (action === "fund") item.fundingTxHash = hash;

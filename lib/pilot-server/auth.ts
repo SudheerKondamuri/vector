@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, 
 import type { PilotUser } from "../pilot-types.ts";
 import { PilotError } from "./errors.ts";
 import { audit, getPilotStore, sha256, type OutboxMessage, type PilotState, type StoredUser } from "./store.ts";
+import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
 import { credentials } from "./validation.ts";
 
 export const SESSION_COOKIE = "vector_pilot_session";
@@ -29,7 +30,7 @@ async function passwordMatches(password: string, storedHash?: string): Promise<b
 }
 
 export function publicUser(user: StoredUser): PilotUser {
-  return { id: user.id, name: user.name, email: user.email, createdAt: user.createdAt, emailVerified: Boolean(user.emailVerifiedAt) };
+  return { id: user.id, name: user.name, email: user.email, createdAt: user.createdAt, emailVerified: Boolean(user.emailVerifiedAt), ...(user.role === "admin" ? { isAdmin: true } : {}) };
 }
 
 function inviteOnly(): boolean {
@@ -106,25 +107,17 @@ export function cookieToken(request: Request): string | undefined {
 }
 
 export function accessToken(request: Request): string | undefined {
-  const cookie = cookieToken(request);
-  if (cookie) return cookie;
-  const bearer = request.headers.get("authorization")?.match(/^Bearer (vec_[a-zA-Z0-9_-]{43})$/);
-  return bearer?.[1];
-}
-
-export async function touchApiToken(token?: string): Promise<void> {
-  if (!token?.startsWith("vec_")) return;
-  await getPilotStore().mutate(state => {
-    const apiToken = state.apiTokens.find(candidate => candidate.tokenHash === sha256(token) && !candidate.revokedAt);
-    if (apiToken) apiToken.lastUsedAt = new Date().toISOString();
-  });
+  const authorization = request.headers.get("authorization");
+  if (authorization === null) return cookieToken(request);
+  const bearer = /^Bearer (\S+)$/i.exec(authorization)?.[1];
+  if (!bearer || !EXTERNAL_CREDENTIAL.test(bearer)) throw new PilotError(401, "Use a valid restricted marketplace credential.");
+  return bearer;
 }
 
 export function sessionUser(state: PilotState, token?: string): PilotUser | null {
-  if (!token) return null;
+  if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
   const session = state.sessions.find(item => item.tokenHash === sha256(token) && Date.parse(item.expiresAt) > Date.now());
-  const apiToken = state.apiTokens.find(item => item.tokenHash === sha256(token) && !item.revokedAt);
-  const user = state.users.find(item => item.id === (session?.userId || apiToken?.userId));
+  const user = state.users.find(item => item.id === session?.userId);
   return user ? publicUser(user) : null;
 }
 
@@ -260,48 +253,6 @@ export async function createInvitation(value: unknown, sessionToken?: string): P
   return { email, token: invitationToken, expiresAt };
 }
 
-function tokenName(value: unknown): string {
-  const input = actionObject(value);
-  if (Object.keys(input).some(name => name !== "name") || typeof input.name !== "string" || !input.name.trim() || input.name.length > 100 || input.name.includes("\0")) throw new PilotError(400, "Give the API token a name of up to 100 characters.", { name: "Use a descriptive token name." });
-  return input.name.trim();
-}
-
-export async function createApiToken(value: unknown, sessionToken?: string): Promise<{ id: string; name: string; prefix: string; token: string; createdAt: string }> {
-  const name = tokenName(value);
-  const state = await getPilotStore().read();
-  const user = requireUser(state, sessionToken);
-  const raw = `vec_${createToken()}`;
-  const createdAt = new Date().toISOString();
-  const token = { id: randomUUID(), userId: user.id, name, tokenHash: sha256(raw), prefix: raw.slice(0, 12), createdAt };
-  await getPilotStore().mutate(next => {
-    const current = requireUser(next, sessionToken);
-    next.apiTokens.push({ ...token, userId: current.id });
-    audit(next, current, "", "auth.api-token-created", `API token created: ${name}.`);
-  });
-  return { id: token.id, name: token.name, prefix: token.prefix, token: raw, createdAt };
-}
-
-export async function listApiTokens(sessionToken?: string): Promise<{ tokens: Array<{ id: string; name: string; prefix: string; createdAt: string; lastUsedAt?: string; revokedAt?: string }> }> {
-  const state = await getPilotStore().read();
-  const user = requireUser(state, sessionToken);
-  return { tokens: state.apiTokens.filter(token => token.userId === user.id).map(({ id, name, prefix, createdAt, lastUsedAt, revokedAt }) => ({ id, name, prefix, createdAt, ...(lastUsedAt ? { lastUsedAt } : {}), ...(revokedAt ? { revokedAt } : {}) })) };
-}
-
-export async function revokeApiToken(value: unknown, sessionToken?: string): Promise<{ revoked: true }> {
-  const input = actionObject(value);
-  if (Object.keys(input).some(name => name !== "id") || typeof input.id !== "string" || !/^[a-zA-Z0-9_-]{8,80}$/.test(input.id)) throw new PilotError(400, "The API token identifier is invalid.");
-  const state = await getPilotStore().read();
-  const user = requireUser(state, sessionToken);
-  return getPilotStore().mutate(next => {
-    const current = requireUser(next, sessionToken);
-    const token = next.apiTokens.find(candidate => candidate.id === input.id && candidate.userId === user.id);
-    if (!token) throw new PilotError(404, "API token not found.");
-    if (!token.revokedAt) token.revokedAt = new Date().toISOString();
-    audit(next, current, "", "auth.api-token-revoked", `API token revoked: ${token.name}.`);
-    return { revoked: true as const };
-  });
-}
-
 export async function verifyEmail(value: unknown): Promise<{ user: PilotUser }> {
   const raw = actionToken(value, "token");
   return getPilotStore().mutate(state => {
@@ -373,8 +324,14 @@ export async function resetPassword(value: unknown): Promise<{ user: PilotUser }
     delete user.passwordResetTokenHash;
     delete user.passwordResetExpiresAt;
     state.sessions = state.sessions.filter(session => session.userId !== user.id);
-    state.apiTokens = state.apiTokens.map(apiToken => apiToken.userId === user.id && !apiToken.revokedAt ? { ...apiToken, revokedAt: new Date().toISOString() } : apiToken);
     const publicAccount = publicUser(user);
+    const revokedAt = new Date().toISOString();
+    for (const credential of state.marketplaceCredentials) {
+      if (credential.userId === user.id && !credential.revokedAt) {
+        credential.revokedAt = revokedAt;
+        audit(state, publicAccount, "", "auth.api-token-revoked", `Marketplace credential ${credential.id} revoked by account recovery.`);
+      }
+    }
     audit(state, publicAccount, "", "auth.password-reset", "Password reset and all sessions invalidated.");
     return { user: publicAccount };
   });

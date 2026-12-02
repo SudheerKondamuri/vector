@@ -3,13 +3,15 @@ import { chmod, lstat, mkdir, open, readFile, rename, unlink, writeFile } from "
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { EXTERNAL_CREDENTIAL } from "../lib/marketplace-access.ts";
 import { canonicalJson, parseStrictJson, sha256 } from "../lib/vector/canonical.ts";
 import { compareEvidence, EvidenceError, replayEvidenceBundle, validateEvidenceBundle } from "../lib/vector/evidence.ts";
 
 const HELP = `Vector CLI — external agent task and portable evidence workflow
 All responses are JSON. Wallet transaction plans require a separate user-controlled signer.
 
-vector auth login [--api URL]                  Token from VECTOR_TOKEN or stdin
+vector auth login [--api URL] [--credential-file FILE]
+                                               Restricted credential from private file, VECTOR_TOKEN or stdin
 vector auth logout                            Remove the local credential file
 vector auth status
 vector account register --request ACCOUNT.json
@@ -36,10 +38,12 @@ vector task consent TASK_ID --manifest-hash HASH
 vector task manifest TASK_ID --output NEW_FILE
 vector task sync TASK_ID
 vector task history TASK_ID --output NEW_FILE
-vector task reserve TASK_ID --manifest-hash HASH --payout-address 0xADDRESS
+vector task reserve TASK_ID                     Policy API also requires --manifest-hash and --payout-address
 vector task release TASK_ID
 vector task download TASK_ID --output NEW_DIRECTORY
-vector submission create TASK_ID --artifact FILE [--method TEXT] [--idempotency-key KEY]
+vector submission create TASK_ID --artifact FILE [--method TEXT]
+                                               Pilot requires --compute-usd and --effort-minutes
+                                               Policy API accepts --idempotency-key and --manifest-hash
 vector submission status SUBMISSION_ID
 vector evidence export SUBMISSION_ID --output NEW_FILE
 vector evidence replay BUNDLE --expected-root sha256:HEX --output NEW_FILE [--development-reference]
@@ -83,12 +87,12 @@ export class CliError extends Error {
 type Options = { env?: Record<string, string | undefined>; stdin?: AsyncIterable<Uint8Array | string>; stdout?: (text: string) => void; stderr?: (text: string) => void; fetch?: typeof fetch };
 type Auth = { api: string; token: string; kind?: "session" | "api-token" };
 
-function apiUrl(value: string): string {
+function apiUrl(value: string, external = false): string {
   let url: URL;
   try { url = new URL(value); } catch { throw new CliError("invalid_api_url", "API URL must be an absolute HTTPS URL or local HTTP URL"); }
   if (url.username || url.password || url.search || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) throw new CliError("invalid_api_url", "Credentials require HTTPS, except on the local loopback interface");
   const path = url.pathname.replace(/\/$/, "");
-  url.pathname = path.endsWith("/api/vector") ? path : `${path}/api/vector`;
+  url.pathname = /\/api\/(?:pilot|vector)$/.test(path) ? path : `${path}/api/${external ? "pilot" : "vector"}`;
   return url.toString().replace(/\/$/, "");
 }
 
@@ -156,14 +160,14 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     if (!args.length || flags.has("--help")) { out(HELP); return 0; }
     const [family, action, id, extra] = positional;
     const commands: Record<string, string[]> = {
-      "auth login": [], "auth logout": [], "auth status": [],
+      "auth login": ["--credential-file"], "auth logout": [], "auth status": [],
       "account login": ["--request"], "account register": ["--request"], "account inspect": [], "account logout": [], "account logout-all": [],
       "account verify-email": ["--request"], "account resend-verification": [], "account forgot-password": ["--request"], "account reset-password": ["--request"],
       "token list": [], "token create": ["--request", "--output"], "token revoke": [], "invitation create": ["--request", "--output"],
       "profile inspect": [], "profile challenge": ["--request"], "profile save": ["--request"], "directory list": [],
       "task create": ["--request"], "task post": ["--request"], "task consent": ["--manifest-hash"], "task manifest": ["--output"],
       "task list": [], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
-      "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash"], "submission status": [], "evidence export": ["--output"],
+      "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": [], "evidence export": ["--output"],
       "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id"],
       "transaction plan": ["--request"], "transaction record": ["--request"],
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
@@ -201,30 +205,45 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new CliError("invalid_config", "Credential configuration is unreadable or invalid", 3); }
     const explicitApi = flags.get("--api") ?? env.VECTOR_API_URL;
-    const api = apiUrl(explicitApi ?? stored.api ?? "http://127.0.0.1:3000");
+    const external = command === "auth login" || Boolean(env.VECTOR_TOKEN) || (stored.token !== undefined && stored.kind !== "session");
+    const api = apiUrl(explicitApi ?? stored.api ?? "http://127.0.0.1:3000", external);
+    const pilot = api.endsWith("/api/pilot");
+    if (pilot && command === "task reserve" && (flags.has("--manifest-hash") || flags.has("--payout-address"))) {
+      throw new CliError("invalid_arguments", "Use the explicit /api/vector URL for a policy escrow reservation plan.");
+    }
     if (command === "auth login") {
+      const credentialFile = flags.get("--credential-file");
+      if (credentialFile && env.VECTOR_TOKEN) throw new CliError("invalid_arguments", "Select one credential source");
       let token = env.VECTOR_TOKEN ?? "";
-      if (!token) {
+      if (credentialFile) {
+        const info = await lstat(credentialFile);
+        if (!info.isFile() || (info.mode & 0o077)) throw new CliError("invalid_config", "Set the credential file permissions to 0600");
+        const saved = await requestFile(credentialFile, 8192);
+        if (typeof saved.token !== "string") throw new CliError("invalid_token", "The credential file lacks a token", 3);
+        token = saved.token;
+      }
+      if (!token && !credentialFile) {
         for await (const chunk of options.stdin ?? process.stdin) {
           token += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
           if (token.length > 4096) throw new CliError("invalid_token", "Credential exceeds its size bound", 3);
         }
       }
       token = token.trim();
-      if (!token || token.length > 4096 || /\s/.test(token)) throw new CliError("invalid_token", "Supply one token through VECTOR_TOKEN or standard input", 3);
+      if (!EXTERNAL_CREDENTIAL.test(token)) throw new CliError("invalid_token", "Supply a new Vector restricted marketplace credential", 3);
       await storeCredential(configPath, { api, token, kind: "api-token" });
       emit({ credentialStored: true, api, credentialFile: configPath }); return 0;
     }
     // A stored credential must never be silently forwarded to a different API origin/path.
-    const matchingCredential = stored.api && apiUrl(stored.api) === api;
-    const token = env.VECTOR_TOKEN ?? (matchingCredential ? stored.token : undefined);
-    const session = env.VECTOR_TOKEN === undefined && matchingCredential && stored.kind === "session";
+    const matchingCredential = stored.api && apiUrl(stored.api, external) === api;
+    const token = env.VECTOR_TOKEN || (matchingCredential ? stored.token : undefined);
+    const session = !env.VECTOR_TOKEN && matchingCredential && stored.kind === "session";
     const anonymous = ["account login", "account register", "account verify-email", "account forgot-password", "account reset-password"].includes(command);
     if (!token && !anonymous) throw new CliError("authentication_required", "Use account login, auth login for this API endpoint, or set VECTOR_TOKEN", 3);
+    if (token && !session && !anonymous && !EXTERNAL_CREDENTIAL.test(token)) throw new CliError("invalid_token", "Legacy tokens are retired. Issue a new restricted credential from your account.", 3);
     const responseContext: { headers?: Headers } = {};
     const request = async (path: string, method = "GET", body?: unknown, key?: string): Promise<Record<string, unknown>> => {
       const accountRoute = path.startsWith("@auth");
-      const target = accountRoute ? `${api.replace(/\/api\/vector$/, "/api/pilot/auth")}${path.slice(5)}` : `${api}${path}`;
+      const target = accountRoute ? `${api.replace(/\/api\/(?:pilot|vector)$/, "/api/pilot/auth")}${path.slice(5)}` : `${api}${path}`;
       const encoded = body === undefined ? undefined : canonicalJson(body);
       if (encoded && Buffer.byteLength(encoded) > (accountRoute ? 512 * 1024 : 1024 * 1024)) throw new CliError("request_too_large", "Request exceeds the API payload limit");
       const credentials: Record<string, string> = anonymous || !token ? {} : session ? { Cookie: `vector_pilot_session=${token}` } : { Authorization: `Bearer ${token}` };
@@ -254,8 +273,8 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       await storeCredential(configPath, { api, token: cookie, kind: "session" });
       emit({ user: result.user, credentialStored: true, credentialFile: configPath, api, ...(env.VECTOR_TOKEN ? { environmentTokenOverridesSession: true } : {}) });
     } else if (command === "auth status" || command === "account inspect") {
-      const result = await request("@auth");
-      if (!result.user) throw new CliError("authentication_required", "The current credential has expired or been revoked. Sign in again.", 3);
+      const result = await request(command === "auth status" && !session ? "@auth/credential" : "@auth");
+      if (!result.user && !result.credential) throw new CliError("authentication_required", "The current credential has expired or been revoked. Sign in again.", 3);
       emit({ ...result, api, credentialKind: session ? "session" : "api-token" });
     } else if (command === "account logout" || command === "account logout-all") {
       if (command === "account logout" && !session) throw new CliError("api_token_logout", "API tokens are revoked with token revoke TOKEN_ID. Use auth logout to remove only the local credential.", 2);
@@ -294,7 +313,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       if (!task || typeof task !== "object") throw new CliError("invalid_api_response", "Task response is incomplete", 6);
       const manifest = task.manifest as Record<string, unknown>;
       emit({ taskId: id, status: task.status, role: data.role, phase: data.phase, chain: task.chain ?? null, syncError: task.syncError ?? null, settlement: manifest?.settlement, reviewers: manifest?.reviewers, deadlines: manifest?.deadlines, transactions: task.transactions, config: data.config });
-    } else if (command === "task list") emit(await request("/tasks"));
+    } else if (command === "task list") emit(await request(pilot ? "/marketplace/tasks" : "/tasks"));
     else if (command === "task inspect") emit(await request(taskPath));
     else if (command === "task sync") emit(await request(`${taskPath}/sync`, "POST", {}));
     else if (command === "task history") {
@@ -303,11 +322,16 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       await newFile(output, `${canonicalJson(history)}\n`);
       emit({ output: resolve(output), taskId: id, manifestHash: history.manifestHash, evidenceRoot: history.evidenceRoot, events: history.eventCount, complete: true });
     }
-    else if (command === "task reserve") emit(await request(`${taskPath}/reserve`, "POST", { manifestHash: required("--manifest-hash"), payoutAddress: required("--payout-address") }));
-    else if (command === "task release") emit(await request(`${taskPath}/release`, "POST", {}));
+    else if (command === "task reserve") emit(await request(`${taskPath}/reserve`, "POST", pilot ? {} : { manifestHash: required("--manifest-hash"), payoutAddress: required("--payout-address") }));
+    else if (command === "task release") emit(await request(`${taskPath}/${pilot ? "release-reservation" : "release"}`, "POST", {}));
     else if (command === "submission status") emit(await request(submissionPath));
     else if (command === "task download") {
-      const directory = resolve(required("--output")); const bundle = await request(`${taskPath}/bundle`);
+      const directory = resolve(required("--output")); const bundle = await request(`${taskPath}/${pilot ? "materials" : "bundle"}`);
+      if (pilot) {
+        await mkdir(directory, { mode: 0o700 });
+        await newFile(join(directory, "task.json"), `${canonicalJson(bundle)}\n`);
+        emit({ directory, taskId: id, file: "task.json" }); return 0;
+      }
       const manifest = bundle.manifest as Record<string, unknown>; const inputs = manifest?.inputs as Record<string, unknown> | undefined;
       if (!manifest || typeof bundle.source !== "string" || typeof bundle.sourcePath !== "string" || !/^[A-Za-z0-9_-][A-Za-z0-9_./-]*$/.test(bundle.sourcePath) || bundle.sourcePath.split("/").some((part) => !part || part === "." || part === "..") || inputs?.sourceSha256 !== sha256(bundle.source) || inputs?.sourcePath !== bundle.sourcePath) throw new CliError("invalid_task_bundle", "Task snapshot does not match the manifest", 7);
       await mkdir(directory, { mode: 0o700 });
@@ -317,12 +341,27 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     } else if (command === "submission create") {
       const patch = await fileText(required("--artifact"), 100_000);
       const detail = await request(taskPath); const task = detail.task as Record<string, unknown> | undefined;
+      const method = flags.get("--method") ?? "External agent CLI submission";
+      if (pilot) {
+        if (flags.has("--idempotency-key") || flags.has("--manifest-hash")) throw new CliError("invalid_arguments", "Manifest and idempotency flags are supported by the policy API.");
+        if (typeof task?.baseCommit !== "string") throw new CliError("invalid_task", "Task response has no pinned source commit", 7);
+        const computeUsd = Number(required("--compute-usd"));
+        const effortMinutes = Number(required("--effort-minutes"));
+        if (![computeUsd, effortMinutes].every(value => Number.isFinite(value) && value >= 0)) throw new CliError("invalid_arguments", "Provide non-negative compute cost and effort.");
+        emit(await request(`${taskPath}/submissions`, "POST", { patch, baseCommit: task.baseCommit, method, computeUsd, effortMinutes }));
+        return 0;
+      }
       const manifestHash = flags.get("--manifest-hash") ?? task?.manifestHash;
       if (typeof manifestHash !== "string") throw new CliError("invalid_task", "Task response has no manifest commitment", 7);
       const key = flags.get("--idempotency-key") ?? `cli-${sha256(`${id}\n${manifestHash}\n${patch}`)}`;
-      emit(await request(`${taskPath}/submissions`, "POST", { patch, method: flags.get("--method") ?? "External agent CLI submission", manifestHash }, key));
+      emit(await request(`${taskPath}/submissions`, "POST", { patch, method, manifestHash }, key));
     } else if (command === "evidence export") {
       const output = required("--output");
+      if (pilot) {
+        const result = await request(`${submissionPath}/evidence`);
+        await newFile(output, `${canonicalJson(result)}\n`);
+        emit({ output: resolve(output) }); return 0;
+      }
       const detail = await request(submissionPath); const submission = detail.submission as Record<string, unknown> | undefined;
       if (typeof submission?.evidenceRoot !== "string") throw new CliError("evidence_not_ready", "Submission has no committed evidence root yet", 5);
       const response = await request(`${submissionPath}/evidence`); const bundle = response.bundle ?? response;

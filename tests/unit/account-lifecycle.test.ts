@@ -38,7 +38,7 @@ describe("invite-only account lifecycle", () => {
     expect((await registration.json()).user.emailVerified).toBe(false);
     expect(registration.headers.get("set-cookie")).not.toContain("; Secure");
     const cookie = registration.headers.get("set-cookie")!.split(";")[0];
-    expect((await request("/auth/api-tokens", { name: "CLI" }, cookie)).status).toBe(403);
+    expect((await request("/auth/api-tokens", { name: "CLI", scopes: ["tasks:read"] }, cookie)).status).toBe(403);
     expect(sessionCookie(new Request("https://vector.example/api/pilot/auth"), token)).toContain("; Secure");
   });
 
@@ -86,7 +86,7 @@ describe("invite-only account lifecycle", () => {
     expect(verified.status).toBe(200);
     expect((await getPilotStore().read()).users[0].emailVerifiedAt).toBeDefined();
     expect((await request("/auth/verify-email", { token: verificationToken })).status).toBe(400);
-    const apiResponse = await request("/auth/api-tokens", { name: "CLI before recovery" }, cookie);
+    const apiResponse = await request("/auth/api-tokens", { name: "CLI before recovery", scopes: ["tasks:read"] }, cookie);
     expect(apiResponse.status).toBe(201);
     const apiToken = (await apiResponse.json()).token;
     await request("/auth/forgot-password", { email: "member@example.test" });

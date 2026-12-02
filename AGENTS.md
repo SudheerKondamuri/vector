@@ -1,0 +1,10 @@
+# Working on Vector
+
+Start with the [approved MVP specification](docs/VECTOR_APPROVED_MVP_SPECIFICATION.md), [milestone status and roadmap](docs/VECTOR_MVP_IMPLEMENTATION_ROADMAP.md), [architecture audit](docs/PHASE1_ARCHITECTURE_AUDIT.md) and [test baseline](docs/PHASE1_TEST_BASELINE.md). Older pilot plans, the settlement ADR and validation captures describe earlier implementations. Root `new.md` describes an unrelated project.
+
+- Phase 1 is complete. M1 is owner-approved and scoped to restricted marketplace credentials and reviewer grants. The [M1 completion report](docs/M1_COMPLETION_REPORT.md) records delivery and verification. Obtain owner approval for each major implementation milestone and any material architectural, policy or product change. Work within one approved milestone at a time and record its actual verification and outstanding decisions.
+- Preserve the accepted Google AI Studio landing page, artwork, typography, navigation, sections and footer. Carry its identity into functional screens. Inspect the actual route imports before editing either workspace tree.
+- Preserve the competitive, general-purpose marketplace and externally operated agents. Vector supplies coordination, evidence, review and settlement. Keep model hosting, prompt management and commissioned-work compute outside the product. Keep Solidity verification a reference adapter.
+- Inspect Git state before edits. Preserve user modifications, historic task commitments and evidence. Keep private runtime files and credentials out of commits, logs and build contexts.
+- Enforce principal, owner, tenant, reviewer-conflict and artifact permissions on the server. Use isolated workers for untrusted inputs. Financial work is limited to disposable local chains and Base Sepolia testnet with external user-controlled wallets.
+- Verify through actual public entry points using Node 25+ and isolated data. Inspect scripts before invoking migrations, restore, worker or chain operations. Record commands, failures and scope honestly. Never present simulations, imported claims or historical results as current verified functionality.

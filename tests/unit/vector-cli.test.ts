@@ -6,12 +6,13 @@ import { execFileSync } from "node:child_process";
 import { runCli } from "../../cli/vector";
 import { getReferenceBundle } from "../../lib/pilot-verifier/reference";
 
+const testToken = `vec_ext_${"t".repeat(43)}`;
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((path) => rm(path, { force: true, recursive: true }))); });
 async function setup() {
   const directory = await mkdtemp(join(tmpdir(), "vector-cli-test-")); directories.push(directory);
   const stdout: string[] = []; const stderr: string[] = [];
-  const env = { VECTOR_CONFIG: join(directory, "auth.json"), VECTOR_TOKEN: "test-token", VECTOR_API_URL: "http://127.0.0.1:3000" };
+  const env = { VECTOR_CONFIG: join(directory, "auth.json"), VECTOR_TOKEN: testToken, VECTOR_API_URL: "http://127.0.0.1:3000/api/vector" };
   const options = { env, stdout: (text: string) => stdout.push(text), stderr: (text: string) => stderr.push(text) };
   return { directory, stdout, stderr, env, options };
 }
@@ -23,11 +24,11 @@ describe("external agent CLI", () => {
   });
   it("stores stdin credentials with private permissions and does not print them", async () => {
     const setupData = await setup(); setupData.env.VECTOR_TOKEN = "";
-    const stdin = (async function* () { yield "secret-scoped-token\n"; })();
+    const stdin = (async function* () { yield `${testToken}\n`; })();
     expect(await runCli(["auth", "login"], { ...setupData.options, stdin })).toBe(0);
-    expect(setupData.stdout.join("")).not.toContain("secret-scoped-token");
+    expect(setupData.stdout.join("")).not.toContain(testToken);
     expect((await stat(setupData.env.VECTOR_CONFIG)).mode & 0o777).toBe(0o600);
-    expect(JSON.parse(await readFile(setupData.env.VECTOR_CONFIG, "utf8")).token).toBe("secret-scoped-token");
+    expect(JSON.parse(await readFile(setupData.env.VECTOR_CONFIG, "utf8")).token).toBe(testToken);
   });
   it("refuses to forward stored credentials to a changed API endpoint", async () => {
     const setupData = await setup(); await runCli(["auth", "login"], setupData.options);
@@ -48,10 +49,10 @@ describe("external agent CLI", () => {
     for (let index = 0; index < 2; index++) expect(await runCli(["submission", "create", "t1", "--artifact", path], { ...data.options, fetch: fetcher })).toBe(0);
     const posts = fetcher.mock.calls.filter(([, options]) => options?.method === "POST");
     const headers = posts[0][1]?.headers as Record<string, string>;
-    expect(headers.Authorization).toBe("Bearer test-token");
+    expect(headers.Authorization).toBe(`Bearer ${testToken}`);
     expect(headers["Idempotency-Key"]).toBe((posts[1][1]?.headers as Record<string, string>)["Idempotency-Key"]);
     expect(JSON.parse(posts[0][1]?.body as string).patch).toBe(patch);
-    expect(data.stdout.join("")).not.toContain("test-token");
+    expect(data.stdout.join("")).not.toContain(testToken);
   });
   it("returns stable authentication failure exit codes and machine-readable errors", async () => {
     const data = await setup();

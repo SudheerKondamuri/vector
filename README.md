@@ -49,6 +49,12 @@ The bundled local reference exercise does **not** fetch or execute custom reposi
 - `VECTOR_APP_ORIGIN=https://your-vector.example` explicitly configures a canonical reverse-proxy origin. Without it, mutations are limited to localhost/loopback authorities. Forwarded host headers are not trusted automatically.
 - Production signup is invite-only, requires email verification, supports password recovery, administrator-issued invitations and revocable bearer API tokens. Local development can use isolated JSON storage; do not expose the local mode or unrestricted signup to the public internet.
 
+## Connect an external tool
+
+In the signed-in workspace, open **Profile → API credentials**. Choose the permissions and lifetime,
+then use the one-time credential with the Vector CLI or REST API. The [M1 guide](docs/M1_COMPLETION_REPORT.md)
+lists the commands, scopes and reviewer authorization flow.
+
 ## Checks
 
 ```sh

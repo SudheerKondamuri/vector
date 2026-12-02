@@ -1,5 +1,5 @@
 /** Shared contract for the persistent, single-server Vector pilot application. */
-export type PilotUser = { id: string; name: string; email: string; createdAt: string; emailVerified?: boolean };
+export type PilotUser = { id: string; name: string; email: string; createdAt: string; emailVerified?: boolean; isAdmin?: boolean };
 export type TaskStatus = "draft" | "open" | "review" | "accepted" | "archived";
 export type SubmissionStatus = "received" | "verified" | "failed" | "recorded" | "accepted" | "rejected";
 export type PaymentStatus = "unpaid" | "invoiced" | "paid";

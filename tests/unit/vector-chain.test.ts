@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, getAddress, type Hex } from "viem";
-import type { VectorTask } from "../../lib/vector/types.ts";
+import type { ReviewerGrant, StoredUser } from "../../lib/pilot-server/store";
+import type { VectorEvent, VectorTask } from "../../lib/vector/types.ts";
 import type { VectorRunResult } from "../../lib/vector/runner.ts";
 import type { PolicyTerms } from "../../lib/vector/chain-contract.ts";
 
 const harness = vi.hoisted(() => ({
-  state: { tasks: [] as VectorTask[] },
+  state: { tasks: [] as VectorTask[], users: [] as StoredUser[], events: [] as VectorEvent[], reviewerGrants: [] as ReviewerGrant[] },
   now: BigInt(1000),
   onchain: null as null | { terms: PolicyTerms; sponsor: string; agent: string; status: number; submissionHash: string; evidenceRoot: string; verification: number; proposal: number; proposalReason: string; proposalCriterion: string; sponsorChallenged: boolean; agentChallenged: boolean; primaryReviewed: boolean; backupReviewed: boolean },
   client: { getChainId: vi.fn(), getBlockNumber: vi.fn(), getBlock: vi.fn(), readContract: vi.fn(), getTransactionReceipt: vi.fn(), getTransaction: vi.fn(), call: vi.fn() },
@@ -71,7 +72,11 @@ function decision(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("VECTOR_CHAIN_ID", "31337"); vi.stubEnv("VECTOR_ESCROW_ADDRESS", contract); vi.stubEnv("VECTOR_TOKEN_ADDRESS", token); vi.stubEnv("VECTOR_CONFIRMATIONS", "1"); vi.stubEnv("VECTOR_VERIFIER_IMAGE", "development-reference");
-  harness.state = { tasks: [taskFixture()] }; harness.onchain = chainFixture(harness.state.tasks[0]); harness.now = BigInt(1000);
+  harness.state = {
+    tasks: [taskFixture()], events: [],
+    users: ["primary", "backup", "sponsor", "agent", "admin"].map(id => ({ id, name: id, role: id === "admin" ? "admin" : "member", email: `${id}@example.test`, createdAt: iso(900), emailVerifiedAt: iso(900), passwordHash: "" })),
+    reviewerGrants: ["primary", "backup"].map(userId => ({ userId, grantedBy: "admin", grantedAt: iso(900) })),
+  }; harness.onchain = chainFixture(harness.state.tasks[0]); harness.now = BigInt(1000);
   harness.client.getChainId.mockResolvedValue(31337); harness.client.getBlockNumber.mockResolvedValue(BigInt(100));
   harness.client.getBlock.mockImplementation(async ({ blockNumber }: { blockNumber?: bigint } = {}) => ({ number: blockNumber ?? BigInt(100), hash: blockHash, timestamp: harness.now }));
   harness.client.readContract.mockImplementation(async ({ functionName }: { functionName: string }) => functionName === "taskEscrows" ? harness.onchain ? BigInt(1) : BigInt(0) : harness.onchain);
@@ -174,6 +179,40 @@ describe("Vector transaction binding", () => {
 });
 
 describe("Vector signing stage boundaries", () => {
+  it("blocks new decisions and attestations from revoked reviewers, then uses the committed backup window", async () => {
+    const task = harness.state.tasks[0];
+    task.reviews.push({ userId: "primary", outcome: "unresolved", reason, at: iso(2301) });
+    harness.state.reviewerGrants[0].revokedAt = iso(2302);
+    harness.now = BigInt(2303);
+    const review = { action: "adjudicate", outcome: "release", reason };
+    await expect(transactionPlan(task.id, review, "primary")).rejects.toMatchObject({ status: 403 });
+    await expect(transactionPlan(task.id, { action: "attest" }, "primary")).rejects.toMatchObject({ status: 403 });
+    await expect(recordTransaction(task.id, { ...review, txHash }, "primary")).rejects.toMatchObject({ status: 403 });
+    expect(task.reviews).toContainEqual(expect.objectContaining({ userId: "primary" }));
+    await expect(transactionPlan(task.id, review, "backup")).rejects.toMatchObject({ status: 403 });
+    harness.now = BigInt(2400);
+    await expect(transactionPlan(task.id, review, "backup")).resolves.toMatchObject({ typedData: { message: { authority: backup, stage: 2 } } });
+  });
+
+  it("denies approval of a new funding plan when an appointed reviewer loses their grant", async () => {
+    const task = harness.state.tasks[0];
+    task.status = "draft"; delete task.chain;
+    harness.state.reviewerGrants[0].revokedAt = iso(1000);
+    await expect(transactionPlan(task.id, { action: "fund" }, "sponsor")).rejects.toMatchObject({ status: 403 });
+    expect(harness.client.getBlock).not.toHaveBeenCalled();
+  });
+
+  it("blocks conflicted assignments and administrator adjudication", async () => {
+    const task = harness.state.tasks[0];
+    harness.now = BigInt(2300);
+    task.manifest.reviewers.primary.address = task.manifest.sponsor.address;
+    const review = { action: "adjudicate", outcome: "refund", reason };
+    for (const actor of ["primary", "sponsor", "admin"]) {
+      await expect(transactionPlan(task.id, review, actor)).rejects.toMatchObject({ status: 403 });
+    }
+    expect(harness.client.getBlock).not.toHaveBeenCalled();
+  });
+
   it("does not issue review typed data before challenge closure", async () => {
     harness.now = BigInt(2299);
     await expect(transactionPlan("task-1", { action: "adjudicate", outcome: "release", reason }, "primary")).rejects.toThrow(/not opened/);

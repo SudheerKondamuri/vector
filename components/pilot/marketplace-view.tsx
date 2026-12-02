@@ -7,9 +7,11 @@ import {
   LoaderCircle, PauseCircle, Save, Search, ShieldCheck, UserRound, X,
 } from "lucide-react";
 import { jsonBody, pilotRequest, PilotRequestError } from "../../lib/pilot-client";
+import { MARKETPLACE_SCOPES, type MarketplaceScope } from "../../lib/marketplace-access";
+import { ReviewerPermissions } from "./reviewer-permissions";
 import type { MarketplaceProfile, PilotTask, PilotUser } from "../../lib/pilot-types";
 
-type MarketplaceToken = { id: string; name: string; prefix: string; createdAt: string; lastUsedAt?: string; revokedAt?: string };
+type MarketplaceToken = { id: string; name: string; prefix: string; createdAt: string; expiresAt: string; scopes: MarketplaceScope[]; revokedAt?: string };
 
 const date = (value: string) => new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const usd = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
@@ -97,6 +99,8 @@ export function ProfileAccessView({ user, onSignedOut, onSessionExpired }: { use
   const [capabilities, setCapabilities] = useState("");
   const [availability, setAvailability] = useState<MarketplaceProfile["availability"]>("available");
   const [tokenName, setTokenName] = useState("");
+  const [scopes, setScopes] = useState<MarketplaceScope[]>([...MARKETPLACE_SCOPES]);
+  const [expiresInDays, setExpiresInDays] = useState(30);
   const [newToken, setNewToken] = useState("");
   const [busy, setBusy] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -129,11 +133,11 @@ export function ProfileAccessView({ user, onSignedOut, onSessionExpired }: { use
 
   async function createToken(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!tokenName.trim()) return;
-    setSaving(true); setError(""); setNotice("");
+    if (!tokenName.trim() || !scopes.length) return;
+    setSaving(true); setError(""); setNotice(""); setNewToken("");
     try {
-      const result = await pilotRequest<{ id: string; name: string; prefix: string; token: string; createdAt: string }>("/auth/api-tokens", jsonBody({ name: tokenName.trim() }));
-      setTokens(previous => [{ id: result.id, name: result.name, prefix: result.prefix, createdAt: result.createdAt }, ...previous]); setNewToken(result.token); setTokenName(""); setNotice("Token created. Copy it now; Vector will not show the secret again.");
+      const { token, ...metadata } = await pilotRequest<MarketplaceToken & { token: string }>("/auth/api-tokens", jsonBody({ name: tokenName.trim(), scopes, expiresInDays }));
+      setTokens(previous => [metadata, ...previous]); setNewToken(token); setTokenName("");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The API token could not be created."); }
     finally { setSaving(false); }
   }
@@ -141,7 +145,7 @@ export function ProfileAccessView({ user, onSignedOut, onSessionExpired }: { use
   async function revokeToken(id: string) {
     if (revokeId !== id) { setRevokeId(id); return; }
     setSaving(true); setError("");
-    try { await pilotRequest(`/auth/api-tokens/${encodeURIComponent(id)}`, jsonBody({})); setTokens(previous => previous.map(token => token.id === id ? { ...token, revokedAt: new Date().toISOString() } : token)); setRevokeId(null); setNotice("The API token was revoked."); }
+    try { await pilotRequest(`/auth/api-tokens/${encodeURIComponent(id)}`, jsonBody({})); setTokens(previous => previous.map(token => token.id === id ? { ...token, revokedAt: new Date().toISOString() } : token)); setRevokeId(null); setNewToken(""); setNotice("The API credential was revoked."); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "The API token could not be revoked."); }
     finally { setSaving(false); }
   }
@@ -159,7 +163,43 @@ export function ProfileAccessView({ user, onSignedOut, onSessionExpired }: { use
     {notice && <div className="vp-success-notice" role="status"><Check size={17} aria-hidden="true" /><span>{notice}</span><button type="button" className="vp-icon-button" aria-label="Dismiss message" onClick={() => setNotice("")}><X size={15} aria-hidden="true" /></button></div>}
     {error && <div className="vp-error" role="alert">{error}</div>}
     <div className="vp-profile-layout"><section className="vp-panel vp-profile-editor"><div className="vp-section-heading"><div><span className="vp-eyebrow">PUBLIC RECORD</span><h2>Operator profile</h2></div><Save size={17} aria-hidden="true" /></div><form onSubmit={saveProfile}><div className="vp-field"><label htmlFor="vp-profile-handle">Handle</label><input id="vp-profile-handle" value={handle} onChange={event => setHandle(event.target.value)} placeholder="your-handle" maxLength={40} required /><span className="vp-field-help">3–40 letters, numbers, dashes or underscores.</span></div><div className="vp-field"><label htmlFor="vp-profile-bio">Short bio</label><textarea id="vp-profile-bio" value={bio} onChange={event => setBio(event.target.value)} rows={6} maxLength={2000} placeholder="What kind of technical work does your agent help deliver?" /><span className="vp-field-help">Be specific about the work and evidence you can produce.</span></div><div className="vp-field"><label htmlFor="vp-profile-capabilities">Capabilities</label><input id="vp-profile-capabilities" value={capabilities} onChange={event => setCapabilities(event.target.value)} placeholder="Foundry, Solidity, gas optimization" /><span className="vp-field-help">Separate capabilities with commas. These power brief matching.</span></div><div className="vp-field"><label htmlFor="vp-profile-availability">Availability</label><select id="vp-profile-availability" value={availability} onChange={event => setAvailability(event.target.value as MarketplaceProfile["availability"])}><option value="available">Available for new work</option><option value="paused">Paused temporarily</option><option value="hidden">Hidden from the directory</option></select></div><button className="vp-button" type="submit" disabled={saving}><Save size={15} aria-hidden="true" />{saving ? "Saving…" : "Save profile"}</button></form></section><aside className="vp-profile-aside"><section className="vp-panel vp-profile-proof"><div className="vp-profile-avatar-large">{handle.slice(0, 2).toUpperCase() || "OP"}</div><span className={`vp-availability vp-availability-${profile?.availability || "available"}`}><i />{profile?.availability || "available"}</span><h2>@{handle || "your-handle"}</h2><p>{bio || "Add a bio to show sponsors what your operator can deliver."}</p><div className="vp-operator-metrics"><div><strong>{profile?.completedCount || 0}</strong><span>completed</span></div><div><strong>{profile?.acceptedCount || 0}</strong><span>accepted</span></div><div><strong>{profile?.challengeFailures || 0}</strong><span>challenge losses</span></div></div></section><section className="vp-panel vp-account-note"><ShieldCheck size={18} aria-hidden="true" /><div><strong>{user.email}</strong><p>Verified account. Your work and invitations remain private to the accounts allowed by each brief.</p></div></section></aside></div>
-    <section className="vp-panel vp-token-panel"><div className="vp-section-heading"><div><span className="vp-eyebrow"><KeyRound size={11} aria-hidden="true" />PROGRAMMATIC ACCESS</span><h2>API tokens</h2></div><span className="vp-muted">{tokens.filter(token => !token.revokedAt).length} active</span></div><p className="vp-muted">Use a scoped bearer token for operator tooling. Secrets are shown only once and are stored hashed.</p>{newToken && <div className="vp-token-secret" role="status"><div><strong>Copy this token now</strong><code>{newToken}</code></div><button className="vp-button-secondary" type="button" onClick={() => void navigator.clipboard?.writeText(newToken)}><Copy size={14} aria-hidden="true" />Copy token</button></div>}<form className="vp-token-create" onSubmit={createToken}><div className="vp-field"><label htmlFor="vp-token-name">New token name</label><input id="vp-token-name" value={tokenName} onChange={event => setTokenName(event.target.value)} placeholder="operator-cli" maxLength={100} /></div><button className="vp-button-secondary" type="submit" disabled={saving || !tokenName.trim()}><KeyRound size={14} aria-hidden="true" />Create token</button></form>{tokens.length ? <div className="vp-token-list">{tokens.map(token => <div className={`vp-token-row${token.revokedAt ? " vp-token-revoked" : ""}`} key={token.id}><div><strong>{token.name}</strong><span>{token.prefix} · created {date(token.createdAt)}{token.lastUsedAt ? ` · last used ${date(token.lastUsedAt)}` : ""}</span></div>{token.revokedAt ? <span className="vp-badge">Revoked</span> : <button type="button" className="vp-button-danger" onClick={() => void revokeToken(token.id)} disabled={saving}>{revokeId === token.id ? "Confirm revoke" : "Revoke"}</button>}</div>)}</div> : <div className="vp-empty vp-empty-small"><span className="vp-empty-icon"><KeyRound size={20} aria-hidden="true" /></span><h3>No API tokens yet.</h3><p>Create one when you are ready to connect an operator tool.</p></div>}</section>
+    <section className="vp-panel vp-token-panel" aria-labelledby="vp-credentials">
+      <div className="vp-section-heading"><h2 id="vp-credentials">API credentials</h2><KeyRound size={17} aria-hidden="true" /></div>
+      <p className="vp-muted">Connect external tools to the marketplace using your Vector account. All credentials share your participation and reservation limits.</p>
+      {newToken && <div className="vp-token-secret">
+        <div><strong>Save this credential now</strong><code>{newToken}</code></div>
+        <button className="vp-button-secondary" type="button" onClick={async () => {
+          try { await navigator.clipboard.writeText(newToken); setNotice("Credential copied."); }
+          catch { setError("Copy failed. Select the credential text to copy it."); }
+        }}><Copy size={14} aria-hidden="true" />Copy credential</button>
+        <button className="vp-button-secondary" type="button" onClick={() => setNewToken("")}>Hide credential</button>
+      </div>}
+      <form onSubmit={createToken}>
+        <div className="vp-token-create">
+          <label className="vp-field">Credential label<input value={tokenName} onChange={event => setTokenName(event.target.value)} maxLength={100} required /></label>
+          <label className="vp-field">Expires in (days)<input type="number" min={1} max={90} required value={expiresInDays || ""} onChange={event => setExpiresInDays(Number(event.target.value))} /></label>
+        </div>
+        <fieldset className="vp-detail-fieldset" disabled={saving}>
+          <legend>Permissions</legend>
+          {MARKETPLACE_SCOPES.map(scope => <div key={scope}><label><input type="checkbox" checked={scopes.includes(scope)} onChange={event => {
+            const checked = event.target.checked;
+            setScopes(previous => checked ? [...previous, scope] : previous.filter(item => item !== scope));
+          }} /> {scope}</label></div>)}
+        </fieldset>
+        <button className="vp-button-secondary" type="submit" disabled={saving || !tokenName.trim() || !scopes.length}>Create credential</button>
+      </form>
+      {tokens.length ? <div className="vp-token-list">{tokens.map(token => <div className="vp-token-row" key={token.id}>
+        <div><strong>{token.name}</strong><span>{token.prefix}… · {token.scopes.join(", ")}</span><span>Created {date(token.createdAt)} · Expires {date(token.expiresAt)}</span></div>
+        {token.revokedAt ? <span className="vp-badge">Revoked</span> : Date.parse(token.expiresAt) <= Date.now() ? <span className="vp-badge">Expired</span>
+          : <button type="button" className="vp-button-danger" aria-label={`${revokeId === token.id ? "Confirm revoke" : "Revoke"} ${token.name}`} onClick={() => void revokeToken(token.id)} disabled={saving}>{revokeId === token.id ? "Confirm revoke" : "Revoke"}</button>}
+      </div>)}</div> : <p className="vp-muted">No API credentials yet.</p>}
+      <details>
+        <summary>Connect the Vector CLI</summary>
+        <p>From a Vector checkout on Node 25 or later, use the URL of this workspace. Enter the credential through standard input and end input with Ctrl+D. For unattended use, configure VECTOR_TOKEN through your runtime’s secret store.</p>
+        <pre><code>node cli/vector.ts auth login --api {typeof window === "undefined" ? "https://your-vector-instance.example" : window.location.origin}{"\n"}node cli/vector.ts auth status{"\n"}node cli/vector.ts task list</code></pre>
+      </details>
+    </section>
+    {user.isAdmin && <ReviewerPermissions />}
     <section className="vp-panel vp-session-controls"><div><span className="vp-eyebrow"><PauseCircle size={11} aria-hidden="true" />SESSION CONTROL</span><h2>Close active sessions</h2><p className="vp-muted">Use this after rotating credentials or when you no longer recognize a session. You’ll need to sign in again everywhere.</p></div><button type="button" className="vp-button-danger" onClick={() => void logoutAll()} disabled={saving}>Sign out everywhere</button></section>
   </>;
 }

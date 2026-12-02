@@ -37,7 +37,9 @@ describe("escrow settlement API", () => {
     expect((await reconcileEscrowEvent(event)).duplicate).toBe(false);
     expect((await reconcileEscrowEvent(event)).duplicate).toBe(true);
     expect((await request(`/escrows/${escrow.id}`, "GET", undefined, operator.cookie)).status).toBe(200);
-    expect((await request(`/escrows/${escrow.id}/resolve-challenge?releaseToOperator=false`, "POST", { txHash: "0x" + "e".repeat(64) }, owner.cookie)).status).toBe(200);
+    expect((await request(`/escrows/${escrow.id}/resolve-challenge?releaseToOperator=false`, "POST", { txHash: "0x" + "e".repeat(64) }, owner.cookie)).status).toBe(410);
+    // Reconcile the immutable legacy contract's historical chain state separately.
+    await reconcileEscrowEvent({ ...event, eventName: "EscrowRefunded", logIndex: 1 });
 
     const secondIntent = await request(`/tasks/${task.id}/escrow-intent`, "POST", { sponsorAddress: escrow.sponsorAddress, operatorAddress: escrow.operatorAddress, tokenAddress: escrow.tokenAddress, contractAddress: escrow.contractAddress, amountAtomic: escrow.amountAtomic, chainId: 84532, challengePeriodSeconds: 172800 }, owner.cookie);
     const second = (await secondIntent.json()).escrow;
@@ -51,7 +53,7 @@ describe("escrow settlement API", () => {
     await request(`/escrows/${third.id}/funding`, "POST", { txHash: "0x" + "3".repeat(64), onchainEscrowId: "3" }, owner.cookie);
     await request(`/escrows/${third.id}/release-request`, "POST", { txHash: "0x" + "4".repeat(64) }, owner.cookie);
     await request(`/escrows/${third.id}/challenge`, "POST", { txHash: "0x" + "5".repeat(64) }, operator.cookie);
-    expect((await request(`/escrows/${third.id}/resolve-challenge?releaseToOperator=true`, "POST", { txHash: "0x" + "6".repeat(64) }, owner.cookie)).status).toBe(200);
+    expect((await request(`/escrows/${third.id}/resolve-challenge?releaseToOperator=true`, "POST", { txHash: "0x" + "6".repeat(64) }, owner.cookie)).status).toBe(410);
   });
 
   it("blocks settlement intent when the accepted submission has an open review challenge", async () => {

@@ -1,8 +1,10 @@
-import { accessToken, createApiToken, createInvitation, e2eMailbox, forgotPassword, listApiTokens, login, logout, logoutAll, register, resendVerification, resetPassword, revokeApiToken, sessionCookie, sessionUser, touchApiToken, verifyEmail } from "./auth";
+import { accessToken, createInvitation, e2eMailbox, forgotPassword, login, logout, logoutAll, register, resendVerification, resetPassword, sessionCookie, sessionUser, verifyEmail } from "./auth";
+import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access";
+import { authorizeExternalRoute, createApiToken, grantReviewer, listApiTokens, listReviewerGrants, revokeApiToken, revokeReviewer } from "./marketplace-access";
 import { PilotError } from "./errors";
 import { getPilotStore } from "./store";
-import { archiveTask, createSubmission, createTask, editTask, exportTask, getProfile, getTask, listTasks, marketplaceProfiles, marketplaceTasks, openChallenge, publishTask, recordReport, referenceBundle, releaseTaskReservation, reserveTask, resolveChallenge, reviewSubmission, submissionArtifact, updateLedger, updateProfile, verifySubmission } from "./service";
-import { createEscrowIntent, getEscrow, recordChallengeResolution, recordChallengeTransaction, recordFinalization, recordFunding, recordReleaseRequest } from "./settlement";
+import { archiveTask, createSubmission, createTask, editTask, exportTask, getProfile, getTask, inspectMarketplaceTask, listTasks, marketplaceProfiles, marketplaceTasks, openChallenge, publishTask, recordReport, referenceBundle, releaseTaskReservation, reserveTask, reviewSubmission, submissionArtifact, submissionResult, taskMaterials, updateLedger, updateProfile, verifySubmission } from "./service";
+import { createEscrowIntent, getEscrow, recordChallengeTransaction, recordFinalization, recordFunding, recordReleaseRequest } from "./settlement";
 import { object, onlyKeys } from "./validation";
 
 export const MAX_REQUEST_BYTES = 512 * 1024;
@@ -11,7 +13,7 @@ const securityHeaders = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cross-origin-resource-policy": "same-origin",
-  vary: "Cookie",
+  vary: "Cookie, Authorization",
 };
 
 function json(value: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -22,8 +24,11 @@ function attachment(content: string, type: string, filename: string): Response {
   return new Response(content, { headers: { ...securityHeaders, "content-type": type, "content-disposition": `attachment; filename="${filename}"` } });
 }
 
-function mutationBoundary(request: Request): void {
+function mutationBoundary(request: Request, external: boolean): void {
+  const type = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") throw new PilotError(415, "Mutations require Content-Type: application/json.");
   const origin = request.headers.get("origin");
+  if (external && !origin && !request.headers.has("cookie") && !request.headers.has("sec-fetch-site")) return;
   const url = new URL(request.url);
   // Next may normalize request.url to localhost. Host retains the browser's real authority.
   // A deployed reverse proxy must explicitly configure its canonical origin, not rely on forwarded headers.
@@ -40,8 +45,6 @@ function mutationBoundary(request: Request): void {
     }
   } catch { throw new PilotError(403, "This host is not configured for the private pilot application."); }
   if (!origin || origin !== expectedOrigin || request.headers.get("sec-fetch-site") === "cross-site") throw new PilotError(403, "Mutations require a same-origin request.");
-  const type = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-  if (type !== "application/json") throw new PilotError(415, "Mutations require Content-Type: application/json.");
 }
 
 async function body(request: Request): Promise<unknown> {
@@ -77,6 +80,19 @@ function supportedMethod(request: Request, methods: string[]): void {
   if (!methods.includes(request.method)) throw new PilotError(405, "This method is not supported for the requested endpoint.");
 }
 
+function marketplacePermission(method: string, parts: string[]): MarketplaceScope | "status" | undefined {
+  const path = parts.join("/");
+  if (method === "GET") {
+    if (path === "auth/credential") return "status";
+    if (path === "marketplace/tasks" || /^tasks(?:\/[^/]+(?:\/materials)?)?$/.test(path)) return "tasks:read";
+    if (/^submissions\/[^/]+(?:\/(?:artifact|evidence))?$/.test(path)) return "submissions:read";
+  }
+  if (method === "POST" && parts.length === 3 && parts[0] === "tasks") {
+    if (["reserve", "release-reservation"].includes(parts[2])) return "reservations:write";
+    if (parts[2] === "submissions") return "submissions:write";
+  }
+}
+
 /** Framework-independent request entry point, exercised against isolated storage in tests. */
 export async function handlePilotRequest(request: Request): Promise<Response> {
   try {
@@ -86,13 +102,28 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     if (parts.some(part => !/^[a-zA-Z0-9_-]+$/.test(part))) throw new PilotError(404, "Endpoint not found.");
     const path = parts.join("/");
     const token = accessToken(request);
-    await touchApiToken(token);
+    const external = Boolean(token && EXTERNAL_CREDENTIAL.test(token));
+    const credential = await authorizeExternalRoute(token, marketplacePermission(request.method, parts));
     let value: unknown;
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
-      mutationBoundary(request);
+      mutationBoundary(request, external);
       value = await body(request);
     }
 
+    if (path === "auth/credential") {
+      supportedMethod(request, ["GET"]);
+      if (!credential) throw new PilotError(401, "Use a restricted marketplace credential.");
+      return json({ credential });
+    }
+    if (path === "admin/reviewers") {
+      supportedMethod(request, ["GET", "POST"]);
+      return request.method === "GET" ? json(await listReviewerGrants(token)) : json(await grantReviewer(value, token), 201);
+    }
+    if (parts[0] === "admin" && parts[1] === "reviewers" && parts.length === 3) {
+      supportedMethod(request, ["DELETE"]);
+      empty(value);
+      return json(await revokeReviewer(parts[2], token));
+    }
     if (path === "auth") {
       supportedMethod(request, ["GET"]);
       const state = await getPilotStore().read();
@@ -134,7 +165,8 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (parts[0] === "auth" && parts[1] === "api-tokens" && parts.length === 3) {
       supportedMethod(request, ["POST"]);
-      return json(await revokeApiToken({ id: parts[2] }, token));
+      empty(value);
+      return json(await revokeApiToken(parts[2], token));
     }
     if (path === "auth/forgot-password") {
       supportedMethod(request, ["POST"]);
@@ -166,14 +198,18 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (path === "tasks") {
       supportedMethod(request, ["GET", "POST"]);
-      return request.method === "GET" ? json(await listTasks(token)) : json({ task: await createTask(value, token) }, 201);
+      return request.method === "GET" ? json(external ? await marketplaceTasks("", token) : await listTasks(token)) : json({ task: await createTask(value, token) }, 201);
     }
     if (parts[0] === "tasks" && parts.length === 2) {
       supportedMethod(request, ["GET", "PATCH"]);
-      return request.method === "GET" ? json(await getTask(parts[1], token)) : json({ task: await editTask(parts[1], value, token) });
+      return request.method === "GET" ? json(external ? await inspectMarketplaceTask(parts[1], token) : await getTask(parts[1], token)) : json({ task: await editTask(parts[1], value, token) });
     }
     if (parts[0] === "tasks" && parts.length === 3) {
       const id = parts[1];
+      if (parts[2] === "materials") {
+        supportedMethod(request, ["GET"]);
+        return json(await taskMaterials(id, token));
+      }
       if (parts[2] === "publish" || parts[2] === "archive") {
         supportedMethod(request, ["POST"]);
         empty(value);
@@ -212,7 +248,16 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
       if (parts[2] === "release-request") return json({ escrow: await recordReleaseRequest(parts[1], value, token) });
       if (parts[2] === "challenge") return json({ escrow: await recordChallengeTransaction(parts[1], value, token) });
       if (parts[2] === "finalize") return json({ escrow: await recordFinalization(parts[1], value, token) });
-      if (parts[2] === "resolve-challenge") return json({ escrow: await recordChallengeResolution(parts[1], value, url.searchParams.get("releaseToOperator") === "true", token) });
+      if (parts[2] === "resolve-challenge") throw new PilotError(410, "This legacy escrow has no independent reviewer assignment in Vector.");
+    }
+    if (parts[0] === "submissions" && (parts.length === 2 || (parts.length === 3 && parts[2] === "evidence"))) {
+      supportedMethod(request, ["GET"]);
+      const submission = await submissionResult(parts[1], token);
+      if (parts[2] === "evidence") {
+        if (!submission.evidence) throw new PilotError(409, "Evidence is pending.");
+        return json({ evidence: submission.evidence });
+      }
+      return json({ submission });
     }
     if (parts[0] === "submissions" && parts.length === 3) {
       const id = parts[1];
@@ -231,7 +276,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
      }
     if (parts[0] === "challenges" && parts.length === 3 && parts[2] === "resolve") {
       supportedMethod(request, ["POST"]);
-      return json({ challenge: await resolveChallenge(parts[1], value, token) });
+      throw new PilotError(410, "This legacy case has no independent reviewer assignment in Vector.");
     }
     throw new PilotError(404, "Endpoint not found.");
   } catch (error) {

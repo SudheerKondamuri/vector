@@ -1,7 +1,9 @@
-import { accessToken, cookieToken, requireUser, touchApiToken } from "../pilot-server/auth.ts";
+import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access.ts";
+import { authorizeExternalRoute } from "../pilot-server/marketplace-access.ts";
+import { accessToken, requireUser } from "../pilot-server/auth.ts";
 import { PilotError } from "../pilot-server/errors.ts";
 import { getPilotStore } from "../pilot-server/store.ts";
-import { bootstrap, consentTask, createSubmission, createTask, getTask, recordReplayComparison, saveProfile, submissionDetail, taskBundle, taskHistory, walletChallenge } from "./service.ts";
+import { bootstrap, consentTask, createSubmission, createTask, getTask, listAccessibleTasks, recordReplayComparison, saveProfile, submissionDetail, taskBundle, taskHistory, walletChallenge } from "./service.ts";
 import { recordTransaction, synchronizeTask, transactionPlan } from "./chain.ts";
 import { validateRuntime } from "./runtime.ts";
 import { inputObject } from "./model.ts";
@@ -18,7 +20,7 @@ function boundary(request: Request, token?: string) {
   // Non-browser bearer requests do not carry ambient cookie credentials. A browser
   // origin, when supplied, must still be the configured application origin.
   const origin = request.headers.get("origin");
-  if (!cookieToken(request) && token?.startsWith("vec_") && !origin && !request.headers.get("sec-fetch-site")) return;
+  if (!request.headers.has("cookie") && token && EXTERNAL_CREDENTIAL.test(token) && !origin && !request.headers.has("sec-fetch-site")) return;
   const url = new URL(request.url); let expected = process.env.VECTOR_APP_ORIGIN;
   if (!expected) {
     const host = request.headers.get("host") || url.host;
@@ -40,6 +42,17 @@ async function body(request: Request) {
   catch { throw new PilotError(400, "Provide valid, unambiguous UTF-8 JSON."); }
 }
 function download(value: unknown, filename: string) { return new Response(canonicalJson(value), { headers: { ...headers, "content-disposition": `attachment; filename="${filename}"` } }); }
+function marketplacePermission(method: string, path: string): MarketplaceScope | undefined {
+  if (method === "GET") {
+    if (/^tasks(?:\/[^/]+(?:\/(?:manifest|bundle|download))?)?$/.test(path)) return "tasks:read";
+    if (/^submissions\/[^/]+(?:\/evidence)?$/.test(path)) return "submissions:read";
+  }
+  if (method === "POST") {
+    if (/^tasks\/[^/]+\/(?:reserve|release)$/.test(path)) return "reservations:write";
+    if (/^tasks\/[^/]+\/submissions$/.test(path)) return "submissions:write";
+  }
+}
+
 export async function handleVectorRequest(request: Request): Promise<Response> {
   try {
     validateRuntime();
@@ -48,14 +61,14 @@ export async function handleVectorRequest(request: Request): Promise<Response> {
     const parts = url.pathname.slice(12).replace(/\/$/, "").split("/");
     if (parts.some(p => !/^[a-zA-Z0-9_-]+$/.test(p))) throw new PilotError(404, "Endpoint not found.");
     const path = parts.join("/"); const token = accessToken(request);
-    requireUser(await getPilotStore().read(), token);
-    await touchApiToken(token);
+    const credential = await authorizeExternalRoute(token, marketplacePermission(request.method, path));
+    if (!credential) requireUser(await getPilotStore().read(), token);
     let value: unknown = {};
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) { boundary(request, token); value = await body(request); }
     if (path === "bootstrap") { method(request, "GET"); return json(await bootstrap(token)); }
     if (path === "profile/challenge") { method(request, "POST"); return json(await walletChallenge(value, token)); }
     if (path === "profile") { method(request, "POST", "PATCH"); return json(await saveProfile(value, token)); }
-    if (path === "tasks") { method(request, "GET", "POST"); return request.method === "GET" ? json({ tasks: (await bootstrap(token)).tasks }) : json(await createTask(value, token), 201); }
+    if (path === "tasks") { method(request, "GET", "POST"); return request.method === "GET" ? json(await listAccessibleTasks(token)) : json(await createTask(value, token), 201); }
     if (parts[0] === "tasks" && parts.length === 2) { method(request, "GET"); return json(await getTask(parts[1], token)); }
     if (parts[0] === "tasks" && parts.length === 3) {
       const id = parts[1]; const action = parts[2];
@@ -70,13 +83,12 @@ export async function handleVectorRequest(request: Request): Promise<Response> {
       if (action === "sync") { empty(value); await synchronizeTask(id, token); return json(await getTask(id, token)); }
       if (action === "plan") return json(await transactionPlan(id, value, token));
       if (action === "transactions") return json(await recordTransaction(id, value, token));
-      if (action === "submissions") { await synchronizeTask(id, token); return json(await createSubmission(id, value, request.headers.get("idempotency-key"), token), 201); }
+      if (action === "submissions") { await synchronizeTask(id, token, false, "submissions:write"); return json(await createSubmission(id, value, request.headers.get("idempotency-key"), token), 201); }
       if (action === "reserve") {
-        const input = inputObject(value, ["manifestHash", "payoutAddress"]); const { task } = await getTask(id, token);
-        if (input.manifestHash !== task.manifestHash || typeof input.payoutAddress !== "string" || input.payoutAddress.toLowerCase() !== task.manifest.agent.address.toLowerCase()) throw new PilotError(409, "Reservation must accept the exact manifest and assigned payout wallet.");
-        return json(await transactionPlan(id, { action: "reserve" }, token));
+        const input = inputObject(value, ["manifestHash", "payoutAddress"]);
+        return json(await transactionPlan(id, { action: "reserve" }, token, { reservation: input }));
       }
-      if (action === "release") { empty(value); return json(await transactionPlan(id, { action: "release" }, token)); }
+      if (action === "release") { empty(value); return json(await transactionPlan(id, { action: "release" }, token, {})); }
     }
     if (parts[0] === "submissions" && parts.length >= 2 && parts.length <= 3) {
       const detail = await submissionDetail(parts[1], token);

@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { MarketplaceProfile, PilotEvidence, PilotEvent, PilotList, PilotSubmission, PilotTask, PilotTaskDetail, PilotTaskInput, PilotUser, ReviewChallenge } from "../pilot-types";
+import { REFERENCE_PATH } from "../pilot-types";
 import { getReferenceBundle, recordExternalEvidence, runReferenceVerification, validatePatch } from "../pilot-verifier";
 import { calculatePilotLedger } from "../pilot-ledger";
 import { canAcceptSubmission } from "../pilot-eligibility";
 import { capabilityMatch, rankSubmissions } from "../marketplace";
 import { queueTaskInvitation, requireUser } from "./auth";
+import { requireMarketplace } from "./marketplace-access";
 import { PilotError } from "./errors";
 import { audit, getPilotStore, manifestHash, sha256, type AuditEvent, type PilotState, type StoredReservation } from "./store";
-import { challengeInput, challengeResolutionInput, draftChanges, emptyLedger, externalReport, ledgerInput, profileInput, reviewInput, submissionInput, taskInput, TASK_FIELDS } from "./validation";
+import { challengeInput, draftChanges, emptyLedger, externalReport, ledgerInput, profileInput, reviewInput, submissionInput, taskInput, TASK_FIELDS } from "./validation";
 
 function findTask(state: PilotState, id: string): PilotTask {
   const task = state.tasks.find(item => item.id === id);
@@ -96,7 +98,7 @@ function reserveWithinState(state: PilotState, task: PilotTask, user: PilotUser,
 
 export async function reserveTask(id: string, token?: string): Promise<StoredReservation> {
   return getPilotStore().mutate(state => {
-    const user = requireUser(state, token);
+    const { user } = requireMarketplace(state, token, "reservations:write");
     const task = findTask(state, id);
     const reservation = reserveWithinState(state, task, user, Date.now());
     audit(state, user, task.id, "task.reserved", `Task reserved through ${reservation.expiresAt}.`);
@@ -106,7 +108,7 @@ export async function reserveTask(id: string, token?: string): Promise<StoredRes
 
 export async function releaseTaskReservation(id: string, token?: string): Promise<{ released: true }> {
   return getPilotStore().mutate(state => {
-    const user = requireUser(state, token);
+    const { user } = requireMarketplace(state, token, "reservations:write");
     const task = findTask(state, id);
     access(task, user);
     const reservation = activeReservation(state, task.id, user.id, Date.now());
@@ -158,23 +160,62 @@ export async function marketplaceProfiles(query: string, token?: string): Promis
   return { profiles: state.profiles.filter(profile => profile.availability !== "hidden" && (!normalized || [profile.handle, profile.bio, ...profile.capabilities].some(value => value.toLowerCase().includes(normalized)))) };
 }
 
-export async function marketplaceTasks(query: string, token?: string): Promise<{ tasks: PilotTask[] }> {
+export async function marketplaceTasks(query: string, token?: string) {
   const state = await getPilotStore().read();
-  const user = requireUser(state, token);
+  const { user, credential } = requireMarketplace(state, token, "tasks:read");
   const profile = profileFor(state, user);
   const normalized = query.trim().toLowerCase();
   const tasks = state.tasks.filter(task => {
-    if (!["open", "review"].includes(task.status) || (task.inviteEmails.length > 0 && !task.inviteEmails.includes(user.email))) return false;
+    if ((credential && Date.parse(task.deadline) <= Date.now()) || !["open", "review"].includes(task.status) || (task.inviteEmails.length > 0 && !task.inviteEmails.includes(user.email))) return false;
     if (normalized && ![task.title, task.description, task.target, task.constraints].some(value => value.toLowerCase().includes(normalized))) return false;
-    return profile.capabilities.length === 0 || capabilityMatch(task, profile).matched.length > 0;
-  }).sort((left, right) => capabilityMatch(right, profile).score - capabilityMatch(left, profile).score || right.updatedAt.localeCompare(left.updatedAt));
-  return { tasks: tasks.map(task => visibleTask(state, task, user)) };
+    return credential || profile.capabilities.length === 0 || capabilityMatch(task, profile).matched.length > 0;
+  }).sort((left, right) => (credential ? 0 : capabilityMatch(right, profile).score - capabilityMatch(left, profile).score) || right.updatedAt.localeCompare(left.updatedAt));
+  return { tasks: tasks.map(task => credential ? marketplaceTask(task) : visibleTask(state, task, user)) };
+}
+
+function marketplaceTask(task: PilotTask) {
+  const { id, title, description, status, fixture, repoUrl, baseCommit, target, scopePaths, constraints,
+    minImprovementPct, deadline, maxSubmissions, operatorRewardUsd, paymentTerms, reviewTerms, manifestHash } = task;
+  return { id, title, description, status, fixture, repoUrl, baseCommit, target, scopePaths, constraints,
+    minImprovementPct, deadline, maxSubmissions, operatorRewardUsd, paymentTerms, reviewTerms, manifestHash };
+}
+
+function requireMarketplaceTask(task: PilotTask, user: PilotUser) {
+  if (!task.publishedAt || !task.manifestHash || !canAccess(task, user)) throw new PilotError(404, "Task not found.");
+}
+
+export async function taskMaterials(id: string, token?: string) {
+  const state = await getPilotStore().read();
+  const { user } = requireMarketplace(state, token, "tasks:read");
+  const task = findTask(state, id);
+  requireMarketplaceTask(task, user);
+  const snapshot = task.fixture === "reference" ? getReferenceBundle() : null;
+  return { task: marketplaceTask(task), ...(snapshot ? { source: snapshot.source, sourcePath: REFERENCE_PATH } : {}) };
+}
+
+export async function submissionResult(id: string, token?: string) {
+  const state = await getPilotStore().read();
+  const { user, credential } = requireMarketplace(state, token, "submissions:read");
+  if (!credential) return findSubmission(state, id, user).submission;
+  const submission = state.submissions.find(item => item.id === id && item.operatorId === user.id);
+  const task = submission && state.tasks.find(item => item.id === submission.taskId);
+  if (!task || !submission) throw new PilotError(404, "Submission not found.");
+  requireMarketplaceTask(task, user);
+  return submission;
 }
 
 export async function getTask(id: string, token?: string): Promise<PilotTaskDetail> {
   const state = await getPilotStore().read();
   const user = requireUser(state, token);
   return detail(state, findTask(state, id), user);
+}
+
+export async function inspectMarketplaceTask(id: string, token?: string) {
+  const state = await getPilotStore().read();
+  const { user } = requireMarketplace(state, token, "tasks:read");
+  const task = findTask(state, id);
+  requireMarketplaceTask(task, user);
+  return { task: marketplaceTask(task) };
 }
 
 export async function createTask(value: unknown, token?: string): Promise<PilotTask> {
@@ -255,7 +296,7 @@ export async function updateLedger(id: string, value: unknown, token?: string): 
 export async function createSubmission(id: string, value: unknown, token?: string): Promise<PilotSubmission> {
   const input = submissionInput(value);
   return getPilotStore().mutate(state => {
-    const user = requireUser(state, token);
+    const { user } = requireMarketplace(state, token, "submissions:write");
     const task = findTask(state, id);
     access(task, user);
     if (!["open", "review"].includes(task.status) || !task.manifestHash) throw new PilotError(409, "This task is not accepting submissions.");
@@ -370,43 +411,8 @@ export async function openChallenge(id: string, value: unknown, token?: string):
   });
 }
 
-export async function resolveChallenge(id: string, value: unknown, token?: string): Promise<ReviewChallenge> {
-  const input = challengeResolutionInput(value);
-  return getPilotStore().mutate(state => {
-    const user = requireUser(state, token);
-    const challenge = state.challenges.find(item => item.id === id);
-    if (!challenge) throw new PilotError(404, "Challenge not found.");
-    const task = findTask(state, challenge.taskId);
-    owner(task, user);
-    if (challenge.status !== "open") throw new PilotError(409, "This challenge is already resolved.");
-    const submission = state.submissions.find(item => item.id === challenge.submissionId);
-    if (!submission || !submission.review) throw new PilotError(409, "The challenged submission is no longer reviewable.");
-    const now = new Date().toISOString();
-    challenge.status = "resolved";
-    challenge.resolution = input.decision;
-    challenge.resolutionReason = input.reason;
-    challenge.resolverId = user.id;
-    challenge.resolverName = user.name;
-    challenge.resolvedAt = now;
-    if (input.decision === "uphold") {
-      task.status = "review";
-      delete task.acceptedSubmissionId;
-      submission.status = "rejected";
-      submission.review.supersededByChallenge = true;
-    } else {
-      const profile = state.profiles.find(item => item.userId === challenge.challengerId);
-      if (profile) { profile.challengeFailures += 1; profile.updatedAt = now; }
-    }
-    task.updatedAt = now;
-    audit(state, user, task.id, "submission.challenge-resolved", `Challenge ${challenge.id} resolved: ${input.decision}.`, challenge.challengerId);
-    return challenge;
-  });
-}
-
 export async function submissionArtifact(id: string, token?: string): Promise<{ patch: string; filename: string }> {
-  const state = await getPilotStore().read();
-  const user = requireUser(state, token);
-  const { submission } = findSubmission(state, id, user);
+  const submission = await submissionResult(id, token);
   return { patch: submission.patch, filename: `vector-${submission.id}.patch` };
 }
 

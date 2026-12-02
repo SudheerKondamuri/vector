@@ -111,21 +111,6 @@ export async function recordFinalization(id: string, value: unknown, token?: str
   });
 }
 
-export async function recordChallengeResolution(id: string, value: unknown, releaseToOperator: boolean, token?: string): Promise<EscrowRecord> {
-  const input = escrowTransactionInput(value);
-  return getPilotStore().mutate(state => {
-    const user = requireUser(state, token);
-    const escrow = state.escrows.find(item => item.id === id);
-    if (!escrow) throw new PilotError(404, "Escrow not found.");
-    if (escrow.sponsorId !== user.id || escrow.status !== "challenged") throw new PilotError(409, "This escrow is not waiting for challenge resolution.");
-    escrow.status = transitionEscrow(escrow.status, releaseToOperator ? "released" : "refunded");
-    escrow.settlementTxHash = input.txHash;
-    escrow.updatedAt = new Date().toISOString();
-    audit(state, user, escrow.taskId, releaseToOperator ? "escrow.challenge-resolved-release" : "escrow.challenge-resolved-refund", `Challenge resolution transaction ${input.txHash} recorded.`);
-    return escrow;
-  });
-}
-
 export async function reconcileEscrowEvent(value: unknown): Promise<{ duplicate: boolean; event: EscrowEventRecord; escrow?: EscrowRecord }> {
   const input = escrowEventInput(value);
   return getPilotStore().mutate(state => {

@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import type { EscrowEventRecord, EscrowRecord, MarketplaceProfile, PilotEvent, PilotSubmission, PilotTask, PilotUser, ReviewChallenge, VerificationJob } from "../pilot-types.ts";
+import { MARKETPLACE_SCOPES, type MarketplaceScope } from "../marketplace-access.ts";
 import { validateVectorState } from "../vector/model.ts";
 import type { VectorState } from "../vector/types.ts";
 import { PilotError, unavailable } from "./errors.ts";
@@ -14,6 +15,24 @@ export interface StoredSession { tokenHash: string; userId: string; createdAt: s
 export interface AuthAttempt { key: string; count: number; resetAt: string }
 export interface StoredInvitation { id: string; email: string; tokenHash: string; role: AccountRole; createdAt: string; expiresAt: string; usedAt?: string; taskId?: string }
 export interface StoredApiToken { id: string; userId: string; name: string; tokenHash: string; prefix: string; createdAt: string; lastUsedAt?: string; revokedAt?: string }
+export interface MarketplaceCredential {
+  id: string;
+  userId: string;
+  name: string;
+  tokenHash: string;
+  prefix: string;
+  scopes: MarketplaceScope[];
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string;
+}
+export interface ReviewerGrant {
+  userId: string;
+  grantedBy: string;
+  grantedAt: string;
+  revokedBy?: string;
+  revokedAt?: string;
+}
 export interface StoredReservation { id: string; taskId: string; operatorId: string; expiresAt: string; releasedAt?: string; createdAt: string }
 export interface OutboxMessage { id: string; type: "email-verification" | "password-reset" | "invitation"; to: string; payload: Record<string, string>; createdAt: string; sentAt?: string; attempts: number; lockedBy?: string; lockedAt?: string; errorMessage?: string }
 export interface AuditEvent extends PilotEvent { privateOperatorId?: string; accountId?: string }
@@ -22,6 +41,8 @@ export interface PilotState {
   users: StoredUser[];
   sessions: StoredSession[];
   apiTokens: StoredApiToken[];
+  marketplaceCredentials: MarketplaceCredential[];
+  reviewerGrants: ReviewerGrant[];
   reservations: StoredReservation[];
   attempts: AuthAttempt[];
   invitations: StoredInvitation[];
@@ -45,7 +66,7 @@ const writes = globals.__vectorPilotWrites ??= new Map<string, Promise<unknown>>
 const pools = globals.__vectorPilotPools ??= new Map<string, Pool>();
 
 function initial(): PilotState {
-  return { version: 1, users: [], sessions: [], apiTokens: [], reservations: [], attempts: [], invitations: [], outbox: [], profiles: [], jobs: [], challenges: [], escrows: [], escrowEvents: [], tasks: [], submissions: [], events: [] };
+  return { version: 1, users: [], sessions: [], apiTokens: [], marketplaceCredentials: [], reviewerGrants: [], reservations: [], attempts: [], invitations: [], outbox: [], profiles: [], jobs: [], challenges: [], escrows: [], escrowEvents: [], tasks: [], submissions: [], events: [] };
 }
 
 function date(value: unknown): value is string {
@@ -87,9 +108,11 @@ function validateState(value: unknown): PilotState {
     if (!Array.isArray(value.challenges)) value.challenges = [];
     if (!Array.isArray(value.escrows)) value.escrows = [];
     if (!Array.isArray(value.escrowEvents)) value.escrowEvents = [];
-    keys(value, ["version", "users", "sessions", "apiTokens", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events", "vector"]);
+    value.marketplaceCredentials ??= [];
+    value.reviewerGrants ??= [];
+    keys(value, ["version", "users", "sessions", "apiTokens", "marketplaceCredentials", "reviewerGrants", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events", "vector"]);
     if (value.vector !== undefined) validateVectorState(value.vector);
-    for (const key of ["users", "sessions", "apiTokens", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events"]) assert(Array.isArray(value[key]) && (value[key] as unknown[]).length <= 100_000);
+    for (const key of ["users", "sessions", "apiTokens", "marketplaceCredentials", "reviewerGrants", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events"]) assert(Array.isArray(value[key]) && (value[key] as unknown[]).length <= 100_000);
     const state = value as unknown as PilotState;
     for (const user of state.users) {
       assert(record(user) && ID.test(user.id) && boundedText(user.name, 100) && user.name.trim() && normalizedEmail(user.email) === user.email && date(user.createdAt));
@@ -117,6 +140,27 @@ function validateState(value: unknown): PilotState {
     }
     unique(state.apiTokens);
     assert(new Set(state.apiTokens.map(apiToken => apiToken.tokenHash)).size === state.apiTokens.length);
+    for (const credential of state.marketplaceCredentials) {
+      keys(credential, ["id", "userId", "name", "tokenHash", "prefix", "scopes", "createdAt", "expiresAt", "revokedAt"]);
+      assert(record(credential) && ID.test(credential.id) && users.has(credential.userId) && boundedText(credential.name, 100) && credential.name.trim()
+        && HASH.test(credential.tokenHash) && /^vec_ext_[a-zA-Z0-9_-]{8}$/.test(credential.prefix)
+        && Array.isArray(credential.scopes) && credential.scopes.length > 0 && new Set(credential.scopes).size === credential.scopes.length
+        && credential.scopes.every(scope => MARKETPLACE_SCOPES.includes(scope))
+        && date(credential.createdAt) && date(credential.expiresAt) && Date.parse(credential.expiresAt) > Date.parse(credential.createdAt)
+        && (credential.revokedAt === undefined || date(credential.revokedAt)));
+    }
+    unique(state.marketplaceCredentials);
+    assert(new Set(state.marketplaceCredentials.map(item => item.tokenHash)).size === state.marketplaceCredentials.length);
+    const activeGrants = new Set<string>();
+    for (const grant of state.reviewerGrants) {
+      keys(grant, ["userId", "grantedBy", "grantedAt", "revokedBy", "revokedAt"]);
+      assert(record(grant) && users.has(grant.userId) && users.has(grant.grantedBy) && grant.userId !== grant.grantedBy && date(grant.grantedAt));
+      if (grant.revokedAt !== undefined) assert(date(grant.revokedAt) && typeof grant.revokedBy === "string" && users.has(grant.revokedBy));
+      else {
+        assert(grant.revokedBy === undefined && !activeGrants.has(grant.userId));
+        activeGrants.add(grant.userId);
+      }
+    }
     const taskIds = new Set(state.tasks.map(task => task.id));
     for (const reservation of state.reservations) {
       assert(record(reservation) && ID.test(reservation.id) && taskIds.has(reservation.taskId) && users.has(reservation.operatorId) && date(reservation.expiresAt) && date(reservation.createdAt));
@@ -435,7 +479,7 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
       [challenge.id, challenge.taskId, challenge.submissionId, challenge.challengerId, challenge.challengerName, challenge.reason, challenge.openedAt, challenge.expiresAt, challenge.status, challenge.resolution || null, challenge.resolutionReason || null, challenge.resolverId || null, challenge.resolverName || null, challenge.resolvedAt || null],
     );
     for (const escrow of state.escrows) await client.query(
-      `INSERT INTO vector_escrows (id,task_id,submission_id,sponsor_id,operator_id,sponsor_address,operator_address,token_address,contract_address,amount_atomic,chain_id,task_hash,policy_hash,challenge_period_seconds,status,onchain_escrow_id,funding_tx_hash,release_tx_hash,challenge_tx_hash,settlement_tx_hash,challenge_ends_at,last_event_block,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,onchain_escrow_id=EXCLUDED.onchain_escrow_id,funding_tx_hash=EXCLUDED.funding_tx_hash,release_tx_hash=EXCLUDED.release_tx_hash,challenge_tx_hash=EXCLUDED.challenge_tx_hash,settlement_tx_hash=EXCLUDED.settlement_tx_hash,challenge_ends_at=EXCLUDED.challenge_ends_at,last_event_block=EXCLUDED.last_event_block,updated_at=EXCLUDED.updated_at`,
+      `INSERT INTO vector_escrows (id,task_id,submission_id,sponsor_id,operator_id,sponsor_address,operator_address,token_address,contract_address,amount_atomic,chain_id,task_hash,policy_hash,challenge_period_seconds,status,onchain_escrow_id,funding_tx_hash,release_tx_hash,challenge_tx_hash,settlement_tx_hash,challenge_ends_at,last_event_block,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,onchain_escrow_id=EXCLUDED.onchain_escrow_id,funding_tx_hash=EXCLUDED.funding_tx_hash,release_tx_hash=EXCLUDED.release_tx_hash,challenge_tx_hash=EXCLUDED.challenge_tx_hash,settlement_tx_hash=EXCLUDED.settlement_tx_hash,challenge_ends_at=EXCLUDED.challenge_ends_at,last_event_block=EXCLUDED.last_event_block,updated_at=EXCLUDED.updated_at`,
       [escrow.id, escrow.taskId, escrow.submissionId, escrow.sponsorId, escrow.operatorId, escrow.sponsorAddress, escrow.operatorAddress, escrow.tokenAddress, escrow.contractAddress, escrow.amountAtomic, escrow.chainId, escrow.taskHash, escrow.policyHash, escrow.challengePeriodSeconds, escrow.status, escrow.onchainEscrowId || null, escrow.fundingTxHash || null, escrow.releaseTxHash || null, escrow.challengeTxHash || null, escrow.settlementTxHash || null, escrow.challengeEndsAt || null, escrow.lastEventBlock || null, escrow.createdAt, escrow.updatedAt],
     );
     for (const event of state.escrowEvents) await client.query(

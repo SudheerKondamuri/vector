@@ -23,7 +23,7 @@ beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), "vector-challe
 afterEach(async () => { vi.unstubAllEnvs(); await rm(directory, { recursive: true, force: true }); });
 
 describe("review challenge state machine", () => {
-  it("opens an operator challenge after acceptance and lets the sponsor uphold it", async () => {
+  it("records the operator challenge and rejects sponsor self-adjudication", async () => {
     const owner = await account("owner@example.test");
     const operator = await account("operator@example.test");
     const created = await request("/tasks", "POST", input, owner.cookie);
@@ -38,12 +38,10 @@ describe("review challenge state machine", () => {
     const challenge = (await opened.json()).challenge;
     expect(challenge.status).toBe("open");
     const resolved = await request(`/challenges/${challenge.id}/resolve`, "POST", { decision: "uphold", reason: "The challenge is valid; the acceptance is withdrawn." }, owner.cookie);
-    expect(resolved.status).toBe(200);
-    expect((await resolved.json()).challenge.status).toBe("resolved");
+    expect(resolved.status).toBe(410);
     const state = await getPilotStore().read();
-    expect(state.tasks[0].status).toBe("review");
-    expect(state.tasks[0].acceptedSubmissionId).toBeUndefined();
-    expect(state.submissions[0].status).toBe("rejected");
+    expect(state.tasks[0].acceptedSubmissionId).toBe(submission.id);
+    expect(state.challenges[0].status).toBe("open");
   });
 
   it("rejects challenges after the fixed 48-hour window", async () => {

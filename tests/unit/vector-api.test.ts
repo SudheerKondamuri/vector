@@ -1,3 +1,4 @@
+import { MARKETPLACE_SCOPES } from "../../lib/marketplace-access";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,23 +17,25 @@ vi.mock("../../lib/vector/chain.ts", () => ({ synchronizeTask: vi.fn(async () =>
 const origin = "http://127.0.0.1:3000";
 const ids = ["sponsor-account", "agent-account", "primary-reviewer", "backup-reviewer", "outsider-account"];
 const wallets = ids.map((_, index) => privateKeyToAccount(`0x${(index + 1).toString(16).padStart(64, "0")}`));
-const tokens = ids.map(() => `vec_${randomBytes(32).toString("base64url")}`);
+const tokens = ids.map(() => randomBytes(32).toString("base64url"));
+const externals = ids.map(() => `vec_ext_${randomBytes(32).toString("base64url")}`);
 let directory: string;
-let session: string;
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "vector-api-unit-"));
   for (const [key, value] of Object.entries({ NODE_ENV: "test", VECTOR_STORAGE: "json", VECTOR_DATA_DIR: directory, VECTOR_APP_ORIGIN: origin, VECTOR_CHAIN_ID: "31337", VECTOR_ESCROW_ADDRESS: `0x${"a".repeat(40)}`, VECTOR_TOKEN_ADDRESS: `0x${"b".repeat(40)}`, VECTOR_VERIFIER_IMAGE: "development-reference", VECTOR_POLICY_UNIT_SECONDS: "3600" })) vi.stubEnv(key, value);
-  session = randomBytes(32).toString("base64url");
   await getPilotStore().mutate(state => {
     const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 3600_000).toISOString();
     ids.forEach((id, index) => {
       state.users.push({ id, name: id, email: `${id}@example.test`, role: "member", createdAt: now, emailVerifiedAt: now, passwordHash: `scrypt$16384$8$1$${"0".repeat(32)}$${"0".repeat(128)}` });
-      state.apiTokens.push({ id: `api-token-${index}`, userId: id, name: "Test scoped credential", tokenHash: sha256(tokens[index]), prefix: tokens[index].slice(0, 12), createdAt: now });
+      state.sessions.push({ userId: id, tokenHash: sha256(tokens[index]), createdAt: now, expiresAt });
+      state.marketplaceCredentials.push({ id: `api-token-${index}`, userId: id, name: "Test scoped credential", tokenHash: sha256(externals[index]), prefix: externals[index].slice(0, 16), scopes: [...MARKETPLACE_SCOPES], createdAt: now, expiresAt });
       const role: VectorProfile["role"] = index === 0 ? "sponsor" : index === 2 || index === 3 ? "reviewer" : "agent";
       protocol(state).profiles.push({ userId: id, name: id, walletAddress: wallets[index].address.toLowerCase(), role, conflictStatement: "Separate administratively reviewed test affiliation", updatedAt: now });
     });
-    state.sessions.push({ userId: ids[0], tokenHash: sha256(session), createdAt: now, expiresAt: new Date(Date.now() + 3600_000).toISOString() });
+    state.users.push({ ...state.users[0], id: "administrator", email: "administrator@example.test", role: "admin" });
+    for (const userId of ids.slice(2, 4)) state.reviewerGrants.push({ userId, grantedBy: "administrator", grantedAt: now });
   });
 });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(directory, { force: true, recursive: true }); });
@@ -49,8 +52,8 @@ async function reserved(): Promise<VectorTask> {
   });
   return created;
 }
-async function request(path: string, method = "GET", value?: unknown, account = 0, headers: Record<string, string> = {}) {
-  return handleVectorRequest(new Request(`${origin}/api/vector${path}`, { method, headers: { authorization: `Bearer ${tokens[account]}`, ...(method === "GET" ? {} : { "content-type": "application/json" }), ...headers }, ...(value === undefined ? {} : { body: typeof value === "string" ? value : JSON.stringify(value) }) }));
+async function request(path: string, method = "GET", value?: unknown, account = 0, headers: Record<string, string> = {}, external = false) {
+  return handleVectorRequest(new Request(`${origin}/api/vector${path}`, { method, headers: { ...(external ? { authorization: `Bearer ${externals[account]}` } : { cookie: `vector_pilot_session=${tokens[account]}`, origin }), ...(method === "GET" ? {} : { "content-type": "application/json" }), ...headers }, ...(value === undefined ? {} : { body: typeof value === "string" ? value : JSON.stringify(value) }) }));
 }
 
 describe("canonical Vector HTTP authorization and mutation boundary", () => {
@@ -59,31 +62,37 @@ describe("canonical Vector HTTP authorization and mutation boundary", () => {
     const submission = await createSubmission(created.id, { patch: getReferenceBundle().patch, method: "External agent", manifestHash: created.manifestHash }, "artifact-first-key", tokens[1]);
     expect((await handleVectorRequest(new Request(`${origin}/api/vector/tasks`))).status).toBe(401);
     expect(await (await request("/tasks", "GET", undefined, 4)).json()).toEqual({ tasks: [] });
-    for (const path of [`/tasks/${created.id}`, `/tasks/${created.id}/bundle`, `/submissions/${submission.submission!.id}`, `/submissions/${submission.submission!.id}/evidence`]) expect((await request(path, "GET", undefined, 4)).status).toBe(404);
-    const read = await request(`/tasks/${created.id}`, "GET", undefined, 2);
+    for (const path of [`/tasks/${created.id}`, `/tasks/${created.id}/bundle`, `/submissions/${submission.submission!.id}`, `/submissions/${submission.submission!.id}/evidence`]) expect((await request(path, "GET", undefined, 4, {}, true)).status).toBe(404);
+    expect((await request(`/submissions/${submission.submission!.id}`, "GET", undefined, 0, {}, true)).status).toBe(404);
+    const read = await request(`/tasks/${created.id}`, "GET", undefined, 1, {}, true);
     expect(read.status).toBe(200); expect(read.headers.get("cache-control")).toContain("no-store");
     expect(JSON.stringify(await read.json())).not.toContain(tokens[2]);
   });
-  it("accepts non-browser scoped bearer mutations but enforces cookie and browser origins", async () => {
+  it("keeps wallet operations human-only and enforces browser origins", async () => {
     const payload = { address: wallets[0].address };
     expect((await request("/profile/challenge", "POST", payload)).status).toBe(200);
-    expect((await request("/profile/challenge", "POST", payload, 0, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await request("/profile/challenge", "POST", payload, 0, {}, true)).status).toBe(403);
+    expect((await request("/profile/challenge", "POST", payload, 0, { origin: "https://cross-origin.example" })).status).toBe(403);
     expect((await request("/profile/challenge", "POST", payload, 0, { "sec-fetch-site": "cross-site" })).status).toBe(403);
-    expect((await request("/profile/challenge", "POST", payload, 0, { cookie: `vector_pilot_session=${session}` })).status).toBe(403);
-    expect((await request("/profile/challenge", "POST", payload, 0, { cookie: `vector_pilot_session=${session}`, origin })).status).toBe(200);
+    expect((await request("/profile/challenge", "POST", payload, 0, { origin: "" })).status).toBe(403);
     expect((await request("/profile/challenge", "POST", payload, 0, { "content-type": "text/plain" })).status).toBe(415);
   });
   it("rejects duplicate keys, invalid Unicode, oversized bodies and unsupported fields before mutations", async () => {
     for (const raw of ['{"address":"a","address":"b"}', '{"address":"\\ud800"}', '{"address":NaN}']) expect((await request("/profile/challenge", "POST", raw)).status).toBe(400);
     expect((await request("/profile/challenge", "POST", { address: wallets[0].address, userId: ids[1] })).status).toBe(400);
     expect((await request("/profile/challenge", "POST", { address: "x".repeat(1024 * 1024) })).status).toBe(413);
-    const invalidUtf8 = new Request(`${origin}/api/vector/profile/challenge`, { method: "POST", headers: { authorization: `Bearer ${tokens[0]}`, "content-type": "application/json" }, body: Uint8Array.from([0xff, 0xfe]) });
+    const invalidUtf8 = new Request(`${origin}/api/vector/profile/challenge`, { method: "POST", headers: { cookie: `vector_pilot_session=${tokens[0]}`, origin, "content-type": "application/json" }, body: Uint8Array.from([0xff, 0xfe]) });
     expect((await handleVectorRequest(invalidUtf8)).status).toBe(400);
     expect((await getPilotStore().read()).vector?.walletChallenges).toEqual([]);
   });
 });
 
 describe("wallet ownership and immutable task policy", () => {
+  it("does not turn a wallet signature into reviewer authorization", async () => {
+    const challenge = await walletChallenge({ address: wallets[4].address }, tokens[4]);
+    const signature = await wallets[4].signMessage({ message: challenge.message });
+    await expect(saveProfile({ challengeId: challenge.id, signature, role: "reviewer", conflictStatement: "Test disclosure" }, tokens[4])).rejects.toMatchObject({ status: 403 });
+  });
   it("links only the signing wallet to the challenged account and consumes the nonce once", async () => {
     const challenge = await walletChallenge({ address: wallets[0].address }, tokens[0]);
     expect(challenge.message).toContain(`Account: ${ids[0]}`); expect(challenge.message).toContain(origin);
@@ -130,7 +139,7 @@ describe("wallet ownership and immutable task policy", () => {
 describe("one final artifact and scoped idempotency", () => {
   it("serializes repeated uploads, returns the same submission and rejects changed or second artifacts", async () => {
     const created = await reserved(); const payload = { patch: getReferenceBundle().patch, method: "Measured loop optimization", manifestHash: created.manifestHash };
-    const replies = await Promise.all([0, 1].map(() => request(`/tasks/${created.id}/submissions`, "POST", payload, 1, { "idempotency-key": "same-artifact-key" })));
+    const replies = await Promise.all([0, 1].map(() => request(`/tasks/${created.id}/submissions`, "POST", payload, 1, { "idempotency-key": "same-artifact-key" }, true)));
     expect(replies.map(reply => reply.status)).toEqual([201, 201]);
     const results = await Promise.all(replies.map(reply => reply.json())); expect(results[0].submission.id).toBe(results[1].submission.id);
     await expect(createSubmission(created.id, { ...payload, method: "Changed method" }, "same-artifact-key", tokens[1])).rejects.toMatchObject({ status: 409 });
