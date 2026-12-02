@@ -4,6 +4,7 @@ import { runExternalVerification } from "../lib/production/external-verifier.ts"
 import { drainOneOutbox } from "../lib/production/email.ts";
 import { reconcileSettlementEvents } from "../lib/production/chain-reconciler.ts";
 import { getPilotStore } from "../lib/pilot-server/store.ts";
+import { runCompetitiveJob } from "../lib/competitive/jobs.ts";
 
 if (process.env.NODE_ENV === "production" && (!process.env.DATABASE_URL || !process.env.WORKER_AUTH_SECRET)) {
   throw new Error("DATABASE_URL and WORKER_AUTH_SECRET are required for the production worker");
@@ -36,6 +37,8 @@ async function run(): Promise<void> {
       lastChainSync = Date.now();
     }
     await drainOneOutbox(workerId);
+    try { await runCompetitiveJob(); }
+    catch { process.stderr.write("Competitive verification worker could not process a job.\n"); }
     const claimed = await claimVerificationJob(workerId);
     if (!claimed) {
       if (once) return;
