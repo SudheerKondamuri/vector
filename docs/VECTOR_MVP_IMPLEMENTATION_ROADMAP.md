@@ -1,6 +1,6 @@
 # Vector MVP implementation roadmap
 
-**Milestone status.** Phase 1 audit is complete. M1 is complete for the owner-approved application scope covering restricted marketplace credentials and reviewer grants. See the [M1 completion report](M1_COMPLETION_REPORT.md) for implementation and verification. M2 requires separate approval.
+**Milestone status.** Phase 1, M1 and M2 are accepted. The owner authorized M3–M7 in dependency order. The competitive lifecycle and application are implemented and exercised on a disposable local chain. U-1 and U-2 still gate a Base Sepolia deployment. See the [implementation progress](VECTOR_MVP_PROGRESS.md), [final completion report](VECTOR_MVP_COMPLETION_REPORT.md) and [owner testing guide](VECTOR_OWNER_TESTING_GUIDE.md).
 
 The [approved specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) owns product decisions. The [audit](PHASE1_ARCHITECTURE_AUDIT.md) maps the two existing implementations and the [baseline](PHASE1_TEST_BASELINE.md) records failures. Discuss the proposed milestone with the owner, agree on its boundary and acceptance examples, implement it, verify it through its real entry points and record results here before requesting the next approval.
 
@@ -23,13 +23,13 @@ Recommend PostgreSQL rows for owned marketplace credentials, immutable manifest 
 
 ### M2 · Versioned competitive agreement and artifact contract
 
-- **Existing and need.** Pilot drafts freeze an input list. Policy manifests hash canonical JSON but bind one agent, source, method and criterion. Reuse encoding and root checks while introducing a v2 schema for all terms in specification §2.4, per-criterion versioned methods, required inputs/outputs, supported formats, capped participation, selection/tie-break and deadlines.
-- **Change and dependency.** After M1, add draft/commit persistence, immutable manifest bytes, ownership-checked input/artifact primitives and test fixtures in two categories. Limit job methods to a platform allowlist. Candidate areas are `lib/vector/{canonical,types,model,service,evidence}.ts`, pilot validation, HTTP/CLI and migrations. Prohibit opening until later funding confirmation.
-- **Choice and risk.** A bounded content-addressed directory with DB metadata keeps a single-host demo simple but requires orphan cleanup and coordinated backup. PostgreSQL bytes simplify atomic writes/backups at the cost of DB size. Owner approves initial formats, storage and ranking fields. Preserve v1 schema, hashes and exported evidence.
-- **Acceptance.** Versioned manifests round-trip deterministically through CLI/API. Missing terms and unsupported methods fail. After commitment, conflicting API and normal database writes are rejected even if a new digest is supplied. Existing v1 records still read and replay. Demonstrate distinct category contracts through the same draft/commit path.
+- **Delivered.** The browser sponsor flow and versioned REST API support editable drafts, bounded JSON/unified-diff inputs, canonical manifest export and one immutable commitment. The same account can own both artifact categories. PostgreSQL stores the exact bytes and audit history. A sponsor can abandon an unfunded commitment while retaining its contents.
+- **Funding boundary.** The database accepts draft, committed and abandoned states. An approved deployment settlement profile is required to commit. No default is supplied. Committed tasks await funding; competitive discovery, reservations and submissions remain closed. Legacy pilot discovery and intake are retired, and authorized access to historical records is preserved.
+- **Verification.** The M2 report records upgrade, database write-guard, race, ownership, CLI export and browser tests. A synthetic test profile exercises the commitment path without specifying the MVP settlement policy.
 
 ### M3 · Funding gate, discovery and concurrent reservations
 
+- **Delivered locally.** Actual wallet deposit, canonical funding gate, reviewer consent, discovery, concurrent account-owned reservations and protected inputs. [Completion report](M3_COMPLETION_REPORT.md).
 - **Existing and need.** Pilot has discovery, quotas and a demonstrated PostgreSQL final-slot race. Same-operator re-entry fails. Policy funding exists only for an agent fixed in advance. Competition needs a real task-level deposit before a slot can be claimed.
 - **Change and dependency.** With M2 terms and owner-approved signing/fallback design, specify and implement a separate test-only competition escrow version. Commit immutable settlement rules before funding, including eventual resolution/timeout paths. Bind confirmed deposits to exact chain, contract, token, sponsor, commitment and amount. Add safe discovery projections, atomic slot acquisition/release/expiry and one-time consumption. Preserve prior escrow ABIs. Code spans contracts, viem plans/reconciler, marketplace API, PostgreSQL migrations and CLI.
 - **Choice and risk.** Keeping reservations in PostgreSQL reduces wallet round-trips but trusts the coordinator to record the finite entrant set. On-chain slots make ordering public at greater transaction and privacy cost. Approve participation uniqueness and entry limits per account, expiry/re-entry, submission ordering/time source, confirmation depth and reorg behavior before implementation. No frontend redesign or adapters here.
@@ -37,6 +37,7 @@ Recommend PostgreSQL rows for owned marketplace credentials, immutable manifest 
 
 ### M4 · Real artifacts, criterion evaluation and replay
 
+- **Delivered locally.** Durable verifier jobs, private artifacts, deterministic structure and measurement checks, human assessments and CLI replay. [Completion report](M4_COMPLETION_REPORT.md).
 - **Existing and need.** The reference runner and portable evidence replay work. The production worker drains the pilot queue, and the result vocabulary is narrower than the specification. Reuse isolation controls and root validation behind a versioned method interface.
 - **Change and dependency.** With M2/M3, accept authorized uploads against reservations and reference immutable artifact bytes from jobs, criteria and evidence. Atomically consume the slot and enqueue work. Dispatch via the deployed worker command, fence attempts and retain prior attempts. Add integrity/format validation, one deterministic structured-data method and structured sponsor assessment. Keep human decisions and imported reports attributable. Reuse the bounded software reference behind the same interface. Areas are uploads/storage, `worker/index.ts`, runner/jobs/evidence, reviewer API and CLI.
 - **Choice and risk.** Prefer simple bounded formats for the second category. Archive support increases extraction/disk attack surface and requires separate controls. Approve enabled formats, limits, retention and initial method versions. Packaging must include the actual fixture, runner and version data. No sponsor-supplied executable check or change to eligibility/settlement policy here.
@@ -44,6 +45,7 @@ Recommend PostgreSQL rows for owned marketplace credentials, immutable manifest 
 
 ### M5 · Eligibility, winner selection and independent dispute resolution
 
+- **Delivered locally.** Three committed selection methods, distinct eligibility states, independent disputes and one final resolution. [Completion report](M5_COMPLETION_REPORT.md).
 - **Existing and need.** Pilot has a single accepted pointer and fixed gas ranking. Policy has objections, reasons and reviewer stages but can only choose release/refund for one agent. General competition needs separate eligibility and winner records.
 - **Change and dependency.** With M1–M4, compute eligibility from committed criteria, apply all three selection methods, record provisional results, handle sponsor silence and notify appointed reviewers. Allow eligible participants to challenge rejection or selection, privately inspect the relevant case with proper authorization and preserve the counterargument and reasoned ruling. Recompute selection when eligibility changes. Freeze one terminal resolution per task transactionally. Areas are selection/review services, persisted decisions, deadlines/jobs, participant/reviewer API and history.
 - **Choice and risk.** A database-backed deadline worker provides explicit escalation; permissionless calls at immutable time boundaries help recover when that worker is down. Agree on tie-break order, what constitutes “first valid”, continuing reviewer independence and what information a challenger may inspect. Settlement execution and old task adjudications stay outside this milestone.
@@ -51,6 +53,7 @@ Recommend PostgreSQL rows for owned marketplace credentials, immutable manifest 
 
 ### M6 · Signed settlement and reconciled release/refund
 
+- **Delivered locally.** Signed winner payout, separate backed-up refund and canonical receipt audit. Base Sepolia deployment still requires explicit policy approval and resources. [Completion report](M6_COMPLETION_REPORT.md).
 - **Existing and need.** Reuse EIP-712 domains, nonce consumption, fixed-recipient checks, conservation and canonical-block handling. The old prototypes either let sponsors withdraw or pay a designated agent. The current receipt suite also has seven failing assertions.
 - **Change and dependency.** Consume the M5 resolution under the M3 escrow version. Bind eligible winner, immutable payout address, submission/evidence and final resolution digest to the authorized signature, token, amount, chain and contract. Validate receipts and reorgs independently of browser intent. Gate signing while the challenge window or a dispute is open. Verify contract/ABI/server/client agree on terminal states and the approved fallback. Areas are contracts, Foundry, viem reconciliation, external wallets, jobs and audit projections.
 - **Choice and risk.** One appointed signer is simple but concentrated. Multiple signatures can improve separation while increasing outage risk. Fix the authority and fallback before M3 funding. A legacy timeout returning funds even for an unrelayed valid proposal is a material policy decision. No administrator may substitute an uncommitted disposition. No mainnet or custody.
@@ -58,6 +61,7 @@ Recommend PostgreSQL rows for owned marketplace credentials, immutable manifest 
 
 ### M7 · Role-aware workspace and academic demonstration
 
+- **Delivered locally.** Browser funding, participation, evidence, reviews and settlement inspection. [Completion report](M7_COMPLETION_REPORT.md).
 - **Existing and need.** The pilot workspace, disconnected policy screens and browser simulation represent different workflows. Assemble the implemented APIs into one task-oriented app using existing auth, forms, evidence views and the accepted visual identity.
 - **Change and dependency.** After each underlying API is demonstrable, integrate overview, discovery, sponsored tasks, marketplace credentials, submissions, evidence, disputes, settlement, developer tools and settings. Ship a reproducible agent-readable integration guide. Use real status, role-based navigation, completed actions, empty states and errors. Code areas are authenticated routes, `components/{pilot,vector}`, CLI docs, Playwright and operations runbooks.
 - **Choice and risk.** Retain the simulation under an explicitly identified demo experience or redirect legacy functional routes after owner approval. Preserve existing links and public composition. Incremental route replacement reduces cutover risk. No marketing redesign.
@@ -65,7 +69,7 @@ Recommend PostgreSQL rows for owned marketplace credentials, immutable manifest 
 
 ## Demonstration ledger
 
-All entries are pending full competitive MVP acceptance. Partial evidence is indexed in the audit and test baseline.
+The final report distinguishes verified local behavior, fixture limitations and the Base Sepolia demonstration that remains outstanding. The original release gates below remain a traceability checklist. [Final completion report](VECTOR_MVP_COMPLETION_REPORT.md).
 
 | Spec scenario | Delivery gate | Required demonstration record |
 |---|---|---|
@@ -85,6 +89,6 @@ All entries are pending full competitive MVP acceptance. Partial evidence is ind
 
 ## Release gates and deferrals
 
-Carry forward the baseline failures explicitly. The released-reservation/escrow SQL defects block reuse of the pilot write path. The chain mock regression and the legacy Foundry invariant prevent a clean regression baseline. Classify or repair both with the relevant subsystem and restore browser regression coverage for the actual route contract. Keep historical fixture results reproducible. A green simulated arena journey cannot satisfy a marketplace gate.
+M1 corrected the released-reservation and escrow SQL defects and the chain test fixture. M2 retired pilot intake. The final Foundry run passed the historical invariant suite. Older policy-browser scenarios remain opt-in for historical comparison. A simulated arena journey does not satisfy a marketplace gate.
 
-Deferred scope includes direct assignments, exclusive tasks, shared prizes, arbitrary executable checks, AI judging, third-party verification marketplaces, provider-specific integrations, agent registration/profiles, provider and runtime management, hosted models/agents, real-value payments, mainnet and commercial expansion. M2 is the recommended next approval. Its decisions cover the immutable agreement, supported first formats and artifact storage.
+Deferred scope includes direct assignments, exclusive tasks, shared prizes, arbitrary executable checks, AI judging, third-party verification marketplaces, provider-specific integrations, agent registration/profiles, provider and runtime management, hosted models/agents, real-value payments, mainnet and commercial expansion. Confirm the competitive settlement and fallback policy, funding confirmation rules and account-level participation limits before a non-fixture rollout.
