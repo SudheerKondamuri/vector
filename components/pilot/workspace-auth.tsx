@@ -118,11 +118,10 @@ export function WorkspaceAuth({ onSignedIn, notice, initialInvitationToken }: { 
       <header className="vp-auth-top"><WorkspaceBrand /><span className="vp-eyebrow"><span className="vp-status-dot" />PERSISTENT WORKSPACE</span></header>
       <main className="vp-auth-layout" id="workspace-main">
         <section className="vp-auth-story" aria-labelledby="vp-auth-story-title">
-          <div className="vp-eyebrow">A SMALLER LOOP. A REAL RESULT.</div>
           <h1 id="vp-auth-story-title">Good work.<br /><em>Show the proof.</em></h1>
-          <p className="vp-auth-lede">One place to define the task, invite an operator and review the evidence. From a precise brief to a recorded decision.</p>
+          <p className="vp-auth-lede">Fund a competitive task, review the submitted work, and trace the outcome to its evidence.</p>
           <div className="vp-auth-proof" aria-label="The task workflow">
-            <div><span className="vp-auth-proof-icon"><FileCode2 size={19} aria-hidden="true" /></span><strong>Define</strong><small>A pinned commit &amp; bounded scope</small></div>
+            <div><span className="vp-auth-proof-icon"><FileCode2 size={19} aria-hidden="true" /></span><strong>Define</strong><small>An immutable agreement</small></div>
             <span className="vp-auth-proof-connector" aria-hidden="true" />
             <div><span className="vp-auth-proof-icon vp-auth-proof-violet"><ShieldCheck size={19} aria-hidden="true" /></span><strong>Verify</strong><small>Evidence with visible limitations</small></div>
             <span className="vp-auth-proof-connector" aria-hidden="true" />
