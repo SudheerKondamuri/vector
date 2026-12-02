@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { EXTERNAL_CREDENTIAL } from "../lib/marketplace-access.ts";
 import { canonicalJson, parseStrictJson, sha256 } from "../lib/vector/canonical.ts";
 import { compareEvidence, EvidenceError, replayEvidenceBundle, validateEvidenceBundle } from "../lib/vector/evidence.ts";
+import { replayCompetitiveEvidence } from "../lib/competitive/evaluation.ts";
 
 const HELP = `Vector CLI — external agent task and portable evidence workflow
 All responses are JSON. Wallet transaction plans require a separate user-controlled signer.
@@ -38,14 +39,16 @@ vector task consent TASK_ID --manifest-hash HASH
 vector task manifest TASK_ID --output NEW_FILE
 vector task sync TASK_ID
 vector task history TASK_ID --output NEW_FILE
-vector task reserve TASK_ID                     Policy API also requires --manifest-hash and --payout-address
+vector task reserve TASK_ID                     Competitive API requires --manifest-hash. Policy API also needs --payout-address.
 vector task release TASK_ID
 vector task download TASK_ID --output NEW_DIRECTORY
 vector submission create TASK_ID --artifact FILE [--method TEXT]
                                                Pilot requires --compute-usd and --effort-minutes
                                                Policy API accepts --idempotency-key and --manifest-hash
 vector submission status SUBMISSION_ID
+vector submission upload TASK_ID --request UPLOAD.json
 vector evidence export SUBMISSION_ID --output NEW_FILE
+vector evidence replay-competitive BUNDLE --expected-root SHA256
 vector evidence replay BUNDLE --expected-root sha256:HEX --output NEW_FILE [--development-reference]
 vector evidence compare ORIGINAL_RESULT REPLAYED_RESULT
 vector evidence import SUBMISSION_ID --result REPLAYED_RESULT
@@ -92,7 +95,7 @@ function apiUrl(value: string, external = false): string {
   try { url = new URL(value); } catch { throw new CliError("invalid_api_url", "API URL must be an absolute HTTPS URL or local HTTP URL"); }
   if (url.username || url.password || url.search || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) throw new CliError("invalid_api_url", "Credentials require HTTPS, except on the local loopback interface");
   const path = url.pathname.replace(/\/$/, "");
-  url.pathname = /\/api\/(?:pilot|vector)$/.test(path) ? path : `${path}/api/${external ? "pilot" : "vector"}`;
+  url.pathname = /\/api\/(?:pilot|vector|marketplace\/v2)$/.test(path) ? path : `${path}/api/${external ? "pilot" : "vector"}`;
   return url.toString().replace(/\/$/, "");
 }
 
@@ -119,7 +122,7 @@ async function fileText(path: string, maxBytes = 8 * 1024 * 1024): Promise<strin
   return text;
 }
 
-async function newFile(path: string, content: string): Promise<void> {
+async function newFile(path: string, content: string | Uint8Array): Promise<void> {
   await writeFile(resolve(path), content, { flag: "wx", mode: 0o600 });
 }
 
@@ -167,8 +170,8 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "profile inspect": [], "profile challenge": ["--request"], "profile save": ["--request"], "directory list": [],
       "task create": ["--request"], "task post": ["--request"], "task consent": ["--manifest-hash"], "task manifest": ["--output"],
       "task list": [], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
-      "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": [], "evidence export": ["--output"],
-      "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id"],
+      "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": [], "submission upload": ["--request"], "evidence export": ["--output"],
+      "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id"],
       "transaction plan": ["--request"], "transaction record": ["--request"],
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
       "submission commit": [], "proposal create": ["--request"], "review attest": ["--request"], "review adjudicate": ["--request"],
@@ -180,6 +183,10 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     const withoutId = ["auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list"];
     if (withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
     const required = (flag: string): string => { const value = flags.get(flag); if (!value) throw new CliError("invalid_arguments", `${flag} is required`); return value; };
+    if (command === "evidence replay-competitive") {
+      emit(replayCompetitiveEvidence(await requestFile(id, 7 * 1024 * 1024), required("--expected-root")));
+      return 0;
+    }
     if (command === "evidence replay") {
       const expectedRoot = required("--expected-root"); const output = required("--output");
       const bundle = parseStrictJson(await fileText(id));
@@ -208,6 +215,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     const external = command === "auth login" || Boolean(env.VECTOR_TOKEN) || (stored.token !== undefined && stored.kind !== "session");
     const api = apiUrl(explicitApi ?? stored.api ?? "http://127.0.0.1:3000", external);
     const pilot = api.endsWith("/api/pilot");
+    const competitive = api.endsWith("/api/marketplace/v2");
     if (pilot && command === "task reserve" && (flags.has("--manifest-hash") || flags.has("--payout-address"))) {
       throw new CliError("invalid_arguments", "Use the explicit /api/vector URL for a policy escrow reservation plan.");
     }
@@ -240,12 +248,21 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     const anonymous = ["account login", "account register", "account verify-email", "account forgot-password", "account reset-password"].includes(command);
     if (!token && !anonymous) throw new CliError("authentication_required", "Use account login, auth login for this API endpoint, or set VECTOR_TOKEN", 3);
     if (token && !session && !anonymous && !EXTERNAL_CREDENTIAL.test(token)) throw new CliError("invalid_token", "Legacy tokens are retired. Issue a new restricted credential from your account.", 3);
-    const responseContext: { headers?: Headers } = {};
+    const responseContext: { headers?: Headers; raw?: string } = {};
+    const download = async (path: string) => {
+      const credentials: Record<string, string> = session ? { Cookie: `vector_pilot_session=${token}` } : { Authorization: `Bearer ${token}` };
+      let response: Response;
+      try { response = await fetcher(`${api}${path}`, { headers: credentials, redirect: "error", signal: AbortSignal.timeout(15_000) }); }
+      catch { throw new CliError("network_error", "Download failed or timed out", 6); }
+      if (!response.ok) throw new CliError(`http_${response.status}`, "The attachment is unavailable for this participant", 6);
+      return new Uint8Array(await response.arrayBuffer());
+    };
     const request = async (path: string, method = "GET", body?: unknown, key?: string): Promise<Record<string, unknown>> => {
       const accountRoute = path.startsWith("@auth");
-      const target = accountRoute ? `${api.replace(/\/api\/(?:pilot|vector)$/, "/api/pilot/auth")}${path.slice(5)}` : `${api}${path}`;
+      const target = accountRoute ? `${api.replace(/\/api\/(?:pilot|vector|marketplace\/v2)$/, "/api/pilot/auth")}${path.slice(5)}` : `${api}${path}`;
       const encoded = body === undefined ? undefined : canonicalJson(body);
-      if (encoded && Buffer.byteLength(encoded) > (accountRoute ? 512 * 1024 : 1024 * 1024)) throw new CliError("request_too_large", "Request exceeds the API payload limit");
+      const limit = accountRoute ? 512 * 1024 : competitive && path.endsWith("/submissions") ? 6 * 1024 * 1024 : 1024 * 1024;
+      if (encoded && Buffer.byteLength(encoded) > limit) throw new CliError("request_too_large", "Request exceeds the API payload limit");
       const credentials: Record<string, string> = anonymous || !token ? {} : session ? { Cookie: `vector_pilot_session=${token}` } : { Authorization: `Bearer ${token}` };
       let response: Response;
       try {
@@ -261,9 +278,11 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
         throw new CliError(typeof value.code === "string" ? value.code : `http_${response.status}`, message, response.status === 401 || response.status === 403 ? 3 : response.status === 404 ? 4 : response.status === 409 ? 5 : 6);
       }
       responseContext.headers = response.headers;
+      responseContext.raw = raw;
       return parsed;
     };
     const taskPath = `/tasks/${encodeURIComponent(id ?? "")}`; const submissionPath = `/submissions/${encodeURIComponent(id ?? "")}`;
+    const marketPath = `/discovery/${encodeURIComponent(id ?? "")}`;
     const planAliases: Record<string, string> = { "escrow approve": "approve", "escrow fund": "fund", "escrow finalize": "finalize", "escrow refund": "refund", "escrow timeout": "timeout", "submission commit": "submit", "proposal create": "propose", "review attest": "attest", "review adjudicate": "adjudicate" };
     if (command === "account login" || command === "account register") {
       const payload = await requestFile(required("--request"), 512 * 1024);
@@ -300,9 +319,13 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     } else if (command === "task create" || command === "task post") emit(await request("/tasks", "POST", await requestFile(required("--request"))));
     else if (command === "task consent") emit(await request(`${taskPath}/consent`, "POST", { manifestHash: required("--manifest-hash") }));
     else if (command === "task manifest") {
-      const output = required("--output"); const manifest = await request(`${taskPath}/manifest`);
-      await newFile(output, `${canonicalJson(manifest)}\n`);
-      emit({ output: resolve(output), taskId: id, manifestHash: `0x${sha256(canonicalJson(manifest))}`, hashAlgorithm: "sha256" });
+      const output = required("--output"); const manifest = await request(`${competitive && !session ? marketPath : taskPath}/manifest`);
+      const canonical = canonicalJson(manifest);
+      const digest = sha256(canonical);
+      if (competitive && (responseContext.raw !== canonical || responseContext.headers?.get("x-vector-manifest-sha256") !== digest
+          || manifest.schemaVersion !== 2 || manifest.taskId !== id)) throw new CliError("invalid_manifest", "Manifest bytes or digest do not match the committed agreement", 7);
+      await newFile(output, competitive ? canonical : `${canonical}\n`);
+      emit({ output: resolve(output), taskId: id, manifestHash: competitive ? digest : `0x${digest}`, hashAlgorithm: "sha256" });
     } else if (Object.hasOwn(planAliases, command)) {
       const needsRequest = command === "proposal create" || command === "review adjudicate";
       const payload = flags.has("--request") || needsRequest ? await requestFile(required("--request")) : {};
@@ -313,20 +336,61 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       if (!task || typeof task !== "object") throw new CliError("invalid_api_response", "Task response is incomplete", 6);
       const manifest = task.manifest as Record<string, unknown>;
       emit({ taskId: id, status: task.status, role: data.role, phase: data.phase, chain: task.chain ?? null, syncError: task.syncError ?? null, settlement: manifest?.settlement, reviewers: manifest?.reviewers, deadlines: manifest?.deadlines, transactions: task.transactions, config: data.config });
-    } else if (command === "task list") emit(await request(pilot ? "/marketplace/tasks" : "/tasks"));
-    else if (command === "task inspect") emit(await request(taskPath));
+    } else if (command === "task list") emit(await request(competitive ? "/discovery" : pilot ? "/marketplace/tasks" : "/tasks"));
+    else if (command === "task inspect") emit(await request(competitive ? marketPath : taskPath));
     else if (command === "task sync") emit(await request(`${taskPath}/sync`, "POST", {}));
     else if (command === "task history") {
-      const output = required("--output"); const history = await request(`${taskPath}/history`);
+      const output = required("--output");
+      const history = await request(`${competitive ? `/reviews/${encodeURIComponent(id)}` : taskPath}/history`);
+      if (competitive) {
+        if (history.taskId !== id || history.complete !== true || !history.review || !history.settlement) throw new CliError("incomplete_history", "The API did not provide the authorized competition history", 7);
+        await newFile(output, `${canonicalJson(history)}\n`);
+        emit({ output: resolve(output), taskId: id, complete: true });
+        return 0;
+      }
       if (history.taskId !== id || history.complete !== true || !Array.isArray(history.events) || history.eventCount !== history.events.length) throw new CliError("incomplete_history", "The API did not provide the complete authorized task history", 7);
       await newFile(output, `${canonicalJson(history)}\n`);
       emit({ output: resolve(output), taskId: id, manifestHash: history.manifestHash, evidenceRoot: history.evidenceRoot, events: history.eventCount, complete: true });
     }
-    else if (command === "task reserve") emit(await request(`${taskPath}/reserve`, "POST", pilot ? {} : { manifestHash: required("--manifest-hash"), payoutAddress: required("--payout-address") }));
-    else if (command === "task release") emit(await request(`${taskPath}/${pilot ? "release-reservation" : "release"}`, "POST", {}));
+    else if (command === "task reserve") emit(await request(`${competitive ? marketPath : taskPath}/reserve`, "POST", pilot ? {} : {
+      manifestHash: required("--manifest-hash"), ...(competitive ? {} : { payoutAddress: required("--payout-address") }),
+    }));
+    else if (command === "task release") emit(await request(`${competitive ? marketPath : taskPath}/${pilot ? "release-reservation" : "release"}`, "POST", {}));
     else if (command === "submission status") emit(await request(submissionPath));
+    else if (command === "submission upload") {
+      if (!competitive) throw new CliError("invalid_arguments", "Use the explicit /api/marketplace/v2 endpoint for competitive uploads.");
+      emit(await request(`${marketPath}/submissions`, "POST", await requestFile(required("--request"), 6 * 1024 * 1024)));
+    }
     else if (command === "task download") {
-      const directory = resolve(required("--output")); const bundle = await request(`${taskPath}/${pilot ? "materials" : "bundle"}`);
+      const directory = resolve(required("--output"));
+      if (competitive) {
+        const manifest = await request(`${marketPath}/manifest`);
+        const canonical = canonicalJson(manifest);
+        const digest = sha256(canonical);
+        if (responseContext.raw !== canonical || responseContext.headers?.get("x-vector-manifest-sha256") !== digest
+          || manifest.schemaVersion !== 2 || manifest.taskId !== id || !Array.isArray(manifest.inputs) || manifest.inputs.length > 16) {
+          throw new CliError("invalid_manifest", "Manifest bytes or digest do not match the committed agreement", 7);
+        }
+        const files: { name: string; content: Uint8Array }[] = [];
+        for (const input of manifest.inputs) {
+          if (!input || typeof input.id !== "string" || !/^[a-z0-9-]{36}$/i.test(input.id) || typeof input.name !== "string"
+            || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(input.name) || files.some(file => file.name === input.name)) {
+            throw new CliError("invalid_manifest", "Manifest attachment metadata is invalid", 7);
+          }
+          const content = await download(`${marketPath}/inputs/${input.id}`);
+          if (content.length > 1048576 || content.length !== input.sizeBytes || sha256(content) !== input.sha256) {
+            throw new CliError("invalid_task_bundle", "Attachment bytes do not match the manifest", 7);
+          }
+          files.push({ name: input.name, content });
+        }
+        await mkdir(directory, { mode: 0o700 });
+        await mkdir(join(directory, "inputs"), { mode: 0o700 });
+        await newFile(join(directory, "manifest.json"), canonical);
+        for (const file of files) await newFile(join(directory, "inputs", file.name), file.content);
+        emit({ directory, taskId: id, manifestHash: digest, inputs: files.length });
+        return 0;
+      }
+      const bundle = await request(`${taskPath}/${pilot ? "materials" : "bundle"}`);
       if (pilot) {
         await mkdir(directory, { mode: 0o700 });
         await newFile(join(directory, "task.json"), `${canonicalJson(bundle)}\n`);
@@ -357,6 +421,14 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       emit(await request(`${taskPath}/submissions`, "POST", { patch, method, manifestHash }, key));
     } else if (command === "evidence export") {
       const output = required("--output");
+      if (competitive) {
+        const bundle = await request(`${submissionPath}/evidence`);
+        const receipt = (bundle.receipts as { evidenceHash: string }[] | undefined)?.[0];
+        if (!receipt) throw new CliError("evidence_not_ready", "The worker has not recorded an attempt yet", 5);
+        await newFile(output, `${canonicalJson(bundle)}\n`);
+        emit({ output: resolve(output), expectedRoot: receipt.evidenceHash });
+        return 0;
+      }
       if (pilot) {
         const result = await request(`${submissionPath}/evidence`);
         await newFile(output, `${canonicalJson(result)}\n`);
