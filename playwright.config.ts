@@ -6,6 +6,12 @@ import { tmpdir } from "node:os";
 
 const port = Number(process.env.VECTOR_E2E_PORT || 3101);
 const baseURL = `http://127.0.0.1:${port}`;
+const m2Database = process.env.VECTOR_M2_BROWSER_DATABASE_URL;
+if (m2Database) {
+  const target = new URL(m2Database);
+  if (!["postgres:", "postgresql:"].includes(target.protocol) || !["127.0.0.1", "localhost", "[::1]"].includes(target.hostname)
+    || target.pathname !== "/vector_m2_browser_test" || target.search) throw new Error("Use a disposable loopback vector_m2_browser_test database.");
+}
 // Never use the person's app records or an unrelated listening preview for a test run.
 const dataDirectory = mkdtempSync(join(tmpdir(), "vector-browser-tests-"));
 const e2eAdminPassword = "E2E admin password 2026!";
@@ -22,6 +28,8 @@ writeFileSync(join(dataDirectory, "state.json"), JSON.stringify({
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // The historical suite describes a retired landing/workspace route and designated-agent policy UI.
+  testIgnore: process.env.VECTOR_HISTORICAL_E2E === "true" ? [] : ["**/vector.spec.ts"],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
@@ -41,7 +49,7 @@ export default defineConfig({
   webServer: {
     command: `npm run start -- --port ${port}`,
     url: baseURL,
-    env: { VECTOR_DATA_DIR: dataDirectory, VECTOR_STORAGE: "json", VECTOR_ALLOW_JSON_TEST_STORAGE: "true", VECTOR_E2E_MODE: "true", SESSION_SECRET: "e2e-only-session-secret-please-do-not-use" },
+    env: { VECTOR_DATA_DIR: dataDirectory, VECTOR_STORAGE: m2Database ? "postgres" : "json", ...(m2Database ? { DATABASE_URL: m2Database } : {}), VECTOR_ALLOW_JSON_TEST_STORAGE: "true", VECTOR_E2E_MODE: "true", SESSION_SECRET: "e2e-only-session-secret-please-do-not-use" },
     reuseExistingServer: false,
     timeout: 120000
   }
