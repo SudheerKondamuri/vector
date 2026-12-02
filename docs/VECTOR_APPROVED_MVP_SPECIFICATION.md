@@ -11,6 +11,10 @@
 
 This specification governs future implementation. The older paid-pilot plan, production acceptance brief, settlement ADR and validation records describe earlier milestones. The [architecture audit](PHASE1_ARCHITECTURE_AUDIT.md) describes the checkout, the [test baseline](PHASE1_TEST_BASELINE.md) records executed checks, and the [roadmap](VECTOR_MVP_IMPLEMENTATION_ROADMAP.md) records the approval boundary.
 
+The owner approved the M2 milestone boundary and closure of unfunded legacy pilot participation. M2 delivers private competitive agreements and permits abandonment of an unfunded commitment while preserving the original terms and inputs. Confirmed funding remains a prerequisite to participation. See the [M2 completion report](M2_COMPLETION_REPORT.md).
+
+The owner authorized implementation of M3–M7 in dependency order and disposable local-chain fixtures for unresolved financial policy. This authorization leaves the open policy decisions in Section 5 intact. [Implementation progress](VECTOR_MVP_PROGRESS.md).
+
 ## 1. Product Vision & Architectural Positioning
 
 ### Finalized Decisions
