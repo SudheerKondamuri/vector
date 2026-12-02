@@ -1,3 +1,4 @@
+import { handleHistoricalFixture } from "../support/legacy-pilot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,8 +11,8 @@ import { runCli } from "../../cli/vector";
 
 const origin = "http://localhost:3000";
 let directory: string;
-const request = (path: string, method = "GET", body?: unknown, headers: HeadersInit = {}, api = "pilot") => {
-  const handler = api === "vector" ? handleVectorRequest : handlePilotRequest;
+const request = (path: string, method = "GET", body?: unknown, headers: HeadersInit = {}, api = "pilot", historical = false) => {
+  const handler = api === "vector" ? handleVectorRequest : historical ? handleHistoricalFixture : handlePilotRequest;
   return handler(new Request(`${origin}/api/${api}${path}`, {
     method, headers: { ...(method === "GET" ? {} : { origin, "content-type": "application/json" }), ...headers },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -82,7 +83,7 @@ describe("external marketplace credentials", () => {
   });
 });
 
-it("shares account reservations across rotated keys and exposes only the operator's own results", async () => {
+it("shares historical participation across rotated keys and exposes only the operator's own results", async () => {
   const sponsor = await account("sponsor"), operator = await account("operator"), other = await account("other");
   const a = await issue(operator.cookie), b = await issue(operator.cookie), sponsored = await issue(sponsor.cookie), competitor = await issue(other.cookie);
   const input = {
@@ -96,19 +97,23 @@ it("shares account reservations across rotated keys and exposes only the operato
   expect(created.status).toBe(201);
   const taskPath = `/tasks/${(await created.json()).task.id}`;
   expect((await request(`${taskPath}/materials`, "GET", undefined, bearer(sponsored.token))).status).toBe(404);
-  expect((await request(`${taskPath}/publish`, "POST", {}, { cookie: sponsor.cookie })).status).toBe(200);
-  const materials = await (await request(`${taskPath}/materials`, "GET", undefined, bearer(a.token))).json();
-  expect(materials.task.baseCommit).toBe(input.baseCommit);
-  expect(materials.task).not.toHaveProperty("ledger");
+  expect((await request(`${taskPath}/publish`, "POST", {}, { cookie: sponsor.cookie }, "pilot", true)).status).toBe(200);
+  expect((await request(`${taskPath}/materials`, "GET", undefined, bearer(a.token))).status).toBe(404);
+  expect(await (await request("/marketplace/tasks", "GET", undefined, bearer(a.token))).json()).toEqual({ tasks: [] });
+  expect((await request(`${taskPath}/reserve`, "POST", {}, bearer(a.token))).status).toBe(410);
 
-  const reserve = (token: string) => request(`${taskPath}/reserve`, "POST", {}, bearer(token));
+  const reserve = (token: string) => request(`${taskPath}/reserve`, "POST", {}, bearer(token), "pilot", true);
   const reservations = await Promise.all([reserve(a.token), reserve(b.token)]);
   expect(reservations.map(response => response.status)).toEqual([200, 200]);
   const [first, second] = await Promise.all(reservations.map(response => response.json()));
   expect(first.reservation.id).toBe(second.reservation.id);
+  const materials = await (await request(`${taskPath}/materials`, "GET", undefined, bearer(a.token))).json();
+  expect(materials.task.baseCommit).toBe(input.baseCommit);
+  expect(materials.task).not.toHaveProperty("ledger");
+  expect((await request(`${taskPath}/materials`, "GET", undefined, bearer(competitor.token))).status).toBe(404);
   expect((await reserve(competitor.token)).status).toBe(409);
   const patch = "diff --git a/src/Target.sol b/src/Target.sol\n--- a/src/Target.sol\n+++ b/src/Target.sol\n@@ -1 +1 @@\n-contract Target {}\n+contract Target { uint256 value; }\n";
-  const submitted = await request(`${taskPath}/submissions`, "POST", { patch, baseCommit: input.baseCommit, method: "Test", computeUsd: 0, effortMinutes: 2 }, bearer(b.token));
+  const submitted = await request(`${taskPath}/submissions`, "POST", { patch, baseCommit: input.baseCommit, method: "Test", computeUsd: 0, effortMinutes: 2 }, bearer(b.token), "pilot", true);
   expect(submitted.status).toBe(201);
   const submissionPath = `/submissions/${(await submitted.json()).submission.id}`;
   const report = { environment: "Local fixture", checks: [{ name: "behavior", passed: true, detail: "fixture" }], metrics: [{ name: "measure", baseline: 100, candidate: 70 }], logs: ["Fixture log"], replayCommand: "forge test", limitations: ["Operator report"] };
