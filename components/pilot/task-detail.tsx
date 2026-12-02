@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowLeft, ArrowUpRight, Download, RefreshCw, ShieldAlert } from "lucide-react";
 import { pilotRequest, PilotRequestError, jsonBody } from "../../lib/pilot-client";
 import type { PilotTask, PilotTaskDetail, PilotTaskInput, PilotUser, ReviewChallenge } from "../../lib/pilot-types";
-import { SubmissionPanel } from "./submission-panel";
 import { EvidencePanel } from "./evidence-panel";
 import { LedgerPanel } from "./ledger-panel";
 import { SettlementPanel } from "./settlement-panel";
@@ -174,9 +173,7 @@ export function TaskDetail({ taskId, user, onBack, onChanged }: {
           {owner && task.status !== "archived" && <div className="vp-detail-actions">
             {task.status === "draft" && <>
               <button className="vp-button-secondary" type="button" disabled={busy || editing} onClick={() => setEditing(true)}>Edit draft</button>
-               <button className="vp-button" type="button" disabled={busy || editing} onClick={() => runAction("publish", () => pilotRequest<{ task: PilotTask }>(`${endpoint}/publish`, jsonBody({})), "Task published. The scope manifest is now frozen and new operator invitations are queued.")}>
-                {busyAction === "publish" ? "Publishing…" : "Publish task"}<ArrowUpRight size={15} aria-hidden="true" />
-              </button>
+
             </>}
             <button className="vp-button-danger" type="button" disabled={busy || editing} onClick={() => runAction("archive", () => pilotRequest<{ task: PilotTask }>(`${endpoint}/archive`, jsonBody({})), "Task archived.")}>{busyAction === "archive" ? "Archiving…" : "Archive task"}</button>
           </div>}
@@ -187,7 +184,7 @@ export function TaskDetail({ taskId, user, onBack, onChanged }: {
 
         <section className="vp-panel vp-detail-section" id="vp-task-scope" aria-labelledby="vp-scope-title">
           <div className="vp-detail-section-heading"><div><p className="vp-detail-kicker">01 / AGREEMENT</p><h2 id="vp-scope-title">Scope & terms</h2></div><span className="vp-badge">{task.status === "draft" ? "Editable draft" : published ? "Frozen manifest" : "Unpublished record"}</span></div>
-          <p className="vp-muted">{task.status === "draft" ? "Review the complete scope before publishing. Submission intake opens on publication." : published ? "Published task fields are immutable. Review submissions against this recorded agreement." : "This task was archived before publication. No published manifest was created."}</p>
+          <p className="vp-muted">{task.status === "draft" ? "This historical draft is private. Legacy pilot intake is closed." : published ? "Published task fields are immutable. Review submissions against this recorded agreement." : "This task was archived before publication. No published manifest was created."}</p>
           <div className="vp-detail-stats">
             <div><span>Service price</span><strong>${task.priceUsd.toFixed(2)}</strong><small>Agreed, not a payment</small></div>
             <div><span>Operator reward</span><strong>${task.operatorRewardUsd.toFixed(2)}</strong><small>Subject to recorded terms</small></div>
@@ -214,9 +211,8 @@ export function TaskDetail({ taskId, user, onBack, onChanged }: {
         <section className="vp-detail-section" id="vp-task-submissions" aria-labelledby="vp-submissions-title">
           <div className="vp-detail-section-heading"><div><p className="vp-detail-kicker">02 / DELIVERY</p><h2 id="vp-submissions-title">Submissions</h2></div><span className="vp-badge">{detail.submissions.length} visible</span></div>
           {!owner && <p className="vp-muted">Only your own submissions are shown. Other operators’ patches remain private.</p>}
-          <SubmissionPanel key={task.id} task={task} user={user} busy={busy} busyAction={busyAction} runAction={runAction} />
            <div className="vp-detail-submission-list">
-            {detail.submissions.length === 0 ? <div className="vp-panel vp-detail-empty"><h3>No submissions yet</h3><p className="vp-muted">{task.status === "draft" ? "Publish the task to enable patch submission." : owner ? "Submitted patches and their recorded evidence will appear here." : "Submit your patch to begin the evidence and review flow."}</p></div> : [...detail.submissions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(submission => <EvidencePanel key={submission.id} task={task} submission={submission} user={user} busy={busy} busyAction={busyAction} runAction={runAction} />)}
+            {detail.submissions.length === 0 ? <div className="vp-panel vp-detail-empty"><h3>No submissions yet</h3><p className="vp-muted">Legacy pilot intake is closed.</p></div> : [...detail.submissions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(submission => <EvidencePanel key={submission.id} task={task} submission={submission} user={user} busy={busy} busyAction={busyAction} runAction={runAction} />)}
            </div>
          </section>
 
