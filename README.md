@@ -1,10 +1,10 @@
 # Vector — from brief to proof
 
-A working, single-server pilot app for bounded Solidity gas-optimization work. The real application is `/workspace`; `/arena` is the preserved browser-only simulation.
+Vector provides a funded competitive marketplace, scoped credentials, evidence-backed review and local test-token escrow in `/workspace`. The separate `/arena` route is a browser-only simulation.
 
 ## Run it
 
-Use **Node 25+** and npm. No model API key, wallet, database service, Docker daemon or Foundry installation is required for the bundled reference exercise. Production deployment additionally uses PostgreSQL, a worker Docker host, email delivery and Base Sepolia configuration.
+Use **Node 25+** and npm. No model API key, wallet, database service, Docker daemon or Foundry installation is required for the bundled reference exercise. Production deployment additionally uses PostgreSQL, a worker Docker host, email delivery and Base Sepolia configuration. Competitive drafting requires PostgreSQL.
 
 ```sh
 npm ci
@@ -19,26 +19,22 @@ For a PostgreSQL deployment, run migrations first, then provision the first admi
 environment: `npm run admin:create`. The bootstrap password is scrypt-hashed and is not retained by
 the script; the administrator can then issue invite-only account invitations from the API.
 
-## Try the complete reference flow
+## Try the competitive marketplace in your browser
 
-1. Create your own account. There are no preloaded credentials or demo accounts.
-2. Select **Start reference exercise**, review the preset, and **Save draft**.
-3. Open the saved task and select **Publish task**. The scope and terms are now hashed and frozen.
-4. Select **Load example patch**, enter actual effort and compute cost (0 is allowed), then **Submit patch**.
-5. Select **Run reference verification**. It compiles and executes both versions, measuring real EVM gas and comparing fixed arithmetic/revert cases.
-6. Read the checks, measurements, limitations and replay instructions. Record a review reason and time, then accept or reject.
-7. Optionally record costs and your existing invoice/payment process. **Save ledger** does not transfer money.
-8. Download the original patch and **Export JSON** / **Export Markdown**. Reloading or signing in again preserves the task.
+Use Node 25+, Docker and Anvil. This command starts isolated PostgreSQL, applies migrations,
+deploys the local test token and escrow, and starts both the web app and verification worker.
 
-The bundled optimized example measures **267,162 → 121,370 fixed-call execution gas (54.57%)** with the pinned settings. Deployment is measured separately. This is fixture evidence, not a customer result or proof of complete correctness.
+```sh
+npm ci
+npm run build
+node scripts/competitive-local.mjs --serve
+```
 
-## Real project briefs
-
-Use **New task** to save a repository pointer, pinned commit, allowed paths, behavior constraints, threshold, deadline, attempt cap, terms and invited emails. An invited operator creates an account using that email and sees the published task. Operators see only their own artifacts; the sponsor sees all submissions.
-
-Operators run their own agents and Foundry environments externally. Upload or paste a unified patch, then attach the actual environment, checks, gas measurements, logs, limitations and replay instructions using the documented report JSON form. Report values are validated and percentages recalculated, but remain **operator-supplied, not independently rerun**. Reports may be corrected before review; changes are logged. Acceptance remains a sponsor decision.
-
-The bundled local reference exercise does **not** fetch or execute custom repositories, run hosted AI agents, merge patches, deploy contracts, accept custody or automatically invoice/pay anyone. The approved production path adds a separately isolated worker for pinned public repositories and Base Sepolia ERC-20 escrow mechanics; testnet tokens are not production payment.
+Open the printed `/workspace` URL and use the demo credentials from the printed private file.
+Draft and commit terms, have both reviewers accept, fund via your local wallet and wait for confirmation.
+The **Pilot records** area keeps historical evidence and payments, with legacy intake closed. The
+competitive local policy is a fixture. Base Sepolia awaits the outstanding settlement decisions.
+[Owner testing guide](docs/VECTOR_OWNER_TESTING_GUIDE.md).
 
 ## Data and configuration
 
@@ -52,8 +48,8 @@ The bundled local reference exercise does **not** fetch or execute custom reposi
 ## Connect an external tool
 
 In the signed-in workspace, open **Profile → API credentials**. Choose the permissions and lifetime,
-then use the one-time credential with the Vector CLI or REST API. The [M1 guide](docs/M1_COMPLETION_REPORT.md)
-lists the commands, scopes and reviewer authorization flow.
+then use the one-time credential with the Vector CLI or REST API. Competitive agents use the
+explicit `/api/marketplace/v2` API. [CLI and REST examples](docs/VECTOR_OWNER_TESTING_GUIDE.md).
 
 ## Checks
 
