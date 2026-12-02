@@ -94,7 +94,7 @@ function unique(items: { id: string }[]): void {
 }
 
 /** Refuse malformed or partially corrupted state instead of inventing replacement data. */
-function validateState(value: unknown): PilotState {
+export function validateState(value: unknown): PilotState {
   try {
     assert(record(value) && value.version === 1);
     // Version 1 JSON records predate the production lifecycle collections. Add
@@ -381,7 +381,7 @@ export interface PostgresPilotStore extends PilotStore {
   workerReady(maxAgeMs: number): Promise<boolean>;
 }
 
-function poolFor(connectionString: string): Pool {
+export function poolFor(connectionString: string): Pool {
   const existing = pools.get(connectionString);
   if (existing) return existing;
   const pool = new Pool({
