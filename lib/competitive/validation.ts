@@ -1,0 +1,141 @@
+import { PilotError } from "../pilot-server/errors.ts";
+import { object, onlyKeys } from "../pilot-server/validation.ts";
+import { parseStrictJson } from "../vector/canonical.ts";
+import { ARTIFACT_FORMATS, CRITERION_METHODS, SELECTION_METHODS, type AgreementDraft, type ArtifactFormat } from "./types.ts";
+import { automatedCriterion } from "./evaluation.ts";
+
+const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection"];
+export const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
+const safeFilename = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
+const address = /^0x[0-9a-fA-F]{40}$/;
+
+function invalid(message: string): never { throw new PilotError(400, message); }
+
+function text(value: unknown, field: string, max: number, pattern?: RegExp): string {
+  if (typeof value !== "string" || !value.trim() || value.length > max || value.includes("\0") || (pattern && !pattern.test(value))) {
+    invalid(`Provide a valid ${field}.`);
+  }
+  return value.trim();
+}
+
+function integer(value: unknown, field: string, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) invalid(`Set ${field} from ${min} to ${max}.`);
+  return value;
+}
+
+function choice<T extends string>(value: unknown, values: readonly T[], field: string): T {
+  if (typeof value !== "string" || !values.includes(value as T)) invalid(`Unsupported ${field}.`);
+  return value as T;
+}
+
+function list<T>(value: unknown, field: string, parse: (item: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value) || value.length > 20) invalid(`Provide up to 20 ${field}.`);
+  return value.map(item => parse(object(item)));
+}
+
+export function draftInput(value: unknown): AgreementDraft {
+  const raw = object(value);
+  onlyKeys(raw, fields);
+  const draft: AgreementDraft = {};
+  for (const [key, limit] of [["title", 160], ["objective", 8000], ["scope", 8000]] as const) {
+    if (raw[key] !== undefined) draft[key] = text(raw[key], key, limit);
+  }
+  for (const key of ["primaryReviewerId", "backupReviewerId"] as const) {
+    if (raw[key] !== undefined) draft[key] = text(raw[key], key, 80, identifier);
+  }
+  if (raw.capacity !== undefined) draft.capacity = integer(raw.capacity, "capacity", 1, 1000);
+  for (const key of ["reviewHours", "challengeHours"] as const) {
+    if (raw[key] !== undefined) draft[key] = integer(raw[key], key, 1, 720);
+  }
+  if (raw.submissionDeadline !== undefined) {
+    const value = text(raw.submissionDeadline, "submission deadline", 24, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    const parsed = new Date(value);
+    if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString() !== value) invalid("Use a valid UTC submission deadline.");
+    draft.submissionDeadline = value;
+  }
+  if (raw.rewardAtomic !== undefined) {
+    const amount = text(raw.rewardAtomic, "reward in token base units", 39, /^[1-9]\d*$/);
+    if (BigInt(amount) >= BigInt(2) ** BigInt(128)) invalid("Reward exceeds the supported amount.");
+    draft.rewardAtomic = amount;
+  }
+  if (raw.deliverables !== undefined) draft.deliverables = list(raw.deliverables, "deliverables", item => {
+    onlyKeys(item, ["name", "format"]);
+    return { name: text(item.name, "deliverable name", 100, safeFilename), format: choice(item.format, ARTIFACT_FORMATS, "deliverable format") };
+  });
+  if (raw.criteria !== undefined) draft.criteria = list(raw.criteria, "criteria", item => {
+    onlyKeys(item, ["id", "description", "method", "deliverable"]);
+    return {
+      id: text(item.id, "criterion ID", 80, identifier), description: text(item.description, "criterion description", 2000),
+      method: choice(item.method, CRITERION_METHODS, "criterion method version"), deliverable: text(item.deliverable, "criterion deliverable", 100, safeFilename),
+    };
+  });
+  if (raw.selection !== undefined) {
+    const selection = object(raw.selection);
+    const method = choice(selection.method, SELECTION_METHODS, "selection method");
+    if (method === "sponsor-choice") {
+      onlyKeys(selection, ["method", "rules"]);
+      draft.selection = { method, rules: text(selection.rules, "sponsor selection rules", 2000) };
+    } else if (method === "best-measured") {
+      onlyKeys(selection, ["method", "metric", "direction"]);
+      draft.selection = { method, metric: text(selection.metric, "ranking metric", 80, identifier), direction: choice(selection.direction, ["min", "max"] as const, "ranking direction") };
+    } else {
+      onlyKeys(selection, ["method"]);
+      draft.selection = { method };
+    }
+  }
+  return draft;
+}
+
+export function completeDraft(draft: AgreementDraft) {
+  const { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
+    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection } = draft;
+  if (!title || !objective || !scope || !capacity || !submissionDeadline || !reviewHours || !challengeHours
+    || !primaryReviewerId || !backupReviewerId || !rewardAtomic || !deliverables?.length || !criteria?.length || !selection) {
+    invalid("Complete the brief, deliverables, criteria, schedule, reviewers, selection and reward before committing.");
+  }
+  if (Date.parse(submissionDeadline) <= Date.now()) invalid("Set a future submission deadline.");
+  if (primaryReviewerId === backupReviewerId) invalid("Appoint two different reviewers.");
+  const names = new Set(deliverables.map(item => item.name));
+  if (names.size !== deliverables.length || new Set(criteria.map(item => item.id)).size !== criteria.length) invalid("Deliverable names and criterion IDs must be unique.");
+  if (criteria.some(item => !names.has(item.deliverable)) || deliverables.some(item => !criteria.some(criterion => criterion.deliverable === item.name))) {
+    invalid("Link each criterion to a deliverable and cover every deliverable.");
+  }
+  const metrics = criteria.filter(criterion => criterion.method === "json-array-length@1");
+  if (metrics.some(criterion => !deliverables.some(item => item.name === criterion.deliverable && item.format === "json"))) {
+    invalid("The JSON array measurement requires a JSON deliverable.");
+  }
+  if (selection.method === "best-measured" && !metrics.some(criterion => criterion.id === selection.metric)) {
+    invalid("Measured selection must name a committed JSON array measurement criterion.");
+  }
+  return { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
+    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection };
+}
+
+export function inputMetadata(name: string | null, format: string | null): { name: string; format: ArtifactFormat } {
+  return { name: text(name, "attachment name", 100, safeFilename), format: choice(format, ARTIFACT_FORMATS, "attachment format") };
+}
+
+export function validateInputContent(content: Buffer, format: ArtifactFormat) {
+  if (!content.length) invalid("Attach a nonempty file.");
+  if (automatedCriterion("artifact-format@1", format, content).status !== "passed") invalid(`Attach valid UTF-8 ${format} content.`);
+}
+
+export function settlementProfile(source = process.env.VECTOR_COMPETITIVE_SETTLEMENT_PROFILE) {
+  if (!source) return null;
+  try {
+    if (Buffer.byteLength(source) > 16384) throw new Error();
+    const raw = object(parseStrictJson(source));
+    onlyKeys(raw, ["id", "version", "chainId", "contractAddress", "tokenAddress", "payoutRule", "refundRule", "escalationRule"]);
+    const chainId = raw.chainId;
+    if (chainId !== 31337 && chainId !== 84532) throw new Error();
+    if (process.env.NODE_ENV === "production" && chainId === 31337 && process.env.VECTOR_E2E_MODE !== "true") throw new Error();
+    const contractAddress = text(raw.contractAddress, "contract address", 42, address).toLowerCase();
+    const tokenAddress = text(raw.tokenAddress, "token address", 42, address).toLowerCase();
+    if ([contractAddress, tokenAddress].includes(`0x${"0".repeat(40)}`) || contractAddress === tokenAddress) throw new Error();
+    return {
+      id: text(raw.id, "settlement profile ID", 80, identifier), version: integer(raw.version, "settlement profile version", 1, 1000),
+      chainId, contractAddress, tokenAddress, payoutRule: text(raw.payoutRule, "payout rule", 2000),
+      refundRule: text(raw.refundRule, "refund rule", 2000), escalationRule: text(raw.escalationRule, "escalation rule", 2000),
+    };
+  } catch { throw new PilotError(503, "The deployment's competitive settlement profile is invalid."); }
+}
