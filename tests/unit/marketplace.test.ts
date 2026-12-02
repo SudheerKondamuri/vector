@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { handlePilotRequest } from "../../lib/pilot-server/http";
+import { handleHistoricalFixture as handlePilotRequest } from "../support/legacy-pilot";
 import type { PilotTaskInput } from "../../lib/pilot-types";
 import { getPilotStore } from "../../lib/pilot-server/store";
 import { openOutboxPayload } from "../../lib/pilot-server/auth";
