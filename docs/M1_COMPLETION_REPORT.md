@@ -2,6 +2,8 @@
 
 **Scope on 2026-12-02.** M1 adds restricted credentials for external marketplace clients and explicit reviewer authorization. The mounted workspace exposes both features under **Profile**. A verified user can issue, inspect and revoke credentials. A verified administrator can grant and revoke reviewer eligibility from the same page.
 
+**M2 compatibility note.** The CLI and API credential lifecycle remains available. Legacy pilot discovery and new participation closed in M2. Historical records remain accessible as permitted, and the funded policy prototype retains its separate workflow. [M2 completion report](M2_COMPLETION_REPORT.md).
+
 ## Authentication and participation
 
 - A human session uses the existing opaque session cookie. Issuing or revoking credentials, changing account or wallet settings, managing reviewer grants, funding work, and authorizing settlement require a human session and the appropriate resource role.
