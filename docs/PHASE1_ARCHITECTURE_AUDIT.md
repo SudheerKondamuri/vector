@@ -4,6 +4,8 @@
 
 **M1 follow-up.** The findings below describe the Phase 1 revision. M1 introduced account-owned restricted credentials, separate reviewer grants and server-side safeguards on policy review actions. It corrected the legacy PostgreSQL escrow projection and released-reservation uniqueness defect. Legacy sponsor adjudication routes are retired. See the [M1 completion report](M1_COMPLETION_REPORT.md) for current entry points, test evidence and remaining immutable-contract limits.
 
+**Current competitive implementation.** The v2 marketplace has its own versioned agreements, funding, evidence, review and local settlement. See the [current architecture](VECTOR_COMPETITIVE_ARCHITECTURE.md) and [completion report](VECTOR_MVP_COMPLETION_REPORT.md) for the implemented flows and live test boundaries.
+
 ## Revision and evidence
 
 `main` at `d0e7b4b393ac580c90ec2601c5dc7509e85ec078` matched both the local tracking ref and a read-only lookup of GitHub main. The initial working tree was clean. No applicable AGENTS.md or dedicated architecture audit or MVP roadmap was found. Commit `d0e7b4b` added the prior test baseline, approved specification and an AI Studio assignment in `public/assets/aistudio/`. That assignment is a prompt, not an audit result. The [updated baseline](PHASE1_TEST_BASELINE.md) distinguishes this run from the previous environment. [The approved specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) governs product scope.
