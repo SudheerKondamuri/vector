@@ -1,9 +1,10 @@
 import { accessToken, createInvitation, e2eMailbox, forgotPassword, login, logout, logoutAll, register, resendVerification, resetPassword, sessionCookie, sessionUser, verifyEmail } from "./auth";
 import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access";
-import { authorizeExternalRoute, createApiToken, grantReviewer, listApiTokens, listReviewerGrants, revokeApiToken, revokeReviewer } from "./marketplace-access";
+import { requireMarketplace, authorizeExternalRoute, createApiToken, grantReviewer, listApiTokens, listReviewerGrants, revokeApiToken, revokeReviewer } from "./marketplace-access";
+import { requireSameOrigin } from "./origin";
 import { PilotError } from "./errors";
 import { getPilotStore } from "./store";
-import { archiveTask, createSubmission, createTask, editTask, exportTask, getProfile, getTask, inspectMarketplaceTask, listTasks, marketplaceProfiles, marketplaceTasks, openChallenge, publishTask, recordReport, referenceBundle, releaseTaskReservation, reserveTask, reviewSubmission, submissionArtifact, submissionResult, taskMaterials, updateLedger, updateProfile, verifySubmission } from "./service";
+import { archiveTask, createTask, editTask, exportTask, getProfile, getTask, inspectMarketplaceTask, listTasks, marketplaceProfiles, openChallenge, recordReport, referenceBundle, releaseTaskReservation, reviewSubmission, submissionArtifact, submissionResult, taskMaterials, updateLedger, updateProfile, verifySubmission } from "./service";
 import { createEscrowIntent, getEscrow, recordChallengeTransaction, recordFinalization, recordFunding, recordReleaseRequest } from "./settlement";
 import { object, onlyKeys } from "./validation";
 
@@ -29,22 +30,7 @@ function mutationBoundary(request: Request, external: boolean): void {
   if (type !== "application/json") throw new PilotError(415, "Mutations require Content-Type: application/json.");
   const origin = request.headers.get("origin");
   if (external && !origin && !request.headers.has("cookie") && !request.headers.has("sec-fetch-site")) return;
-  const url = new URL(request.url);
-  // Next may normalize request.url to localhost. Host retains the browser's real authority.
-  // A deployed reverse proxy must explicitly configure its canonical origin, not rely on forwarded headers.
-  let expectedOrigin = process.env.VECTOR_APP_ORIGIN;
-  try {
-    if (expectedOrigin) {
-      const configured = new URL(expectedOrigin);
-      if (!['http:', 'https:'].includes(configured.protocol) || configured.origin !== expectedOrigin) throw new Error("Invalid canonical origin");
-    } else {
-      const authority = request.headers.get("host") ?? url.host;
-      const actual = new URL(`${url.protocol}//${authority}`);
-      if (!["localhost", "127.0.0.1", "[::1]"].includes(actual.hostname) || actual.host !== authority || actual.pathname !== "/" || actual.username || actual.password) throw new Error("Unconfigured host");
-      expectedOrigin = actual.origin;
-    }
-  } catch { throw new PilotError(403, "This host is not configured for the private pilot application."); }
-  if (!origin || origin !== expectedOrigin || request.headers.get("sec-fetch-site") === "cross-site") throw new PilotError(403, "Mutations require a same-origin request.");
+  requireSameOrigin(request);
 }
 
 async function body(request: Request): Promise<unknown> {
@@ -91,6 +77,11 @@ function marketplacePermission(method: string, parts: string[]): MarketplaceScop
     if (["reserve", "release-reservation"].includes(parts[2])) return "reservations:write";
     if (parts[2] === "submissions") return "submissions:write";
   }
+}
+
+async function legacyDiscovery(token?: string): Promise<never[]> {
+  requireMarketplace(await getPilotStore().read(), token, "tasks:read");
+  return [];
 }
 
 /** Framework-independent request entry point, exercised against isolated storage in tests. */
@@ -190,7 +181,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (path === "marketplace/tasks") {
       supportedMethod(request, ["GET"]);
-      return json(await marketplaceTasks(url.searchParams.get("q") || "", token));
+      return json({ tasks: await legacyDiscovery(token) });
     }
     if (path === "marketplace/profiles") {
       supportedMethod(request, ["GET"]);
@@ -198,7 +189,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (path === "tasks") {
       supportedMethod(request, ["GET", "POST"]);
-      return request.method === "GET" ? json(external ? await marketplaceTasks("", token) : await listTasks(token)) : json({ task: await createTask(value, token) }, 201);
+      return request.method === "GET" ? json(external ? { tasks: await legacyDiscovery(token) } : await listTasks(token)) : json({ task: await createTask(value, token) }, 201);
     }
     if (parts[0] === "tasks" && parts.length === 2) {
       supportedMethod(request, ["GET", "PATCH"]);
@@ -210,27 +201,27 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
         supportedMethod(request, ["GET"]);
         return json(await taskMaterials(id, token));
       }
-      if (parts[2] === "publish" || parts[2] === "archive") {
+      if (["publish", "reserve", "submissions"].includes(parts[2])) {
+        supportedMethod(request, ["POST"]);
+        throw new PilotError(410, "Legacy pilot intake is closed. Create a private competitive draft in Workspace.");
+      }
+      if (parts[2] === "archive") {
         supportedMethod(request, ["POST"]);
         empty(value);
-        return json({ task: parts[2] === "publish" ? await publishTask(id, token) : await archiveTask(id, token) });
+        return json({ task: await archiveTask(id, token) });
       }
       if (parts[2] === "ledger") {
         supportedMethod(request, ["PATCH"]);
         return json({ task: await updateLedger(id, value, token) });
       }
-      if (parts[2] === "reserve" || parts[2] === "release-reservation") {
+      if (parts[2] === "release-reservation") {
         supportedMethod(request, ["POST"]);
         empty(value);
-        return json(parts[2] === "reserve" ? { reservation: await reserveTask(id, token) } : await releaseTaskReservation(id, token));
+        return json(await releaseTaskReservation(id, token));
       }
       if (parts[2] === "escrow-intent") {
         supportedMethod(request, ["POST"]);
         return json({ escrow: await createEscrowIntent(id, value, token) }, 201);
-      }
-      if (parts[2] === "submissions") {
-        supportedMethod(request, ["POST"]);
-        return json({ submission: await createSubmission(id, value, token) }, 201);
       }
       if (parts[2] === "export") {
         supportedMethod(request, ["GET"]);
