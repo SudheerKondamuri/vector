@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { MarketplaceProfile, PilotEvidence, PilotEvent, PilotList, PilotSubmission, PilotTask, PilotTaskDetail, PilotTaskInput, PilotUser, ReviewChallenge } from "../pilot-types";
 import { REFERENCE_PATH } from "../pilot-types";
-import { getReferenceBundle, recordExternalEvidence, runReferenceVerification, validatePatch } from "../pilot-verifier";
+import { getReferenceBundle, recordExternalEvidence, runReferenceVerification } from "../pilot-verifier";
 import { calculatePilotLedger } from "../pilot-ledger";
 import { canAcceptSubmission } from "../pilot-eligibility";
-import { capabilityMatch, rankSubmissions } from "../marketplace";
-import { queueTaskInvitation, requireUser } from "./auth";
+import { rankSubmissions } from "../marketplace";
+import { requireUser } from "./auth";
 import { requireMarketplace } from "./marketplace-access";
 import { PilotError } from "./errors";
-import { audit, getPilotStore, manifestHash, sha256, type AuditEvent, type PilotState, type StoredReservation } from "./store";
-import { challengeInput, draftChanges, emptyLedger, externalReport, ledgerInput, profileInput, reviewInput, submissionInput, taskInput, TASK_FIELDS } from "./validation";
+import { audit, getPilotStore, type AuditEvent, type PilotState, type StoredReservation } from "./store";
+import { challengeInput, draftChanges, emptyLedger, externalReport, ledgerInput, profileInput, reviewInput, taskInput, TASK_FIELDS } from "./validation";
 
 function findTask(state: PilotState, id: string): PilotTask {
   const task = state.tasks.find(item => item.id === id);
@@ -81,30 +81,7 @@ function activeReservation(state: PilotState, taskId: string, operatorId: string
   return reservation;
 }
 
-function reserveWithinState(state: PilotState, task: PilotTask, user: PilotUser, now: number): StoredReservation {
-  access(task, user);
-  if (!task.publishedAt || !["open", "review"].includes(task.status)) throw new PilotError(409, "This task is not accepting reservations.");
-  if (Date.parse(task.deadline) <= now) throw new PilotError(409, "The task deadline has passed.");
-  const existing = activeReservation(state, task.id, user.id, now);
-  if (existing) return existing;
-  const active = state.reservations.filter(item => item.taskId === task.id && !item.releasedAt && Date.parse(item.expiresAt) > now).length;
-  const submitted = state.submissions.filter(submission => submission.taskId === task.id).length;
-  if (submitted + active >= task.maxSubmissions) throw new PilotError(409, "The task has no remaining submission reservations.");
-  const createdAt = new Date(now).toISOString();
-  const reservation: StoredReservation = { id: randomUUID(), taskId: task.id, operatorId: user.id, expiresAt: new Date(Math.min(Date.parse(task.deadline), now + 24 * 60 * 60 * 1000)).toISOString(), createdAt };
-  state.reservations.push(reservation);
-  return reservation;
-}
 
-export async function reserveTask(id: string, token?: string): Promise<StoredReservation> {
-  return getPilotStore().mutate(state => {
-    const { user } = requireMarketplace(state, token, "reservations:write");
-    const task = findTask(state, id);
-    const reservation = reserveWithinState(state, task, user, Date.now());
-    audit(state, user, task.id, "task.reserved", `Task reserved through ${reservation.expiresAt}.`);
-    return reservation;
-  });
-}
 
 export async function releaseTaskReservation(id: string, token?: string): Promise<{ released: true }> {
   return getPilotStore().mutate(state => {
@@ -160,18 +137,6 @@ export async function marketplaceProfiles(query: string, token?: string): Promis
   return { profiles: state.profiles.filter(profile => profile.availability !== "hidden" && (!normalized || [profile.handle, profile.bio, ...profile.capabilities].some(value => value.toLowerCase().includes(normalized)))) };
 }
 
-export async function marketplaceTasks(query: string, token?: string) {
-  const state = await getPilotStore().read();
-  const { user, credential } = requireMarketplace(state, token, "tasks:read");
-  const profile = profileFor(state, user);
-  const normalized = query.trim().toLowerCase();
-  const tasks = state.tasks.filter(task => {
-    if ((credential && Date.parse(task.deadline) <= Date.now()) || !["open", "review"].includes(task.status) || (task.inviteEmails.length > 0 && !task.inviteEmails.includes(user.email))) return false;
-    if (normalized && ![task.title, task.description, task.target, task.constraints].some(value => value.toLowerCase().includes(normalized))) return false;
-    return credential || profile.capabilities.length === 0 || capabilityMatch(task, profile).matched.length > 0;
-  }).sort((left, right) => (credential ? 0 : capabilityMatch(right, profile).score - capabilityMatch(left, profile).score) || right.updatedAt.localeCompare(left.updatedAt));
-  return { tasks: tasks.map(task => credential ? marketplaceTask(task) : visibleTask(state, task, user)) };
-}
 
 function marketplaceTask(task: PilotTask) {
   const { id, title, description, status, fixture, repoUrl, baseCommit, target, scopePaths, constraints,
@@ -184,11 +149,20 @@ function requireMarketplaceTask(task: PilotTask, user: PilotUser) {
   if (!task.publishedAt || !task.manifestHash || !canAccess(task, user)) throw new PilotError(404, "Task not found.");
 }
 
+function requireHistoricalParticipation(state: PilotState, task: PilotTask, user: PilotUser) {
+  requireMarketplaceTask(task, user);
+  if (task.ownerId !== user.id
+    && !state.submissions.some(item => item.taskId === task.id && item.operatorId === user.id)
+    && !state.reservations.some(item => item.taskId === task.id && item.operatorId === user.id)) {
+    throw new PilotError(404, "Task not found.");
+  }
+}
+
 export async function taskMaterials(id: string, token?: string) {
   const state = await getPilotStore().read();
   const { user } = requireMarketplace(state, token, "tasks:read");
   const task = findTask(state, id);
-  requireMarketplaceTask(task, user);
+  requireHistoricalParticipation(state, task, user);
   const snapshot = task.fixture === "reference" ? getReferenceBundle() : null;
   return { task: marketplaceTask(task), ...(snapshot ? { source: snapshot.source, sourcePath: REFERENCE_PATH } : {}) };
 }
@@ -214,7 +188,7 @@ export async function inspectMarketplaceTask(id: string, token?: string) {
   const state = await getPilotStore().read();
   const { user } = requireMarketplace(state, token, "tasks:read");
   const task = findTask(state, id);
-  requireMarketplaceTask(task, user);
+  requireHistoricalParticipation(state, task, user);
   return { task: marketplaceTask(task) };
 }
 
@@ -246,26 +220,6 @@ export async function editTask(id: string, value: unknown, token?: string): Prom
   });
 }
 
-export async function publishTask(id: string, token?: string): Promise<PilotTask> {
-  return getPilotStore().mutate(state => {
-    const user = requireUser(state, token);
-    const task = findTask(state, id);
-    owner(task, user);
-    if (task.status !== "draft" || task.manifestHash) throw new PilotError(409, "Only an unpublished draft can be published.");
-    if (Date.parse(task.deadline) <= Date.now()) throw new PilotError(400, "Set a future deadline before publishing.", { deadline: "The publication deadline must be in the future." });
-    task.manifestHash = manifestHash(task);
-    task.status = "open";
-    task.publishedAt = new Date().toISOString();
-    task.updatedAt = task.publishedAt;
-    for (const email of task.inviteEmails) {
-      if (!state.users.some(candidate => candidate.email === email) && !state.invitations.some(invitation => invitation.email === email && !invitation.usedAt && Date.parse(invitation.expiresAt) > Date.now())) {
-        queueTaskInvitation(state, email, task.id, user.name);
-      }
-    }
-    audit(state, user, task.id, "task.published", `Task published with immutable manifest ${task.manifestHash}. No funds were transferred.`);
-    return task;
-  });
-}
 
 export async function archiveTask(id: string, token?: string): Promise<PilotTask> {
   return getPilotStore().mutate(state => {
@@ -293,34 +247,6 @@ export async function updateLedger(id: string, value: unknown, token?: string): 
   });
 }
 
-export async function createSubmission(id: string, value: unknown, token?: string): Promise<PilotSubmission> {
-  const input = submissionInput(value);
-  return getPilotStore().mutate(state => {
-    const { user } = requireMarketplace(state, token, "submissions:write");
-    const task = findTask(state, id);
-    access(task, user);
-    if (!["open", "review"].includes(task.status) || !task.manifestHash) throw new PilotError(409, "This task is not accepting submissions.");
-    if (Date.parse(task.deadline) <= Date.now()) throw new PilotError(409, "The submission deadline has passed.");
-    if (input.baseCommit !== task.baseCommit) throw new PilotError(400, "The submission must use the published base commit.", { baseCommit: "Base commit does not match the immutable task." });
-    try { validatePatch(input.patch, task.scopePaths); }
-    catch { throw new PilotError(400, "The patch is invalid or outside the declared scope.", { patch: "Use a supported unified Solidity diff that changes only the published scope." }); }
-    const artifactHash = sha256(input.patch);
-    if (state.submissions.some(submission => submission.taskId === task.id && submission.artifactHash === artifactHash)) throw new PilotError(409, "This patch has already been submitted to the task.");
-    if (state.submissions.filter(submission => submission.taskId === task.id).length >= task.maxSubmissions) throw new PilotError(409, "The published submission cap has been reached.");
-    const now = new Date().toISOString();
-    const reservation = activeReservation(state, task.id, user.id, Date.parse(now)) ?? reserveWithinState(state, task, user, Date.parse(now));
-    const submission: PilotSubmission = { ...input, id: randomUUID(), taskId: task.id, operatorId: user.id, operatorName: user.name, artifactHash, status: "received", createdAt: now, updatedAt: now };
-    state.submissions.push(submission);
-    reservation.releasedAt = now;
-    if (task.fixture === "external") {
-      state.jobs.push({ id: randomUUID(), taskId: task.id, submissionId: submission.id, status: "queued", attempts: 0, maxAttempts: 3, availableAt: now });
-    }
-    task.status = "review";
-    task.updatedAt = now;
-    audit(state, user, task.id, "submission.created", `Submission ${submission.id} received with artifact ${artifactHash}.`, user.id);
-    return submission;
-  });
-}
 
 export async function verifySubmission(id: string, token?: string): Promise<PilotSubmission> {
   // Run the trusted, fixed reference verifier outside the storage transaction. Recheck authorization and state when saving.
