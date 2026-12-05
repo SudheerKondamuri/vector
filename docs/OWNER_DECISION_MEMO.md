@@ -1,20 +1,22 @@
 # Owner decision memo
 
-Date: 2026-12-05. Status: **for owner decision. Nothing here is approved.**
+Date: 2026-12-05. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. The other items remain open for owner decision.**
 
-This memo collects the open product and financial decisions that stand between the local competitive MVP and a Base Sepolia pilot. For each one it records what the code does today, the options, a recommendation and what the decision blocks. The recommendations are input to the owner, not decisions. The code keeps every item below unresolved: U-1 and U-2 stay fixture-only, and the U-8 limits stay opt-in and off.
+This memo collects the open product and financial decisions that stand between the local competitive MVP and a Base Sepolia pilot. For each one it records what the code does today, the options, a recommendation and what the decision blocks. The recommendations are input to the owner, not decisions. The code keeps every item below unresolved: U-1 and U-2 stay fixture-only, and the U-8 limits stay opt-in and off. *(Superseded 2026-12-05 for U-1, U-2, P2-7 and U-8: see each section's "Decision" and "Implemented" notes. The original analysis is kept below as the record.)*
 
-Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1 to U-8), [Phase 2 progress](PHASE2_PROGRESS.md) (P2-1 to P2-8), `contracts/src/VectorCompetitionEscrow.sol`.
+A provisional MVP policy is a deliberately simple mechanism approved so that Vector can be evaluated as a working system. It is not a final long-term decision. Each policy has a versioned ID in `lib/competitive/policies.ts` and is sealed into every newly committed manifest as the set `vector-mvp-provisional@1`. A later version cannot change an existing agreement. The [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (Sections 5.1 and 6) separates these policies from the permanent requirements. Implementation notes: [MVP_POLICIES_PROGRESS.md](MVP_POLICIES_PROGRESS.md).
+
+Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1 to U-8), [Phase 2 progress](PHASE2_PROGRESS.md) (P2-1 to P2-8), `contracts/src/VectorCompetitionEscrow.sol`, `lib/competitive/policies.ts`.
 
 ## Summary
 
 | # | Decision | Today | Blocks | Recommendation |
 |---|---|---|---|---|
-| U-2 | Who signs settlement | Primary reviewer signs, then the backup after one stage (fixture) | Base Sepolia, any real funds | Keep (a): appointed reviewers sign, no platform key |
-| U-1 | Terminal fallback if nobody settles | Test-only refund to sponsor after 30 days, outcome `unresolved` | Base Sepolia, any real funds | (a): time-locked sponsor refund, with an explicit grace period |
-| P2-1 | Submission whose verification never resolves | Selection stays pending; U-1 path applies | Liveness of affected tasks | Decide together with U-1 |
-| P2-7 | Can a reviewer overturn automated results | Challenges filed and heard; only dismissal allowed | Spec 2.9 completeness | Allow upholding by the independent reviewer, with a recorded reason |
-| U-8 | Re-entry and entry limits | Off by default; opt-in env limits exist | Public pilot fairness | Turn on a small per-task cap and cool-down for the pilot |
+| U-2 | Who signs settlement | **Decided 2026-12-05 (provisional): `reviewer-signature@1`.** Appointed reviewers sign; any party executes; no platform key | Nothing in code. Base Sepolia deployment still needs credentials and the owner's go-ahead | Done |
+| U-1 | Terminal fallback if nobody settles | **Decided 2026-12-05 (provisional): `sponsor-refund-after-reviewer-timeout@1`.** Anyone can refund the sponsor from challenge end + 48 hours | As U-2 | Done |
+| P2-1 | Submission whose verification never resolves | Selection stays pending. The task ends in the U-1 timeout refund unless resolved otherwise | Liveness of affected tasks | Still open. The U-1 refund now bounds the stall |
+| P2-7 | Can a reviewer overturn automated results | **Decided 2026-12-05 (provisional): `reviewer-evidence-correction@1`.** Reviewers invalidate evidence and re-run it, or declare it unrecoverable; they never set a result | Nothing | Done |
+| U-8 | Re-entry and entry limits | **Decided 2026-12-05 (provisional): `per-task-reservation-limits@1`.** Optional per-task limits, sealed at commitment; env limits removed | Nothing | Done |
 | U-6 | `/arena` simulation pages | Mounted, `noindex` | Public demo clarity | (b): redirect them to `/workspace` and archive the simulation |
 | U-5 | Registration mode | Invite-only in production | Public pilot onboarding | Confirm invite-only for the pilot |
 | U-4 | Artifact storage | PostgreSQL `bytea`, 1 MiB per file | Larger datasets | Confirm PostgreSQL for the pilot; revisit above ~1 MiB |
@@ -33,6 +35,10 @@ Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1
 
 **Blocks.** Base Sepolia deployment and any non-fixture funds.
 
+**Decision (2026-12-05, provisional MVP policy).** Only appointed independent reviewers may authorize settlement. Vector must not hold a platform-controlled settlement signing key. Outcome determination, settlement authorization and transaction execution stay separate. The architecture stays extensible for future decentralized authorization and Chainlink-based automation, which are not implemented now.
+
+**Implemented as `reviewer-signature@1`.** The active reviewer freezes the resolution, then signs its EIP-712 typed data from their own wallet through `POST /settlements/:taskId/plan`. Vector verifies the signature against the reviewer wallet committed in the escrow. It records the authorization in `vector_competitive_settlement_authorizations` (migration 014, immutable, one per stage) and notifies the sponsor and entrants (`settlement-authorized`). `GET /settlements/:taskId` returns the live authorization with its executable transaction until the signer's stage ends on chain. Any party, for example the winner, broadcasts it. The reviewer never has to. The contract (`vector-competition-escrow/2`) accepts the primary's signature in the 24 hours after the challenge window and the backup's in the next 24 hours. The sponsor shortcut from option (a) was not added.
+
 ## U-1: terminal fallback (financial)
 
 **Question.** What happens to the escrow if neither reviewer settles in time?
@@ -47,11 +53,17 @@ Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1
 
 **Blocks.** Base Sepolia deployment and any non-fixture funds.
 
+**Decision (2026-12-05, provisional MVP policy).** Allow a time-locked sponsor refund after both reviewer windows expire without settlement. Disclose the condition and its fairness limitations in the immutable agreement before participation. Prevent premature refunds, unauthorized payouts and duplicate settlement.
+
+**Implemented as `sponsor-refund-after-reviewer-timeout@1`.** The test-only `recoverUnresolved` and its 30-day grace period are gone. `refundAfterReviewerTimeout(id)` can be called by anyone from `challengeEnd + 2 days`. That is exactly when `settle` stops being accepted, so there is no overlap and no gap. The function pays only the sponsor and sets the terminal status `TimeoutRefunded` (4). Terminal states are final, so a refund cannot follow a settlement or be repeated, and a settlement cannot follow a refund. The safety and liveness questions above are answered as follows. Anyone can trigger the refund, at the backup window's end at the earliest. The sponsor receives the reward and entrants receive nothing. It cannot be front-run into a payout, because no payout is accepted from that instant. The manifest's `policies.fallback` discloses the time and three limitations, and discovery shows them before reservation. API: `POST /settlements/:taskId/fallback` (409 `fallback-not-available` before, `already-settled` after). Settlement status `timeout-refunded`, lifecycle phase `timeout-refunded`. After both windows, the phase is `resolution-overdue` even with a frozen resolution. CLI: `vector settlement fallback TASK_ID`. The mitigation of showing reviewer response history was not implemented.
+
 ## P2-1: verification that never resolves
 
 **Question.** If a submission's automated verification stays `unresolved` after all automatic and manual retries (an infrastructure failure, not a failed criterion), is it eligible?
 
 **Today.** The selection stays pending. Vector neither disqualifies the submission nor treats it as eligible. The task then reaches the U-1 path.
+
+**Status 2026-12-05.** Still open. U-1 was decided, so a task blocked by unresolved verification now ends in the reviewer-timeout refund instead of staying locked. P2-7 adds a way for the reviewer to re-run defective verification or declare it unrecoverable. An unrecoverable verification still leaves the selection pending.
 
 **Recommendation.** Decide with U-1. A workable rule: an unresolved submission is excluded from automatic selection, the participant is notified, and the participant may challenge. The alternative, letting it block the task, gives any participant whose submission breaks the verifier the power to stall a task.
 
@@ -63,6 +75,10 @@ Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1
 
 **Recommendation.** Allow the appointed independent reviewer to uphold them, with a recorded reason of at least the existing length, and include the override in the frozen resolution and the audit history. Automated checks can be wrong (a misconfigured criterion, a flaky test), and today the only remedy is none. Upholding still needs the reviewer's signature (U-2), so no new authority is created.
 
+**Decision (2026-12-05, provisional MVP policy).** Independent reviewers may invalidate demonstrably incorrect verification evidence and authorize re-execution. They cannot arbitrarily override deterministic verification results. Original evidence, correction history and verification provenance are preserved. Infrastructure failures are not treated as submission failures. Fundamentally defective or unrecoverable verification remains explicitly unresolved. This replaces the recommendation above: reviewers do not uphold an automated result directly.
+
+**Implemented as `reviewer-evidence-correction@1`.** `POST /reviews/:taskId/corrections` takes `{ submissionId, disposition: re-execute | unrecoverable, basis, reason }`. The basis is one of `replay-mismatch`, `environment-defect`, `adapter-defect` or `infrastructure-defect`. Only the active reviewer can call it, over a human session, during their window, before the resolution is frozen and once verification has finished, at most twice per submission. Corrections are stored in `vector_competitive_corrections` (migration 014, immutable, one per receipt). Re-execute invalidates the current receipt and requeues the same bytes. The old receipt is kept and marked `invalidated`, and the criteria show `re-executing` meanwhile. Unrecoverable leaves the job unresolved, blocks retries (`verification-unrecoverable`) and keeps the criteria `unresolved`, so the selection stays pending. Upholding a rejection challenge on an automated criterion requires a `basis` and records a re-execute correction. A computed selection still cannot be upheld (`override-not-authorized`). Agreements committed before the policy keep dismiss-only. CLI: `vector review correct`.
+
 ## U-8: competitive participation rules
 
 **Question.** How many active and completed entries may one account have per task, and when may it re-enter after release or expiry?
@@ -72,6 +88,10 @@ Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1
 **Risk if left open.** One account can repeatedly reserve and release to hold capacity away from others (reservation hoarding).
 
 **Recommendation for the pilot.** At most 3 reservations per account per task and a 15-minute cool-down after a release or expiry. Both are configuration only; no code change is needed.
+
+**Decision (2026-12-05, provisional MVP policy).** Reservation limits and cooldowns must be configurable per task. They become immutable when the agreement is committed and apply consistently across all credentials of the same account. No universal participation restriction is imposed silently.
+
+**Implemented as `per-task-reservation-limits@1`.** The draft field `participation { maxReservationsPerAccount (1–1000), cooldownMinutes (0–1440) }` is optional, and both values default to no limit. It is sealed into the manifest's `policies.participation` at commitment. Reservations are counted per account across its sessions and API credentials. The API returns `409 reservation-limit` and `429 reservation-cooldown` with `Retry-After`. Discovery returns `policies`, so the terms are visible before reservation. The environment settings `VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK` and `VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS` are removed, and the configuration check reports them as unsupported. The 3-per-task and 15-minute values above are not defaults. Each sponsor chooses per task.
 
 ## U-6: legacy simulation pages
 
@@ -88,6 +108,6 @@ Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1
 
 ## Suggested order
 
-1. U-2, then U-1 (with P2-1). Together they unblock a Base Sepolia deployment plan, which itself needs separate approval.
-2. P2-7 and U-8, before inviting outside participants.
+1. ~~U-2, then U-1 (with P2-1).~~ U-1 and U-2 were decided on 2026-12-05 (provisional). P2-1 is still open. Base Sepolia deployment tooling and a runbook exist ([BASE_SEPOLIA_DEPLOYMENT.md](BASE_SEPOLIA_DEPLOYMENT.md)). Deploying needs the owner's RPC endpoint, a testnet-only deployer key and the owner's go-ahead.
+2. ~~P2-7 and U-8, before inviting outside participants.~~ Decided on 2026-12-05 (provisional).
 3. U-6, U-5, U-4, U-7 and U-3: confirmations that can be given at once.

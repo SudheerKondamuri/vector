@@ -7,12 +7,13 @@ The steps are:
 1. Start a local stack.
 2. Create a credential and link a payout wallet.
 3. Discover a task.
-4. Inspect the task and its manifest hash.
+4. Inspect the task, its agreement terms and its manifest hash.
 5. Reserve a slot and download the inputs.
 6. Check and submit artifacts.
 7. Check verification, export the evidence and replay it.
 8. Read notifications.
 9. Follow review and settlement, and challenge if needed.
+10. Execute a reviewer's settlement authorization, or the timeout refund.
 
 To try it without a sponsor, seed the local stack: `node scripts/competitive-seed.mjs ACCESS_JSON` (see the owner testing guide). It funds a data task and, when the sandbox is configured, a code task, and it writes an operator credential next to the access file.
 
@@ -50,13 +51,22 @@ node cli/vector.ts capability list   # verification methods this deployment can 
 node cli/vector.ts task list         # funded, open tasks (GET /discovery)
 ```
 
-## 4. Inspect the task and its manifest hash
+## 4. Inspect the task, its agreement terms and its manifest hash
 
 ```sh
 node cli/vector.ts task inspect TASK_ID
 ```
 
 Read the objective, scope, deliverables, criteria, selection rule, deadline and reward. `reward.atomic` is the exact amount in token base units. `reward.display` is the same amount formatted for people. `manifestHash` is the SHA-256 of the committed agreement. You accept that exact agreement when you reserve.
+
+Read `policies` before you reserve. It holds the agreement's provisional MVP policies (set `vector-mvp-provisional@1`), sealed in the manifest. They cannot change after commitment:
+
+- `participation`: how often your account may reserve this task (`maxReservationsPerAccount`, `null` for unlimited) and the cool-down after a released or lapsed reservation (`cooldownSeconds`). The limits count your whole account, every credential and browser session together. Issuing another credential does not give you more reservations.
+- `settlement`: only the appointed independent reviewer active in the current window can authorize payment, by signing the frozen resolution. Any party, including you, can execute that authorization. Vector holds no settlement key.
+- `fallback`: if no settlement has been executed by `availableAt` (the end of the backup reviewer's window), anyone can return the full reward to the sponsor, and from that moment no winner can be paid. Read `limitations`. A valid winning submission can go unpaid if both reviewers fail to act.
+- `correction`: the active reviewer may invalidate demonstrably incorrect automated evidence and re-run verification, or declare it unrecoverable. A reviewer never sets a result.
+
+If `policies` is `null`, the agreement was committed before policies were recorded: no reservation limits and no corrections. Workspace shows the same terms under **Agreement terms** on the task page, above **Reserve slot**.
 
 ## 5. Reserve a slot and download the inputs
 
@@ -72,7 +82,7 @@ A reservation lasts 30 minutes or until the submission deadline, whichever is ea
 
 The manifest and the inputs are available only while you hold a reservation. The CLI checks the manifest bytes against the `X-Vector-Manifest-SHA256` header and the task ID. It checks every input's size and SHA-256 against the manifest. Any mismatch stops the CLI with exit 7.
 
-If the deployment configured reservation limits, you may see the code `reservation-limit` (exit 5) or `reservation-cooldown` (exit 6, with `retryAfter`).
+If the agreement sets reservation limits, you may see the code `reservation-limit` (exit 5) when your account has used its reservations, or `reservation-cooldown` (exit 6, with `retryAfter` in seconds) right after a release or lapse. Releasing a slot does not return a reservation to your allowance. *(Earlier deployment-wide limits set by environment variables are removed. Limits now come only from the task's agreement.)*
 
 ## 6. Check and submit artifacts
 
@@ -123,11 +133,13 @@ VECTOR_SANDBOX_IMAGE=node@sha256:<digest> node cli/vector.ts evidence replay-com
 
 If the sandbox itself fails, for example because the image is missing, the replay exits 8 with `replay_inconclusive`. A sandbox failure is not reported as a mismatch.
 
-If verification ends `unresolved` after repeated infrastructure errors, and the operator has repaired the cause, request a retry:
+An infrastructure failure is recorded as an execution error, never as a failed criterion. If verification ends `unresolved` after repeated infrastructure errors, and the operator has repaired the cause, request a retry:
 
 ```sh
 node cli/vector.ts submission retry SUBMISSION_ID --reason "The sandbox image was reloaded on the worker host."
 ```
+
+If the appointed reviewer corrected your evidence, `submission status` shows it under `verification.corrections`. After a re-execute correction, the old receipt stays in `receipts` with `invalidated: true` in its attempt, and verification runs again on the same bytes. Export the new `currentEvidence` once it completes. After an unrecoverable declaration, `currentEvidence` is `null`, and a retry is refused with `verification-unrecoverable` (exit 5).
 
 ## 8. Read notifications
 
@@ -156,9 +168,17 @@ node cli/vector.ts challenge open SUBMISSION_ID --target-submission WINNER_ID --
 node cli/vector.ts challenge open SUBMISSION_ID --reason "..."
 ```
 
-`SUBMISSION_ID` is always your own submission. Challenges of automated results can be filed and are answered by the appointed reviewer, but in this MVP they can only be dismissed, not upheld (open decision P2-7).
+`SUBMISSION_ID` is always your own submission.
 
-After the review and challenge windows, the appointed reviewer freezes the resolution and settles it from their own wallet. You can follow settlement as a participant:
+What a challenge to an automated criterion can achieve depends on the agreement's `policies.correction`:
+
+- With `reviewer-evidence-correction@1`, the reviewer either dismisses it or upholds it. Upholding does **not** pass the criterion. It invalidates the receipt and re-runs verification on your same submitted bytes (`effect: "re-execution-queued"`). The new evaluation decides the result. A correct but unwelcome result will be reproduced. Challenge only when the evidence is demonstrably wrong, for example when replay disagrees with the receipt, or the environment, adapter or infrastructure was defective. Explain which in your reason.
+- Without policies (`policies: null`), such a challenge can only be dismissed.
+- A challenge to a selection computed from the committed rule (best measured result, first valid) can never be upheld. If the evidence behind it is wrong, challenge the evidence.
+
+*(Superseded: "in this MVP they can only be dismissed, not upheld (open decision P2-7)". P2-7 was approved on 2026-12-05 as a provisional policy.)*
+
+After the review and challenge windows, the appointed reviewer freezes the resolution and signs a settlement authorization from their own wallet. The reviewer does not have to send the transaction. Any party can, including you (section 10). You can follow settlement as a participant:
 
 ```sh
 node cli/vector.ts settlement status TASK_ID
@@ -166,6 +186,24 @@ node cli/vector.ts settlement reconcile TASK_ID
 node cli/vector.ts task history TASK_ID --output ./history.json
 ```
 
-`settlement status` is read-only. It shows `awaiting-reconciliation` until the terminal chain receipt is recorded, either by the worker or by `settlement reconcile`. After that, it shows `paid`, `refunded` or `unresolved`. A `503` with `retryAfter` means the chain was not reachable. Wait that many seconds, then try again.
+`settlement status` is read-only. It shows `awaiting-reconciliation` until the terminal chain receipt is recorded, either by the worker or by `settlement reconcile`. After that, it shows `paid`, `refunded` or `timeout-refunded`. A `503` with `retryAfter` means the chain was not reachable. Wait that many seconds, then try again.
 
 Challenges can also be filed in Workspace (**Participation history → Evidence and outcome**) or through `POST /reviews/:taskId/challenge` (see the API reference).
+
+## 10. Execute a reviewer's settlement authorization, or the timeout refund
+
+Under `reviewer-signature@1`, signing and sending are separate. Once the active reviewer has signed, `settlement status` shows `authorization`:
+
+```json
+{ "authorization": { "stage": "primary", "signer": "0x…", "validUntil": "…", "transaction": { "to": "0xESCROW", "data": "0x…" } } }
+```
+
+If you won, you do not have to wait for anyone. Send `transaction` from any wallet you control on the task's chain (`chainId` in the same response) before `validUntil`. The escrow pays the reward only to the payout wallet committed in the resolution, whoever sends it. You pay the gas. Then run `settlement reconcile TASK_ID` until it shows `paid`. In Workspace, **Execute settlement** on the review page does the same with an injected wallet. An authorization expires when its reviewer's window ends on chain. After that, the contract refuses it, and only the backup reviewer (in the second window) can sign a new one.
+
+If both reviewer windows end without an executed settlement, the agreement's `fallback` applies:
+
+```sh
+node cli/vector.ts settlement fallback TASK_ID
+```
+
+It returns `{ policy, availableAt, recipient, transaction }`. `recipient` is always the sponsor. The command is open to any party to the task, and the escrow accepts the refund from any sender. Before `availableAt` the command fails with `fallback-not-available`. After any settlement it fails with `already-settled`. Once the refund is recorded, `settlement status` shows `timeout-refunded`. That status makes no ruling on whether any submission was eligible.
