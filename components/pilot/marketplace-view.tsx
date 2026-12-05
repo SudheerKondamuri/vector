@@ -163,10 +163,10 @@ export function ProfileAccessView({ user, onSignedOut, onSessionExpired }: { use
         </div>
         <fieldset className="vp-detail-fieldset" disabled={saving}>
           <legend>Permissions</legend>
-          {MARKETPLACE_SCOPES.map(scope => <div key={scope}><label><input type="checkbox" checked={scopes.includes(scope)} onChange={event => {
+          <div className="vp-scope-list">{MARKETPLACE_SCOPES.map(scope => <label key={scope}><input type="checkbox" checked={scopes.includes(scope)} onChange={event => {
             const checked = event.target.checked;
             setScopes(previous => checked ? [...previous, scope] : previous.filter(item => item !== scope));
-          }} /> {scope}</label></div>)}
+          }} /> <code>{scope}</code></label>)}</div>
         </fieldset>
         <button className="vp-button-secondary" type="submit" disabled={saving || !tokenName.trim() || !scopes.length}>Create credential</button>
       </form>

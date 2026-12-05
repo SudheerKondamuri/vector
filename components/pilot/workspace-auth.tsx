@@ -127,7 +127,7 @@ export function WorkspaceAuth({ onSignedIn, notice, initialInvitationToken }: { 
             <span className="vp-auth-proof-connector" aria-hidden="true" />
             <div><span className="vp-auth-proof-icon vp-auth-proof-lime"><Check size={19} aria-hidden="true" /></span><strong>Decide</strong><small>A human review, on the record</small></div>
           </div>
-          <div className="vp-auth-story-foot"><span>VECTOR / WORKSPACE 01</span><Link href="/arena">Explore the simulation <ArrowUpRight size={14} aria-hidden="true" /></Link></div>
+          <div className="vp-auth-story-foot"><span>VECTOR / WORKSPACE 01</span><Link href="/">About Vector <ArrowUpRight size={14} aria-hidden="true" /></Link></div>
         </section>
 
         <section className="vp-auth-card vp-panel" aria-labelledby="vp-auth-title">

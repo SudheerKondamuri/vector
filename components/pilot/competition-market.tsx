@@ -2,15 +2,25 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ADAPTER_LABELS } from "@/lib/verification/methods";
+import { PhaseBadge, StageTimeline, When, type LifecycleView } from "./lifecycle-view";
 
 const api = "/api/marketplace/v2";
 const market = "/workspace?view=discover";
 type Provider = { request: (input: { method: string; params?: unknown[] }) => Promise<unknown> };
 type Plan = { from: string; chainId: number; approval: { to: string; data: string } | null; funding: { to: string; data: string } };
 type Offer = { id: string; title: string; objective: string; scope: string; availableSlots: number; capacity: number; rewardAtomic: string;
+  reward: { display: string }; mode: "automatic" | "sponsor-reviewed" | "hybrid"; schedule: LifecycleView["schedule"];
+  selection: { method: string }; criteria: { id: string; description: string; method: keyof typeof ADAPTER_LABELS }[];
   submissionDeadline: string; manifestHash: string; deliverables: { name: string; format: string }[] };
 type Reservation = { id: string; taskId: string; payoutAddress: string; expiresAt: string; state: string };
-type Appointment = { id: string; title: string; manifestHash: string; accepted: boolean };
+type Entry = Reservation & { title: string; submissionId: string | null; verification: string | null; escalated: boolean | null;
+  outcome: "won" | "not-selected" | null; lifecycle: LifecycleView };
+type Appointment = { id: string; title: string; manifestHash: string; accepted: boolean; role: "primary" | "backup"; lifecycle: LifecycleView };
+const modes = { automatic: "Automatic verification", "sponsor-reviewed": "Sponsor-reviewed", hybrid: "Automatic and sponsor-reviewed" };
+const selections: Record<string, string> = { "first-valid": "First valid entry", "best-measured": "Best measured result", "sponsor-choice": "Sponsor choice" };
+const reservationStates: Record<string, string> = { active: "Reserved", consumed: "Submitted", released: "Released", expired: "Reservation expired" };
+const verificationStates: Record<string, string> = { queued: "Verification queued", running: "Verifying", complete: "Verified", unresolved: "Verification unresolved" };
 const reviewLink = (id: string) => `/workspace?view=review&review=${id}`;
 
 export async function marketRequest<T>(path: string, data?: object, signal?: AbortSignal): Promise<T> {
@@ -99,6 +109,11 @@ export function FundingPanel({ id }: { id: string }) {
   }, [path, setError]);
 
   const refresh = async () => setFunding(await marketRequest(path));
+  // Recording confirmations is an explicit action; reading funding status never writes.
+  const confirm = async () => {
+    if (funding?.status !== "awaiting-funding") await marketRequest(`/settlements/${id}/reconcile`, {}).catch(() => undefined);
+    await refresh();
+  };
   const status = funding?.status ?? "";
   if (funding && !funding.enabled) return null;
   return <section className="vp-panel vp-detail-section"><h2>Reward funding</h2>
@@ -114,9 +129,9 @@ export function FundingPanel({ id }: { id: string }) {
         if (address !== plan.from || plan.chainId !== 31337) throw new Error("Use the linked sponsor wallet on the local chain.");
         if (plan.approval) await sendCompetitiveTransaction(provider, address, plan.approval);
         setHash(await sendCompetitiveTransaction(provider, address, plan.funding));
-        await refresh();
+        await confirm();
       })}>{busy ? "Waiting…" : "Fund with wallet"}</button>}
-      <button className="vp-button-secondary" disabled={busy} onClick={() => void run(refresh)}>Check confirmation</button>
+      <button className="vp-button-secondary" disabled={busy} onClick={() => void run(confirm)}>Check confirmation</button>
       {status === "confirmed" && <Link href={`${market}&opportunity=${id}`} className="vp-text-button">View marketplace task</Link>}
       {["confirmed", "paid", "refunded", "unresolved"].includes(status) && <Link href={reviewLink(id)} className="vp-text-button">Submissions and settlement</Link>}
     </div>
@@ -126,7 +141,7 @@ export function FundingPanel({ id }: { id: string }) {
 export function CompetitionMarket({ id, history }: { id: string | null; history: boolean }) {
   const [offers, setOffers] = useState<Offer[]>();
   const [detail, setDetail] = useState<{ task: Offer; reservation: Reservation | null }>();
-  const [entries, setEntries] = useState<(Reservation & { title: string; submissionId: string | null })[]>();
+  const [entries, setEntries] = useState<Entry[]>();
   const [inputs, setInputs] = useState<{ id: string; name: string; sha256: string }[]>();
   const [uploads, setUploads] = useState<Record<string, File>>({});
   const { error, setError, busy, run } = useAction();
@@ -137,7 +152,7 @@ export function CompetitionMarket({ id, history }: { id: string | null; history:
     const signal = controller.signal;
     async function read() {
       if (id) setDetail(await marketRequest<{ task: Offer; reservation: Reservation | null }>(path, undefined, signal));
-      else if (history) setEntries((await marketRequest<{ reservations: NonNullable<typeof entries> }>("/participation", undefined, signal)).reservations);
+      else if (history) setEntries((await marketRequest<{ reservations: Entry[] }>("/participation", undefined, signal)).reservations);
       else setOffers((await marketRequest<{ tasks: Offer[] }>(path, undefined, signal)).tasks);
     }
     read().catch(error => { if (!signal.aborted) setError(error.message); });
@@ -154,11 +169,16 @@ export function CompetitionMarket({ id, history }: { id: string | null; history:
     {error && <p className="vp-error" role="alert">{error}</p>}
     {id ? !detail ? !error && <p role="status">Loading task…</p> : <section className="vp-panel vp-detail-section">
       <h2>Task brief</h2><p>{task?.objective}</p><p>{task?.scope}</p>
-      <dl className="vp-detail-metadata"><div><dt>Reward (token base units)</dt><dd>{task?.rewardAtomic}</dd></div>
+      <dl className="vp-detail-metadata"><div><dt>Reward</dt><dd>{task?.reward.display}</dd></div>
         <div><dt>Open slots</dt><dd>{task?.availableSlots} / {task?.capacity}</dd></div>
-        <div><dt>Submission deadline</dt><dd>{new Date(task!.submissionDeadline).toLocaleString()}</dd></div></dl>
+        <div><dt>Evaluation</dt><dd>{task && modes[task.mode]}</dd></div>
+        <div><dt>Selection</dt><dd>{task && (selections[task.selection.method] ?? task.selection.method)}</dd></div>
+        <div><dt>Submission deadline</dt><dd>{task && <When iso={task.submissionDeadline} />}</dd></div></dl>
       <h3>Deliverables</h3><ul>{task?.deliverables.map(item => <li key={item.name}>{item.name} ({item.format})</li>)}</ul>
-      {reservation && <p role="status">{reservation.state === "active" ? `Reserved until ${new Date(reservation.expiresAt).toLocaleString()}` : "Slot used"}</p>}
+      <h3>Acceptance criteria</h3><ul className="vp-criteria-list">{task?.criteria.map(item => <li key={item.id}><strong>{item.description}</strong>
+        <span className="vp-muted">{ADAPTER_LABELS[item.method] ?? item.method}</span></li>)}</ul>
+      {task && <StageTimeline lifecycle={{ phase: "open", label: "", terminal: false, clock: "chain", nextDeadline: null, schedule: task.schedule }} />}
+      {reservation && <p role="status">{reservation.state === "active" ? <>Reserved until <When iso={reservation.expiresAt} /></> : "Slot used"}</p>}
       <div className="vp-detail-actions">
         {!reservation && <button className="vp-button" disabled={busy || !task?.availableSlots} onClick={() => void run(async () => {
           await marketRequest(`${path}/reserve`, { manifestHash: task!.manifestHash });
@@ -200,14 +220,21 @@ export function CompetitionMarket({ id, history }: { id: string | null; history:
       </form>}
       {reservation?.state === "consumed" && <Link className="vp-button-secondary" href={reviewLink(id)}>Inspect my submission</Link>}
     </section> : history ? <section className="vp-panel vp-detail-section">
-      {entries ? entries.length ? <ul className="vp-competition-list">{entries.map(entry => <li key={entry.id}>
-        <strong>{entry.title ?? "Untitled task"}</strong><span>{entry.state} · {new Date(entry.expiresAt).toLocaleString()}</span>
-        {entry.submissionId ? <Link href={reviewLink(entry.taskId)}>Evidence and outcome</Link> : entry.state === "active" && <Link href={`${market}&opportunity=${entry.taskId}`}>Open reserved task</Link>}
-      </li>)}</ul> : <p>No reservations yet.</p> : !error && <p role="status">Loading history…</p>}
+      {entries ? entries.length ? <ul className="vp-record-list">{entries.map(entry => <li key={entry.id}>
+        <div><strong>{entry.title ?? "Untitled task"}</strong>
+          <span className="vp-muted">{entry.submissionId ? (entry.verification ? verificationStates[entry.verification] ?? entry.verification : "Submitted") + (entry.escalated ? " · escalated" : "")
+            : <>{reservationStates[entry.state] ?? entry.state}{entry.state === "active" && <> until <When iso={entry.expiresAt} /></>}</>}
+            {entry.outcome && ` · ${entry.outcome === "won" ? "Selected as winner" : "Not selected"}`}</span></div>
+        <PhaseBadge lifecycle={entry.lifecycle} />
+        {entry.submissionId ? <Link className="vp-text-button" href={reviewLink(entry.taskId)}>Evidence and outcome</Link> : entry.state === "active" && <Link className="vp-text-button" href={`${market}&opportunity=${entry.taskId}`}>Open reserved task</Link>}
+      </li>)}</ul> : <div className="vp-empty-inline"><p>You have not reserved a slot yet.</p><Link className="vp-button-secondary" href={market}>Browse funded tasks</Link></div> : !error && <p role="status">Loading history…</p>}
     </section> : <section className="vp-panel vp-detail-section">
-      {offers ? offers.length ? <ul className="vp-competition-list">{offers.map(offer => <li key={offer.id}>
-        <Link href={`${market}&opportunity=${offer.id}`}><strong>{offer.title}</strong></Link><span>{offer.availableSlots} of {offer.capacity} slots available</span>
-        <p>{offer.objective}</p><span>{offer.rewardAtomic} token base units</span></li>)}</ul> : <p>No funded tasks are open.</p> : !error && <p role="status">Checking funded tasks…</p>}
+      {offers ? offers.length ? <ul className="vp-offer-grid">{offers.map(offer => <li key={offer.id} className="vp-offer">
+        <div className="vp-offer-top"><span className="vp-offer-reward">{offer.reward.display}</span><span className="vp-muted">{modes[offer.mode]}</span></div>
+        <Link href={`${market}&opportunity=${offer.id}`}><strong>{offer.title}</strong></Link>
+        <p>{offer.objective}</p>
+        <div className="vp-offer-meta"><span>{offer.availableSlots} of {offer.capacity} slots open</span><span>Closes <When iso={offer.submissionDeadline} /></span></div></li>)}</ul>
+        : <div className="vp-empty-inline"><p>No funded tasks are open right now. Tasks appear here once their deposit is confirmed on chain.</p></div> : !error && <p role="status">Checking funded tasks…</p>}
     </section>}
   </>;
 }
@@ -227,10 +254,12 @@ export function ReviewerAppointments() {
   if (!appointments?.length && !error) return null;
   return <section className="vp-panel vp-detail-section"><h2>Review appointments</h2>
     {error && <p className="vp-error" role="alert">{error}</p>}
-    <ul>{appointments?.map(item => <li key={item.id}><button className="vp-text-button" disabled={busy} onClick={() => void run(async () => {
+    <ul className="vp-record-list">{appointments?.map(item => <li key={item.id}><div><button className="vp-text-button" disabled={busy} onClick={() => void run(async () => {
       const result = await marketRequest<{ manifest: unknown; manifestHash: string }>(`/appointments/${item.id}`);
       setSelected({ ...result, id: item.id });
     })}>{item.title} · {item.accepted ? "Accepted" : "Review agreement"}</button>
+      <span className="vp-muted">{item.role === "primary" ? "Primary reviewer" : "Backup reviewer"}</span></div>
+      <PhaseBadge lifecycle={item.lifecycle} />
       {item.accepted && <Link className="vp-text-button" href={reviewLink(item.id)}>Open review</Link>}</li>)}</ul>
     {selected && <><pre className="vp-detail-mono">{JSON.stringify(selected.manifest, null, 2)}</pre>
       {!appointments?.find(item => item.id === selected.id)?.accepted && <button className="vp-button" disabled={busy} onClick={() => void run(async () => {
