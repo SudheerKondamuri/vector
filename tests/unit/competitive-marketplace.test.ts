@@ -199,33 +199,38 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       await expect(pool.query("DELETE FROM vector_competitive_reservations WHERE id = $1", [ids[0]])).rejects.toThrow();
     });
 
-    it("applies the opt-in per-task cap and cool-down only when a deployment configures them", async () => {
-      const capped = await listed();
-      vi.stubEnv("VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK", "2");
-      const first = (await reserveSlot(capped.id, a.session, capped.manifestHash)).reservation.id;
-      // An active reservation is returned idempotently whatever the limits.
-      expect((await reserveSlot(capped.id, a.session, capped.manifestHash)).reservation.id).toBe(first);
-      await releaseSlot(capped.id, a.session);
-      await reserveSlot(capped.id, a.session, capped.manifestHash);
-      await releaseSlot(capped.id, a.session);
-      await expect(reserveSlot(capped.id, a.session, capped.manifestHash)).rejects.toMatchObject({ status: 409, code: "reservation-limit" });
-      // Another operator's budget is separate.
+    it("enforces the reservation cap and cool-down committed in each agreement, per account across its credentials", async () => {
+      // Deployment-wide settings no longer impose limits: only the committed agreement does.
+      vi.stubEnv("VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK", "1");
+      const capped = await listed({ participation: { maxReservationsPerAccount: 2 } });
+      const first = (await reserveSlot(capped.id, agent.session, capped.manifestHash)).reservation.id;
+      // An active reservation is returned idempotently whatever the limits, from any credential of the account.
+      expect((await reserveSlot(capped.id, agent.credential, capped.manifestHash)).reservation.id).toBe(first);
+      await releaseSlot(capped.id, agent.session);
+      // The second reservation is made with the account's API credential: it counts against the same allowance.
+      await reserveSlot(capped.id, agent.credential, capped.manifestHash);
+      await releaseSlot(capped.id, agent.credential);
+      await expect(reserveSlot(capped.id, agent.session, capped.manifestHash)).rejects.toMatchObject({ status: 409, code: "reservation-limit" });
+      await expect(reserveSlot(capped.id, agent.credential, capped.manifestHash)).rejects.toMatchObject({ status: 409, code: "reservation-limit" });
+      // Another account's allowance is separate.
       await expect(reserveSlot(capped.id, b.session, capped.manifestHash)).resolves.toBeDefined();
-
       vi.stubEnv("VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK", undefined);
-      vi.stubEnv("VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS", "600");
-      const cooled = await listed();
+
+      const cooled = await listed({ participation: { cooldownMinutes: 10 } });
       await reserveSlot(cooled.id, a.session, cooled.manifestHash);
       await releaseSlot(cooled.id, a.session);
       const refusal = await reserveSlot(cooled.id, a.session, cooled.manifestHash).catch(error => error);
       expect(refusal).toMatchObject({ status: 429, code: "reservation-cooldown" });
       expect(refusal.retryAfter).toBeGreaterThan(590);
       expect(refusal.retryAfter).toBeLessThanOrEqual(600);
-      // The cap that was removed no longer applies, and an invalid setting fails closed instead of disabling limits.
-      vi.stubEnv("VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS", undefined);
-      await expect(reserveSlot(capped.id, a.session, capped.manifestHash)).resolves.toBeDefined();
-      vi.stubEnv("VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK", "0");
-      await expect(reserveSlot(cooled.id, outsider.session, cooled.manifestHash)).rejects.toMatchObject({ status: 503 });
+
+      // No limits were committed: release and reserve again freely. The same holds for agreements without policies.
+      for (const open of [await listed(), await listed({ policies: null })]) {
+        for (let round = 0; round < 4; round++) {
+          await reserveSlot(open.id, a.session, open.manifestHash);
+          await releaseSlot(open.id, a.session);
+        }
+      }
     });
   });
 
@@ -297,7 +302,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
     it("plans the exact approval and funding transactions only for the sponsor, once both reviewers accepted", async () => {
       vi.stubEnv("VECTOR_COMPETITIVE_SCAN_LOOKBACK", "40");
       const task = await unfunded();
-      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: true });
+      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: true, chainId: 31337, label: "Local Anvil (disposable)" });
       for (const who of [outsider, primary, a]) {
         await expect(fundingStatus(task.id, who.session)).rejects.toMatchObject({ status: 404 });
         await expect(planFunding(task.id, who.session)).rejects.toMatchObject({ status: 404 });
@@ -336,9 +341,9 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       expect((await pool.query("SELECT count(*)::int AS n FROM vector_competitive_funding WHERE task_id = $1", [task.id])).rows[0].n).toBe(1);
       await expect(pool.query("UPDATE vector_competitive_funding SET sponsor = $2 WHERE task_id = $1", [task.id, fixtureWallet(outsider.id)])).rejects.toThrow();
 
-      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "awaiting-confirmation", escrowKey: plan.escrowKey, enabled: true });
+      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "awaiting-confirmation", escrowKey: plan.escrowKey, enabled: true, chainId: 31337, label: "Local Anvil (disposable)" });
       await mirrorEscrow(chain, pool, task);
-      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "confirmed", escrowKey: plan.escrowKey, enabled: true });
+      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "confirmed", escrowKey: plan.escrowKey, enabled: true, chainId: 31337, label: "Local Anvil (disposable)" });
       await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/already recorded/) });
     });
 
@@ -363,11 +368,11 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
 
       const inert = await unfunded({ profile: fixtureProfile });
       await expect(planFunding(inert.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no enabled competitive escrow/) });
-      expect(await fundingStatus(inert.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: false });
+      expect(await fundingStatus(inert.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: false, chainId: 31337, label: null });
 
       vi.stubEnv("VECTOR_COMPETITIVE_RPC_URL", undefined);
       try {
-        expect(await fundingStatus(late.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: false });
+        expect(await fundingStatus(late.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: false, chainId: 31337, label: "Local Anvil (disposable)" });
         await expect(planFunding(late.id, funder.session)).rejects.toMatchObject({ status: 503 });
       } finally { vi.stubEnv("VECTOR_COMPETITIVE_RPC_URL", chain.url); }
     });

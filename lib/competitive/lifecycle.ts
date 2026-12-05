@@ -56,20 +56,20 @@ export function parseAmount(text: string, decimals: number) {
 }
 
 export const PHASES = ["draft", "awaiting-funding", "funding-unconfirmed", "funding-lapsed", "open", "sponsor-review", "challenge", "primary-review",
-  "backup-review", "resolution-overdue", "resolved", "paid", "refunded", "escrow-unresolved", "abandoned"] as const;
+  "backup-review", "resolution-overdue", "resolved", "paid", "refunded", "timeout-refunded", "abandoned"] as const;
 export type Phase = typeof PHASES[number];
 
 export const PHASE_LABELS: Record<Phase, string> = {
   draft: "Draft", "awaiting-funding": "Committed, awaiting funding", "funding-unconfirmed": "Funding not yet confirmed", "funding-lapsed": "Deadline passed without funding",
   open: "Open for submissions", "sponsor-review": "Sponsor review", challenge: "Challenge window", "primary-review": "Independent review",
-  "backup-review": "Backup reviewer", "resolution-overdue": "Resolution overdue", resolved: "Resolved, settlement pending",
-  paid: "Paid to winner", refunded: "Refunded to sponsor", "escrow-unresolved": "Returned as unresolved", abandoned: "Abandoned",
+  "backup-review": "Backup reviewer", "resolution-overdue": "Reviewers did not settle: timeout refund available", resolved: "Resolved, settlement pending",
+  paid: "Paid to winner", refunded: "Refunded to sponsor", "timeout-refunded": "Refunded to sponsor after reviewer timeout", abandoned: "Abandoned",
 };
 
 export interface LifecycleInput {
   state: "draft" | "committed" | "abandoned";
   draft: Pick<AgreementDraft, "submissionDeadline" | "reviewHours" | "challengeHours">;
-  /** Latest recorded escrow status: 0 none, 1 funded, 2 paid, 3 refunded, 4 unresolved; null when never observed. */
+  /** Latest recorded escrow status: 0 none, 1 funded, 2 paid, 3 refunded, 4 reviewer-timeout refund; null when never observed. */
   escrowStatus: number | null;
   fundingPlanned: boolean;
   resolution: "pay" | "refund" | null;
@@ -78,7 +78,7 @@ export interface LifecycleInput {
 }
 
 export function deriveLifecycle(input: LifecycleInput) {
-  const terminal = (phase: Phase) => ["paid", "refunded", "escrow-unresolved", "abandoned"].includes(phase);
+  const terminal = (phase: Phase) => ["paid", "refunded", "timeout-refunded", "abandoned"].includes(phase);
   let phase: Phase;
   let nextDeadline: string | null = null;
   const schedule = input.state === "committed" && input.draft.submissionDeadline ? stageSchedule(input.draft) : [];
@@ -86,11 +86,13 @@ export function deriveLifecycle(input: LifecycleInput) {
   else if (input.state === "abandoned") phase = "abandoned";
   else if (input.escrowStatus === 2) phase = "paid";
   else if (input.escrowStatus === 3) phase = "refunded";
-  else if (input.escrowStatus === 4) phase = "escrow-unresolved";
+  else if (input.escrowStatus === 4) phase = "timeout-refunded";
   else if (input.escrowStatus === 1) {
-    if (input.resolution) phase = "resolved";
+    const stage = stageAt(input.draft, input.now);
+    // Once both reviewer windows have ended no settlement is possible, frozen resolution or not: only the timeout refund.
+    if (stage === "unresolved") phase = "resolution-overdue";
+    else if (input.resolution) phase = "resolved";
     else {
-      const stage = stageAt(input.draft, input.now);
       phase = ({ submission: "open", "sponsor-review": "sponsor-review", challenge: "challenge", primary: "primary-review", backup: "backup-review", unresolved: "resolution-overdue" } as const)[stage];
       nextDeadline = schedule.find(item => item.stage === stage)?.endsAt ?? null;
     }
@@ -115,4 +117,4 @@ export function formatInstant(iso: string, timeZone?: string) {
 }
 
 export const STAGE_LABELS: Record<ReviewStage, string> = { submission: "Submissions close", "sponsor-review": "Sponsor review ends",
-  challenge: "Challenge window ends", primary: "Independent review ends", backup: "Backup review ends", unresolved: "Unresolved" };
+  challenge: "Challenge window ends", primary: "Independent review ends", backup: "Backup review ends (timeout refund opens)", unresolved: "Reviewer timeout: refund available" };

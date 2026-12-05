@@ -92,7 +92,7 @@ class StubChain {
 
 function funded(id = randomUUID()): MarketTask {
   const escrowKey = keccak256(toHex(id));
-  return { id, ownerId: "sponsor", draft: draft as MarketTask["draft"], digest: "ab".repeat(32), profile, state: "committed",
+  return { id, ownerId: "sponsor", draft: draft as MarketTask["draft"], digest: "ab".repeat(32), profile, policies: null, state: "committed",
     sponsor: wallets.sponsor, primary: wallets.primary, backup: wallets.backup, escrowKey };
 }
 

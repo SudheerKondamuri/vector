@@ -14,8 +14,12 @@ describe("server-derived task lifecycle", () => {
     expect(deriveLifecycle({ ...base, fundingPlanned: true, escrowStatus: 0 })).toMatchObject({ phase: "funding-unconfirmed", funded: false });
     expect(deriveLifecycle({ ...base, escrowStatus: 2 })).toMatchObject({ phase: "paid", terminal: true, label: "Paid to winner" });
     expect(deriveLifecycle({ ...base, escrowStatus: 3 })).toMatchObject({ phase: "refunded", terminal: true });
-    expect(deriveLifecycle({ ...base, escrowStatus: 4 })).toMatchObject({ phase: "escrow-unresolved", terminal: true });
+    expect(deriveLifecycle({ ...base, escrowStatus: 4 })).toMatchObject({ phase: "timeout-refunded", terminal: true });
     expect(deriveLifecycle({ ...base, escrowStatus: 1, resolution: "pay", now: end + BigInt(99999) })).toMatchObject({ phase: "resolved", terminal: false });
+    // A frozen but unexecuted resolution cannot be settled after the backup window: only the timeout refund remains.
+    const backupEnd = end + BigInt(18000 + 2 * 86400);
+    expect(deriveLifecycle({ ...base, escrowStatus: 1, resolution: "pay", now: backupEnd - BigInt(1) })).toMatchObject({ phase: "resolved" });
+    expect(deriveLifecycle({ ...base, escrowStatus: 1, resolution: "pay", now: backupEnd })).toMatchObject({ phase: "resolution-overdue", terminal: false });
     expect(deriveLifecycle({ ...base, now: end })).toMatchObject({ phase: "funding-lapsed", nextDeadline: null });
     expect(deriveLifecycle({ ...base, state: "abandoned" })).toMatchObject({ phase: "abandoned", terminal: true });
   });
@@ -69,7 +73,7 @@ describe("competitive configuration report", () => {
   it("names every invalid setting without echoing its value and passes a minimal local setup", async () => {
     const { configurationReport } = await import("../../lib/competitive/config");
     const secret = "postgresql://user:hunter2@db.internal/vector";
-    const bad = configurationReport({ DATABASE_URL: secret, VECTOR_COMPETITIVE_RPC_URL: "https://rpc.example.com", VECTOR_COMPETITIVE_TOKEN_DISPLAY: "{}",
+    const bad = configurationReport({ DATABASE_URL: secret, VECTOR_COMPETITIVE_RPC_URL: "http://rpc.example.com", VECTOR_COMPETITIVE_TOKEN_DISPLAY: "{}",
       VECTOR_VERIFICATION_SANDBOX: "docker", VECTOR_SANDBOX_IMAGE: "node:latest", VECTOR_COMPETITIVE_SCAN_RANGE: "0" });
     expect(bad.ok).toBe(false);
     expect(bad.problems.map(line => line.split(":")[0])).toEqual(expect.arrayContaining(["VECTOR_COMPETITIVE_RPC_URL", "VECTOR_COMPETITIVE_TOKEN_DISPLAY",
@@ -77,5 +81,20 @@ describe("competitive configuration report", () => {
     expect(JSON.stringify(bad)).not.toContain("hunter2");
     expect(JSON.stringify(bad)).not.toContain("rpc.example.com");
     expect(configurationReport({ DATABASE_URL: secret, VECTOR_COMPETITIVE_RPC_URL: "http://127.0.0.1:8545" })).toMatchObject({ ok: true, problems: [] });
+  });
+
+  it("checks the RPC against the registered profile's chain and refuses retired deployment-wide reservation limits", async () => {
+    const { configurationReport } = await import("../../lib/competitive/config");
+    const profile = (id: string, chainId: number) => JSON.stringify({ id, version: 2, chainId, contractAddress: `0x${"1".repeat(40)}`, tokenAddress: `0x${"2".repeat(40)}` });
+    const base = { DATABASE_URL: "postgresql://localhost/vector" };
+    const sepolia = { ...base, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("base-sepolia-competitive", 84532), VECTOR_COMPETITIVE_RPC_URL: "https://sepolia.base.example/key-abc" };
+    expect(configurationReport(sepolia)).toMatchObject({ ok: true });
+    expect(JSON.stringify(configurationReport({ ...sepolia, VECTOR_COMPETITIVE_CONFIRMATIONS: "1" }))).toContain("VECTOR_COMPETITIVE_CONFIRMATIONS");
+    expect(configurationReport({ ...sepolia, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("local-competitive", 31337) }).problems.join()).toMatch(/RPC_URL: must be a loopback/);
+    expect(configurationReport({ ...sepolia, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("base-sepolia-competitive", 31337) }).problems.join()).toMatch(/SETTLEMENT_PROFILE/);
+    expect(configurationReport({ ...sepolia, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("local-competitive", 1) }).problems.join()).toMatch(/SETTLEMENT_PROFILE/);
+    expect(JSON.stringify(configurationReport({ ...sepolia, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("base-sepolia-competitive", 84532) }))).not.toContain("key-abc");
+    const retired = configurationReport({ ...base, VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK: "3" });
+    expect(retired.problems.join()).toMatch(/RESERVATIONS_PER_TASK: no longer supported/);
   });
 });

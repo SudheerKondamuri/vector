@@ -10,7 +10,10 @@ import { chainTransaction, transaction } from "./service.ts";
 import { database } from "./admission.ts";
 import type { Directory } from "./identity.ts";
 import { reconcileChain } from "./reconcile.ts";
+import { notify } from "./notifications.ts";
 import { appointedReviewer } from "./submissions.ts";
+import { chainTimes } from "./lifecycle.ts";
+import { confirmationDepth, FALLBACK_POLICY, SETTLEMENT_POLICY } from "./policies.ts";
 
 const zero = `0x${"0".repeat(64)}` as Hex;
 const unavailable = () => new PilotError(409, "A final resolution and fresh chain confirmation are required.");
@@ -29,6 +32,18 @@ export function resolutionTypedData(profile: MarketTask["profile"], record: Reso
   };
 }
 
+/** The escrow call that executes a verified reviewer authorization. Anyone may send it. */
+function executionCall(profile: MarketTask["profile"], typedData: ReturnType<typeof resolutionTypedData>, signature: Hex) {
+  const parsed = parseSignature(signature);
+  const v = parsed.yParity === 1 ? 28 : 27;
+  return { to: profile.contractAddress, data: encodeFunctionData({ abi: competitionAbi, functionName: "settle", args: [typedData.message, v, parsed.r, parsed.s] }) };
+}
+
+/**
+ * Policy reviewer-signature@1. Without a signature: the typed data for the active reviewer to sign. With one: the
+ * signature is verified against the active reviewer's committed wallet and recorded as that stage's authorization,
+ * which any party to the task can then execute (see `authorization` in the settlement status).
+ */
 export function settlementPlan(id: string, token: string, value: unknown) {
   const input = object(value);
   onlyKeys(input, ["signature"]);
@@ -49,10 +64,13 @@ export function settlementPlan(id: string, token: string, value: unknown) {
       || !(await verifyTypedData({ ...typedData, address: expected, signature: signature as Hex }).catch(() => false))) {
       throw new PilotError(403, "The signature does not authorize this frozen resolution for the active reviewer wallet.");
     }
-    const parsed = parseSignature(signature as Hex);
-    const v = parsed.yParity === 1 ? 28 : 27;
-    return { from: expected, expiresAt: Number(expires), resolutionHash: resolution.digest, transaction: { to: task.profile.contractAddress,
-      data: encodeFunctionData({ abi: competitionAbi, functionName: "settle", args: [typedData.message, v, parsed.r, parsed.s] }) } };
+    await client.query(`INSERT INTO vector_competitive_settlement_authorizations (task_id, stage, reviewer_id, signer, resolution_digest, signature, valid_until)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, [id, stage, actor.id, expected.toLowerCase(), resolution.digest, signature.toLowerCase(), expires.toString()]);
+    const { rows: operators } = await client.query<{ operator_id: string }>("SELECT operator_id FROM vector_competitive_submissions WHERE task_id = $1", [id]);
+    await notify(client, { taskId: id, kind: "settlement-authorized", subject: stage, recipients: [task.ownerId, ...operators.map(item => item.operator_id)],
+      detail: { stage, decision: resolution.document.decision, validUntil: new Date(Number(expires) * 1000).toISOString() } });
+    return { from: expected, expiresAt: Number(expires), resolutionHash: resolution.digest, authorized: true,
+      transaction: executionCall(task.profile, typedData, signature as Hex) };
   });
 }
 
@@ -76,12 +94,51 @@ async function settlementView(client: PoolClient, task: MarketTask, observation:
   const matched = expected && evidence && evidence.resolutionHash === expected.resolutionHash.slice(2)
     && evidence.artifactHash === expected.artifactHash.slice(2) && evidence.recipient === expected.recipient
     && terminal!.event === (expected.outcome === 1 ? "paid" : "refunded");
+  // The receipt event for status 4 is stored as "unresolved"; it is the reviewer-timeout refund (no eligibility ruling).
   const label = [null, null, "paid", "refunded", "unresolved"][observation?.status ?? 0];
   const status = !observation?.status ? "awaiting-confirmation" : observation.status === 1 ? "confirmed"
     : !terminal ? "awaiting-reconciliation" : terminal.event !== label ? "unrecognized-chain-record"
-      : terminal.event === "unresolved" ? "unresolved" : matched ? terminal.event : "unrecognized-chain-record";
-  return { status, events, history, resolutionHash: resolution?.digest ?? null, confirmations: 2,
+      : terminal.event === "unresolved" ? "timeout-refunded" : matched ? terminal.event : "unrecognized-chain-record";
+  const open = observation?.status === 1;
+  const { rows: authorizations } = await client.query<{ stage: "primary" | "backup"; reviewerId: string; signer: string; resolutionDigest: string; signature: Hex; validUntil: string; createdAt: Date }>(
+    `SELECT stage, reviewer_id AS "reviewerId", signer, resolution_digest AS "resolutionDigest", signature, valid_until::text AS "validUntil", created_at AS "createdAt"
+     FROM vector_competitive_settlement_authorizations WHERE task_id = $1 ORDER BY created_at`, [task.id]);
+  const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
+  const live = open && resolution ? authorizations.find(item => item.resolutionDigest === resolution.digest && observation && observation.headTimestamp < BigInt(item.validUntil)) : undefined;
+  const fallbackAt = chainTimes(task.draft).challengeEnd + day * BigInt(2);
+  const fallbackOpen = open && observation!.headTimestamp >= fallbackAt;
+  return { status, events, history, resolutionHash: resolution?.digest ?? null, confirmations: confirmationDepth(task.profile), chainId: task.profile.chainId,
+    policy: SETTLEMENT_POLICY, // every settleable (v2) profile uses the reviewer-signature contract
+    authorization: live ? { stage: live.stage, reviewerId: live.reviewerId, signer: live.signer, validUntil: iso(BigInt(live.validUntil)),
+      transaction: executionCall(task.profile, resolutionTypedData(task.profile, resolution!.document, resolution!.digest), live.signature) } : null,
+    authorizations: authorizations.map(({ signature: _signature, validUntil, createdAt, ...item }) => ({ ...item, validUntil: iso(BigInt(validUntil)), recordedAt: createdAt.toISOString() })),
+    fallback: { policy: FALLBACK_POLICY, availableAt: iso(fallbackAt), available: fallbackOpen,
+      ...(fallbackOpen ? { transaction: fallbackCall(task) } : {}) },
     reconciliation: cursor ? { scannedThrough: (BigInt(cursor.next_block) - BigInt(1)).toString(), complete: cursor.complete, lastError: cursor.last_error, updatedAt: cursor.updated_at.toISOString() } : null };
+}
+
+function fallbackCall(task: MarketTask) {
+  return { to: task.profile.contractAddress, data: encodeFunctionData({ abi: competitionAbi, functionName: "refundAfterReviewerTimeout", args: [task.escrowKey as Hex] }) };
+}
+
+/**
+ * Policy sponsor-refund-after-reviewer-timeout@1: the refund transaction, once both reviewer windows have ended on-chain
+ * without settlement. Any party may send it; the escrow pays only the sponsor, only once.
+ */
+export function fallbackPlan(taskId: string, token: string, human: boolean) {
+  return chainTransaction(token, { scope: "submissions:read", taskId, readOnly: true }, async (client, actor, accounts, chain) => {
+    const task = await marketSnapshot(client, taskId);
+    await settlementParty(client, task, actor.id, accounts, human);
+    const observation = await chain.observe(client, task);
+    if (!observation || observation.status === 0) throw new PilotError(409, "The task has no confirmed funded escrow.");
+    if (observation.status !== 1) throw new PilotError(409, "The escrow is already settled.", undefined, undefined, "already-settled");
+    const availableAt = chainTimes(task.draft).challengeEnd + day * BigInt(2);
+    if (observation.headTimestamp < availableAt) {
+      throw new PilotError(409, `The reviewer-timeout refund opens at ${new Date(Number(availableAt) * 1000).toISOString()}, when the backup reviewer's window ends.`,
+        undefined, undefined, "fallback-not-available");
+    }
+    return { policy: FALLBACK_POLICY, availableAt: new Date(Number(availableAt) * 1000).toISOString(), recipient: task.sponsor, transaction: fallbackCall(task) };
+  });
 }
 
 async function settlementParty(client: PoolClient, task: MarketTask, actor: string, accounts: Directory, human: boolean) {

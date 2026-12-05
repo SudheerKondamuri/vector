@@ -77,7 +77,7 @@ describe.skipIf(!testDatabaseUrl)("bounded chain reconciliation and read-only vi
     expect(chain.ranges[0][0]).toBe(BigInt(80));
     const { rows } = await pool.query("SELECT status FROM vector_competitive_chain_observations WHERE task_id = $1 ORDER BY id", [task.id]);
     expect(rows.map(row => row.status)).toEqual([1, 4]);
-    expect(await settlementStatus(task.id, sponsor.session, true)).toMatchObject({ status: "unresolved", reconciliation: { scannedThrough: "99", complete: true } });
+    expect(await settlementStatus(task.id, sponsor.session, true)).toMatchObject({ status: "timeout-refunded", reconciliation: { scannedThrough: "99", complete: true } });
     // A complete cursor is no longer scanned by background passes.
     chain.ranges = [];
     expect((await reconcileChain(database)).some(item => item.taskId === task.id)).toBe(false);

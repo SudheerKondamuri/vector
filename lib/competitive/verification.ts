@@ -32,6 +32,7 @@ const EXPLANATIONS: Record<string, string> = {
   "input-integrity": "A committed task input no longer matches the manifest digest. This needs an operator investigation; retrying will not help until storage is repaired.",
   "context-unavailable": "The worker could not load the committed submission data. Check database health; then request a retry.",
   "legacy-exhausted": "Recorded before attempt diagnostics existed. Request a retry to evaluate again with the current worker.",
+  "declared-unrecoverable": "An independent reviewer declared this verification unrecoverable under the committed correction policy. It stays unresolved and cannot be retried.",
 };
 
 export function explainError(code: string | null) { return code ? EXPLANATIONS[code] ?? "An infrastructure error prevented evaluation. Request a retry." : null; }
@@ -45,13 +46,21 @@ export async function verificationState(client: PoolClient, submissionId: string
     WHERE submission_id = $1 ORDER BY attempt`, [submissionId]);
   const { rows: retries } = await client.query(`SELECT round, actor_id AS "actorId", reason, created_at AS "createdAt"
     FROM vector_competitive_retry_requests WHERE submission_id = $1 ORDER BY round`, [submissionId]);
-  const latest = attempts.filter(item => item.outcome !== "interrupted").at(-1)?.evidenceHash ?? null;
+  const { rows: corrections } = await client.query<{ disposition: "re-execute" | "unrecoverable"; evidenceHash: string | null }>(`SELECT id, sequence,
+    evidence_digest AS "evidenceHash", disposition, basis, reason, actor_id AS "actorId", dispute_id AS "disputeId", created_at AS "createdAt"
+    FROM vector_competitive_corrections WHERE submission_id = $1 ORDER BY sequence`, [submissionId]);
+  const invalidated = new Set(corrections.map(item => item.evidenceHash).filter(Boolean));
+  const unrecoverable = corrections.some(item => item.disposition === "unrecoverable");
+  const recorded = attempts.filter(item => item.outcome !== "interrupted").at(-1)?.evidenceHash ?? null;
+  // A receipt invalidated by a reviewer correction is never current; neither is any receipt once verification is unrecoverable.
+  const latest = recorded && !invalidated.has(recorded) && !unrecoverable ? recorded : null;
   return {
     status: job.status, escalated: Boolean(job.escalatedAt), attempt: job.attempt, round: job.round, maxRounds: MAX_ROUNDS,
     roundAttempts: job.roundAttempts, maxRoundAttempts: MAX_ROUND_ATTEMPTS, nextAttemptAt: job.status === "queued" ? job.availableAt : null,
     lastError: job.lastError, guidance: explainError(job.lastError), unresolvedAt: job.unresolvedAt, escalatedAt: job.escalatedAt,
     retriesRemaining: job.status === "unresolved" ? MAX_ROUNDS - job.round : null, currentEvidence: latest,
-    attempts: attempts.map(item => ({ ...item, current: item.evidenceHash !== null && item.evidenceHash === latest })), retries,
+    attempts: attempts.map(item => ({ ...item, current: item.evidenceHash !== null && item.evidenceHash === latest, invalidated: invalidated.has(item.evidenceHash) })), retries,
+    corrections, unrecoverable,
   };
 }
 
@@ -71,6 +80,8 @@ export async function retryVerification(submissionId: string, token: string, hum
     if (!operator && !sponsor && !reviewer) throw new PilotError(404, "Submission not found.");
     const { rows: [job] } = await client.query<{ status: string; round: number }>("SELECT status, round FROM vector_competitive_jobs WHERE submission_id = $1 FOR UPDATE", [submissionId]);
     if (!job || job.status !== "unresolved") throw new PilotError(409, "Only unresolved verification can be retried. Completed results are immutable and pending work is still being retried automatically.");
+    const { rowCount: declared } = await client.query("SELECT FROM vector_competitive_corrections WHERE submission_id = $1 AND disposition = 'unrecoverable'", [submissionId]);
+    if (declared) throw new PilotError(409, "An independent reviewer declared this verification unrecoverable. It stays unresolved.", undefined, undefined, "verification-unrecoverable");
     if (job.round >= MAX_ROUNDS) throw new PilotError(409, "Every permitted retry round has been used. The verification is escalated and the task's selection stays pending.");
     const { rowCount: frozen } = await client.query("SELECT FROM vector_competitive_resolutions WHERE task_id = $1", [task.id]);
     if (frozen) throw new PilotError(409, "The task's resolution is frozen. Verification can no longer change.");

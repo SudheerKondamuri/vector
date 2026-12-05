@@ -14,9 +14,14 @@
  * - selection:   sponsor-choice only; argues the nomination ignored the declared rules. Upholding it supersedes
  *                the nomination, and the reviewer selects among eligible entries with a reason.
  * Participants may file a rejection challenge on any criterion of their own submission that did not pass, and a
- * selection challenge under any method (spec 2.9). Whether an independent reviewer may override automated evidence
- * or a computed selection is not decided (P2-7): those challenges are heard and can be dismissed with a reason, but
- * cannot be upheld. Their `upholdable` flag says so.
+ * selection challenge under any method (spec 2.9).
+ *
+ * Automated evidence (provisional policy reviewer-evidence-correction@1, P2-7): reviewers never set or override a
+ * deterministic result. The active reviewer may invalidate demonstrably incorrect evidence, which re-runs verification
+ * of the same bytes, or declare verification unrecoverable, which leaves it unresolved (`correctVerification`).
+ * Upholding a rejection challenge on an automated criterion means exactly that invalidation and re-execution.
+ * A selection computed from the committed rule cannot be overridden. Agreements committed before policies were
+ * recorded keep their original rule: such challenges can only be dismissed.
  */
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -31,6 +36,8 @@ import { notify } from "./notifications.ts";
 import { selectWinner, type Candidate } from "./selection.ts";
 import { chainTransaction, type TaskChain } from "./service.ts";
 import { appointedReviewer, evidenceData, submissionById, submissionColumns, submissionTables, type Submission } from "./submissions.ts";
+import { CORRECTION_BASES, correctionsEnabled, type CorrectionBasis } from "./policies.ts";
+import { MAX_ROUND_ATTEMPTS } from "./jobs.ts";
 
 export const day = DAY;
 type Source = "automated" | "sponsor" | "reviewer" | null;
@@ -88,8 +95,11 @@ async function stored<T>(client: PoolClient, table: "resolutions" | "provisional
 
 /** Judges every submission. `rulings` includes independent reviewer assessments; `stage` marks overdue sponsor criteria. */
 async function candidates(client: PoolClient, task: MarketTask, rulings: boolean, stage?: ReviewStage): Promise<JudgedSubmission[]> {
-  const { rows: submissions } = await client.query<Submission & { evidence: Buffer | null; evidenceHash: string | null }>(
-    `SELECT ${submissionColumns}, e.content AS evidence, e.digest AS "evidenceHash" FROM ${submissionTables}
+  const { rows: submissions } = await client.query<Submission & { evidence: Buffer | null; evidenceHash: string | null; invalidated: boolean; unrecoverable: boolean }>(
+    `SELECT ${submissionColumns}, e.content AS evidence, e.digest AS "evidenceHash",
+       EXISTS (SELECT FROM vector_competitive_corrections c WHERE c.submission_id = s.id AND c.evidence_digest = e.digest) AS invalidated,
+       EXISTS (SELECT FROM vector_competitive_corrections c WHERE c.submission_id = s.id AND c.disposition = 'unrecoverable') AS unrecoverable
+     FROM ${submissionTables}
      LEFT JOIN LATERAL (SELECT content, digest FROM vector_competitive_evidence WHERE submission_id = s.id ORDER BY attempt DESC LIMIT 1) e ON true
      WHERE s.task_id = $1 ORDER BY s.created_at, s.id`, [task.id],
   );
@@ -101,7 +111,9 @@ async function candidates(client: PoolClient, task: MarketTask, rulings: boolean
   const sponsorMap = new Map(sponsor.map(item => [key(item), item.outcome]));
   const reviewerMap = new Map(reviewer.map(item => [key(item), item.outcome]));
   return submissions.map(submission => {
-    const automated = (submission.evidence ? JSON.parse(submission.evidence.toString("utf8")).results : []) as CriterionOutcome[];
+    // Invalidated or unrecoverable evidence never decides eligibility: its criteria are pending until a new receipt exists.
+    const usable = submission.evidence && !submission.invalidated && !submission.unrecoverable;
+    const automated = (usable ? JSON.parse(submission.evidence!.toString("utf8")).results : []) as CriterionOutcome[];
     const outcomes = task.draft.criteria!.map((criterion): CriterionOutcome => {
       if (criterion.method === "sponsor-review@1") {
         const id = `${submission.id}/${criterion.id}`;
@@ -112,13 +124,15 @@ async function candidates(client: PoolClient, task: MarketTask, rulings: boolean
         return { criterion: criterion.id, status: "pending-human-review", source: null, ...(stage && SPONSOR_CLOSED.includes(stage) ? { escalated: true } : {}) };
       }
       const result = automated.find(item => item.criterion === criterion.id);
-      return result ? { ...result, source: "automated" } : { criterion: criterion.id, status: "not-evaluated", source: "automated" };
+      if (result) return { ...result, source: "automated" };
+      const status = submission.unrecoverable ? "unresolved" : submission.invalidated ? "re-executing" : "not-evaluated";
+      return { criterion: criterion.id, status, source: "automated" };
     });
     const eligibility = outcomes.some(item => item.status === "failed") ? "ineligible"
       : outcomes.every(item => item.status === "passed") ? "eligible" : "pending";
     const metric = outcomes.find(item => item.criterion === task.draft.selection?.metric)?.metric;
     return { id: submission.id, at: submission.createdAt.toISOString(), eligibility, outcomes, ...(metric === undefined ? {} : { metric }),
-      bundleHash: submission.bundleHash, payoutAddress: submission.payoutAddress, evidenceHash: submission.evidenceHash };
+      bundleHash: submission.bundleHash, payoutAddress: submission.payoutAddress, evidenceHash: usable ? submission.evidenceHash : null };
   });
 }
 
@@ -150,13 +164,18 @@ async function baseline(client: PoolClient, task: MarketTask, persist: boolean, 
 }
 
 /**
- * Whether a reviewer may uphold this challenge. Overriding automated evidence or a computed selection is an open owner
- * decision (P2-7), so those challenges can only be dismissed.
+ * Whether a reviewer may uphold this challenge. A computed selection is never overridden. A rejection on an automated
+ * criterion can be upheld only under the correction policy, and then only as invalidation and re-execution.
  */
-export function upholdable(task: Pick<MarketTask, "draft">, item: Pick<Dispute, "kind" | "criterion">) {
-  if (item.kind === "rejection") return task.draft.criteria!.find(criterion => criterion.id === item.criterion)?.method === "sponsor-review@1";
+export function upholdable(task: Pick<MarketTask, "draft" | "policies">, item: Pick<Dispute, "kind" | "criterion">) {
+  if (item.kind === "rejection") return automatedCriterion(task, item.criterion) ? correctionsEnabled(task.policies) : true;
   if (item.kind === "selection") return task.draft.selection?.method === "sponsor-choice";
   return true;
+}
+
+function automatedCriterion(task: Pick<MarketTask, "draft">, criterion: string | null) {
+  const method = task.draft.criteria!.find(item => item.id === criterion)?.method;
+  return Boolean(method && method !== "sponsor-review@1");
 }
 
 async function disputes(client: PoolClient, taskId: string, operator?: string) {
@@ -195,7 +214,11 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const supersession = nominationState(task, selected?.id, cases, entries);
     const reopened = supersession.superseded;
     const current = record ? null : outcome(task, entries, reopened ? undefined : selected?.id);
-    const relevant = (value: OutcomeDocument | null | undefined) => !value ? null : full ? value : { status: value.status, winner: value.winner,
+    // Participants see the provisional winner only from the challenge window, when they may contest it. Before that they
+    // see their own entry only: who leads a competition that is still open is not disclosed.
+    const disclosed = full || !["submission", "sponsor-review"].includes(stage);
+    const relevant = (value: OutcomeDocument | null | undefined) => !value ? null : full ? value : {
+      status: disclosed ? value.status : "pending", winner: disclosed ? value.winner : null,
       candidates: value.candidates.filter(item => item.id === entry?.id) };
     const activeReviewer = full && !sponsor && ((stage === "primary" && task.draft.primaryReviewerId === actor.id) || (stage === "backup" && task.draft.backupReviewerId === actor.id));
     const open = cases.filter(item => !item.outcome);
@@ -208,16 +231,21 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
       rule: activeReviewer && !record && open.length > 0,
       assessIndependently: activeReviewer && !record && pendingHuman,
       finalize: activeReviewer && !record && !open.length && current?.status !== "pending",
+      correct: activeReviewer && !record && correctionsEnabled(task.policies) && task.draft.criteria!.some(item => item.method !== "sponsor-review@1") && entries.length > 0,
       sign: activeReviewer && Boolean(record) && chainStatus === 1,
     };
     const audit = includeAudit ? await auditHistory(client, taskId, full ? undefined : actor.id) : null;
+    const { rows: corrections } = await client.query(`SELECT id, submission_id AS "submissionId", sequence, evidence_digest AS "invalidatedEvidence", disposition, basis,
+      reason, actor_id AS "actorId", dispute_id AS "disputeId", created_at AS "createdAt" FROM vector_competitive_corrections
+      WHERE task_id = $1 AND ($2::uuid IS NULL OR submission_id = $2) ORDER BY created_at, sequence`, [taskId, full ? null : entry?.id ?? null]);
     return { stage, chainStatus, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), manifestHash: task.digest,
       ownSubmission: entry?.id ?? null, title: task.draft.title, selection: task.draft.selection, criteria: task.draft.criteria,
       nomination: full && selected ? { ...selected, ...supersession } : null,
       role: sponsor ? "sponsor" : full ? "reviewer" : "participant", activeReviewer, actions,
       provisional: relevant(initial?.document), provisionalRecorded: initial?.recorded ?? false,
       current: relevant(current), resolution: relevant(record?.document), resolutionHash: record?.digest ?? null,
-      candidates: full ? entries : [], disputes: full ? cases : cases.filter(item => item.actorId === actor.id),
+      candidates: full ? entries : [], disputes: full ? cases : cases.filter(item => item.actorId === actor.id), corrections,
+      policies: task.policies ? { correction: task.policies.correction, fallback: task.policies.fallback } : null,
       ...(audit ? { audit } : {}) };
   });
 }
@@ -248,6 +276,8 @@ async function auditHistory(client: PoolClient, taskId: string, actor?: string) 
         JOIN vector_competitive_disputes d ON d.id = r.dispute_id WHERE d.task_id = $1 AND ($2::text IS NULL OR d.actor_id = $2)
       UNION ALL SELECT 'reviewer-assessment', a.actor_id, a.created_at, a.submission_id || '/' || a.criterion, a.outcome, a.reason
         FROM vector_competitive_reviewer_assessments a JOIN vector_competitive_submissions s ON s.id = a.submission_id WHERE s.task_id = $1 AND ($2::text IS NULL OR s.operator_id = $2)
+      UNION ALL SELECT 'verification-correction', c.actor_id, c.created_at, c.submission_id || ':' || c.sequence, c.disposition || '/' || c.basis, c.reason
+        FROM vector_competitive_corrections c JOIN vector_competitive_submissions s ON s.id = c.submission_id WHERE c.task_id = $1 AND ($2::text IS NULL OR s.operator_id = $2)
       UNION ALL SELECT 'verification-retry', q.actor_id, q.created_at, q.submission_id || ':' || q.round, NULL, q.reason
         FROM vector_competitive_retry_requests q JOIN vector_competitive_submissions s ON s.id = q.submission_id WHERE s.task_id = $1 AND ($2::text IS NULL OR s.operator_id = $2)
       UNION ALL SELECT 'resolution', NULL, r.created_at, r.digest, convert_from(r.content, 'UTF8')::jsonb->>'decision', NULL FROM vector_competitive_resolutions r WHERE r.task_id = $1
@@ -373,9 +403,78 @@ export function independentAssessment(taskId: string, token: string, value: unkn
   });
 }
 
+type CorrectionRequest = { submissionId: string; disposition: "re-execute" | "unrecoverable"; basis: CorrectionBasis; reason: string; disputeId?: string };
+
+function correctionBasis(value: unknown): CorrectionBasis {
+  if (typeof value !== "string" || !CORRECTION_BASES.includes(value as CorrectionBasis)) {
+    throw new PilotError(400, `State the basis for the correction: ${CORRECTION_BASES.join(", ")}.`);
+  }
+  return value as CorrectionBasis;
+}
+
+/**
+ * Records a verification correction (policy reviewer-evidence-correction@1) inside a reviewer transaction. Re-execution
+ * invalidates the current receipt and queues the same submission bytes for evaluation again; unrecoverable leaves the
+ * verification explicitly unresolved. Neither sets a result. Receipts are kept; the correction names the one it replaces.
+ */
+async function recordCorrection(client: PoolClient, task: MarketTask, actor: string, request: CorrectionRequest) {
+  if (!correctionsEnabled(task.policies)) {
+    throw new PilotError(409, "This agreement was committed before verification corrections were part of the agreement, so its automated evidence cannot be corrected.",
+      undefined, undefined, "correction-not-available");
+  }
+  const submission = await submissionById(client, request.submissionId);
+  if (submission.taskId !== task.id) throw missing();
+  if (!task.draft.criteria!.some(item => item.method !== "sponsor-review@1")) throw conflict("This task has no automated criteria to correct.");
+  const { rows: [job] } = await client.query<{ status: string; attempt: number }>("SELECT status, attempt FROM vector_competitive_jobs WHERE submission_id = $1 FOR UPDATE", [submission.id]);
+  if (!job || !["complete", "unresolved"].includes(job.status)) {
+    throw conflict("Verification of this submission is still running. Correct it once the current evaluation has finished.");
+  }
+  const { rows: history } = await client.query<{ disposition: string; evidence_digest: string | null }>(
+    "SELECT disposition, evidence_digest FROM vector_competitive_corrections WHERE submission_id = $1 ORDER BY sequence", [submission.id]);
+  if (history.some(item => item.disposition === "unrecoverable")) throw conflict("This verification has already been declared unrecoverable.");
+  const limit = task.policies!.correction.maxCorrectionsPerSubmission;
+  if (history.length >= limit) {
+    throw new PilotError(409, `The agreement allows ${limit} corrections per submission, and they have been used.`, undefined, undefined, "correction-limit");
+  }
+  const { rows: [receipt] } = await client.query<{ digest: string }>("SELECT digest FROM vector_competitive_evidence WHERE submission_id = $1 ORDER BY attempt DESC LIMIT 1", [submission.id]);
+  const digest = receipt?.digest ?? null;
+  if (request.disposition === "re-execute") {
+    if (digest && history.some(item => item.evidence_digest === digest)) throw conflict("The current receipt is already invalidated and re-execution is pending.");
+    if (job.attempt + MAX_ROUND_ATTEMPTS > 12) throw conflict("This submission has used its evaluation attempts. Declare the verification unrecoverable instead.");
+  }
+  const id = randomUUID();
+  await client.query(`INSERT INTO vector_competitive_corrections (id, task_id, submission_id, sequence, evidence_digest, disposition, basis, reason, actor_id, dispute_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [id, task.id, submission.id, history.length + 1, digest, request.disposition, request.basis, request.reason, actor, request.disputeId ?? null]);
+  if (request.disposition === "re-execute") {
+    await client.query(`UPDATE vector_competitive_jobs SET status = 'queued', round_attempts = 0, available_at = clock_timestamp(), last_error = NULL,
+      unresolved_at = NULL, escalated_at = NULL WHERE submission_id = $1`, [submission.id]);
+  } else {
+    await client.query(`UPDATE vector_competitive_jobs SET status = 'unresolved', unresolved_at = coalesce(unresolved_at, clock_timestamp()),
+      escalated_at = clock_timestamp(), last_error = 'declared-unrecoverable' WHERE submission_id = $1`, [submission.id]);
+  }
+  await notify(client, { taskId: task.id, kind: "verification-corrected", subject: id, recipients: [submission.operatorId, task.ownerId, ...reviewers(task).filter(item => item !== actor)],
+    detail: { submissionId: submission.id, disposition: request.disposition, basis: request.basis } });
+  return { id, submissionId: submission.id, sequence: history.length + 1, invalidatedEvidence: digest, disposition: request.disposition,
+    effect: request.disposition === "re-execute" ? "re-execution-queued" : "verification-unresolved" };
+}
+
+/** POST /reviews/:taskId/corrections: the active reviewer corrects automated evidence outside a challenge. */
+export async function correctVerification(taskId: string, token: string, value: unknown) {
+  const input = object(value);
+  onlyKeys(input, ["submissionId", "disposition", "basis", "reason"]);
+  const submissionId = requiredId(input.submissionId);
+  if (input.disposition !== "re-execute" && input.disposition !== "unrecoverable") throw new PilotError(400, "Choose re-execute or unrecoverable.");
+  const request: CorrectionRequest = { submissionId, disposition: input.disposition, basis: correctionBasis(input.basis), reason: reasoning(input.reason) };
+  return chainTransaction(token, { taskId }, async (client, actor, accounts, chain) => {
+    const task = await marketTask(client, taskId);
+    await canReview(client, task, accounts, actor.id, chain);
+    return { correction: await recordCorrection(client, task, actor.id, request) };
+  });
+}
+
 export function ruleOnDispute(taskId: string, token: string, value: unknown) {
   const input = object(value);
-  onlyKeys(input, ["disputeId", "outcome", "reason"]);
+  onlyKeys(input, ["disputeId", "outcome", "reason", "basis"]);
   const id = requiredId(input.disputeId);
   const reason = reasoning(input.reason);
   if (input.outcome !== "upheld" && input.outcome !== "dismissed") throw new PilotError(400, "Choose whether to uphold or dismiss the challenge.");
@@ -385,18 +484,24 @@ export function ruleOnDispute(taskId: string, token: string, value: unknown) {
     const challenge = (await disputes(client, taskId)).find(item => item.id === id);
     if (!challenge) throw missing();
     if (challenge.outcome) throw conflict("This challenge has already been decided.");
+    let correction: Awaited<ReturnType<typeof recordCorrection>> | null = null;
     if (input.outcome === "upheld") {
       if (!upholdable(task, challenge)) {
         throw new PilotError(409, challenge.kind === "rejection"
-          ? "This challenge disputes an automated result. Vector has no approved authority for a reviewer to override automated evidence, so it can be dismissed with a reason but not upheld."
-          : "This challenge disputes a selection computed from the committed rule. Vector has no approved authority for a reviewer to override it, so it can be dismissed with a reason but not upheld.",
+          ? "This challenge disputes an automated result in an agreement committed before verification corrections existed. It can be dismissed with a reason but not upheld."
+          : "This challenge disputes a selection computed from the committed rule. Reviewers cannot override a deterministic selection. If the evidence behind it is demonstrably incorrect, correct that evidence instead.",
         undefined, undefined, "override-not-authorized");
       }
-      if (challenge.kind === "rejection") await assess(client, task, challenge.submissionId, challenge.criterion, "passed", actor.id, reason);
+      if (challenge.kind === "rejection" && automatedCriterion(task, challenge.criterion)) {
+        // Upholding never passes an automated criterion: it invalidates the evidence and re-runs verification.
+        correction = await recordCorrection(client, task, actor.id, { submissionId: challenge.submissionId, disposition: "re-execute",
+          basis: correctionBasis(input.basis), reason, disputeId: id });
+      } else if (challenge.kind === "rejection") await assess(client, task, challenge.submissionId, challenge.criterion, "passed", actor.id, reason);
       if (challenge.kind === "eligibility") await assess(client, task, challenge.targetSubmissionId!, challenge.targetCriterion, "failed", actor.id, reason);
     }
     await client.query("INSERT INTO vector_competitive_rulings (dispute_id,actor_id,outcome,reason) VALUES ($1,$2,$3,$4)", [id, actor.id, input.outcome, reason]);
     await notify(client, { taskId, kind: "dispute-ruled", subject: id, recipients: [challenge.actorId, task.ownerId], detail: { disputeId: id, outcome: input.outcome } });
+    if (correction) return { recorded: true, effect: "re-execution-queued", correction };
     return { recorded: true, effect: input.outcome === "dismissed" ? "none" : challenge.kind === "rejection" ? "eligibility-restored"
       : challenge.kind === "eligibility" ? "eligibility-removed" : "nomination-superseded" };
   });

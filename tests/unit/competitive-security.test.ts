@@ -7,34 +7,62 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type pg from "pg";
-import { reservationLimits, reservationRefusal } from "../../lib/competitive/marketplace";
+import { reservationRefusal } from "../../lib/competitive/marketplace";
+import { agreementPolicies, confirmationDepth, correctionsEnabled, participationLimits } from "../../lib/competitive/policies";
+import { draftInput } from "../../lib/competitive/validation";
+
+const draft = (participation: { maxReservationsPerAccount?: number; cooldownMinutes?: number }) =>
+  ({ submissionDeadline: "2030-01-01T00:00:00.000Z", reviewHours: 1, challengeHours: 1, participation });
 import { errorCode, PilotError } from "../../lib/platform/errors";
 import { listNotifications, markNotificationsRead, notify } from "../../lib/competitive/notifications";
 import { disposableSchema, person, seedPeople, seedTask, testDatabaseUrl } from "../support/pg-fixture";
 
-describe("optional re-entry limits (U-8 unresolved: off by default)", () => {
+describe("per-task reservation limits (provisional policy per-task-reservation-limits@1)", () => {
   const now = new Date("2026-12-04T12:00:00Z");
-  const off = reservationLimits({});
-  it("applies no limit unless a deployment configures one", () => {
-    expect(off).toEqual({ perTask: null, cooldownSeconds: 0 });
-    expect(reservationRefusal({ count: 50, last: new Date(now.getTime() - 1), now }, off)).toBeNull();
+  it("applies no limit unless the committed agreement sets one, and none for agreements without policies", () => {
+    expect(participationLimits(null)).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0 });
+    const open = participationLimits(agreementPolicies(draft({})));
+    expect(open).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0 });
+    expect(reservationRefusal({ count: 50, last: new Date(now.getTime() - 1), now }, open)).toBeNull();
   });
-  it("enforces a configured per-task cap", () => {
-    const limits = reservationLimits({ VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK: "3" });
+  it("enforces a committed per-account cap", () => {
+    const limits = participationLimits(agreementPolicies(draft({ maxReservationsPerAccount: 3 })));
     const refusal = reservationRefusal({ count: 3, last: null, now }, limits);
     expect(refusal?.status).toBe(409);
     expect(refusal && errorCode(refusal)).toBe("reservation-limit");
     expect(reservationRefusal({ count: 2, last: null, now }, limits)).toBeNull();
   });
-  it("applies a configured cool-down from the latest release or expiry on the database clock", () => {
-    const limits = reservationLimits({ VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS: "900" });
+  it("applies a committed cool-down from the latest release or expiry on the database clock", () => {
+    const limits = participationLimits(agreementPolicies(draft({ cooldownMinutes: 15 })));
     const refusal = reservationRefusal({ count: 1, last: new Date(now.getTime() - 60_000), now }, limits);
     expect(refusal).toMatchObject({ status: 429, retryAfter: 840, code: "reservation-cooldown" });
     expect(reservationRefusal({ count: 1, last: new Date(now.getTime() - 900_001), now }, limits)).toBeNull();
   });
-  it("validates the settings", () => {
-    for (const bad of ["0", "1.5", "1001", "many"]) expect(() => reservationLimits({ VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK: bad })).toThrow(PilotError);
-    for (const bad of ["-1", "1.5", "86401", "soon"]) expect(() => reservationLimits({ VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS: bad })).toThrow(PilotError);
+  it("fails closed on a policy set this build does not know", () => {
+    const unknown = { ...agreementPolicies(draft({})), set: "vector-mvp-provisional@9" } as ReturnType<typeof agreementPolicies>;
+    expect(() => participationLimits(unknown)).toThrow(/policy set this build does not support/);
+    expect(() => correctionsEnabled(unknown)).toThrow(PilotError);
+    expect(correctionsEnabled(null)).toBe(false);
+    expect(correctionsEnabled(agreementPolicies(draft({})))).toBe(true);
+  });
+  it("discloses the committed fallback time and its limitations in the agreement", () => {
+    const policies = agreementPolicies(draft({}));
+    expect(policies).toMatchObject({ set: "vector-mvp-provisional@1", provisional: true, fallback: { id: "sponsor-refund-after-reviewer-timeout@1", availableAt: "2030-01-03T02:00:00.000Z" } });
+    expect(policies.fallback.limitations.length).toBeGreaterThanOrEqual(3);
+  });
+  it("reads the confirmation depth from the profile, or a bounded override", () => {
+    expect(confirmationDepth({ id: "local-competitive", version: 2, chainId: 31337 }, {})).toBe(2);
+    expect(confirmationDepth({ id: "base-sepolia-competitive", version: 2, chainId: 84532 }, {})).toBe(10);
+    expect(confirmationDepth({ id: "base-sepolia-competitive", version: 2, chainId: 84532 }, { VECTOR_COMPETITIVE_CONFIRMATIONS: "20" })).toBe(20);
+    for (const bad of ["1", "65", "2.5", "x"]) expect(() => confirmationDepth({ id: "local-competitive", version: 2, chainId: 31337 }, { VECTOR_COMPETITIVE_CONFIRMATIONS: bad })).toThrow(PilotError);
+    // An override can only raise the profile's depth: Base Sepolia cannot be lowered below 10.
+    expect(() => confirmationDepth({ id: "base-sepolia-competitive", version: 2, chainId: 84532 }, { VECTOR_COMPETITIVE_CONFIRMATIONS: "2" })).toThrow(/from 10 to 64/);
+  });
+  it("validates the draft terms", () => {
+    for (const bad of [0, 1.5, 1001, "3"]) expect(() => draftInput({ participation: { maxReservationsPerAccount: bad } })).toThrow(PilotError);
+    for (const bad of [-1, 1.5, 1441, "soon"]) expect(() => draftInput({ participation: { cooldownMinutes: bad } })).toThrow(PilotError);
+    expect(() => draftInput({ participation: { perTask: 3 } })).toThrow(PilotError);
+    expect(draftInput({ participation: { maxReservationsPerAccount: 2, cooldownMinutes: 0 } }).participation).toEqual({ maxReservationsPerAccount: 2, cooldownMinutes: 0 });
   });
   it("derives stable codes for errors without one", () => {
     expect(errorCode(new PilotError(404, "x"))).toBe("not-found");

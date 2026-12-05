@@ -11,7 +11,7 @@ import { chainTimes, competitionAbi } from "../../lib/competitive/funding";
 import { DAY } from "../../lib/competitive/lifecycle";
 import { participationHistory } from "../../lib/competitive/marketplace";
 import { finalizeResolution } from "../../lib/competitive/review";
-import { reconcileSettlement, settlementPlan, settlementStatus } from "../../lib/competitive/settlement";
+import { fallbackPlan, reconcileSettlement, settlementPlan, settlementStatus } from "../../lib/competitive/settlement";
 import { runCompetitiveJob } from "../../lib/competitive/jobs";
 import { evaluatePure } from "../../lib/verification/engine";
 import { poolFor } from "../../lib/platform/database";
@@ -99,6 +99,8 @@ describe.skipIf(!testDatabaseUrl)("competitive settlement on PostgreSQL", () => 
     await expect(plan(primary.session, { signature: await keys.primary.signTypedData({ ...typedData, message: { ...typedData.message, outcome: 2 } }) }))
       .rejects.toMatchObject({ status: 403 });
     await expect(plan(primary.session, { signature: "0x1234" })).rejects.toMatchObject({ status: 403 });
+    await expect(plan(primary.session, { signature: 7 })).rejects.toMatchObject({ status: 403 });
+    await expect(plan(primary.session, { signature: `0x${"00".repeat(65)}` })).rejects.toMatchObject({ status: 403 });
     const signature = await keys.primary.signTypedData(typedData);
     const signed = await plan(primary.session, { signature });
     expect(signed).toMatchObject({ from: primaryWallet, resolutionHash, transaction: { to: stubContract } });
@@ -119,6 +121,70 @@ describe.skipIf(!testDatabaseUrl)("competitive settlement on PostgreSQL", () => 
     expect(fallback).toMatchObject({ from: keys.backup.address.toLowerCase(), expiresAt: Number(task.challengeEnd + DAY * BigInt(2)) });
     expect((await plan(backup.session, { signature: await keys.backup.signTypedData(fallback.typedData!) })).transaction!.to).toBe(stubContract);
     await expect(plan(backup.session, { signature })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("separates authorization from execution: a recorded reviewer signature is executable by any party until its stage ends (U-2)", async () => {
+    const task = await competition();
+    const submission = await enter(task.id);
+    await resolve(task);
+    const unsigned = await settlementPlan(task.id, primary.session, {});
+    expect((await settlementStatus(task.id, entrant.session, true)).authorization).toBeNull();
+    const signed = await settlementPlan(task.id, primary.session, { signature: await keys.primary.signTypedData(unsigned.typedData!) });
+    expect(signed).toMatchObject({ authorized: true, transaction: { to: stubContract } });
+    // Every party sees the same executable transaction; the signature itself is not listed in the history.
+    for (const [token, human] of [[entrant.credential, false], [sponsor.session, true], [backup.session, true]] as const) {
+      const status = await settlementStatus(task.id, token, human);
+      expect(status).toMatchObject({ policy: "reviewer-signature@1", authorization: { stage: "primary", reviewerId: primary.id, signer: keys.primary.address.toLowerCase(),
+        validUntil: new Date(Number(task.challengeEnd + DAY) * 1000).toISOString(), transaction: signed.transaction } });
+      expect(JSON.stringify(status.authorizations)).not.toContain("signature");
+    }
+    // Signing again in the same stage is idempotent: one authorization per stage.
+    await settlementPlan(task.id, primary.session, { signature: await keys.primary.signTypedData(unsigned.typedData!) });
+    expect((await pool.query("SELECT FROM vector_competitive_settlement_authorizations WHERE task_id = $1", [task.id])).rowCount).toBe(1);
+    expect((await pool.query("SELECT FROM vector_competitive_notifications WHERE task_id = $1 AND kind = 'settlement-authorized' AND recipient_id = $2", [task.id, entrant.id])).rowCount).toBeGreaterThan(0);
+    await expect(pool.query("DELETE FROM vector_competitive_settlement_authorizations WHERE task_id = $1", [task.id])).rejects.toThrow();
+    // When the primary stage ends at the chain head the authorization is history only: the contract would refuse it.
+    chain.at(task.challengeEnd + DAY - BigInt(1));
+    const expired = await settlementStatus(task.id, entrant.credential, false);
+    expect(expired.authorization).toBeNull();
+    expect(expired.authorizations).toEqual([expect.objectContaining({ stage: "primary", reviewerId: primary.id })]);
+    expect(submission.payoutAddress).toBeTruthy();
+  });
+
+  it("offers the reviewer-timeout refund to any party exactly when the backup window ends, and never twice (U-1)", async () => {
+    const task = await competition();
+    await enter(task.id);
+    await resolve(task);
+    const opens = task.challengeEnd + DAY * BigInt(2);
+    const fallback = (token: string, human: boolean) => attempt(() => fallbackPlan(task.id, token, human));
+    for (const [token, human] of [[outsider.session, true], [outsider.credential, false], [sponsor.credential, false]] as const) {
+      await expect(fallback(token, human)).rejects.toMatchObject({ status: 404 });
+    }
+    await expect(fallback(reader.credential, false)).rejects.toMatchObject({ status: 403 });
+    // One second before the boundary at the chain head the backup reviewer still has authority, so the refund is refused.
+    chain.at(opens - BigInt(2));
+    await expect(fallback(entrant.credential, false)).rejects.toMatchObject({ status: 409, code: "fallback-not-available", message: expect.stringContaining(new Date(Number(opens) * 1000).toISOString()) });
+    expect((await settlementStatus(task.id, sponsor.session, true)).fallback).toEqual({ policy: "sponsor-refund-after-reviewer-timeout@1", availableAt: new Date(Number(opens) * 1000).toISOString(), available: false });
+    chain.at(opens - BigInt(1));
+    for (const [token, human] of [[entrant.credential, false], [sponsor.session, true], [primary.session, true]] as const) {
+      const plan = await fallback(token, human);
+      expect(plan).toMatchObject({ policy: "sponsor-refund-after-reviewer-timeout@1", recipient: keys.sponsor.address.toLowerCase(), transaction: { to: stubContract } });
+      const call = decodeFunctionData({ abi: competitionAbi, data: plan.transaction.data });
+      expect([call.functionName, call.args]).toEqual(["refundAfterReviewerTimeout", [task.escrow]]);
+    }
+    const open = await settlementStatus(task.id, entrant.credential, false);
+    expect(open).toMatchObject({ authorization: null, fallback: { available: true, transaction: { to: stubContract } } });
+    // Once the refund is on chain it is terminal: no second refund, and status reports it after reconciliation.
+    task.record!.status = 4;
+    chain.settled(task.escrow!, 4, BigInt(80), { recipient: keys.sponsor.address });
+    await expect(fallback(entrant.credential, false)).rejects.toMatchObject({ status: 409, code: "already-settled" });
+    expect(await reconcileSettlement(task.id, entrant.credential, false)).toMatchObject({ status: "timeout-refunded", fallback: { available: false } });
+    await expect(settlementPlan(task.id, backup.session, {})).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/confirmed funded/) });
+  });
+
+  it("refuses the refund when the escrow is not confirmed as funded", async () => {
+    const pending = await competition(false);
+    await expect(attempt(() => fallbackPlan(pending.id, sponsor.session, true))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no confirmed funded escrow/) });
   });
 
   it("reports settlement only to parties and moves from confirmed to paid once the matching receipt is reconciled", async () => {

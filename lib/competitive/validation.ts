@@ -5,8 +5,9 @@ import { ARTIFACT_FORMATS, CRITERION_METHODS, SELECTION_METHODS, type AgreementD
 import { automatedCriterion } from "./evaluation.ts";
 import { adapter } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
+import { registeredProfile } from "./policies.ts";
 
-const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection"];
+const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection", "participation"];
 export const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
 const safeFilename = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 const address = /^0x[0-9a-fA-F]{40}$/;
@@ -92,12 +93,22 @@ export function draftInput(value: unknown): AgreementDraft {
       draft.selection = { method };
     }
   }
+  if (raw.participation !== undefined) {
+    const limits = object(raw.participation);
+    onlyKeys(limits, ["maxReservationsPerAccount", "cooldownMinutes"]);
+    const participation: NonNullable<AgreementDraft["participation"]> = {};
+    if (limits.maxReservationsPerAccount !== undefined && limits.maxReservationsPerAccount !== null) {
+      participation.maxReservationsPerAccount = integer(limits.maxReservationsPerAccount, "reservations per account", 1, 1000);
+    }
+    if (limits.cooldownMinutes !== undefined && limits.cooldownMinutes !== null) participation.cooldownMinutes = integer(limits.cooldownMinutes, "re-reservation cool-down in minutes", 0, 1440);
+    draft.participation = participation;
+  }
   return draft;
 }
 
 export function completeDraft(draft: AgreementDraft) {
   const { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
-    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection } = draft;
+    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection, participation } = draft;
   if (!title || !objective || !scope || !capacity || !submissionDeadline || !reviewHours || !challengeHours
     || !primaryReviewerId || !backupReviewerId || !rewardAtomic || !deliverables?.length || !criteria?.length || !selection) {
     invalid("Complete the brief, deliverables, criteria, schedule, reviewers, selection and reward before committing.");
@@ -124,7 +135,7 @@ export function completeDraft(draft: AgreementDraft) {
     invalid("Measured selection must name a committed criterion whose method produces a measurement.");
   }
   return { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
-    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection };
+    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection, participation };
 }
 
 /** Commit-time check that every input a criterion depends on is a committed text input of the task. */
@@ -146,22 +157,25 @@ export function validateInputContent(content: Buffer, format: ArtifactFormat) {
   if (automatedCriterion("artifact-format@1", format, content).status !== "passed") invalid(`Attach valid UTF-8 ${format} content.`);
 }
 
+/**
+ * The deployment's settlement profile: which registered profile it runs and where its contract and token are.
+ * The disclosed settlement rules come from the registry in policies.ts, so they cannot drift from the code.
+ */
 export function settlementProfile(source = process.env.VECTOR_COMPETITIVE_SETTLEMENT_PROFILE) {
   if (!source) return null;
   try {
-    if (Buffer.byteLength(source) > 16384) throw new Error();
+    if (Buffer.byteLength(source) > 4096) throw new Error();
     const raw = object(parseStrictJson(source));
-    onlyKeys(raw, ["id", "version", "chainId", "contractAddress", "tokenAddress", "payoutRule", "refundRule", "escalationRule"]);
+    onlyKeys(raw, ["id", "version", "chainId", "contractAddress", "tokenAddress"]);
     const chainId = raw.chainId;
     if (chainId !== 31337 && chainId !== 84532) throw new Error();
     if (process.env.NODE_ENV === "production" && chainId === 31337 && process.env.VECTOR_E2E_MODE !== "true") throw new Error();
+    const registered = registeredProfile({ id: text(raw.id, "settlement profile ID", 80, identifier), version: integer(raw.version, "settlement profile version", 1, 1000), chainId });
+    if (!registered) throw new Error();
     const contractAddress = text(raw.contractAddress, "contract address", 42, address).toLowerCase();
     const tokenAddress = text(raw.tokenAddress, "token address", 42, address).toLowerCase();
     if ([contractAddress, tokenAddress].includes(`0x${"0".repeat(40)}`) || contractAddress === tokenAddress) throw new Error();
-    return {
-      id: text(raw.id, "settlement profile ID", 80, identifier), version: integer(raw.version, "settlement profile version", 1, 1000),
-      chainId, contractAddress, tokenAddress, payoutRule: text(raw.payoutRule, "payout rule", 2000),
-      refundRule: text(raw.refundRule, "refund rule", 2000), escalationRule: text(raw.escalationRule, "escalation rule", 2000),
-    };
+    const { label: _label, confirmations: _confirmations, ...rules } = registered;
+    return { ...rules, contractAddress, tokenAddress };
   } catch { throw new PilotError(503, "The deployment's competitive settlement profile is invalid."); }
 }

@@ -1,7 +1,8 @@
 import { createPublicClient, encodeAbiParameters, http, keccak256, parseAbi, type Address, type Hex } from "viem";
-import { foundry } from "viem/chains";
+import { baseSepolia, foundry } from "viem/chains";
 import { PilotError } from "../platform/errors.ts";
 import { settlementProfile } from "./validation.ts";
+import { registeredProfile, SETTLEMENT_PROFILES, type Policies } from "./policies.ts";
 import type { AgreementDraft } from "./types.ts";
 
 export const competitionAbi = parseAbi([
@@ -11,20 +12,26 @@ export const competitionAbi = parseAbi([
   "function fund(bytes32 manifest, uint128 reward, address primary, address backup, uint64 submissionEnd, uint64 reviewSeconds, uint64 challengeSeconds) returns (bytes32)",
   "function getEscrow(bytes32 id) view returns (Escrow)",
   "function settle(Resolution decision, uint8 v, bytes32 r, bytes32 s)",
-  "function recoverUnresolved(bytes32 id)",
+  "function refundAfterReviewerTimeout(bytes32 id)",
+  "function VERSION() view returns (string)",
   "event Funded(bytes32 indexed escrowId, address indexed sponsor, bytes32 indexed manifest, uint128 reward)",
   "event Settled(bytes32 indexed escrowId, uint8 status, address recipient, bytes32 resolutionHash, bytes32 artifactHash)",
 ]);
 
-export const testPolicy = {
-  id: "local-competitive-v1", version: 1, chainId: 31337,
-  payoutRule: "The active independent reviewer signs the final winner and committed payout wallet after challenges close.",
-  refundRule: "The active independent reviewer signs a refund only after a final no-eligible-submission resolution.",
-  escalationRule: "Primary signs for 24 hours, then backup for 24 hours. After 30 further days anyone may return unadjudicated fixture funds to the sponsor as Unresolved.",
-} as const;
+/** The disclosed fields of the local profile (tests and the local launcher add the contract and token addresses). */
+const { label: _label, confirmations: _confirmations, ...localRules } = SETTLEMENT_PROFILES[0];
+export const testPolicy = localRules;
 
-export function localCompetitionProfile(profile: { id: string; version: number; chainId: number }) {
-  return profile.id === testPolicy.id && profile.version === testPolicy.version && profile.chainId === testPolicy.chainId;
+/** Whether this build can settle under a committed profile: registered, with exactly the disclosed rule texts. */
+export function settlementEnabled(profile: { id: string; version: number; chainId: number; payoutRule?: string; refundRule?: string; escalationRule?: string }) {
+  const registered = registeredProfile(profile);
+  return Boolean(registered && registered.payoutRule === profile.payoutRule && registered.refundRule === profile.refundRule
+    && registered.escalationRule === profile.escalationRule);
+}
+
+/** The deployment setting (VECTOR_COMPETITIVE_SETTLEMENT_PROFILE) for a registered profile at the given addresses. */
+export function profileSetting(profile: { id: string; version: number; chainId: number }, contractAddress: string, tokenAddress: string) {
+  return JSON.stringify({ id: profile.id, version: profile.version, chainId: profile.chainId, contractAddress, tokenAddress });
 }
 
 export function fundingKey(wallet: Address, digest: string): Hex {
@@ -45,6 +52,8 @@ export interface MarketTask {
   draft: AgreementDraft;
   digest: string;
   profile: Profile;
+  /** Committed provisional policies; null for agreements committed before policies were recorded. */
+  policies: Policies | null;
   state: "committed" | "abandoned";
   sponsor: Address | null;
   primary: Address | null;
@@ -53,7 +62,7 @@ export interface MarketTask {
 }
 
 export const marketColumns = `t.id, t.owner_id AS "ownerId", t.draft, m.digest, t.state,
-  convert_from(m.content, 'UTF8')::jsonb->'settlement' AS profile,
+  convert_from(m.content, 'UTF8')::jsonb->'settlement' AS profile, convert_from(m.content, 'UTF8')::jsonb->'policies' AS policies,
   f.sponsor, f.primary_wallet AS "primary", f.backup_wallet AS backup, f.escrow_key AS "escrowKey"`;
 export const marketTables = `vector_competitive_tasks t JOIN vector_competitive_manifests m ON m.task_id = t.id
   LEFT JOIN vector_competitive_funding f ON f.task_id = t.id`;
@@ -65,15 +74,22 @@ export function fundingRecord(task: MarketTask): FundingRecord | null {
 
 export { chainTimes } from "./lifecycle.ts";
 
+const loopback = ["127.0.0.1", "[::1]", "localhost"];
+
+/**
+ * A client for the committed profile's chain. Local profiles need a loopback RPC. Base Sepolia needs HTTPS, or a loopback
+ * RPC for a local simulation of chain 84532. The RPC URL may carry a provider key; it is never logged or returned.
+ */
 export function competitionRpc(profile: Profile) {
-  if (!localCompetitionProfile(profile) || Object.entries(testPolicy).some(([key, value]) => profile[key as keyof typeof testPolicy] !== value)) {
-    throw new PilotError(409, "The committed policy has no enabled competitive escrow deployment.");
-  }
+  if (!settlementEnabled(profile)) throw new PilotError(409, "The committed policy has no enabled competitive escrow deployment.");
   let rpc: URL;
   try { rpc = new URL(process.env.VECTOR_COMPETITIVE_RPC_URL ?? ""); }
-  catch { throw new PilotError(503, "Configure the disposable competitive chain RPC."); }
-  if (rpc.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(rpc.hostname) || rpc.username || rpc.password) {
-    throw new PilotError(503, "The fixture escrow requires a loopback chain RPC.");
+  catch { throw new PilotError(503, "Configure the competitive chain RPC."); }
+  const local = loopback.includes(rpc.hostname);
+  if (rpc.username || rpc.password || !(rpc.protocol === "https:" || (rpc.protocol === "http:" && local))) {
+    throw new PilotError(503, "The competitive chain RPC must use HTTPS, or HTTP on loopback.");
   }
-  return createPublicClient({ chain: foundry, transport: http(rpc.href, { timeout: 2000, retryCount: 0 }), cacheTime: 0 });
+  if (profile.chainId === 31337 && !local) throw new PilotError(503, "The local escrow profile requires a loopback chain RPC.");
+  const chain = profile.chainId === 31337 ? foundry : baseSepolia;
+  return createPublicClient({ chain, transport: http(rpc.href, { timeout: profile.chainId === 31337 ? 2000 : 8000, retryCount: 0 }), cacheTime: 0 });
 }

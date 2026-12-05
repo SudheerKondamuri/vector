@@ -47,7 +47,7 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
   const outsider = person("http-outsider");
   const linker = person("http-linker");
 
-  async function listed(options: { inputs?: { name: string; format: string; content: string }[] } = {}) {
+  async function listed(options: { inputs?: { name: string; format: string; content: string }[]; participation?: { cooldownMinutes?: number } } = {}) {
     const task = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, profile: stubProfile, deliverables, criteria, ...options });
     await mirrorEscrow(chain, pool, task);
     return task;
@@ -145,6 +145,7 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
       const human = [
         [`${api}/wallet`, "GET"], [`${api}/wallet/challenge`, "POST"], [`${api}/appointments`, "GET"], [`${api}/tasks`, "GET"], [`${api}/tasks/${task.id}/funding`, "GET"],
         [`${api}/settlements/${id}/plan`, "POST"], [`${api}/reviews/${id}/nominate`, "POST"], [`${api}/reviews/${id}/finalize`, "POST"],
+        [`${api}/reviews/${id}/corrections`, "POST"],
       ] as const;
       for (const [path, method] of human) {
         const result = await call(path, { method, token: agent.credential, ...(method === "POST" ? { body: {} } : {}) });
@@ -170,8 +171,7 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
       expect(await call(`${api}/participation`, { token: caller.session })).toMatchObject({ status: 503, body: { code: "unavailable" } });
       vi.stubEnv("VECTOR_COMPETITIVE_RATE_LIMITS", undefined);
 
-      const task = await listed();
-      vi.stubEnv("VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS", "120");
+      const task = await listed({ participation: { cooldownMinutes: 2 } });
       const reserve = () => call(`${api}/discovery/${task.id}/reserve`, { method: "POST", token: agent.credential, body: { manifestHash: task.manifestHash } });
       expect((await reserve()).status).toBe(200);
       expect((await call(`${api}/discovery/${task.id}/release`, { method: "POST", token: agent.credential, body: {} })).body).toEqual({ released: true });
@@ -220,6 +220,13 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
       expect((await call(`${api}/settlements/${task.id}`, { token })).body).toMatchObject({ status: "confirmed" });
       expect((await call(`${api}/settlements/${task.id}/reconcile`, { method: "POST", token, body: {} })).body).toMatchObject({ status: "confirmed", reconciliation: { complete: false } });
       expect((await call(`${api}/settlements/${task.id}`, { token: outsider.credential })).status).toBe(404);
+      // The reviewer-timeout refund is executable by any party, but only once both reviewer windows have ended.
+      expect(await call(`${api}/settlements/${task.id}/fallback`, { method: "POST", token, body: {} })).toMatchObject({ status: 409, body: { code: "fallback-not-available" } });
+      // Corrections are a reviewer action: the sponsor is refused, and malformed requests are rejected before any lookup.
+      const correction = { submissionId: randomUUID(), disposition: "re-execute", basis: "adapter-defect", reason: "The adapter misread a valid file." };
+      expect((await call(`${api}/reviews/${task.id}/corrections`, { method: "POST", token: sponsor.session, body: correction })).status).toBe(403);
+      expect(await call(`${api}/reviews/${task.id}/corrections`, { method: "POST", token: sponsor.session, body: { ...correction, basis: "taste" } })).toMatchObject({ status: 400, body: { code: "invalid-request" } });
+      expect((await call(`${api}/settlements/${task.id}/fallback`, { method: "POST", token: outsider.credential, body: {} })).status).toBe(404);
       expect((await call(`${api}/reviews/${task.id}`, { token })).body).toMatchObject({ role: "participant", stage: "submission" });
       expect((await call(`${api}/reviews/${task.id}/history`, { token })).body).toMatchObject({ taskId: task.id, complete: true, review: { role: "participant" }, settlement: { status: "confirmed" } });
       expect(await call(`${api}/reviews/${task.id}/challenge`, { method: "POST", token, body: {} })).toMatchObject({ status: 400, body: { code: "invalid-request" } });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { handleCompetitiveRequest } from "../../lib/competitive/http";
-import { localCompetitionProfile, fundingKey } from "../../lib/competitive/funding";
+import { fundingKey, settlementEnabled, testPolicy } from "../../lib/competitive/funding";
+import { settlementProfile } from "../../lib/competitive/validation";
 
 describe("competitive funding boundary", () => {
   it("uses different escrow keys for different sponsors and immutable manifests", () => {
@@ -11,11 +12,23 @@ describe("competitive funding boundary", () => {
     expect(first).not.toEqual(fundingKey(`0x${"21".repeat(20)}`, "ab".repeat(32)));
   });
 
-  it("permits the fixture policy only on the disposable local chain", () => {
-    const profile = { id: "local-competitive-v1", version: 1, chainId: 31337 };
-    expect(localCompetitionProfile(profile)).toBe(true);
-    expect(localCompetitionProfile({ ...profile, chainId: 84532 })).toBe(false);
-    expect(localCompetitionProfile({ ...profile, id: "fixture-only" })).toBe(false);
+  it("settles only registered profiles with exactly the disclosed rules", () => {
+    expect(settlementEnabled(testPolicy)).toBe(true);
+    expect(settlementEnabled({ ...testPolicy, chainId: 84532 })).toBe(false);
+    expect(settlementEnabled({ ...testPolicy, id: "fixture-only" })).toBe(false);
+    expect(settlementEnabled({ ...testPolicy, version: 1 })).toBe(false); // v1 agreements fail closed in this build
+    expect(settlementEnabled({ ...testPolicy, payoutRule: `${testPolicy.payoutRule} Edited.` })).toBe(false);
+  });
+
+  it("builds the settlement profile from the registry, not from deployment-supplied rule text", () => {
+    const addresses = { contractAddress: `0x${"aB".repeat(20)}`, tokenAddress: `0x${"Cd".repeat(20)}` };
+    const local = settlementProfile(JSON.stringify({ id: "local-competitive", version: 2, chainId: 31337, ...addresses }));
+    expect(local).toMatchObject({ ...testPolicy, contractAddress: addresses.contractAddress.toLowerCase() });
+    expect(settlementProfile(JSON.stringify({ id: "base-sepolia-competitive", version: 2, chainId: 84532, ...addresses }))?.chainId).toBe(84532);
+    for (const bad of [{ id: "local-competitive", version: 2, chainId: 84532 }, { id: "local-competitive", version: 1, chainId: 31337 },
+      { id: "base-sepolia-competitive", version: 2, chainId: 8453 }, { ...testPolicy }]) {
+      expect(() => settlementProfile(JSON.stringify({ ...bad, ...addresses }))).toThrow(/settlement profile is invalid/);
+    }
   });
 
   it("keeps anonymous discovery closed", async () => {

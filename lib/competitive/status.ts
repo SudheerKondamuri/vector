@@ -40,7 +40,7 @@ export function sponsorActions(phase: string) {
     edit: phase === "draft", commit: phase === "draft",
     fund: phase === "awaiting-funding" || phase === "funding-unconfirmed",
     abandon: phase === "awaiting-funding" || phase === "funding-lapsed",
-    review: ["sponsor-review", "challenge", "primary-review", "backup-review", "resolution-overdue", "resolved", "paid", "refunded", "escrow-unresolved"].includes(phase),
+    review: ["sponsor-review", "challenge", "primary-review", "backup-review", "resolution-overdue", "resolved", "paid", "refunded", "timeout-refunded"].includes(phase),
     submissions: !["draft", "awaiting-funding", "funding-unconfirmed", "funding-lapsed", "abandoned"].includes(phase),
   };
 }

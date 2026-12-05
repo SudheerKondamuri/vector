@@ -20,7 +20,9 @@ export const NOTIFICATION_KINDS = {
   "dispute-ruled": "The independent reviewer ruled on a challenge.",
   "review-window-open": "The primary independent review window is open.",
   "review-escalated-backup": "The primary reviewer did not finalize in time. The backup reviewer's window is open.",
-  "resolution-overdue": "Neither reviewer finalized in time. Terminal handling is an unresolved owner policy (U-1).",
+  "resolution-overdue": "Both reviewer windows ended without an executed settlement. Under the committed timeout policy anyone can now return the reward to the sponsor.",
+  "verification-corrected": "An independent reviewer corrected automated verification evidence (re-execution or unrecoverable).",
+  "settlement-authorized": "The active reviewer signed the settlement. Any party can now execute it before the reviewer's window ends.",
   "resolution-finalized": "The final resolution was recorded.",
   "settlement-recorded": "A settlement transaction was observed on chain.",
 } as const;

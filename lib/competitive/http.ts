@@ -9,8 +9,8 @@ import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, d
 import { discover, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
 import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
 import { inspectSubmission, readArtifact, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
-import { counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
-import { settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
+import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
+import { fallbackPlan, settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
 import { admit, withAdmission, type RateClass } from "./admission.ts";
 import { retryVerification } from "./verification.ts";
 import { listNotifications, markNotificationsRead } from "./notifications.ts";
@@ -143,6 +143,7 @@ async function route(request: Request, token: string, external: boolean, path: s
     if (resource === "settlements" && id && uuid.test(id) && !inputId) {
       if (!action && method === "GET") return json(await settlementStatus(id, token, !external));
       if (action === "reconcile" && method === "POST") return json(await reconcileSettlement(id, token, !external));
+      if (action === "fallback" && method === "POST") return json(await fallbackPlan(id, token, !external));
       if (action === "plan" && method === "POST") {
         if (external) throw new PilotError(403, "Settlement signing requires a human reviewer session.");
         return json(await settlementPlan(id, token, await jsonBody(request)));
@@ -162,6 +163,7 @@ async function route(request: Request, token: string, external: boolean, path: s
         if (action === "counter") return json(await counterDispute(id, token, await jsonBody(request)));
         if (action === "assessment") return json(await independentAssessment(id, token, await jsonBody(request)));
         if (action === "rule") return json(await ruleOnDispute(id, token, await jsonBody(request)));
+        if (action === "corrections") return json(await correctVerification(id, token, await jsonBody(request)));
         if (action === "finalize") return json(await finalizeResolution(id, token, await jsonBody(request)));
       }
     }

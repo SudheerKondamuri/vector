@@ -19,7 +19,7 @@ vi.mock("../../lib/competitive/observation", async original => {
   };
 });
 
-const { counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } = await import("../../lib/competitive/review");
+const { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } = await import("../../lib/competitive/review");
 const { inspectSubmission, sponsorAssessment } = await import("../../lib/competitive/submissions");
 const { replayCompetitiveEvidence } = await import("../../lib/competitive/evaluation");
 const { runCompetitiveJob } = await import("../../lib/competitive/jobs");
@@ -27,7 +27,10 @@ const { evaluatePure } = await import("../../lib/verification/engine");
 const { poolFor } = await import("../../lib/pilot-server/store");
 const { appoint, disposableSchema, person, seedPeople, seedSubmission, seedTask, testDatabaseUrl } = await import("../support/pg-fixture");
 
-const engine = { pure: async (input: Parameters<typeof evaluatePure>[0]) => evaluatePure(input), sandbox: async () => ({ kind: "infrastructure" as const, code: "sandbox-unavailable", message: "none" }), profile: () => null };
+// `defective` simulates a defective verifier (a test fixture, not a real adapter): it reports every automated check as failed.
+const fault = { defective: false };
+const engine = { pure: async (input: Parameters<typeof evaluatePure>[0]) => evaluatePure(input).map(result =>
+  fault.defective && result.status === "passed" ? { ...result, status: "failed" as const, summary: "Simulated defective verifier." } : result), sandbox: async () => ({ kind: "infrastructure" as const, code: "sandbox-unavailable", message: "none" }), profile: () => null };
 const deliverables = [{ name: "report.md", format: "markdown" }, { name: "data.json", format: "json" }];
 const criteria = [{ id: "clarity", method: "sponsor-review@1", deliverable: "report.md" },
   { id: "shape", method: "json-schema@1", deliverable: "data.json", config: { schema: { type: "array", minItems: 1 } } }];
@@ -81,17 +84,21 @@ describe.skipIf(!testDatabaseUrl)("review, challenges and resolution on PostgreS
     await assess(taskId, first, "failed");
     await assess(taskId, second, "passed");
     await assess(taskId, third, "passed");
+    // While the competition is open a participant sees only its own entry, not who leads.
+    const early = await view(taskId, c);
+    expect(early.current).toMatchObject({ status: "pending", winner: null });
+    expect(early.current!.candidates.map(item => item.id)).toEqual([third]);
     chain.now = END + HOUR;
     const opening = await view(taskId, a);
     expect(opening).toMatchObject({ stage: "challenge", role: "participant", provisional: { winner: second }, provisionalRecorded: false, actions: { challenge: true, rule: false } });
     expect((await pool.query("SELECT FROM vector_competitive_provisional WHERE task_id = $1", [taskId])).rowCount).toBe(0);
-    // Spec 2.9: participants may challenge any rejection or selection. Automated results and computed selections are heard
-    // but cannot be upheld (no approved override authority, P2-7).
+    // Spec 2.9: participants may challenge any rejection or selection. Under reviewer-evidence-correction@1 an automated
+    // result can be upheld only as invalidation and re-execution; a computed selection is heard but cannot be upheld.
     const { id: automated } = await openDispute(taskId, c.credential, { submissionId: third, criterion: "shape", reason });
     const { id: computed, kind } = await openDispute(taskId, a.credential, { submissionId: first, reason });
     expect(kind).toBe("selection");
     expect((await view(taskId, sponsor)).disputes.map((item: { id: string; upholdable: boolean }) => [item.id, item.upholdable]))
-      .toEqual(expect.arrayContaining([[automated, false], [computed, false]]));
+      .toEqual(expect.arrayContaining([[automated, true], [computed, false]]));
     await expect(openDispute(taskId, b.credential, { submissionId: first, criterion: "clarity", reason })).rejects.toMatchObject({ status: 404 });
     const { id: rejection } = await openDispute(taskId, a.credential, { submissionId: first, criterion: "clarity", reason });
     expect((await pool.query("SELECT FROM vector_competitive_provisional WHERE task_id = $1", [taskId])).rowCount).toBe(1);
@@ -103,10 +110,15 @@ describe.skipIf(!testDatabaseUrl)("review, challenges and resolution on PostgreS
     await expect(ruleOnDispute(taskId, sponsor.session, { disputeId: rejection, outcome: "upheld", reason })).rejects.toMatchObject({ status: 403 });
     await expect(counterDispute(taskId, sponsor.session, { disputeId: rejection, reason: "Too late to answer this challenge." })).rejects.toMatchObject({ status: 409 });
     expect(await ruleOnDispute(taskId, primary.session, { disputeId: rejection, outcome: "upheld", reason })).toMatchObject({ effect: "eligibility-restored" });
-    for (const disputeId of [automated, computed]) {
-      await expect(ruleOnDispute(taskId, primary.session, { disputeId, outcome: "upheld", reason })).rejects.toMatchObject({ status: 409, code: "override-not-authorized" });
-      expect(await ruleOnDispute(taskId, primary.session, { disputeId, outcome: "dismissed", reason })).toMatchObject({ effect: "none" });
-    }
+    await expect(ruleOnDispute(taskId, primary.session, { disputeId: computed, outcome: "upheld", reason })).rejects.toMatchObject({ status: 409, code: "override-not-authorized" });
+    expect(await ruleOnDispute(taskId, primary.session, { disputeId: computed, outcome: "dismissed", reason })).toMatchObject({ effect: "none" });
+    // Upholding the automated-result challenge needs a stated basis, never passes the criterion, and re-runs verification.
+    await expect(ruleOnDispute(taskId, primary.session, { disputeId: automated, outcome: "upheld", reason })).rejects.toMatchObject({ status: 400 });
+    const corrected = await ruleOnDispute(taskId, primary.session, { disputeId: automated, outcome: "upheld", reason, basis: "adapter-defect" });
+    expect(corrected).toMatchObject({ effect: "re-execution-queued", correction: { submissionId: third, sequence: 1, disposition: "re-execute" } });
+    expect((await view(taskId, primary)).candidates.find(item => item.id === third)!.outcomes.find(item => item.criterion === "shape")).toMatchObject({ status: "re-executing" });
+    await verify();
+    // The same bytes evaluated again by the deterministic engine give the same result: the entry stays ineligible.
     const reviewed = await view(taskId, primary);
     expect(reviewed).toMatchObject({ role: "reviewer", activeReviewer: true, actions: { finalize: true, rule: false }, current: { winner: first, status: "winner" }, provisional: { winner: second } });
     expect(reviewed.candidates.find(item => item.id === first)!.outcomes[0]).toMatchObject({ status: "passed", source: "reviewer", supersedes: { source: "sponsor", outcome: "failed" } });
@@ -213,6 +225,70 @@ describe.skipIf(!testDatabaseUrl)("review, challenges and resolution on PostgreS
     chain.now = END + HOUR * BigInt(2);
     const { resolution } = await finalizeResolution(taskId, primary.session, { reason: "The only report failed the frozen clarity criterion." });
     expect(resolution).toMatchObject({ decision: "refund", winner: null, status: "no-eligible" });
+  });
+
+  it("lets the active reviewer correct defective verification evidence without setting a result (P2-7 provisional policy)", async () => {
+    const { id: taskId } = await competition({ method: "first-valid" }, [criteria[1]]);
+    fault.defective = true;
+    const entrant = await submit(taskId, a);
+    await verify();
+    fault.defective = false;
+    const before = await inspectSubmission(entrant, a.credential, false);
+    const original = before.verification!.currentEvidence;
+    expect(before.receipts[0].results[0].status).toBe("failed");
+    const request = { submissionId: entrant, disposition: "re-execute", basis: "adapter-defect", reason: "The adapter reported a valid array as failing." };
+    // Only the reviewer whose window is active may correct; not before review, not the sponsor, not the participant.
+    chain.now = END + HOUR;
+    await expect(correctVerification(taskId, primary.session, request)).rejects.toMatchObject({ status: 403 });
+    chain.now = END + HOUR * BigInt(2);
+    for (const who of [sponsor, a, backup, stranger]) await expect(correctVerification(taskId, who.session, request)).rejects.toMatchObject({ status: 403 });
+    for (const bad of [{ ...request, basis: "dislike" }, { ...request, disposition: "pass" }, { ...request, reason: "short" }, { ...request, outcome: "passed" }]) {
+      await expect(correctVerification(taskId, primary.session, bad)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(await correctVerification(taskId, primary.session, request)).toMatchObject({ correction: { sequence: 1, invalidatedEvidence: original, effect: "re-execution-queued" } });
+    // The invalidated receipt no longer decides anything, and a second invalidation of it is refused until re-execution.
+    const pending = await view(taskId, primary);
+    expect(pending.candidates[0].outcomes[0]).toMatchObject({ status: "re-executing" });
+    expect(pending.current).toMatchObject({ status: "pending" });
+    expect(pending.actions.finalize).toBe(false);
+    await expect(correctVerification(taskId, primary.session, request)).rejects.toMatchObject({ status: 409 });
+    await verify();
+    const after = await inspectSubmission(entrant, a.credential, false);
+    expect(after.receipts).toHaveLength(2); // the original receipt is preserved
+    expect(after.verification).toMatchObject({ corrections: [{ sequence: 1, disposition: "re-execute", evidenceHash: original }], unrecoverable: false });
+    expect(after.verification!.currentEvidence).not.toBe(original);
+    expect(after.verification!.attempts.find((item: { evidenceHash: string | null }) => item.evidenceHash === original)).toMatchObject({ invalidated: true, current: false });
+    expect((await view(taskId, primary)).current).toMatchObject({ status: "winner", winner: entrant });
+    // The participant sees their own corrections; the audit records them.
+    expect((await view(taskId, a)).corrections).toHaveLength(1);
+    expect((await view(taskId, sponsor)).audit!.decisions.some((item: { kind: string }) => item.kind === "verification-correction")).toBe(true);
+
+    // Unrecoverable: verification stays unresolved, cannot be retried, and the limit of two corrections holds.
+    expect(await correctVerification(taskId, primary.session, { ...request, disposition: "unrecoverable", basis: "environment-defect" }))
+      .toMatchObject({ correction: { sequence: 2, effect: "verification-unresolved" } });
+    const declared = await view(taskId, primary);
+    expect(declared.candidates[0].outcomes[0]).toMatchObject({ status: "unresolved" });
+    expect(declared.current).toMatchObject({ status: "pending" });
+    expect((await inspectSubmission(entrant, a.credential, false)).verification).toMatchObject({ status: "unresolved", currentEvidence: null, unrecoverable: true });
+    await expect(correctVerification(taskId, primary.session, request)).rejects.toMatchObject({ status: 409 });
+    await expect(pool.query("UPDATE vector_competitive_corrections SET reason = 'rewritten history' WHERE submission_id = $1", [entrant])).rejects.toThrow();
+  });
+
+  it("keeps the original rule for agreements committed before policies: automated results can only be dismissed", async () => {
+    chain.now = END - HOUR;
+    const { id: taskId } = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, deliverables, criteria, policies: null });
+    await appoint(pool, taskId, primary.id);
+    await appoint(pool, taskId, backup.id);
+    const own = await submit(taskId, a, "[]");
+    await verify();
+    chain.now = END + HOUR;
+    const { id: disputeId } = await openDispute(taskId, a.credential, { submissionId: own, criterion: "shape", reason });
+    expect((await view(taskId, sponsor)).disputes[0]).toMatchObject({ upholdable: false });
+    chain.now = END + HOUR * BigInt(2);
+    await expect(ruleOnDispute(taskId, primary.session, { disputeId, outcome: "upheld", reason, basis: "adapter-defect" })).rejects.toMatchObject({ code: "override-not-authorized" });
+    await expect(correctVerification(taskId, primary.session, { submissionId: own, disposition: "re-execute", basis: "adapter-defect", reason }))
+      .rejects.toMatchObject({ status: 409, code: "correction-not-available" });
+    expect((await view(taskId, primary)).actions.correct).toBe(false);
   });
 
   it("uses half-open committed stage boundaries on the chain clock", async () => {

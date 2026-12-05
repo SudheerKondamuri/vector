@@ -6,6 +6,7 @@ import { authorize, hasReviewerGrant, lookupToken, reviewerDirectory, type Actor
 import { canonicalJson } from "../platform/canonical.ts";
 import { MAX_TASK_INPUT_BYTES, MAX_TASK_INPUTS, type AgreementDraft, type ArtifactFormat, type CompetitiveTask, type InputDescriptor } from "./types.ts";
 import { checkCriterionInputs, completeDraft, draftInput, settlementProfile } from "./validation.ts";
+import { agreementPolicies } from "./policies.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainAdmission, database } from "./admission.ts";
@@ -224,7 +225,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
       if (id === actor.id || !hasReviewerGrant(accounts, id)) throw new PilotError(409, "Each reviewer must hold an active grant and be independent of the sponsor.");
       return id;
     };
-    const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, ...agreement } = terms;
+    const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = terms;
     const inputs = await inputList(client, id);
     checkCriterionInputs(agreement.criteria, inputs);
     const manifest = canonicalJson({
@@ -236,6 +237,8 @@ export function commitDraft(id: string, revision: number, token?: string) {
       selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
       review: { reviewHours, challengeHours, primaryReviewerId: reviewer(primaryReviewerId), backupReviewerId: reviewer(backupReviewerId) },
       settlement,
+      // Provisional MVP policies, fixed with the agreement. See lib/competitive/policies.ts.
+      policies: agreementPolicies(terms),
     });
     await client.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest, "utf8")]);
     return detail(client, await taskFor(client, id, actor.id));

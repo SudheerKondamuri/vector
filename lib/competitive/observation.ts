@@ -2,7 +2,8 @@ import { performance } from "node:perf_hooks";
 import type { Address, Hex } from "viem";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
-import { chainTimes, competitionAbi, competitionRpc, fundingRecord, testPolicy, type FundingRecord, type MarketTask, type Profile } from "./funding.ts";
+import { confirmationDepth } from "./policies.ts";
+import { chainTimes, competitionAbi, competitionRpc, fundingRecord, type FundingRecord, type MarketTask, type Profile } from "./funding.ts";
 
 /**
  * Chain reads happen before any database transaction that locks marketplace rows.
@@ -52,13 +53,15 @@ function deployment(profile: Profile) {
 export const chainUnavailable = () => new PilotError(503, "Competitive chain confirmation is temporarily unavailable.");
 export const chainChanged = () => new PilotError(503, "The chain state changed while this request was in progress. Retry the request.", undefined, 1);
 
-/** One consistent read of the chain head and the block below it, which carries the second confirmation. */
+/** One consistent read of the chain head and the block at the configured confirmation depth below it. */
 export function chainView(profile: Profile, notBefore: number): Promise<ChainView> {
   const rpc = competitionRpc(profile);
   return shared(`view|${deployment(profile)}`, notBefore, async () => {
     const [network, latest] = await Promise.all([rpc.getChainId(), rpc.getBlock()]);
-    if (network !== testPolicy.chainId) throw new Error("Wrong network");
-    const block = latest.number > BigInt(0) ? await rpc.getBlock({ blockNumber: latest.number - BigInt(1) }) : latest;
+    if (network !== profile.chainId) throw new Error("Wrong network");
+    // The observed block has `depth` confirmations: the head counts as the first.
+    const depth = BigInt(confirmationDepth(profile) - 1);
+    const block = latest.number >= depth ? await rpc.getBlock({ blockNumber: latest.number - depth }) : await rpc.getBlock({ blockNumber: BigInt(0) });
     const asset = await rpc.readContract({ address: profile.contractAddress as Address, abi: competitionAbi, functionName: "token", blockNumber: block.number });
     if (asset.toLowerCase() !== profile.tokenAddress) throw new Error("Wrong escrow token");
     return { rpc, profile, latest: { number: latest.number, timestamp: latest.timestamp }, block: { number: block.number, hash: block.hash, timestamp: block.timestamp } };

@@ -8,6 +8,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import pg from "pg";
 import { keccak256, toHex } from "viem";
+import { agreementPolicies } from "../../lib/competitive/policies";
 import { canonicalJson, sha256 } from "../../lib/vector/canonical";
 import { poolFor } from "../../lib/pilot-server/store";
 
@@ -51,6 +52,9 @@ export interface SeedOptions {
   /** Stop after the manifest seal: no funding intent and no observation (a committed, unfunded task). */
   unfunded?: boolean;
   rewardAtomic?: string;
+  /** Committed policies (default: the current provisional set). `null` seals a manifest committed before policies existed. */
+  policies?: null;
+  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number };
 }
 
 /** Creates a committed, funded task whose latest confirmed observation is "funded" (or only committed with `unfunded`). */
@@ -61,16 +65,17 @@ export async function seedTask(pool: pg.Pool, options: SeedOptions) {
     submissionDeadline: options.deadline ?? "2030-01-01T00:00:00.000Z", reviewHours: options.reviewHours ?? 1, challengeHours: options.challengeHours ?? 1,
     primaryReviewerId: options.primary ?? "reviewer-primary", backupReviewerId: options.backup ?? "reviewer-backup", rewardAtomic: options.rewardAtomic ?? "1000000",
     deliverables: options.deliverables, criteria: options.criteria.map(item => ({ description: `Criterion ${item.id}.`, ...item })),
-    selection: options.selection ?? { method: "first-valid" } };
+    selection: options.selection ?? { method: "first-valid" }, ...(options.participation ? { participation: options.participation } : {}) };
   await pool.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3)", [id, owner, JSON.stringify(draft)]);
   for (const input of options.inputs ?? []) {
     await pool.query("INSERT INTO vector_competitive_inputs (id, task_id, name, format, content) VALUES ($1,$2,$3,$4,$5)", [randomUUID(), id, input.name, input.format, Buffer.from(input.content)]);
   }
   const { rows: inputs } = await pool.query(`SELECT id, name, format, size_bytes AS "sizeBytes", digest AS sha256 FROM vector_competitive_inputs WHERE task_id = $1 ORDER BY name COLLATE "C"`, [id]);
-  const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, ...agreement } = draft;
+  const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = draft as typeof draft & { participation?: unknown };
   const manifest = canonicalJson({ schemaVersion: 2, taskId: id, sponsorId: owner, ...agreement, inputs,
     selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
-    review: { reviewHours, challengeHours, primaryReviewerId, backupReviewerId }, settlement: options.profile ?? fixtureProfile });
+    review: { reviewHours, challengeHours, primaryReviewerId, backupReviewerId }, settlement: options.profile ?? fixtureProfile,
+    ...(options.policies === null ? {} : { policies: agreementPolicies(draft as Parameters<typeof agreementPolicies>[0]) }) });
   await pool.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest)]);
   if (options.unfunded) return { id, draft, manifestHash: sha256(manifest) };
   const wallets = options.wallets ?? { sponsor: wallet(`${id}:sponsor`), primary: wallet(`${id}:primary`), backup: wallet(`${id}:backup`) };

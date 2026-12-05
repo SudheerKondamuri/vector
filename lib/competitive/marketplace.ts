@@ -3,7 +3,8 @@ import { encodeFunctionData, erc20Abi, type Address } from "viem";
 import type { PoolClient } from "pg";
 import { authorize, hasReviewerGrant } from "./identity.ts";
 import { PilotError } from "../platform/errors.ts";
-import { chainTimes, competitionAbi, competitionRpc, fundingKey, fundingRecord, localCompetitionProfile, marketColumns, marketTables, type MarketTask } from "./funding.ts";
+import { participationLimits, registeredProfile, type Participation } from "./policies.ts";
+import { chainTimes, competitionAbi, competitionRpc, fundingKey, fundingRecord, marketColumns, settlementEnabled, marketTables, type MarketTask } from "./funding.ts";
 import { chainTransaction, transaction, type TaskChain } from "./service.ts";
 import { chainAdmission, database } from "./admission.ts";
 import { inspectTasks, settleObservations, type ChainView, type Observation } from "./observation.ts";
@@ -127,15 +128,16 @@ export function planFunding(id: string, token: string) {
   });
 }
 
-const chainLabels = ["awaiting-confirmation", "confirmed", "paid", "refunded", "unresolved"] as const;
+const chainLabels = ["awaiting-confirmation", "confirmed", "paid", "refunded", "timeout-refunded"] as const;
 
 export function fundingStatus(id: string, token: string) {
   return chainTransaction(token, { taskId: id, readOnly: true }, async (client, actor, _accounts, chain) => {
     const task = await marketSnapshot(client, id);
     if (task.ownerId !== actor.id) throw notFound();
     const observation = await chain.observe(client, task);
-    if (!task.escrowKey) return { status: "awaiting-funding", enabled: localCompetitionProfile(task.profile) && Boolean(process.env.VECTOR_COMPETITIVE_RPC_URL) };
-    return { status: chainLabels[observation?.status ?? 0], escrowKey: task.escrowKey, enabled: true };
+    const network = { chainId: task.profile.chainId, label: registeredProfile(task.profile)?.label ?? null };
+    if (!task.escrowKey) return { status: "awaiting-funding", enabled: settlementEnabled(task.profile) && Boolean(process.env.VECTOR_COMPETITIVE_RPC_URL), ...network };
+    return { status: chainLabels[observation?.status ?? 0], escrowKey: task.escrowKey, enabled: true, ...network };
   });
 }
 
@@ -147,7 +149,9 @@ async function projection(client: PoolClient, task: MarketTask) {
   return { id: task.id, title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic,
     reward: { atomic: rewardAtomic!, display: formatAmount(rewardAtomic!, decimals, symbol), symbol, decimals },
     schedule: stageSchedule(task.draft), mode: taskMode(criteria!),
-    chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: capacity! - used, status: "funded" };
+    chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: capacity! - used, status: "funded",
+    // The committed policy terms, disclosed before reservation exactly as sealed in the manifest (null: committed before policies).
+    policies: task.policies };
 }
 
 /** Automatic, sponsor-reviewed or hybrid, from the committed per-criterion methods. */
@@ -211,32 +215,18 @@ export async function activeReservation(client: PoolClient, id: string, operator
 }
 
 /**
- * Re-entry limits. U-8 (per-account entry limits and re-entry after release or expiry) is unresolved, so Vector applies
- * none by default: an operator may release and reserve again while slots are open, as the approved spec allows. An
- * operator of a deployment may opt in to a per-task reservation cap and a cool-down; both are off unless configured.
+ * U-8 (provisional policy per-task-reservation-limits@1): the limits a sponsor committed in the agreement. They count
+ * every reservation of the account, whichever credential made it. Agreements committed without policies have none.
  */
-export function reservationLimits(env: Record<string, string | undefined> = process.env) {
-  const cap = env.VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK;
-  const perTask = cap === undefined || cap === "" ? null : Number(cap);
-  if (perTask !== null && (!Number.isInteger(perTask) || perTask < 1 || perTask > 1000)) {
-    throw new PilotError(503, "VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK must be unset or an integer from 1 to 1000.");
-  }
-  const cooldownSeconds = Number(env.VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS || 0);
-  if (!Number.isInteger(cooldownSeconds) || cooldownSeconds < 0 || cooldownSeconds > 86_400) {
-    throw new PilotError(503, "VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS must be an integer from 0 to 86400.");
-  }
-  return { perTask, cooldownSeconds };
-}
-
-/** Why an operator with this reservation history on a task may not reserve again now under the configured limits, or null. */
-export function reservationRefusal(history: { count: number; last: Date | null; now: Date }, limits: ReturnType<typeof reservationLimits>) {
-  if (limits.perTask !== null && history.count >= limits.perTask) {
-    return new PilotError(409, `This deployment allows ${limits.perTask} reservation${limits.perTask === 1 ? "" : "s"} per task, and you have used them.`, undefined, undefined, "reservation-limit");
+export function reservationRefusal(history: { count: number; last: Date | null; now: Date }, limits: Participation) {
+  if (limits.maxReservationsPerAccount !== null && history.count >= limits.maxReservationsPerAccount) {
+    const max = limits.maxReservationsPerAccount;
+    return new PilotError(409, `This task's agreement allows ${max} reservation${max === 1 ? "" : "s"} per account, and this account has used them.`, undefined, undefined, "reservation-limit");
   }
   const cooldown = limits.cooldownSeconds * 1000;
   if (cooldown && history.last && history.last.getTime() > history.now.getTime() - cooldown) {
     const retry = Math.ceil((history.last.getTime() + cooldown - history.now.getTime()) / 1000);
-    return new PilotError(429, "This deployment applies a cool-down after a released or lapsed reservation. Retry later.", undefined, retry, "reservation-cooldown");
+    return new PilotError(429, "This task's agreement sets a cool-down after a released or lapsed reservation. Retry later.", undefined, retry, "reservation-cooldown");
   }
   return null;
 }
@@ -254,8 +244,8 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
     if ((await projection(client, task)).availableSlots <= 0) throw new PilotError(409, "There are no open submission slots.");
     await client.query(`UPDATE vector_competitive_reservations SET state = 'expired', closed_at = clock_timestamp()
       WHERE task_id = $1 AND state = 'active' AND expires_at <= clock_timestamp()`, [id]);
-    const limits = reservationLimits();
-    if (limits.perTask !== null || limits.cooldownSeconds) {
+    const limits = participationLimits(task.policies);
+    if (limits.maxReservationsPerAccount !== null || limits.cooldownSeconds) {
       const { rows: [history] } = await client.query<{ count: number; last: Date | null; now: Date }>(`SELECT count(*)::int AS count,
         max(CASE WHEN state IN ('active', 'expired') THEN expires_at ELSE closed_at END) AS last, clock_timestamp() AS now
         FROM vector_competitive_reservations WHERE task_id = $1 AND operator_id = $2`, [id, actor.id]);

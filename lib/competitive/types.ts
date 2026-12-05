@@ -21,6 +21,8 @@ export interface AgreementDraft {
   deliverables?: { name: string; format: ArtifactFormat }[];
   criteria?: { id: string; description: string; deliverable: string; method: typeof CRITERION_METHODS[number]; config?: unknown }[];
   selection?: { method: typeof SELECTION_METHODS[number]; rules?: string; metric?: string; direction?: "min" | "max" };
+  /** U-8 (provisional): optional per-task reservation limits, fixed at commitment. Absent means no limits. */
+  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number };
 }
 
 export interface InputDescriptor {
