@@ -615,7 +615,7 @@
 .vp-phase-sponsor-review, .vp-phase-challenge, .vp-phase-primary-review, .vp-phase-backup-review, .vp-phase-resolved { color: #8A5A00; border-color: rgba(138, 90, 0, .32); }
 .vp-phase-resolution-overdue, .vp-phase-funding-lapsed { color: var(--vp-danger); border-color: rgba(180, 35, 24, .32); }
 .vp-phase-paid { color: #16703F; border-color: rgba(22, 112, 63, .35); background: rgba(22, 112, 63, .06); }
-.vp-phase-refunded, .vp-phase-escrow-unresolved, .vp-phase-abandoned { color: var(--vp-text); }
+.vp-phase-refunded, .vp-phase-timeout-refunded, .vp-phase-abandoned { color: var(--vp-text); }
 .vp-phase[data-terminal] .vp-badge-dot { border-radius: 1px; }
 
 .vp-timeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0; margin: 14px 0; padding: 0; list-style: none; border-top: 1px solid var(--vp-line); }
@@ -727,3 +727,14 @@ form > .vp-detail-fieldset + .vp-button, form > .vp-button:last-child { margin-t
   .vp-navigation { flex-direction: row; justify-content: flex-start; }
   .vp-nav-item { flex-direction: row; }
 }
+
+/* Committed provisional policy terms (disclosed before reservation) and correction history. */
+.vp-policy-terms { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--vp-line); }
+.vp-policy-terms h3 { margin-top: 0; }
+.vp-policy-list { display: grid; gap: 0; margin: 8px 0 0; }
+.vp-policy-list > div { display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--vp-line); }
+.vp-policy-list dt { font: 10px/1.6 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--vp-faint); }
+.vp-policy-list dd { margin: 0; color: var(--vp-muted); }
+.vp-policy-list dd ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.vp-attempt-invalidated strong { text-decoration: line-through; text-decoration-color: var(--vp-muted); }
+@media (max-width: 780px) { .vp-policy-list > div { grid-template-columns: minmax(0, 1fr); } }

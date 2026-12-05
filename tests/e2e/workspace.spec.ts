@@ -119,7 +119,10 @@ test("a verified account can recover access with an emailed single-use link", as
 });
 
 test("keeps a historical pilot draft readable with intake closed", async ({ page }) => {
-  // The draft is seeded in playwright.config.ts for the seeded administrator, because legacy intake is closed.
+  // The draft is seeded in playwright.config.ts for the seeded administrator, because legacy intake is closed. That seed is
+  // JSON storage; the M2 browser mode (VECTOR_M2_BROWSER_DATABASE_URL) runs the app on PostgreSQL, so this test runs in
+  // the default configuration only.
+  test.skip(Boolean(process.env.VECTOR_M2_BROWSER_DATABASE_URL), "The historical draft is seeded in JSON storage; this run uses PostgreSQL storage.");
   await page.goto("/workspace");
   const origin = new URL(page.url()).origin;
   await page.context().addCookies([{ name: "vector_pilot_session", value: e2eAdminSessionToken, url: origin }]);

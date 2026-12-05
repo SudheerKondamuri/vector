@@ -27,6 +27,13 @@ async function request<T>(path: string, init: RequestInit = {}) {
   return data as T;
 }
 
+function participationText(value?: AgreementDraft["participation"]) {
+  const max = value?.maxReservationsPerAccount;
+  const cooldown = value?.cooldownMinutes;
+  if (!max && !cooldown) return "No limits";
+  return [max ? `At most ${max} per account` : null, cooldown ? `${cooldown} min cool-down after a release` : null].filter(Boolean).join(" · ");
+}
+
 function json(method: string, value: object, revision?: number): RequestInit {
   return { method, body: JSON.stringify(value), headers: {
     "Content-Type": "application/json", ...(revision === undefined ? {} : { "If-Match": `"${revision}"` }),
@@ -42,11 +49,11 @@ const phaseCopy: Record<string, string> = {
   challenge: "Entrants may challenge eligible assessments or the provisional selection.",
   "primary-review": "The appointed reviewer is deciding open challenges and any outcome you did not finalize.",
   "backup-review": "The primary reviewer did not finish; the backup reviewer now decides.",
-  "resolution-overdue": "Every review window has passed without a frozen resolution. The escrow remains funded; no fallback is applied.",
-  resolved: "A resolution is frozen. Settlement can be signed and recorded.",
+  "resolution-overdue": "Both reviewer windows ended without an executed settlement. Under the committed timeout policy anyone can now return the reward to you; no winner can be paid.",
+  resolved: "A resolution is frozen. The active reviewer signs it, then any party can execute the settlement before the backup window ends.",
   paid: "The reward was paid to the winner. This task is closed.",
   refunded: "The reward was refunded to you because no eligible entry was established. This task is closed.",
-  "escrow-unresolved": "The escrow was returned under the local fixture's unresolved path. This task is closed.",
+  "timeout-refunded": "No reviewer settled in time, so the reward was returned to you under the committed timeout policy. It makes no ruling on eligibility. This task is closed.",
   abandoned: "This commitment was abandoned before funding. Its agreement and inputs remain available for your records.",
 };
 
@@ -92,6 +99,11 @@ export function CompetitiveTasks({ id, create }: { id: string | null; create: bo
   }, [id]);
 
   const set = <K extends keyof AgreementDraft,>(key: K, value: AgreementDraft[K]) => setDraft(previous => ({ ...previous, [key]: value }));
+  const setParticipation = (key: "maxReservationsPerAccount" | "cooldownMinutes", value: number | undefined) => setDraft(previous => {
+    const next = { ...previous.participation, [key]: value };
+    if (value === undefined) delete next[key];
+    return { ...previous, participation: Object.keys(next).length ? next : undefined };
+  });
   const draftChanged = task ? JSON.stringify(task.draft) !== JSON.stringify(draft) : true;
   const path = task ? `/${task.id}` : "";
 
@@ -162,6 +174,11 @@ export function CompetitiveTasks({ id, create }: { id: string | null; create: bo
           <label className="vp-field">Submission deadline (UTC)<input type="datetime-local" value={draft.submissionDeadline?.slice(0, 16) ?? ""} onChange={e => set("submissionDeadline", e.target.value ? new Date(`${e.target.value}:00Z`).toISOString() : undefined)} /></label>
           <label className="vp-field">Review window (hours)<input type="number" min="1" max="720" value={draft.reviewHours ?? ""} onChange={e => set("reviewHours", e.target.value ? Number(e.target.value) : undefined)} /></label>
           <label className="vp-field">Challenge window (hours)<input type="number" min="1" max="720" value={draft.challengeHours ?? ""} onChange={e => set("challengeHours", e.target.value ? Number(e.target.value) : undefined)} /></label>
+          <label className="vp-field">Reservations per account (optional)<input type="number" min="1" max="1000" aria-describedby="vp-participation-help" value={draft.participation?.maxReservationsPerAccount ?? ""}
+            onChange={e => setParticipation("maxReservationsPerAccount", e.target.value ? Number(e.target.value) : undefined)} /></label>
+          <label className="vp-field">Cool-down after a release (minutes, optional)<input type="number" min="0" max="1440" aria-describedby="vp-participation-help" value={draft.participation?.cooldownMinutes ?? ""}
+            onChange={e => setParticipation("cooldownMinutes", e.target.value ? Number(e.target.value) : undefined)} />
+            <small id="vp-participation-help">Leave both empty for no limits. Limits apply per account across all of its credentials and are sealed at commitment.</small></label>
           {(["primaryReviewerId", "backupReviewerId"] as const).map((key, i) => <label className="vp-field" key={key}>{i === 0 ? "Primary reviewer" : "Backup reviewer"}
             <select value={draft[key] ?? ""} onChange={e => set(key, e.target.value || undefined)}>
               <option value="">Choose an authorized reviewer</option>
@@ -246,7 +263,7 @@ export function CompetitiveTasks({ id, create }: { id: string | null; create: bo
       <h2>{task.state === "draft" ? "Commit the agreement" : "Committed agreement"}</h2>
       {task.state === "draft" ? <>
         <p className="vp-muted">{index?.settlementReady
-          ? "Commitment seals these terms and inputs. Save any edits before committing."
+          ? "Commitment seals these terms and inputs, with the provisional MVP policies: only the appointed reviewers can authorize settlement; if neither settles before the backup window ends, anyone can return the reward to you (no winner can then be paid); reviewers may invalidate demonstrably incorrect automated evidence and re-run it, never set a result. Save any edits before committing."
           : "You can save drafts while the approved settlement profile is pending."}</p>
         <button className="vp-button" type="button" disabled={busy || draftChanged || !index?.settlementReady}
           onClick={() => void change("/commit", json("POST", {}, task.revision), "Agreement committed. Awaiting funding.")}>Commit agreement</button>
@@ -257,6 +274,7 @@ export function CompetitiveTasks({ id, create }: { id: string | null; create: bo
           <div><dt>Objective</dt><dd>{task.draft.objective}</dd></div>
           <div><dt>Scope</dt><dd>{task.draft.scope}</dd></div>
           <div><dt>Submission capacity</dt><dd>{task.draft.capacity}</dd></div>
+          <div><dt>Reservations</dt><dd>{participationText(task.draft.participation)}</dd></div>
           <div><dt>Reward</dt><dd>{task.lifecycle?.reward?.display}</dd></div>
           <div><dt>SHA-256</dt><dd className="vp-detail-mono">{task.manifestHash}</dd></div>
         </dl>
