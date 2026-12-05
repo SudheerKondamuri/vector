@@ -46,7 +46,7 @@ async function snapshot(url) {
             historyHash: sha256(canonicalJson({ proposal: task.proposal ?? null, challenges: task.challenges, reviews: task.reviews, transactions: task.transactions, chain: task.chain ?? null })),
             transactions: task.transactions.length, challenges: task.challenges.length, reviews: task.reviews.length };
         });
-        snapshots.push({ schema, id, payloadSha256: sha256(canonicalJson(payload)), users: payload.users.length, taskCount: tasks.length, eventCount: payload.vector?.events.length ?? 0, commitments });
+        snapshots.push({ schema, id, payloadSha256: sha256(canonicalJson(payload)), users: payload.users?.length ?? (await client.query(`SELECT count(*)::int AS count FROM ${identifier(schema)}.vector_accounts`).catch(() => ({ rows: [{ count: 0 }] }))).rows[0].count, taskCount: tasks.length, eventCount: payload.vector?.events.length ?? 0, commitments });
       }
     }
     return snapshots;

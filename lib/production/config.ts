@@ -1,4 +1,5 @@
 import { URL } from "node:url";
+import { trustedProxyHops } from "../platform/request.ts";
 
 export type ProductionStorage = "postgres" | "json";
 
@@ -76,6 +77,7 @@ export function getProductionConfig(): ProductionConfig {
   if (storage === "json" && production) throw new Error("JSON storage is not permitted in production");
   const emailProvider = process.env.EMAIL_PROVIDER || (production ? "" : "log");
   if (emailProvider !== "smtp" && emailProvider !== "log") throw new Error("EMAIL_PROVIDER must be smtp or log");
+  trustedProxyHops(process.env);
   if (production) {
     required("WORKER_AUTH_SECRET", process.env.WORKER_AUTH_SECRET);
     required("BASE_SEPOLIA_RPC_URL", process.env.BASE_SEPOLIA_RPC_URL);

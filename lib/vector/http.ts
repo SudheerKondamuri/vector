@@ -1,3 +1,4 @@
+import { legacyWritesEnabled, refuseLegacyWrite } from "../platform/legacy.ts";
 import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access.ts";
 import { authorizeExternalRoute } from "../pilot-server/marketplace-access.ts";
 import { accessToken, requireUser } from "../pilot-server/auth.ts";
@@ -60,6 +61,7 @@ export async function handleVectorRequest(request: Request): Promise<Response> {
     if (!url.pathname.startsWith("/api/vector/")) throw new PilotError(404, "Endpoint not found.");
     const parts = url.pathname.slice(12).replace(/\/$/, "").split("/");
     if (parts.some(p => !/^[a-zA-Z0-9_-]+$/.test(p))) throw new PilotError(404, "Endpoint not found.");
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method) && !legacyWritesEnabled()) refuseLegacyWrite("prototype");
     const path = parts.join("/"); const token = accessToken(request);
     const credential = await authorizeExternalRoute(token, marketplacePermission(request.method, path));
     if (!credential) requireUser(await getPilotStore().read(), token);
@@ -100,7 +102,7 @@ export async function handleVectorRequest(request: Request): Promise<Response> {
     throw new PilotError(404, "Endpoint not found.");
   } catch (error) {
     if (error instanceof EvidenceError) return json({ error: error.message, code: error.code, diagnosis: error.diagnosis }, 400);
-    if (error instanceof PilotError) return json({ error: error.message, code: `http_${error.status}`, fields: error.fields }, error.status, error.retryAfter ? { "retry-after": String(error.retryAfter) } : {});
+    if (error instanceof PilotError) return json({ error: error.message, code: error.code ?? `http_${error.status}`, fields: error.fields }, error.status, error.retryAfter ? { "retry-after": String(error.retryAfter) } : {});
     return json({ error: "The request could not be completed. Try again or contact the workspace operator.", code: "internal_error" }, 500);
   }
 }

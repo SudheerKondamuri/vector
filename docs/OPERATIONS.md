@@ -40,6 +40,17 @@ the backup passphrase if it was exposed during the drill.
 4. Confirm `VERIFIER_IMAGE` is an immutable digest and `NEXT_PUBLIC_*` settlement values were supplied
    as Docker build arguments.
 5. Exercise one reference task in staging before accepting real invited work.
+6. Confirm `VECTOR_TRUSTED_PROXY_HOPS` matches the proxies in front of web: `1` behind the shipped Caddy
+   service, which replaces any client-supplied `X-Forwarded-For` with the connecting address. Use `0` if web is
+   reachable directly, because a client could then forge the header.
+
+## Sign-in throttling
+
+Failed sign-ins and registrations are counted in PostgreSQL before any password hashing. With a trusted proxy:
+8 attempts per source and account, 40 per account across all sources, and 60 per source across all accounts, each
+per 15 minutes. Without one, the per-account limit is 8 per 15 minutes. A flood backstop (300 sign-ins or 120
+registrations per minute site-wide) bounds hashing work. No limit that a single source can reach cheaply blocks everyone.
+One targeted account can still be locked for a window (8 failures without a proxy; 40 from 5 or more sources behind one). A blocked client receives `429` with `Retry-After`.
 
 ## Secret rotation
 

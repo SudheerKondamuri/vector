@@ -7,6 +7,8 @@ import { MARKETPLACE_SCOPES, type MarketplaceScope } from "../marketplace-access
 import { validateVectorState } from "../vector/model.ts";
 import type { VectorState } from "../vector/types.ts";
 import { PilotError, unavailable } from "./errors.ts";
+import { closePool, poolFor, postgresSelected } from "../platform/database.ts";
+import { loadIdentity, syncIdentity, withoutIdentity } from "./identity-store.ts";
 import { credentials, ledgerInput, normalizedEmail, reviewInput, submissionInput, taskInput, TASK_FIELDS } from "./validation.ts";
 
 export type AccountRole = "admin" | "member";
@@ -61,9 +63,8 @@ export interface PilotState {
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9_-]{8,80}$/;
-const globals = globalThis as typeof globalThis & { __vectorPilotWrites?: Map<string, Promise<unknown>>; __vectorPilotPools?: Map<string, Pool> };
+const globals = globalThis as typeof globalThis & { __vectorPilotWrites?: Map<string, Promise<unknown>> };
 const writes = globals.__vectorPilotWrites ??= new Map<string, Promise<unknown>>();
-const pools = globals.__vectorPilotPools ??= new Map<string, Pool>();
 
 function initial(): PilotState {
   return { version: 1, users: [], sessions: [], apiTokens: [], marketplaceCredentials: [], reviewerGrants: [], reservations: [], attempts: [], invitations: [], outbox: [], profiles: [], jobs: [], challenges: [], escrows: [], escrowEvents: [], tasks: [], submissions: [], events: [] };
@@ -381,19 +382,7 @@ export interface PostgresPilotStore extends PilotStore {
   workerReady(maxAgeMs: number): Promise<boolean>;
 }
 
-export function poolFor(connectionString: string): Pool {
-  const existing = pools.get(connectionString);
-  if (existing) return existing;
-  const pool = new Pool({
-    connectionString,
-    max: Number(process.env.VECTOR_DB_POOL_MAX || 10),
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
-    application_name: "vector",
-  });
-  pools.set(connectionString, pool);
-  return pool;
-}
+export { poolFor };
 
 async function rollback(client: PoolClient): Promise<void> {
   await client.query("ROLLBACK").catch(() => undefined);
@@ -408,12 +397,28 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
   const pool = poolFor(connectionString);
   const directory = `postgres:${sha256(connectionString)}`;
 
+  /** The legacy JSON payload combined with the relational identity tables (migration 011). */
+  async function assemble(client: PoolClient, lock: boolean) {
+    const result = await client.query<{ payload: Record<string, unknown> }>(`SELECT payload FROM vector_pilot_state WHERE id = 1${lock ? " FOR UPDATE" : ""}`);
+    const identity = await loadIdentity(client);
+    const payload = result.rowCount ? result.rows[0].payload : withoutIdentity(initial());
+    return { identity, state: validateState({ ...payload, ...structuredClone(identity) }) };
+  }
+
   async function read(): Promise<PilotState> {
+    let client: PoolClient | undefined;
     try {
-      const result = await pool.query<{ payload: unknown }>("SELECT payload FROM vector_pilot_state WHERE id = 1");
-      return result.rowCount ? validateState(result.rows[0].payload) : initial();
+      client = await pool.connect();
+      // One snapshot for the payload and every identity table.
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const { state } = await assemble(client, false);
+      await client.query("COMMIT");
+      return state;
     } catch {
+      if (client) await rollback(client);
       throw unavailable();
+    } finally {
+      client?.release();
     }
   }
 
@@ -424,16 +429,16 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
         client = await pool.connect();
         await client.query("BEGIN");
         await client.query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
-        const result = await client.query<{ payload: unknown }>("SELECT payload FROM vector_pilot_state WHERE id = 1 FOR UPDATE");
-        const state = result.rowCount ? validateState(result.rows[0].payload) : initial();
+        const { identity, state } = await assemble(client, true);
         const value = await fn(state);
         validateState(state);
         await client.query(
           `INSERT INTO vector_pilot_state (id, version, payload, updated_at)
            VALUES (1, $1, $2::jsonb, NOW())
            ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at`,
-          [state.version, JSON.stringify(state)],
+          [state.version, JSON.stringify(withoutIdentity(state))],
         );
+        await syncIdentity(client, identity, state);
         await syncNormalized(client, state);
         await client.query("COMMIT");
         return value;
@@ -520,19 +525,16 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
   }
 
   async function close(): Promise<void> {
-    pools.delete(connectionString);
-    await pool.end();
+    await closePool(connectionString);
   }
 
   return { read, mutate, directory, postgres: true as const, claimVerificationJob, finishVerificationJob, heartbeat, workerReady, health, close };
 }
 
 export function getPilotStore(): PilotStore | PostgresPilotStore {
-  const requested = process.env.VECTOR_STORAGE;
   const production = process.env.NODE_ENV === "production";
   const testJson = process.env.VECTOR_ALLOW_JSON_TEST_STORAGE === "true" && process.env.VECTOR_E2E_MODE === "true";
-  const usePostgres = requested === "postgres" || (production && !testJson);
-  if (usePostgres) {
+  if (postgresSelected()) {
     if (!process.env.DATABASE_URL) throw new PilotError(503, "Production storage is not configured.");
     return createPostgresPilotStore(process.env.DATABASE_URL);
   }

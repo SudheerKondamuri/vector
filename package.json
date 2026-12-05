@@ -2,6 +2,7 @@
   "name": "vector-agent-escrow",
   "version": "0.2.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
@@ -20,7 +21,8 @@
     "worker": "node --experimental-strip-types worker/index.ts",
     "worker:once": "node --experimental-strip-types worker/index.ts --once",
     "verify:reference": "node scripts/reference-verify.mjs",
-    "check": "npm run lint && npm run typecheck && npm test"
+    "check": "npm run lint && npm run typecheck && npm test",
+    "test:competitive": "vitest run --config vitest.competitive.config.ts --coverage"
   },
   "engines": {
     "node": ">=25.0.0"
