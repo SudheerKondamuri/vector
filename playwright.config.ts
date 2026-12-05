@@ -23,7 +23,15 @@ writeFileSync(join(dataDirectory, "state.json"), JSON.stringify({
   version: 1,
   users: [{ id: "e2e-admin-0001", name: "E2E Administrator", email: "e2e-admin@example.test", createdAt: new Date().toISOString(), passwordHash: e2eAdminHash, role: "admin", emailVerifiedAt: new Date().toISOString() }],
   sessions: [{ tokenHash: createHash("sha256").update(e2eAdminSessionToken).digest("hex"), userId: "e2e-admin-0001", createdAt: new Date(e2eNow).toISOString(), expiresAt: new Date(e2eNow + 7 * 24 * 60 * 60 * 1000).toISOString() }],
-  attempts: [], invitations: [], outbox: [], profiles: [], jobs: [], tasks: [], submissions: [], events: [],
+  attempts: [], invitations: [], outbox: [], profiles: [], jobs: [], submissions: [], events: [],
+  // A pilot draft created before legacy intake closed (Phase 2, B7). New legacy writes are refused, so it is seeded.
+  tasks: [{ id: "4f1c8d2e-9a3b-4c5d-8e7f-0a1b2c3d4e5f", ownerId: "e2e-admin-0001", ownerName: "E2E Administrator", status: "draft",
+    createdAt: new Date(e2eNow).toISOString(), updatedAt: new Date(e2eNow).toISOString(),
+    title: "Historical pilot record", description: "A historical reference draft retained for inspection.", fixture: "external",
+    repoUrl: "https://example.test/fixture", baseCommit: "a".repeat(40), target: "Example.target", scopePaths: ["src/Example.sol"],
+    constraints: "Preserve the brief.", minImprovementPct: 10, deadline: new Date(e2eNow + 30 * 86_400_000).toISOString(), maxSubmissions: 5,
+    priceUsd: 100, operatorRewardUsd: 50, paymentTerms: "Recorded separately.", reviewTerms: "Historical review.", inviteEmails: [],
+    ledger: { ...Object.fromEntries(["serviceRevenueUsd", "operatorPaidUsd", "computeUsd", "supportUsd", "paymentFeesUsd", "platformMinutes", "platformHourlyUsd", "operatorComputeUsd", "operatorMinutes", "operatorHourlyUsd", "baselineMinutes", "setupMinutes", "reviewMinutes", "reworkMinutes"].map(key => [key, 0])), paymentStatus: "unpaid", paymentReference: "" } }],
 }));
 
 export default defineConfig({
@@ -49,7 +57,9 @@ export default defineConfig({
   webServer: {
     command: `npm run start -- --port ${port}`,
     url: baseURL,
-    env: { VECTOR_DATA_DIR: dataDirectory, VECTOR_STORAGE: m2Database ? "postgres" : "json", ...(m2Database ? { DATABASE_URL: m2Database } : {}), VECTOR_ALLOW_JSON_TEST_STORAGE: "true", VECTOR_E2E_MODE: "true", SESSION_SECRET: "e2e-only-session-secret-please-do-not-use" },
+    env: { VECTOR_DATA_DIR: dataDirectory, VECTOR_STORAGE: m2Database ? "postgres" : "json", ...(m2Database ? { DATABASE_URL: m2Database } : {}), VECTOR_ALLOW_JSON_TEST_STORAGE: "true", VECTOR_E2E_MODE: "true",
+      // Explicit, so a developer's .env.local (which `next start` loads) cannot change the origin the tests send.
+      VECTOR_APP_ORIGIN: baseURL, SESSION_SECRET: "e2e-only-session-secret-please-do-not-use" },
     reuseExistingServer: false,
     timeout: 120000
   }

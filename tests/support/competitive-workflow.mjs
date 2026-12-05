@@ -184,6 +184,9 @@ export async function verifyMarketplace({ origin, secondary, accounts, chain, sc
     const { transaction } = await request(`${endpoint}/plan`, reviewer, { signature });
     const receipt = await send(reviewer, transaction);
     await chain.request({ method: "evm_mine" });
+    // Reads never record chain state; the settled receipt is recorded by an explicit, bounded reconciliation.
+    assert.equal((await request(endpoint, sponsor)).status, "awaiting-reconciliation");
+    await request(`${endpoint}/reconcile`, sponsor, {});
     const result = await request(endpoint, sponsor);
     assert.equal(result.status, expectedOutcome === 1 ? "paid" : "refunded");
     assert.equal(result.events[1].txHash, receipt.transactionHash);

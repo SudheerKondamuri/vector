@@ -71,6 +71,13 @@ contract VectorEscrowTest is Test {
         assertEq(uint8(status), uint8(VectorEscrow.Status.Refunded));
     }
 
+    /// @dev Fuzz only the escrow. The mock token's public mint is a test helper: minting straight to the escrow is a
+    /// donation outside its accounting, which would break the strict equality below without any escrow fault.
+    function targetContracts() public view returns (address[] memory targets) {
+        targets = new address[](1);
+        targets[0] = address(escrow);
+    }
+
     function invariantEscrowFundsRemainConserved() public view {
         uint256 contractBalance = token.balanceOf(address(escrow));
         uint256 total;

@@ -22,3 +22,27 @@ describe("competitive selection", () => {
     expect(selectWinner({ method: "first-valid" }, [submissions[2]])).toBeNull();
   });
 });
+
+describe("selection with unresolved entries", () => {
+  const entry = (id: string, minute: number, eligibility: "eligible" | "ineligible" | "pending", metric?: number) =>
+    ({ id, at: `2026-12-02T10:${String(minute).padStart(2, "0")}:00.000Z`, eligibility, ...(metric === undefined ? {} : { metric }) });
+
+  it("decides first-valid once every earlier entry is resolved, whatever happens to later ones", () => {
+    expect(selectWinner({ method: "first-valid" }, [entry("late", 30, "pending"), entry("early", 10, "eligible")])).toBe("early");
+    expect(selectWinner({ method: "first-valid" }, [entry("early", 10, "pending"), entry("late", 30, "eligible")])).toBeUndefined();
+    expect(selectWinner({ method: "first-valid" }, [entry("early", 10, "ineligible"), entry("mid", 20, "pending"), entry("late", 30, "eligible")])).toBeUndefined();
+    expect(selectWinner({ method: "first-valid" }, [entry("early", 10, "ineligible"), entry("late", 30, "ineligible")])).toBeNull();
+  });
+
+  it("keeps best-measured and sponsor-choice unresolved while any entry is pending", () => {
+    expect(selectWinner({ method: "best-measured", direction: "max" }, [entry("leader", 10, "eligible", 100), entry("unknown", 20, "pending")])).toBeUndefined();
+    expect(selectWinner({ method: "sponsor-choice" }, [entry("chosen", 10, "eligible"), entry("unknown", 20, "pending")], "chosen")).toBeUndefined();
+    expect(selectWinner({ method: "best-measured", direction: "max" }, [entry("no-metric", 10, "eligible")])).toBeUndefined();
+  });
+
+  it("never treats unresolved verification as a reason to refund", () => {
+    for (const method of ["first-valid", "best-measured", "sponsor-choice"] as const) {
+      expect(selectWinner({ method, direction: "max" }, [entry("x", 10, "ineligible"), entry("y", 20, "pending")])).toBeUndefined();
+    }
+  });
+});

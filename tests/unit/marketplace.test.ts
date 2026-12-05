@@ -7,6 +7,9 @@ import type { PilotTaskInput } from "../../lib/pilot-types";
 import { getPilotStore } from "../../lib/pilot-server/store";
 import { openOutboxPayload } from "../../lib/pilot-server/auth";
 
+// This suite exercises the retired legacy surface, so it re-enables legacy writes explicitly (see lib/platform/legacy.ts).
+process.env.VECTOR_LEGACY_WRITES = "enabled";
+
 const origin = "http://localhost:3000";
 let directory: string;
 const baseCommit = "b".repeat(40);

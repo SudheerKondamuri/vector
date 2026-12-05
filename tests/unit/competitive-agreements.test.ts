@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import pg from "pg";
 import { handleCompetitiveRequest } from "../../lib/competitive/http";
 import { handlePilotRequest } from "../../lib/pilot-server/http";
-import { getPilotStore, poolFor, sha256 } from "../../lib/pilot-server/store";
+import { poolFor, sha256 } from "../../lib/pilot-server/store";
 import { runCli } from "../../cli/vector";
 import type { CompetitiveTask } from "../../lib/competitive/types";
 
@@ -69,19 +69,21 @@ describe.skipIf(!url)("M2 agreements on PostgreSQL", () => {
     for (const file of ["001_production_foundation.sql", "002_marketplace_access.sql"]) {
       await pool.query(await readFile(join("db", "migrations", file), "utf8"));
     }
+    // Seed the pre-011 shape (accounts inside the JSON row) so the later migrations upgrade real legacy data.
     const now = new Date().toISOString();
-    await getPilotStore().mutate(state => {
-      for (const account of accounts) {
-        state.users.push({ id: account.id, email: `${account.id}@example.test`, name: account.id, role: account === admin ? "admin" : "member", emailVerifiedAt: now, createdAt: now,
-          passwordHash: `scrypt$16384$8$1$${"0".repeat(32)}$${"0".repeat(128)}` });
-        state.sessions.push({ userId: account.id, tokenHash: sha256(account.token), createdAt: now, expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
-      }
-      for (const account of accounts.slice(1, 3)) state.reviewerGrants.push({ userId: account.id, grantedBy: admin.id, grantedAt: now });
-    });
+    await pool.query("UPDATE vector_pilot_state SET payload = payload || $1::jsonb WHERE id = 1", [JSON.stringify({
+      users: accounts.map(account => ({ id: account.id, email: `${account.id}@example.test`, name: account.id, role: account === admin ? "admin" : "member", emailVerifiedAt: now, createdAt: now,
+        passwordHash: `scrypt$16384$8$1$${"0".repeat(32)}$${"0".repeat(128)}` })),
+      sessions: accounts.map(account => ({ userId: account.id, tokenHash: sha256(account.token), createdAt: now, expiresAt: new Date(Date.now() + 3_600_000).toISOString() })),
+      reviewerGrants: accounts.slice(1, 3).map(account => ({ userId: account.id, grantedBy: admin.id, grantedAt: now })),
+    })]);
     const before = await pool.query("SELECT payload FROM vector_pilot_state WHERE id = 1");
     await pool.query(await readFile("db/migrations/003_competitive_agreements.sql", "utf8"));
     await pool.query(await readFile("db/migrations/004_competitive_marketplace.sql", "utf8"));
     expect((await pool.query("SELECT payload FROM vector_pilot_state WHERE id = 1")).rows).toEqual(before.rows);
+    for (const file of (await readdir(join("db", "migrations"))).filter(name => /^\d+_.+\.sql$/.test(name) && name >= "005").sort()) {
+      await pool.query(await readFile(join("db", "migrations", file), "utf8"));
+    }
     directory = await mkdtemp(join(tmpdir(), "vector-m2-cli-"));
   }, 15000);
 

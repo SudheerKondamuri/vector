@@ -13,6 +13,9 @@ import { hexHash, taskPhase, validateVectorState } from "../../lib/vector/model"
 import { getReferenceBundle } from "../../lib/pilot-verifier/reference";
 import type { VectorProfile, VectorTask } from "../../lib/vector/types";
 
+// This suite exercises the retired legacy surface, so it re-enables legacy writes explicitly (see lib/platform/legacy.ts).
+process.env.VECTOR_LEGACY_WRITES = "enabled";
+
 vi.mock("../../lib/vector/chain.ts", () => ({ synchronizeTask: vi.fn(async () => undefined), transactionPlan: vi.fn(async () => ({ action: "wallet_transaction", data: "0x" })), recordTransaction: vi.fn(async () => ({})) }));
 const origin = "http://127.0.0.1:3000";
 const ids = ["sponsor-account", "agent-account", "primary-reviewer", "backup-reviewer", "outsider-account"];

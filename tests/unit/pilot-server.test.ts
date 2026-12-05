@@ -6,6 +6,9 @@ import { handleHistoricalFixture as handlePilotRequest } from "../support/legacy
 import { createPilotStore } from "../../lib/pilot-server/store";
 import type { PilotSubmission, PilotTask, PilotTaskInput } from "../../lib/pilot-types";
 
+// This suite exercises the retired legacy surface, so it re-enables legacy writes explicitly (see lib/platform/legacy.ts).
+process.env.VECTOR_LEGACY_WRITES = "enabled";
+
 const origin = "http://localhost:3000";
 const baseCommit = "a".repeat(40);
 const patch = "diff --git a/src/Target.sol b/src/Target.sol\n--- a/src/Target.sol\n+++ b/src/Target.sol\n@@ -1 +1 @@\n-contract Target {}\n+contract Target { uint256 value; }\n";

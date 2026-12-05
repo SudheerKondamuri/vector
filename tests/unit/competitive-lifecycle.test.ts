@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import { deriveLifecycle, formatAmount, formatInstant, parseAmount, stageSchedule } from "../../lib/competitive/lifecycle";
+import { sponsorActions, tokenDisplay } from "../../lib/competitive/status";
+
+const draft = { submissionDeadline: "2030-01-01T00:00:00.000Z", reviewHours: 2, challengeHours: 3 };
+const end = BigInt(Date.parse(draft.submissionDeadline) / 1000);
+const base = { state: "committed" as const, draft, escrowStatus: null, fundingPlanned: false, resolution: null, now: end - BigInt(10), clock: "server" as const };
+
+describe("server-derived task lifecycle", () => {
+  it("never labels a funded task as awaiting funding and reports terminal settlement exactly", () => {
+    expect(deriveLifecycle(base)).toMatchObject({ phase: "awaiting-funding", funded: false, nextDeadline: draft.submissionDeadline });
+    expect(deriveLifecycle({ ...base, fundingPlanned: true })).toMatchObject({ phase: "funding-unconfirmed" });
+    expect(deriveLifecycle({ ...base, fundingPlanned: true, escrowStatus: 1 })).toMatchObject({ phase: "open", funded: true });
+    expect(deriveLifecycle({ ...base, fundingPlanned: true, escrowStatus: 0 })).toMatchObject({ phase: "funding-unconfirmed", funded: false });
+    expect(deriveLifecycle({ ...base, escrowStatus: 2 })).toMatchObject({ phase: "paid", terminal: true, label: "Paid to winner" });
+    expect(deriveLifecycle({ ...base, escrowStatus: 3 })).toMatchObject({ phase: "refunded", terminal: true });
+    expect(deriveLifecycle({ ...base, escrowStatus: 4 })).toMatchObject({ phase: "escrow-unresolved", terminal: true });
+    expect(deriveLifecycle({ ...base, escrowStatus: 1, resolution: "pay", now: end + BigInt(99999) })).toMatchObject({ phase: "resolved", terminal: false });
+    expect(deriveLifecycle({ ...base, now: end })).toMatchObject({ phase: "funding-lapsed", nextDeadline: null });
+    expect(deriveLifecycle({ ...base, state: "abandoned" })).toMatchObject({ phase: "abandoned", terminal: true });
+  });
+
+  it("follows the committed stage boundaries and reports the clock used", () => {
+    const at = (offset: number) => deriveLifecycle({ ...base, escrowStatus: 1, now: end + BigInt(offset), clock: "chain" });
+    expect(at(-1)).toMatchObject({ phase: "open", clock: "chain" });
+    expect(at(0)).toMatchObject({ phase: "sponsor-review", nextDeadline: "2030-01-01T02:00:00.000Z" });
+    expect(at(7200)).toMatchObject({ phase: "challenge", nextDeadline: "2030-01-01T05:00:00.000Z" });
+    expect(at(18000).phase).toBe("primary-review");
+    expect(at(18000 + 86400).phase).toBe("backup-review");
+    expect(at(18000 + 2 * 86400).phase).toBe("resolution-overdue");
+    expect(stageSchedule(draft).map(item => item.stage)).toEqual(["submission", "sponsor-review", "challenge", "primary", "backup"]);
+  });
+
+  it("offers abandonment only before any confirmed deposit", () => {
+    expect(sponsorActions("awaiting-funding").abandon).toBe(true);
+    expect(sponsorActions("funding-lapsed").abandon).toBe(true);
+    for (const phase of ["funding-unconfirmed", "open", "sponsor-review", "resolved", "paid", "refunded"]) expect(sponsorActions(phase).abandon).toBe(false);
+  });
+});
+
+describe("token amounts", () => {
+  it("formats instants with an explicit zone without throwing", () => {
+    // Regression: dateStyle/timeStyle with timeZoneName throws in Intl and crashed the committed-task view.
+    expect(formatInstant("2026-12-05T14:07:00.000Z", "UTC")).toBe("5 Dec 2026, 14:07 UTC");
+    expect(formatInstant("2026-12-05T14:07:00.000Z", "Asia/Kolkata")).toBe("5 Dec 2026, 19:37 GMT+5:30");
+    expect(() => formatInstant("2026-12-05T14:07:00.000Z")).not.toThrow();
+    expect(formatInstant("not a date")).toBe("not a date");
+  });
+
+  it("formats and parses base units exactly", () => {
+    expect(formatAmount("1000000", 6, "TEST")).toBe("1.00 TEST");
+    expect(formatAmount("1234567890", 6, "TEST")).toBe("1,234.56789 TEST");
+    expect(formatAmount("5", 6, "TEST")).toBe("0.000005 TEST");
+    expect(formatAmount("340282366920938463463374607431768211455", 18, "T")).toBe("340,282,366,920,938,463,463.374607431768211455 T");
+    expect(parseAmount("1.5", 6)).toBe("1500000");
+    expect(parseAmount("1,000", 6)).toBe("1000000000");
+    expect(parseAmount("0.0000001", 6)).toBeNull();
+    expect(parseAmount("0", 6)).toBeNull();
+    expect(parseAmount("-1", 6)).toBeNull();
+  });
+  it("validates the display configuration", () => {
+    expect(tokenDisplay()).toEqual({ symbol: "TEST", decimals: 6 });
+    expect(tokenDisplay('{"symbol":"tUSDC","decimals":6}')).toEqual({ symbol: "tUSDC", decimals: 6 });
+    expect(() => tokenDisplay('{"symbol":"x","decimals":99}')).toThrow();
+  });
+});
+
+describe("competitive configuration report", () => {
+  it("names every invalid setting without echoing its value and passes a minimal local setup", async () => {
+    const { configurationReport } = await import("../../lib/competitive/config");
+    const secret = "postgresql://user:hunter2@db.internal/vector";
+    const bad = configurationReport({ DATABASE_URL: secret, VECTOR_COMPETITIVE_RPC_URL: "https://rpc.example.com", VECTOR_COMPETITIVE_TOKEN_DISPLAY: "{}",
+      VECTOR_VERIFICATION_SANDBOX: "docker", VECTOR_SANDBOX_IMAGE: "node:latest", VECTOR_COMPETITIVE_SCAN_RANGE: "0" });
+    expect(bad.ok).toBe(false);
+    expect(bad.problems.map(line => line.split(":")[0])).toEqual(expect.arrayContaining(["VECTOR_COMPETITIVE_RPC_URL", "VECTOR_COMPETITIVE_TOKEN_DISPLAY",
+      "VECTOR_COMPETITIVE_SCAN_RANGE / SCAN_LOOKBACK", "VECTOR_VERIFICATION_SANDBOX / VECTOR_SANDBOX_IMAGE"]));
+    expect(JSON.stringify(bad)).not.toContain("hunter2");
+    expect(JSON.stringify(bad)).not.toContain("rpc.example.com");
+    expect(configurationReport({ DATABASE_URL: secret, VECTOR_COMPETITIVE_RPC_URL: "http://127.0.0.1:8545" })).toMatchObject({ ok: true, problems: [] });
+  });
+});

@@ -1,0 +1,135 @@
+/**
+ * A loopback JSON-RPC endpoint that answers exactly the calls Vector's competitive chain code makes: chain ID, head and
+ * block reads, the escrow's `token()` and `getEscrow()`, ERC-20 `allowance` / `balanceOf`, and `eth_getLogs` for the
+ * escrow's Funded and Settled events. Block timestamps follow `clock + number`, so tests move the chain clock by
+ * setting `clock`; `branch` changes every block hash, as a reorganization would; `failing` answers every call with a
+ * JSON-RPC error, as an unavailable node would.
+ */
+import { createServer, type Server } from "node:http";
+import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionResult, erc20Abi, keccak256, toHex, type Hex } from "viem";
+import type pg from "pg";
+import { chainTimes, competitionAbi, testPolicy } from "../../lib/competitive/funding";
+
+export const stubContract = `0x${"c1".repeat(20)}` as const;
+export const stubToken = `0x${"7e".repeat(20)}` as const;
+/** The local fixture settlement profile, pointing at the stub's escrow and token. */
+export const stubProfile = { ...testPolicy, contractAddress: stubContract, tokenAddress: stubToken };
+export type StubEscrow = { sponsor: Hex; manifest: Hex; reward: bigint; primary: Hex; backup: Hex; submissionEnd: bigint; challengeEnd: bigint; status: number };
+type Log = { escrow: Hex; block: bigint; topics: Hex[]; data: Hex; event: "Funded" | "Settled" };
+const zeroAddress = `0x${"0".repeat(40)}` as Hex;
+const zeroHash = `0x${"0".repeat(64)}` as Hex;
+
+export class StubChain {
+  server!: Server;
+  url = "";
+  head = BigInt(100);
+  branch = 0;
+  clock = BigInt(1_800_000_000);
+  chainId = 31337;
+  token: Hex = stubToken;
+  failing = false;
+  escrows = new Map<string, StubEscrow>();
+  /** ERC-20 allowances keyed by `owner:spender` (lower case). */
+  allowances = new Map<string, bigint>();
+  balances = new Map<string, bigint>();
+  logs: Log[] = [];
+  ranges: [bigint, bigint][] = [];
+  calls: string[] = [];
+
+  hash(number: bigint) { return keccak256(toHex(`${this.branch}:${number}`)); }
+  block(number: bigint) {
+    return { number: toHex(number), hash: this.hash(number), parentHash: this.hash(number - BigInt(1)), timestamp: toHex(this.clock + number),
+      nonce: "0x0000000000000000", difficulty: "0x0", gasLimit: "0x1c9c380", gasUsed: "0x0", miner: zeroAddress, extraData: "0x",
+      logsBloom: `0x${"0".repeat(512)}`, transactionsRoot: this.hash(number), stateRoot: this.hash(number), receiptsRoot: this.hash(number),
+      sha3Uncles: this.hash(number), size: "0x1", totalDifficulty: "0x0", transactions: [], uncles: [], baseFeePerGas: "0x1", mixHash: this.hash(number) };
+  }
+  /** The timestamp of the confirmed block (one below the head), which Vector treats as the chain's current time. */
+  confirmedTime() { return this.clock + this.head - BigInt(1); }
+  /** Sets `clock` so that the confirmed block's timestamp is `seconds`. */
+  at(seconds: bigint) { this.clock = seconds - this.head + BigInt(1); }
+
+  async start() {
+    this.server = createServer((request, response) => {
+      let body = "";
+      request.on("data", chunk => { body += chunk; });
+      request.on("end", () => {
+        const message = JSON.parse(body);
+        const answer = (item: { id: number; method: string; params: unknown[] }) => {
+          if (this.failing) return { jsonrpc: "2.0", id: item.id, error: { code: -32000, message: "stub chain unavailable" } };
+          try { return { jsonrpc: "2.0", id: item.id, result: this.answer(item.method, item.params) }; }
+          catch (error) { return { jsonrpc: "2.0", id: item.id, error: { code: -32601, message: (error as Error).message } }; }
+        };
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify(Array.isArray(message) ? message.map(answer) : answer(message)));
+      });
+    });
+    await new Promise<void>(resolve => this.server.listen(0, "127.0.0.1", resolve));
+    const address = this.server.address();
+    this.url = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+    return this.url;
+  }
+  stop() { return new Promise<void>(resolve => this.server.close(() => resolve())); }
+
+  reset() {
+    this.head = BigInt(100); this.branch = 0; this.clock = BigInt(1_800_000_000); this.chainId = 31337; this.token = stubToken; this.failing = false;
+    this.ranges = []; this.calls = [];
+  }
+
+  answer(method: string, params: unknown[]) {
+    this.calls.push(method);
+    if (method === "eth_chainId") return toHex(this.chainId);
+    if (method === "eth_blockNumber") return toHex(this.head);
+    if (method === "eth_getBlockByNumber") return this.block(params[0] === "latest" ? this.head : BigInt(params[0] as string));
+    if (method === "eth_call") {
+      const { data } = params[0] as { data: Hex };
+      let competition: ReturnType<typeof decodeFunctionData<typeof competitionAbi>> | null = null;
+      try { competition = decodeFunctionData({ abi: competitionAbi, data }); } catch { competition = null; }
+      if (competition?.functionName === "token") return encodeFunctionResult({ abi: competitionAbi, functionName: "token", result: this.token });
+      if (competition?.functionName === "getEscrow") {
+        const escrow = this.escrows.get((competition.args![0] as string).toLowerCase());
+        return encodeFunctionResult({ abi: competitionAbi, functionName: "getEscrow", result: escrow ?? { sponsor: zeroAddress, manifest: zeroHash, reward: BigInt(0),
+          primary: zeroAddress, backup: zeroAddress, submissionEnd: BigInt(0), challengeEnd: BigInt(0), status: 0 } });
+      }
+      const erc20 = decodeFunctionData({ abi: erc20Abi, data });
+      if (erc20.functionName === "allowance") {
+        const [owner, spender] = erc20.args as [Hex, Hex];
+        return encodeFunctionResult({ abi: erc20Abi, functionName: "allowance", result: this.allowances.get(`${owner}:${spender}`.toLowerCase()) ?? BigInt(0) });
+      }
+      if (erc20.functionName === "balanceOf") {
+        return encodeFunctionResult({ abi: erc20Abi, functionName: "balanceOf", result: this.balances.get((erc20.args![0] as string).toLowerCase()) ?? BigInt(0) });
+      }
+      throw new Error(`Unexpected eth_call ${erc20.functionName}`);
+    }
+    if (method === "eth_getLogs") {
+      const filter = params[0] as { fromBlock: Hex; toBlock: Hex; topics: (Hex | null)[] };
+      const from = BigInt(filter.fromBlock), to = BigInt(filter.toBlock);
+      this.ranges.push([from, to]);
+      return this.logs.filter(log => log.block >= from && log.block <= to && log.topics[0] === filter.topics[0] && log.topics[1] === filter.topics[1])
+        .map((log, index) => ({ address: stubContract, topics: log.topics, data: log.data, blockNumber: toHex(log.block), blockHash: this.hash(log.block),
+          transactionHash: keccak256(toHex(`tx:${log.event}:${log.escrow}:${log.block}`)), transactionIndex: "0x0", logIndex: toHex(index), removed: false }));
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  }
+
+  funded(escrow: Hex, record: StubEscrow, block: bigint) {
+    this.logs.push({ escrow, block, event: "Funded", data: encodeAbiParameters([{ type: "uint128" }], [record.reward]),
+      topics: encodeEventTopics({ abi: competitionAbi, eventName: "Funded", args: { escrowId: escrow, sponsor: record.sponsor, manifest: record.manifest } }) as Hex[] });
+  }
+
+  settled(escrow: Hex, status: number, block: bigint, detail: { recipient?: Hex; resolutionHash?: Hex; artifactHash?: Hex } = {}) {
+    this.logs.push({ escrow, block, event: "Settled", data: encodeAbiParameters([{ type: "uint8" }, { type: "address" }, { type: "bytes32" }, { type: "bytes32" }],
+      [status, detail.recipient ?? `0x${"a1".repeat(20)}`, detail.resolutionHash ?? zeroHash, detail.artifactHash ?? zeroHash]),
+    topics: encodeEventTopics({ abi: competitionAbi, eventName: "Settled", args: { escrowId: escrow } }) as Hex[] });
+  }
+}
+
+/** Puts the escrow that exactly matches a seeded task's funding intent on the stub chain, with the given status. */
+export async function mirrorEscrow(chain: StubChain, pool: pg.Pool, task: { id: string; draft: { submissionDeadline: string; reviewHours: number; challengeHours: number; rewardAtomic: string } }, status = 1) {
+  const { rows: [row] } = await pool.query(`SELECT f.sponsor, f.primary_wallet, f.backup_wallet, f.escrow_key, m.digest FROM vector_competitive_funding f
+    JOIN vector_competitive_manifests m USING (task_id) WHERE f.task_id = $1`, [task.id]);
+  const { submissionEnd, challengeEnd } = chainTimes(task.draft);
+  const record: StubEscrow = { sponsor: row.sponsor, manifest: `0x${row.digest}`, reward: BigInt(task.draft.rewardAtomic), primary: row.primary_wallet,
+    backup: row.backup_wallet, submissionEnd, challengeEnd, status };
+  chain.escrows.set(row.escrow_key, record);
+  return { escrow: row.escrow_key as Hex, record, submissionEnd, challengeEnd };
+}
