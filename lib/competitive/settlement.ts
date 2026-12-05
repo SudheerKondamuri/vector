@@ -1,11 +1,15 @@
 import { encodeFunctionData, parseSignature, verifyTypedData, type Address, type Hex } from "viem";
 import type { PoolClient } from "pg";
-import { PilotError } from "../pilot-server/errors.ts";
-import { object, onlyKeys } from "../pilot-server/validation.ts";
-import { competitionAbi, competitionRpc, observeChain, type MarketTask } from "./funding.ts";
-import { marketTask } from "./marketplace.ts";
+import { PilotError } from "../platform/errors.ts";
+import { object, onlyKeys } from "../platform/request.ts";
+import { competitionAbi, type MarketTask } from "./funding.ts";
+import { marketSnapshot, marketTask } from "./marketplace.ts";
+import type { Observation } from "./observation.ts";
 import { day, readResolution, requireActiveReviewer, reviewClock, type ResolutionDocument } from "./review.ts";
-import { transaction } from "./service.ts";
+import { chainTransaction, transaction } from "./service.ts";
+import { database } from "./admission.ts";
+import type { Directory } from "./identity.ts";
+import { reconcileChain } from "./reconcile.ts";
 import { appointedReviewer } from "./submissions.ts";
 
 const zero = `0x${"0".repeat(64)}` as Hex;
@@ -28,16 +32,16 @@ export function resolutionTypedData(profile: MarketTask["profile"], record: Reso
 export function settlementPlan(id: string, token: string, value: unknown) {
   const input = object(value);
   onlyKeys(input, ["signature"]);
-  return transaction(token, async (client, actor, accounts) => {
+  return chainTransaction(token, { taskId: id }, async (client, actor, accounts, chain) => {
     const task = await marketTask(client, id);
-    const { stage, challengeEnd } = await reviewClock(client, task);
+    const { stage, challengeEnd, headTimestamp } = await reviewClock(client, task, chain);
     await requireActiveReviewer(client, task, accounts, actor.id, stage);
     const resolution = await readResolution(client, id);
     if (!resolution || !task.escrowKey) throw unavailable();
     const expected = stage === "primary" ? task.primary! : task.backup!;
-    const latest = await competitionRpc(task.profile).getBlock().catch(() => { throw new PilotError(503, "Could not verify the current signing window."); });
     const expires = challengeEnd + (stage === "primary" ? day : day * BigInt(2));
-    if (latest.timestamp >= expires) throw new PilotError(409, "The signing window ended. Refresh settlement status.");
+    // The head timestamp comes from the same chain view as the confirmed observation.
+    if (headTimestamp >= expires) throw new PilotError(409, "The signing window ended. Refresh settlement status.");
     const typedData = resolutionTypedData(task.profile, resolution.document, resolution.digest);
     if (input.signature === undefined) return { typedData, from: expected, expiresAt: Number(expires), resolutionHash: resolution.digest };
     const signature = input.signature;
@@ -52,61 +56,59 @@ export function settlementPlan(id: string, token: string, value: unknown) {
   });
 }
 
-type ChainEvent = { txHash: Hex; blockHash: Hex; blockNumber: string; logIndex: number; event: string; content: object };
-
-async function readEvents(task: MarketTask, fundingStatus: number, height: bigint, blockHash: Hex) {
-  try {
-    const rpc = competitionRpc(task.profile);
-    const address = task.profile.contractAddress as Address;
-    const args = { escrowId: task.escrowKey! };
-    const query = { address, abi: competitionAbi, args, fromBlock: BigInt(0), toBlock: height, strict: true } as const;
-    const [opened, closed] = await Promise.all([
-      rpc.getContractEvents({ ...query, eventName: "Funded" }), rpc.getContractEvents({ ...query, eventName: "Settled" }),
-    ]);
-    if ((await rpc.getBlock({ blockNumber: height })).hash !== blockHash) throw new Error("Observed branch changed");
-    const entries: ChainEvent[] = [];
-    for (const log of opened) {
-      if (fundingStatus && log.args.sponsor.toLowerCase() === task.sponsor && log.args.manifest === `0x${task.digest}`
-        && log.args.reward === BigInt(task.draft.rewardAtomic!)) {
-        entries.push({ txHash: log.transactionHash, blockHash: log.blockHash, logIndex: log.logIndex, blockNumber: log.blockNumber.toString(),
-          event: "funded", content: { manifestHash: task.digest, sponsor: task.sponsor, rewardAtomic: task.draft.rewardAtomic, asset: task.profile.tokenAddress } });
-      }
-    }
-    for (const log of closed) {
-      const event = [null, null, "paid", "refunded", "unresolved"][log.args.status];
-      if (event && fundingStatus === log.args.status && entries.length === 1) {
-        entries.push({ txHash: log.transactionHash, blockHash: log.blockHash, logIndex: log.logIndex, blockNumber: log.blockNumber.toString(), event,
-          content: { recipient: log.args.recipient.toLowerCase(), resolutionHash: log.args.resolutionHash.slice(2), artifactHash: log.args.artifactHash.slice(2) } });
-      }
-    }
-    return entries;
-  } catch { throw new PilotError(503, "The chain receipt could not be reconciled. Refresh after the chain is available."); }
-}
-
-async function reconcile(client: PoolClient, task: MarketTask) {
-  const observation = await observeChain(client, task);
+/**
+ * Settlement status from recorded receipts and a live, validated observation. This is a read: it records nothing.
+ * Receipts are written by the reconciler (`reconcile.ts`), which the worker runs and which a party can trigger with
+ * POST /settlements/:id/reconcile. Until the terminal receipt is recorded the status is `awaiting-reconciliation`.
+ */
+async function settlementView(client: PoolClient, task: MarketTask, observation: Observation | null) {
   const resolution = await readResolution(client, task.id);
-  const events = observation?.status ? await readEvents(task, observation.status, observation.block, observation.hash) : [];
-  for (const entry of events) await client.query(`INSERT INTO vector_competitive_settlement_receipts (task_id,tx_hash,block_hash,block_number,event_index,event,content)
-    VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, [task.id, entry.txHash, entry.blockHash, entry.blockNumber, entry.logIndex, entry.event, JSON.stringify(entry.content)]);
+  const { rows: history } = await client.query<{ txHash: Hex; blockHash: Hex; blockNumber: string; logIndex: number; event: string; content: Record<string, string>; observedAt: Date }>(
+    `SELECT tx_hash AS "txHash", block_hash AS "blockHash", block_number::text AS "blockNumber", event_index AS "logIndex", event, content, observed_at AS "observedAt"
+     FROM vector_competitive_settlement_receipts WHERE task_id = $1 ORDER BY block_number, event_index, observed_at`, [task.id]);
+  const { rows: [cursor] } = await client.query<{ next_block: string; complete: boolean; last_error: string | null; updated_at: Date }>(
+    "SELECT next_block::text, complete, last_error, updated_at FROM vector_competitive_chain_cursors WHERE task_id = $1", [task.id]);
+  const funded = history.find(item => item.event === "funded");
+  const terminal = history.find(item => item.event !== "funded");
+  const events = [funded, terminal].filter((item): item is NonNullable<typeof item> => Boolean(item)).map(({ observedAt: _observedAt, ...item }) => item);
   const expected = resolution && resolutionTypedData(task.profile, resolution.document, resolution.digest).message;
-  const terminal = events[1];
-  const evidence = terminal?.content as { recipient: string; resolutionHash: string; artifactHash: string } | undefined;
+  const evidence = terminal?.content;
   const matched = expected && evidence && evidence.resolutionHash === expected.resolutionHash.slice(2)
     && evidence.artifactHash === expected.artifactHash.slice(2) && evidence.recipient === expected.recipient
-    && terminal.event === (expected.outcome === 1 ? "paid" : "refunded");
-  const status = !observation?.status ? "awaiting-confirmation" : observation.status === 1 && events.length ? "confirmed"
-    : terminal?.event === "unresolved" ? "unresolved" : matched ? terminal.event : "unrecognized-chain-record";
-  const { rows: history } = await client.query(`SELECT tx_hash AS "txHash", block_hash AS "blockHash", block_number AS "blockNumber",
-    event_index AS "logIndex", event, content, observed_at AS "observedAt" FROM vector_competitive_settlement_receipts WHERE task_id = $1 ORDER BY observed_at,event_index`, [task.id]);
-  return { status, events, history, resolutionHash: resolution?.digest ?? null, confirmations: 2 };
+    && terminal!.event === (expected.outcome === 1 ? "paid" : "refunded");
+  const label = [null, null, "paid", "refunded", "unresolved"][observation?.status ?? 0];
+  const status = !observation?.status ? "awaiting-confirmation" : observation.status === 1 ? "confirmed"
+    : !terminal ? "awaiting-reconciliation" : terminal.event !== label ? "unrecognized-chain-record"
+      : terminal.event === "unresolved" ? "unresolved" : matched ? terminal.event : "unrecognized-chain-record";
+  return { status, events, history, resolutionHash: resolution?.digest ?? null, confirmations: 2,
+    reconciliation: cursor ? { scannedThrough: (BigInt(cursor.next_block) - BigInt(1)).toString(), complete: cursor.complete, lastError: cursor.last_error, updatedAt: cursor.updated_at.toISOString() } : null };
+}
+
+async function settlementParty(client: PoolClient, task: MarketTask, actor: string, accounts: Directory, human: boolean) {
+  const participant = await client.query("SELECT FROM vector_competitive_submissions WHERE task_id = $1 AND operator_id = $2", [task.id, actor]);
+  if (!participant.rowCount && !(human && (task.ownerId === actor || await appointedReviewer(client, task, accounts, actor)))) throw missing();
 }
 
 export function settlementStatus(taskId: string, token: string, human: boolean) {
-  return transaction(token, async (client, actor, accounts) => {
-    const task = await marketTask(client, taskId);
-    const participant = await client.query("SELECT FROM vector_competitive_submissions WHERE task_id = $1 AND operator_id = $2", [taskId, actor.id]);
-    if (!participant.rowCount && !(human && (task.ownerId === actor.id || await appointedReviewer(client, task, accounts, actor.id)))) throw missing();
-    return reconcile(client, task);
+  return chainTransaction(token, { scope: "submissions:read", taskId, readOnly: true }, async (client, actor, accounts, chain) => {
+    const task = await marketSnapshot(client, taskId);
+    await settlementParty(client, task, actor.id, accounts, human);
+    return settlementView(client, task, await chain.observe(client, task));
+  });
+}
+
+/** An explicit, bounded reconciliation of one task by a party to it, followed by the same view as the read. */
+export async function reconcileSettlement(taskId: string, token: string, human: boolean) {
+  await transaction(token, async (client, actor, accounts) => {
+    const task = await marketSnapshot(client, taskId);
+    if (!task.escrowKey) throw new PilotError(409, "This task has no funding intent to reconcile.");
+    await settlementParty(client, task, actor.id, accounts, human);
   }, "submissions:read");
+  const [result] = await reconcileChain(database(), { taskIds: [taskId], limit: 1 });
+  if (result?.error && result.error !== "concurrent-reconciliation") {
+    throw new PilotError(503, result.error === "reorg-detected"
+      ? "The chain reorganized below this task's reconciliation cursor. An operator must review the cursor before reconciliation continues."
+      : "The chain could not be reconciled. Retry when the chain is available.", undefined, result.error === "reorg-detected" ? undefined : 5);
+  }
+  return settlementStatus(taskId, token, human);
 }

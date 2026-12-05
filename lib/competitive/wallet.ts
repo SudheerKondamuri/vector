@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { verifyMessage, type Address, type Hex } from "viem";
-import type { PoolClient } from "pg";
-import { PilotError } from "../pilot-server/errors.ts";
+import type { Pool, PoolClient } from "pg";
+import { PilotError } from "../platform/errors.ts";
 import { transaction } from "./service.ts";
 
 export function walletAddress(value: unknown): Address {
@@ -11,7 +11,7 @@ export function walletAddress(value: unknown): Address {
   return value.toLowerCase() as Address;
 }
 
-export async function linkedWallet(client: PoolClient, userId: string): Promise<Address | null> {
+export async function linkedWallet(client: Pool | PoolClient, userId: string): Promise<Address | null> {
   const { rows: [wallet] } = await client.query<{ address: Address }>("SELECT address FROM vector_competitive_wallets WHERE user_id = $1", [userId]);
   return wallet?.address ?? null;
 }

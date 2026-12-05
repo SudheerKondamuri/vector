@@ -1,74 +1,255 @@
+/**
+ * Durable verification job processing (worker side).
+ *
+ * Lifecycle: queued → running → complete | queued (automatic retry with backoff) | unresolved.
+ * - A round allows MAX_ROUND_ATTEMPTS attempts. Attempts that end in an infrastructure error, or whose
+ *   worker disappears (lease expiry), count toward the round. An exhausted round makes the job unresolved.
+ * - An authorized manual retry starts a new round (see verification.ts). After the last round the job is
+ *   also marked escalated. Unresolved verification never becomes a failure or an eligibility.
+ * - Claims use FOR UPDATE SKIP LOCKED and a fresh lease id. Results are accepted only from the holder of the
+ *   current lease, so a stale worker cannot overwrite a newer attempt. Attempt records and evidence are
+ *   immutable and keyed by (submission, attempt), which makes completion idempotent.
+ */
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import { resolve } from "node:path";
-import { poolFor } from "../pilot-server/store.ts";
-import { canonicalJson } from "../vector/canonical.ts";
-import type { EvaluationInput } from "./evaluation.ts";
+import type { Pool, PoolClient } from "pg";
+import { poolFor } from "../platform/database.ts";
+import { canonicalJson, sha256 } from "../platform/canonical.ts";
+import { evaluateSubmission, inputsFor, needsSandbox, type CriterionResult, type EvaluationInput, type SandboxRunner } from "../verification/engine.ts";
+import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
+import { notify } from "./notifications.ts";
 
-type Claim = { submission_id: string; attempt: number; exhausted: boolean; lease: string };
-const limitations = ["Only committed deterministic format or measurement checks ran.", "No uploaded code ran. These results do not establish quality or correctness beyond the listed criteria."];
+export const MAX_ROUND_ATTEMPTS = 3;
+export const MAX_ROUNDS = 3;
 
-function verify(input: EvaluationInput) {
-  return new Promise<unknown[]>((succeed, reject) => {
-    // This adapter only parses bounded data. It does not run executable work or accept a command from a task.
-    const child = execFile(process.execPath, ["--max-old-space-size=96", resolve("worker/competitive-evaluate.ts")], {
-      env: { NODE_ENV: "production" }, timeout: 5000, maxBuffer: 128 * 1024, killSignal: "SIGKILL",
+function setting(name: string, fallback: number, min: number, max: number) {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${name} must be an integer from ${min} to ${max}.`);
+  return value;
+}
+const leaseSeconds = () => setting("VECTOR_VERIFICATION_LEASE_SECONDS", 60, 2, 600);
+/** Validates the verification job settings (throws with the variable name on a bad value). */
+export function jobSettings() {
+  return { leaseSeconds: leaseSeconds(), retryBaseMs: setting("VECTOR_VERIFICATION_RETRY_BASE_MS", 5000, 0, 600_000) };
+}
+/** Backoff before automatic attempt n+1 after n failed attempts in a round: base, 4·base, 16·base. */
+export const backoffMs = (failed: number) => setting("VECTOR_VERIFICATION_RETRY_BASE_MS", 5000, 0, 600_000) * 4 ** (failed - 1);
+
+type Job = { submission_id: string; status: string; attempt: number; round: number; round_attempts: number; worker_id: string | null; started_at: Date | null };
+export type Claim = { submissionId: string; attempt: number; round: number; roundAttempts: number; leaseId: string; workerId: string; startedAt: Date };
+type Context = { taskId: string; ownerId: string; operatorId: string; reviewers: string[]; manifestHash: string; bundleHash: string; input: EvaluationInput; inputDigests: { name: string; sha256: string }[] };
+
+export function workerIdentity() { return `${hostname().slice(0, 60)}:${process.pid}:${randomUUID().slice(0, 8)}`; }
+
+async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promise<T>) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally { client.release(); }
+}
+
+async function parties(client: PoolClient, submissionId: string) {
+  const { rows: [row] } = await client.query<{ taskId: string; ownerId: string; operatorId: string; manifest: Buffer }>(`SELECT s.task_id AS "taskId",
+    t.owner_id AS "ownerId", s.operator_id AS "operatorId", m.content AS manifest FROM vector_competitive_submissions s
+    JOIN vector_competitive_tasks t ON t.id = s.task_id JOIN vector_competitive_manifests m ON m.task_id = s.task_id WHERE s.id = $1`, [submissionId]);
+  const review = JSON.parse(row.manifest.toString("utf8")).review as { primaryReviewerId: string; backupReviewerId: string };
+  return { taskId: row.taskId, ownerId: row.ownerId, operatorId: row.operatorId, reviewers: [review.primaryReviewerId, review.backupReviewerId] };
+}
+
+/** Marks a job unresolved after its round is exhausted, escalating when no manual round remains. */
+async function unresolve(client: PoolClient, submissionId: string, round: number, code: string) {
+  const escalate = round >= MAX_ROUNDS;
+  await client.query(`UPDATE vector_competitive_jobs SET status = 'unresolved', lease_id = NULL, lease_until = NULL, worker_id = NULL, started_at = NULL,
+    unresolved_at = clock_timestamp(), escalated_at = CASE WHEN $2 THEN clock_timestamp() END, last_error = $3 WHERE submission_id = $1`, [submissionId, escalate, code]);
+  const people = await parties(client, submissionId);
+  await notify(client, { taskId: people.taskId, kind: "verification-unresolved", subject: `${submissionId}:${round}`,
+    recipients: [people.operatorId, people.ownerId], detail: { submissionId, round, code } });
+  if (escalate) await notify(client, { taskId: people.taskId, kind: "verification-escalated", subject: submissionId,
+    recipients: [people.operatorId, people.ownerId, ...people.reviewers], detail: { submissionId, code } });
+}
+
+/** Claims the next runnable job, first recording any interrupted attempt whose lease expired. */
+export async function claimJob(pool: Pool, workerId: string): Promise<Claim | "recovered" | null> {
+  return inTransaction(pool, async client => {
+    const { rows: [job] } = await client.query<Job>(`SELECT submission_id, status, attempt, round, round_attempts, worker_id, started_at
+      FROM vector_competitive_jobs WHERE (status = 'queued' AND available_at <= clock_timestamp()) OR (status = 'running' AND lease_until <= clock_timestamp())
+      ORDER BY available_at, submission_id LIMIT 1 FOR UPDATE SKIP LOCKED`);
+    if (!job) return null;
+    if (job.status === "running") {
+      await client.query(`INSERT INTO vector_competitive_verification_attempts (submission_id, attempt, round, worker_id, started_at, outcome, error_code, diagnostic)
+        VALUES ($1,$2,$3,$4,$5,'interrupted','worker-interrupted','The worker stopped renewing its lease before recording a result (crash, restart or lost database connection).')
+        ON CONFLICT DO NOTHING`, [job.submission_id, job.attempt, job.round, job.worker_id ?? "unknown", job.started_at ?? new Date()]);
+      if (job.round_attempts >= MAX_ROUND_ATTEMPTS) {
+        await unresolve(client, job.submission_id, job.round, "worker-interrupted");
+        return "recovered";
+      }
+    }
+    const leaseId = randomUUID();
+    const { rows: [claimed] } = await client.query<{ attempt: number; round: number; round_attempts: number; started_at: Date }>(`UPDATE vector_competitive_jobs
+      SET status = 'running', attempt = attempt + 1, round_attempts = round_attempts + 1, lease_id = $2, worker_id = $3,
+        started_at = clock_timestamp(), lease_until = clock_timestamp() + make_interval(secs => $4)
+      WHERE submission_id = $1 RETURNING attempt, round, round_attempts, started_at`, [job.submission_id, leaseId, workerId, leaseSeconds()]);
+    return { submissionId: job.submission_id, attempt: claimed.attempt, round: claimed.round, roundAttempts: claimed.round_attempts, leaseId, workerId, startedAt: claimed.started_at };
+  });
+}
+
+/** Renews the lease. Returns false once another worker owns the job. */
+export async function heartbeat(pool: Pool, claim: Claim) {
+  const result = await pool.query(`UPDATE vector_competitive_jobs SET lease_until = clock_timestamp() + make_interval(secs => $3)
+    WHERE submission_id = $1 AND lease_id = $2 AND status = 'running'`, [claim.submissionId, claim.leaseId, leaseSeconds()]);
+  return Boolean(result.rowCount);
+}
+
+/** Loads the committed criteria, artifacts and inputs. Inputs are checked against the manifest's digests. */
+export async function loadContext(pool: Pool, submissionId: string): Promise<Context> {
+  const client = await pool.connect();
+  try {
+    const people = await parties(client, submissionId);
+    const { rows: [row] } = await client.query<{ manifest: Buffer; manifestHash: string; bundleHash: string }>(`SELECT m.content AS manifest, m.digest AS "manifestHash",
+      s.bundle_hash AS "bundleHash" FROM vector_competitive_submissions s JOIN vector_competitive_manifests m ON m.task_id = s.task_id WHERE s.id = $1`, [submissionId]);
+    const manifest = JSON.parse(row.manifest.toString("utf8")) as { criteria: EvaluationInput["criteria"]; inputs: { name: string; sha256: string }[] };
+    const { rows: artifacts } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
+      replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [submissionId]);
+    const names = inputsFor(manifest.criteria);
+    const { rows: inputs } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
+      replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_inputs WHERE task_id = $1 AND name = ANY($2) ORDER BY name COLLATE "C"`, [people.taskId, names]);
+    const inputDigests = names.map(name => {
+      const committed = manifest.inputs.find(item => item.name === name);
+      const stored = inputs.find(item => item.name === name);
+      if (!committed || stored?.sha256 !== committed.sha256) throw Object.assign(new Error(`Committed input ${name} is missing or does not match the manifest.`), { code: "input-integrity" });
+      return { name, sha256: committed.sha256 };
+    });
+    return { ...people, manifestHash: row.manifestHash, bundleHash: row.bundleHash, input: { criteria: manifest.criteria, artifacts, inputs }, inputDigests };
+  } finally { client.release(); }
+}
+
+/** Pure adapters run in a separate, memory- and time-bounded Node process with an empty environment. */
+function pureInChild(input: EvaluationInput) {
+  return new Promise<CriterionResult[]>((succeed, reject) => {
+    const child = execFile(process.execPath, ["--max-old-space-size=192", resolve("worker/competitive-evaluate.ts")], {
+      env: { NODE_ENV: "production" }, timeout: 10_000, maxBuffer: 1024 * 1024, killSignal: "SIGKILL",
     }, (error, stdout) => {
-      if (error) { reject(error); return; }
+      if (error) { reject(Object.assign(new Error("The isolated evaluator process failed or exceeded its runtime bounds."), { code: (error as { killed?: boolean }).killed ? "verifier-timeout" : "verifier-crashed" })); return; }
       try {
         const output = JSON.parse(stdout);
-        if (!Array.isArray(output) || output.length !== input.criteria.length) throw new Error("Invalid verifier response.");
+        if (!Array.isArray(output) || output.length !== input.criteria.length) throw new Error();
         succeed(output);
-      } catch (cause) { reject(cause); }
+      } catch { reject(Object.assign(new Error("The isolated evaluator returned an invalid response."), { code: "invalid-verifier-output" })); }
     });
     child.stdin?.on("error", () => undefined);
     child.stdin?.end(JSON.stringify(input));
   });
 }
 
-export async function runCompetitiveJob(database = process.env.DATABASE_URL) {
+export interface Engine { pure: (input: EvaluationInput) => Promise<CriterionResult[]>; sandbox: SandboxRunner; profile: () => SandboxProfile | null }
+export const defaultEngine = async (): Promise<Engine> => {
+  const { runNodeTests } = await import("../verification/sandbox.ts");
+  return { pure: pureInChild, sandbox: runNodeTests, profile: () => sandboxProfile() };
+};
+
+function limitations(criteria: EvaluationInput["criteria"]) {
+  const executes = criteria.some(criterion => needsSandbox(criterion.method));
+  return [
+    "Only the committed criteria listed here were evaluated. Results do not establish quality or correctness beyond them.",
+    executes ? "Submitted code ran only inside the network-isolated, resource-limited sandbox recorded in the environment. Container isolation is not a hardware boundary."
+      : "No submitted content was executed; artifacts were parsed as inert data.",
+  ];
+}
+
+export type AttemptOutcome = { status: "evaluated" | "execution-error"; results: CriterionResult[]; logs: string[]; code: string | null; diagnostic: string | null; environment: Record<string, unknown> };
+
+/** Performs one evaluation attempt. Infrastructure problems are returned as execution-error, never thrown. */
+export async function evaluateAttempt(context: Context, engine: Engine): Promise<AttemptOutcome> {
+  const { input } = context;
+  let profile: SandboxProfile | null = null;
+  const sandboxNeeded = input.criteria.some(criterion => needsSandbox(criterion.method));
+  const environment = { runtime: process.version, adapters: [...new Set(input.criteria.map(item => item.method))].sort(),
+    boundary: "bounded child Node process (pure adapters)", sandbox: null as null | { image: string; runtime: string } };
+  const failAll = (code: string, message: string): AttemptOutcome => ({ status: "execution-error", code, diagnostic: message, logs: [message], environment,
+    results: input.criteria.map(item => item.method === "sponsor-review@1" ? { criterion: item.id, method: item.method, status: "pending-human-review" as const }
+      : { criterion: item.id, method: item.method, status: "execution-error" as const, code, summary: message }) });
+  try { if (sandboxNeeded) profile = engine.profile(); }
+  catch (error) { return failAll("sandbox-misconfigured", `The sandbox configuration is invalid: ${(error as Error).message}`); }
+  if (profile) {
+    environment.sandbox = { image: profile.image, runtime: profile.runtime };
+    environment.boundary = `bounded child Node process (pure adapters); ${profile.runtime} sandbox (criteria that run submitted code)`;
+  }
+  let pure: CriterionResult[];
+  try { pure = await engine.pure(input); }
+  catch (error) { return failAll((error as { code?: string }).code ?? "verifier-crashed", (error as Error).message); }
+  const { results, logs } = await evaluateSubmission(input, pure, profile, engine.sandbox);
+  const errors = results.filter(item => item.status === "execution-error");
+  return { status: errors.length ? "execution-error" : "evaluated", results, logs, environment,
+    code: errors[0]?.code ?? null, diagnostic: errors[0]?.summary ?? null };
+}
+
+/**
+ * Records an attempt. Returns false without writing anything if the lease was lost. Transitions: evaluated →
+ * complete; execution-error → queued with backoff, or unresolved when the round is exhausted.
+ */
+export async function recordAttempt(pool: Pool, claim: Claim, context: Context, outcome: AttemptOutcome) {
+  const receipt = Buffer.from(canonicalJson({ version: 2, submissionId: claim.submissionId, attempt: claim.attempt, round: claim.round, status: outcome.status,
+    bundleHash: context.bundleHash, manifestHash: context.manifestHash, inputs: context.inputDigests, results: outcome.results,
+    logs: outcome.logs.slice(0, 200).map(line => line.slice(0, 500)), limitations: limitations(context.input.criteria), environment: outcome.environment,
+    replay: "node cli/vector.ts evidence replay-competitive BUNDLE.json --expected-root SHA256 [--sandbox]" }));
+  return inTransaction(pool, async client => {
+    const { rows: [job] } = await client.query<{ round_attempts: number }>(`SELECT round_attempts FROM vector_competitive_jobs
+      WHERE submission_id = $1 AND lease_id = $2 AND status = 'running' FOR UPDATE`, [claim.submissionId, claim.leaseId]);
+    if (!job) return false;
+    await client.query("INSERT INTO vector_competitive_evidence (submission_id, attempt, content) VALUES ($1,$2,$3)", [claim.submissionId, claim.attempt, receipt]);
+    await client.query(`INSERT INTO vector_competitive_verification_attempts (submission_id, attempt, round, worker_id, started_at, outcome, error_code, diagnostic, evidence_digest)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [claim.submissionId, claim.attempt, claim.round, claim.workerId, claim.startedAt, outcome.status,
+      outcome.code, outcome.diagnostic?.slice(0, 2000) ?? null, sha256(receipt)]);
+    if (outcome.status === "evaluated") {
+      await client.query(`UPDATE vector_competitive_jobs SET status = 'complete', lease_id = NULL, lease_until = NULL, worker_id = NULL, started_at = NULL,
+        last_error = NULL WHERE submission_id = $1`, [claim.submissionId]);
+      await notify(client, { taskId: context.taskId, kind: "verification-complete", subject: claim.submissionId, recipients: [context.operatorId, context.ownerId],
+        detail: { submissionId: claim.submissionId, attempt: claim.attempt } });
+    } else if (job.round_attempts >= MAX_ROUND_ATTEMPTS) {
+      await unresolve(client, claim.submissionId, claim.round, outcome.code ?? "execution-error");
+    } else {
+      await client.query(`UPDATE vector_competitive_jobs SET status = 'queued', lease_id = NULL, lease_until = NULL, worker_id = NULL, started_at = NULL,
+        last_error = $2, available_at = clock_timestamp() + make_interval(secs => $3::double precision / 1000) WHERE submission_id = $1`,
+      [claim.submissionId, outcome.code, backoffMs(job.round_attempts)]);
+    }
+    return true;
+  });
+}
+
+/** Claims and processes at most one job. Returns false when nothing was runnable. */
+export async function runCompetitiveJob(database = process.env.DATABASE_URL, options: { workerId?: string; engine?: Engine } = {}) {
   if (!database) return false;
   const pool = poolFor(database);
-  const { rows: [claim] } = await pool.query<Claim>(`WITH next AS (
-    SELECT submission_id, attempt = 3 AS exhausted FROM vector_competitive_jobs
-    WHERE (status = 'queued' AND available_at <= clock_timestamp()) OR (status = 'running' AND lease_until <= clock_timestamp())
-    ORDER BY available_at, submission_id LIMIT 1 FOR UPDATE SKIP LOCKED
-  ) UPDATE vector_competitive_jobs job SET status = 'running', attempt = least(job.attempt + 1, 3), lease_until = clock_timestamp() + interval '45 seconds'
-    FROM next WHERE job.submission_id = next.submission_id RETURNING job.submission_id, job.attempt, next.exhausted, job.lease_until::text AS lease`);
+  const claim = await claimJob(pool, options.workerId ?? workerIdentity());
   if (!claim) return false;
-  const { submission_id: id, attempt, exhausted } = claim;
-  const { rows: [submission] } = await pool.query<{ manifestHash: string; bundleHash: string; criteria: EvaluationInput["criteria"] }>(`SELECT m.digest AS "manifestHash", s.bundle_hash AS "bundleHash",
-    t.draft->'criteria' AS criteria FROM vector_competitive_submissions s JOIN vector_competitive_tasks t ON t.id = s.task_id
-    JOIN vector_competitive_manifests m ON m.task_id = s.task_id WHERE s.id = $1`, [id]);
-  const { rows: artifacts } = await pool.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
-    replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [id]);
-  let status = "evaluated";
-  let results: unknown[];
-  let logs: string[] = [];
+  if (claim === "recovered") return true;
+  const timer = setInterval(() => { heartbeat(pool, claim).catch(() => undefined); }, Math.max(1000, leaseSeconds() * 1000 / 3));
   try {
-    if (exhausted) throw new Error("Exhausted verification lease.");
-    results = await verify({ criteria: submission.criteria, artifacts });
-  } catch {
-    status = "execution-error";
-    logs = ["The isolated verifier did not return a valid result within its runtime bounds."];
-    results = submission.criteria.map(item => ({ criterion: item.id, method: item.method, status: "execution-error" }));
-  }
-  const { bundleHash, manifestHash } = submission;
-  const receipt = Buffer.from(canonicalJson({ version: 1, submissionId: id, attempt, status, bundleHash, manifestHash, results, logs, limitations,
-    environment: { runtime: process.version, adapter: "vector-static-verifier@1", boundary: "bounded isolated Node process" },
-    replay: "node cli/vector.ts evidence replay-competitive BUNDLE.json --expected-root SHA256" }));
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const final = status === "evaluated" ? "complete" : attempt === 3 ? "error" : "queued";
-    const result = await client.query(`UPDATE vector_competitive_jobs SET status = $3, lease_until = NULL,
-      available_at = clock_timestamp() + interval '2 seconds' WHERE submission_id = $1 AND attempt = $2
-      AND status = 'running' AND lease_until > clock_timestamp() AND lease_until = $4`, [id, attempt, final, claim.lease]);
-    if (result.rowCount) await client.query("INSERT INTO vector_competitive_evidence (submission_id, attempt, content) VALUES ($1,$2,$3)", [id, attempt, receipt]);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally { client.release(); }
-  return true;
+    let outcome: AttemptOutcome;
+    let context: Context;
+    try { context = await loadContext(pool, claim.submissionId); }
+    catch (error) {
+      // Corrupt committed data cannot be repaired by retrying, but it is still not the participant's failure.
+      const people = await inTransaction(pool, client => parties(client, claim.submissionId));
+      context = { ...people, manifestHash: "", bundleHash: "", input: { criteria: [], artifacts: [] }, inputDigests: [] };
+      const code = (error as { code?: string }).code === "input-integrity" ? "input-integrity" : "context-unavailable";
+      outcome = { status: "execution-error", results: [], logs: [(error as Error).message], code, diagnostic: (error as Error).message, environment: { runtime: process.version } };
+      await recordAttempt(pool, claim, context, outcome);
+      return true;
+    }
+    outcome = await evaluateAttempt(context, options.engine ?? await defaultEngine());
+    await recordAttempt(pool, claim, context, outcome);
+    return true;
+  } finally { clearInterval(timer); }
 }
 

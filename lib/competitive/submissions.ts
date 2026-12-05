@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { hasReviewerGrant } from "../pilot-server/marketplace-access.ts";
-import { PilotError } from "../pilot-server/errors.ts";
-import { object, onlyKeys } from "../pilot-server/validation.ts";
-import type { PilotState } from "../pilot-server/store.ts";
-import { canonicalJson, sha256 } from "../vector/canonical.ts";
-import { chainTimes, observeChain, type MarketTask } from "./funding.ts";
+import { hasReviewerGrant, type Directory } from "./identity.ts";
+import { PilotError } from "../platform/errors.ts";
+import { object, onlyKeys } from "../platform/request.ts";
+import { canonicalJson, sha256 } from "../platform/canonical.ts";
+import { chainTimes, type MarketTask } from "./funding.ts";
 import { artifactText, decodeArtifact } from "./evaluation.ts";
-import { activeReservation, marketTask, participantConflict, requireOpen } from "./marketplace.ts";
-import { transaction } from "./service.ts";
+import { activeReservation, marketSnapshot, marketTask, participantConflict, requireOpen } from "./marketplace.ts";
+import { chainTransaction, transaction } from "./service.ts";
+import { verificationState } from "./verification.ts";
+import { inputsFor } from "../verification/engine.ts";
 
 export type Submission = { id: string; taskId: string; operatorId: string; bundleHash: string; createdAt: Date; payoutAddress: string };
 export const submissionColumns = `s.id, s.task_id AS "taskId", s.operator_id AS "operatorId", s.bundle_hash AS "bundleHash",
@@ -43,7 +44,7 @@ function uploadFiles(task: MarketTask, value: unknown) {
 }
 
 export function submitArtifacts(taskId: string, token: string, value: unknown) {
-  return transaction(token, async (client, actor) => {
+  return chainTransaction(token, { scope: "submissions:write", taskId }, async (client, actor, _accounts, chain) => {
     const task = await marketTask(client, taskId);
     if (participantConflict(task, actor.id)) throw new PilotError(403, "Appointed reviewers and sponsors cannot submit to this task.");
     const { files, bundleHash } = uploadFiles(task, value);
@@ -53,7 +54,7 @@ export function submitArtifacts(taskId: string, token: string, value: unknown) {
       if (prior.bundleHash !== bundleHash) throw new PilotError(409, "You already submitted a different immutable artifact bundle.");
       return { submission: prior, created: false };
     }
-    await requireOpen(client, task);
+    await requireOpen(client, task, chain);
     const reservation = await activeReservation(client, taskId, actor.id);
     if (!reservation || reservation.state !== "active") throw new PilotError(409, "Reserve an active submission slot first.");
     const id = randomUUID();
@@ -64,7 +65,7 @@ export function submitArtifacts(taskId: string, token: string, value: unknown) {
     await client.query("INSERT INTO vector_competitive_jobs (submission_id) VALUES ($1)", [id]);
     const { rows: [submission] } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${submissionTables} WHERE s.id = $1`, [id]);
     return { submission, created: true };
-  }, "submissions:write");
+  });
 }
 
 export async function submissionById(client: PoolClient, id: string) {
@@ -73,30 +74,34 @@ export async function submissionById(client: PoolClient, id: string) {
   return item;
 }
 
-export async function appointedReviewer(client: PoolClient, task: MarketTask, accounts: PilotState, actor: string) {
+export async function appointedReviewer(client: PoolClient, task: MarketTask, accounts: Directory, actor: string) {
   if (task.ownerId === actor || !hasReviewerGrant(accounts, actor) || ![task.draft.primaryReviewerId, task.draft.backupReviewerId].includes(actor)) return false;
   const grant = await client.query("SELECT FROM vector_competitive_appointments WHERE task_id = $1 AND user_id = $2", [task.id, actor]);
   return Boolean(grant.rowCount);
 }
 
-async function authorize(client: PoolClient, id: string, actor: string, accounts: PilotState, human: boolean) {
+async function authorize(client: PoolClient, id: string, actor: string, accounts: Directory, human: boolean) {
   const submission = await submissionById(client, id);
   if (submission.operatorId === actor) return submission;
   if (!human) throw missing();
-  const task = await marketTask(client, submission.taskId);
+  const task = await marketSnapshot(client, submission.taskId);
   if (task.ownerId === actor || await appointedReviewer(client, task, accounts, actor)) return submission;
   throw missing();
 }
 
 export async function evidenceData(client: PoolClient, id: string) {
-  const { rows: [job] } = await client.query("SELECT status, attempt FROM vector_competitive_jobs WHERE submission_id = $1", [id]);
+  const verification = await verificationState(client, id);
+  const job = verification && { status: verification.status, attempt: verification.attempt };
   const { rows } = await client.query<{ content: Buffer; digest: string }>(`SELECT content, digest FROM vector_competitive_evidence
     WHERE submission_id = $1 ORDER BY attempt DESC`, [id]);
   const { rows: assessments } = await client.query(`SELECT criterion, actor_id AS "actorId", outcome, reason, created_at AS "createdAt"
     FROM vector_competitive_assessments WHERE submission_id = $1 ORDER BY criterion`, [id]);
   const { rows: reviewerAssessments } = await client.query(`SELECT criterion, actor_id AS "actorId", outcome, reason, created_at AS "createdAt"
     FROM vector_competitive_reviewer_assessments WHERE submission_id = $1 ORDER BY criterion`, [id]);
-  return { job, receipts: rows.map(row => ({ ...JSON.parse(row.content.toString("utf8")), evidenceHash: row.digest })), assessments, reviewerAssessments };
+  // Receipts are served exactly as hashed (plus their digest) so that `evidence replay-competitive` can verify them.
+  // Which receipt is current is reported separately in `verification.currentEvidence`.
+  const receipts = rows.map(row => ({ ...JSON.parse(row.content.toString("utf8")), evidenceHash: row.digest }));
+  return { job, verification, receipts, assessments, reviewerAssessments };
 }
 
 export function inspectSubmission(id: string, token: string, human: boolean, replay = false) {
@@ -107,8 +112,11 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
       FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [id]);
     const evidence = await evidenceData(client, id);
     const { rows: [manifest] } = await client.query<{ content: Buffer; digest: string }>("SELECT content, digest FROM vector_competitive_manifests WHERE task_id = $1", [submission.taskId]);
-    return { submission, artifacts, ...evidence, manifestHash: manifest.digest,
-      ...(replay ? { manifest: JSON.parse(manifest.content.toString("utf8")) } : {}) };
+    const committed = JSON.parse(manifest.content.toString("utf8"));
+    // Replay bundles carry the committed inputs that the criteria depend on, so evidence is reproducible offline.
+    const inputs = replay ? (await client.query(`SELECT name, format, digest AS sha256, replace(encode(content, 'base64'), E'\\n', '') AS base64
+      FROM vector_competitive_inputs WHERE task_id = $1 AND name = ANY($2) ORDER BY name COLLATE "C"`, [submission.taskId, inputsFor(committed.criteria)])).rows : undefined;
+    return { submission, artifacts, ...evidence, manifestHash: manifest.digest, ...(replay ? { manifest: committed, inputs } : {}) };
   }, "submissions:read");
 }
 
@@ -124,7 +132,7 @@ export function readArtifact(id: string, name: string, token: string, human: boo
 
 export function taskSubmissions(taskId: string, token: string) {
   return transaction(token, async (client, actor, accounts) => {
-    const task = await marketTask(client, taskId);
+    const task = await marketSnapshot(client, taskId);
     if (task.ownerId !== actor.id && !await appointedReviewer(client, task, accounts, actor.id)) throw missing();
     const { rows } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${submissionTables}
       WHERE s.task_id = $1 ORDER BY s.created_at, s.id`, [taskId]);
@@ -140,10 +148,10 @@ export function sponsorAssessment(taskId: string, token: string, value: unknown)
     || (outcome !== "passed" && outcome !== "failed") || typeof reason !== "string" || reason.trim().length < 12 || reason.length > 2000) {
     throw new PilotError(400, "Choose a committed criterion and provide a reasoned assessment.");
   }
-  return transaction(token, async (client, actor) => {
+  return chainTransaction(token, { taskId }, async (client, actor, _accounts, chain) => {
     const task = await marketTask(client, taskId);
     if (task.ownerId !== actor.id || (await submissionById(client, submissionId)).taskId !== taskId) throw missing();
-    const observation = await observeChain(client, task);
+    const observation = await chain.observe(client, task);
     if (observation?.status !== 1) throw new PilotError(409, "The reward must remain confirmed during review.");
     const { submissionEnd, reviewSeconds } = chainTimes(task.draft);
     const now = BigInt(Math.floor(Date.now() / 1000));

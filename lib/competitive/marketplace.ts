@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { encodeFunctionData, erc20Abi, type Address } from "viem";
 import type { PoolClient } from "pg";
-import { hasReviewerGrant } from "../pilot-server/marketplace-access.ts";
-import { PilotError } from "../pilot-server/errors.ts";
-import { chainTimes, competitionAbi, competitionRpc, fundingKey, fundingRecord, localCompetitionProfile, marketColumns, marketTables, observeChain, observeFunding, type MarketTask } from "./funding.ts";
-import { transaction } from "./service.ts";
+import { authorize, hasReviewerGrant } from "./identity.ts";
+import { PilotError } from "../platform/errors.ts";
+import { chainTimes, competitionAbi, competitionRpc, fundingKey, fundingRecord, localCompetitionProfile, marketColumns, marketTables, type MarketTask } from "./funding.ts";
+import { chainTransaction, transaction, type TaskChain } from "./service.ts";
+import { chainAdmission, database } from "./admission.ts";
+import { inspectTasks, settleObservations, type ChainView, type Observation } from "./observation.ts";
+import { formatAmount, stageSchedule } from "./lifecycle.ts";
+import { cursorStart } from "./reconcile.ts";
+import { lifecycleColumns, lifecycleOf, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { linkedWallet } from "./wallet.ts";
 
 type Reservation = { id: string; taskId: string; payoutAddress: Address; createdAt: Date; expiresAt: Date; state: string };
@@ -12,11 +17,19 @@ const reservationColumns = `id, task_id AS "taskId", payout_address AS "payoutAd
   CASE WHEN state = 'active' AND expires_at <= clock_timestamp() THEN 'expired' ELSE state END AS state`;
 const notFound = () => new PilotError(404, "Competitive task not found.");
 
+/** Locks the task row for operations that write task-scoped records. */
 export async function marketTask(client: PoolClient, id: string) {
   const { rows: [task] } = await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = $1 FOR UPDATE OF t`, [id]);
   if (!task || task.state !== "committed") throw notFound();
   // Refresh the funding columns in a new READ COMMITTED snapshot after acquiring the task lock.
   return (await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = $1`, [id])).rows[0];
+}
+
+/** Reads a committed task without locking it, for operations that only read. */
+export async function marketSnapshot(client: PoolClient, id: string) {
+  const { rows: [task] } = await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = $1`, [id]);
+  if (!task || task.state !== "committed") throw notFound();
+  return task;
 }
 
 export function participantConflict(task: MarketTask, id: string) {
@@ -26,12 +39,15 @@ export function participantConflict(task: MarketTask, id: string) {
 export function reviewerAppointments(token: string) {
   return transaction(token, async (client, actor, accounts) => {
     if (!hasReviewerGrant(accounts, actor.id)) return { appointments: [] };
-    const { rows } = await client.query(`SELECT t.id, t.draft->>'title' AS title, m.digest AS "manifestHash",
+    const { rows } = await client.query<LifecycleRow & { id: string; title: string; manifestHash: string; accepted: boolean }>(`SELECT t.id, t.state, t.draft,
+      t.draft->>'title' AS title, m.digest AS "manifestHash", ${lifecycleColumns},
       EXISTS (SELECT FROM vector_competitive_appointments a WHERE a.task_id = t.id AND a.user_id = $1) AS accepted
       FROM vector_competitive_tasks t JOIN vector_competitive_manifests m ON m.task_id = t.id
       WHERE t.state = 'committed' AND (t.draft->>'primaryReviewerId' = $1 OR t.draft->>'backupReviewerId' = $1)
       ORDER BY t.created_at DESC`, [actor.id]);
-    return { appointments: rows };
+    return { appointments: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, ...row }) => ({ ...row,
+      role: draft.primaryReviewerId === actor.id ? "primary" : "backup",
+      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state }) })) };
   });
 }
 
@@ -49,11 +65,27 @@ export function reviewAppointment(id: string, token: string, accept: boolean, di
   });
 }
 
+type FundingChain = { sponsor: Address | null; allowance: bigint; headTimestamp: bigint; head: bigint };
+
+async function prepareFunding(task: MarketTask, _observation: Observation | null, context: { actor: { id: string }; view: () => Promise<ChainView> }): Promise<FundingChain> {
+  const sponsor = await linkedWallet(database(), context.actor.id);
+  if (!sponsor || task.ownerId !== context.actor.id) return { sponsor, allowance: BigInt(0), headTimestamp: BigInt(0), head: BigInt(0) };
+  try {
+    const view = await context.view();
+    const allowance = await view.rpc.readContract({ address: task.profile.tokenAddress as Address, abi: erc20Abi, functionName: "allowance",
+      args: [sponsor, task.profile.contractAddress as Address] });
+    return { sponsor, allowance, headTimestamp: view.latest.timestamp, head: view.latest.number };
+  } catch (error) {
+    if (error instanceof PilotError) throw error;
+    throw new PilotError(503, "The configured chain and escrow could not be verified.");
+  }
+}
+
 export function planFunding(id: string, token: string) {
-  return transaction(token, async (client, actor, accounts) => {
+  return chainTransaction(token, { taskId: id, prepare: prepareFunding }, async (client, actor, accounts, chain) => {
     const task = await marketTask(client, id);
     if (task.ownerId !== actor.id) throw notFound();
-    const rpc = competitionRpc(task.profile);
+    competitionRpc(task.profile);
     const contract = task.profile.contractAddress as Address;
     const asset = task.profile.tokenAddress as Address;
     const { submissionEnd, reviewSeconds, challengeSeconds } = chainTimes(task.draft);
@@ -69,27 +101,22 @@ export function planFunding(id: string, token: string) {
     const backupWallet = appointments.find(item => item.user_id === backup)?.address;
     if (!primaryWallet || !backupWallet) throw new PilotError(409, "Both appointed reviewers must accept the committed agreement.");
 
-    let allowance: bigint;
-    try {
-      const [network, latest, chainAsset, approved] = await Promise.all([rpc.getChainId(), rpc.getBlock(),
-        rpc.readContract({ address: contract, abi: competitionAbi, functionName: "token" }),
-        rpc.readContract({ address: asset, abi: erc20Abi, functionName: "allowance", args: [sponsor, contract] })]);
-      if (network !== task.profile.chainId || chainAsset.toLowerCase() !== asset) throw new Error();
-      if (latest.timestamp >= submissionEnd || Date.now() >= Date.parse(task.draft.submissionDeadline!)) {
-        throw new PilotError(409, "The submission deadline has passed.");
-      }
-      allowance = approved;
-    } catch (error) {
-      if (error instanceof PilotError) throw error;
-      throw new PilotError(503, "The configured chain and escrow could not be verified.");
+    // The view behind these values checked the chain ID and the escrow's token before the transaction began.
+    const prepared = chain.prepared();
+    if (prepared.sponsor !== sponsor) throw new PilotError(503, "The funding wallet changed during this request. Retry the request.", undefined, 1);
+    if (prepared.headTimestamp >= submissionEnd || Date.now() >= Date.parse(task.draft.submissionDeadline!)) {
+      throw new PilotError(409, "The submission deadline has passed.");
     }
+    const allowance = prepared.allowance;
     const escrowKey = fundingKey(sponsor, task.digest);
     const intent = fundingRecord(task);
     if (intent) {
-      if (await observeFunding(client, task)) throw new PilotError(409, "The committed reward is already recorded on chain.");
+      if ((await chain.observe(client, task))?.status) throw new PilotError(409, "The committed reward is already recorded on chain.");
     } else {
       await client.query(`INSERT INTO vector_competitive_funding (task_id, sponsor, primary_wallet, backup_wallet, escrow_key)
         VALUES ($1, $2, $3, $4, $5)`, [id, sponsor, primaryWallet, backupWallet, escrowKey]);
+      // Reconciliation scans this escrow's events from shortly before the head at planning time, never from block 0.
+      await client.query("INSERT INTO vector_competitive_chain_cursors (task_id, next_block) VALUES ($1, $2)", [id, cursorStart(prepared.head).toString()]);
     }
     return { escrowKey, chainId: task.profile.chainId, from: sponsor,
       approval: allowance >= amount ? null : { to: asset, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [contract, amount] }) },
@@ -103,11 +130,12 @@ export function planFunding(id: string, token: string) {
 const chainLabels = ["awaiting-confirmation", "confirmed", "paid", "refunded", "unresolved"] as const;
 
 export function fundingStatus(id: string, token: string) {
-  return transaction(token, async (client, actor) => {
-    const task = await marketTask(client, id);
+  return chainTransaction(token, { taskId: id, readOnly: true }, async (client, actor, _accounts, chain) => {
+    const task = await marketSnapshot(client, id);
     if (task.ownerId !== actor.id) throw notFound();
+    const observation = await chain.observe(client, task);
     if (!task.escrowKey) return { status: "awaiting-funding", enabled: localCompetitionProfile(task.profile) && Boolean(process.env.VECTOR_COMPETITIVE_RPC_URL) };
-    return { status: chainLabels[await observeFunding(client, task)], escrowKey: task.escrowKey, enabled: true };
+    return { status: chainLabels[observation?.status ?? 0], escrowKey: task.escrowKey, enabled: true };
   });
 }
 
@@ -115,43 +143,65 @@ async function projection(client: PoolClient, task: MarketTask) {
   const { rows: [{ used }] } = await client.query<{ used: number }>(`SELECT count(*)::int AS used FROM vector_competitive_reservations
     WHERE task_id = $1 AND (state = 'consumed' OR (state = 'active' AND expires_at > clock_timestamp()))`, [task.id]);
   const { title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic } = task.draft;
+  const { symbol, decimals } = tokenDisplay();
   return { id: task.id, title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic,
+    reward: { atomic: rewardAtomic!, display: formatAmount(rewardAtomic!, decimals, symbol), symbol, decimals },
+    schedule: stageSchedule(task.draft), mode: taskMode(criteria!),
     chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: capacity! - used, status: "funded" };
+}
+
+/** Automatic, sponsor-reviewed or hybrid, from the committed per-criterion methods. */
+export function taskMode(criteria: { method: string }[]) {
+  const human = criteria.filter(item => item.method === "sponsor-review@1").length;
+  return human === 0 ? "automatic" : human === criteria.length ? "sponsor-reviewed" : "hybrid";
 }
 
 function beforeDeadline(task: MarketTask) { return Date.now() < Date.parse(task.draft.submissionDeadline!); }
 
-export async function requireOpen(client: PoolClient, task: MarketTask) {
-  if (!beforeDeadline(task)) throw new PilotError(409, "Competitive participation is closed.");
-  const observation = await observeChain(client, task);
-  if (observation?.status !== 1 || observation.timestamp >= chainTimes(task.draft).submissionEnd) throw new PilotError(409, "Competitive participation is closed.");
+function open(task: MarketTask, observation: Observation | null) {
+  return beforeDeadline(task) && observation?.status === 1 && observation.timestamp < chainTimes(task.draft).submissionEnd;
 }
 
-export function discover(token: string) {
+export async function requireOpen<P>(client: PoolClient, task: MarketTask, chain: TaskChain<P>) {
+  if (!beforeDeadline(task)) throw new PilotError(409, "Competitive participation is closed.");
+  if (!open(task, await chain.observe(client, task))) throw new PilotError(409, "Competitive participation is closed.");
+}
+
+/**
+ * Lists funded tasks without locking task rows. All tasks share one chain view; their observations are validated and
+ * recorded in one short transaction. A task whose chain state is unavailable, stale or contested is omitted (fail closed).
+ */
+export async function discover(token: string) {
+  const admission = await chainAdmission(token);
+  authorize(admission.lookup, "tasks:read");
+  let rows: MarketTask[];
+  try {
+    rows = (await database().query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.state = 'committed'
+      AND f.task_id IS NOT NULL AND (t.draft->>'submissionDeadline')::timestamptz > statement_timestamp() ORDER BY t.created_at DESC LIMIT 50`)).rows;
+  } catch { throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations."); }
+  const observed = await inspectTasks(rows, admission.notBefore);
   return transaction(token, async (client) => {
-    const { rows } = await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.state = 'committed'
-      AND f.task_id IS NOT NULL AND (t.draft->>'submissionDeadline')::timestamptz > statement_timestamp() ORDER BY t.created_at DESC LIMIT 50`);
-    // A task with an unavailable or reorganized chain must not appear as open.
-    const tasks = [];
+    const current = new Map((await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = ANY($1::uuid[])`,
+      [rows.map(row => row.id)])).rows.map(task => [task.id, task]));
+    const entries: { task: MarketTask; observation: Observation }[] = [];
     for (const row of rows) {
-      const task = await marketTask(client, row.id);
-      const observation = await observeChain(client, task).catch(error => {
-        if (!(error instanceof PilotError) || error.status !== 503) throw error;
-        return null;
-      });
-      if (observation?.status === 1 && beforeDeadline(task) && observation.timestamp < chainTimes(task.draft).submissionEnd) tasks.push(await projection(client, task));
+      const task = current.get(row.id);
+      const observation = observed.get(row.id);
+      if (task?.state === "committed" && task.escrowKey === row.escrowKey && observation && !(observation instanceof PilotError)) entries.push({ task, observation });
     }
+    const conflicts = await settleObservations(client, admission.ticket, entries.map(({ task, observation }) => ({ taskId: task.id, observation })), false);
+    const tasks = [];
+    for (const { task, observation } of entries) if (!conflicts.has(task.id) && open(task, observation)) tasks.push(await projection(client, task));
     return { tasks };
   }, "tasks:read");
 }
 
 export function discoverTask(id: string, token: string) {
-  return transaction(token, async (client, actor) => {
-    const task = await marketTask(client, id);
-    const observation = await observeChain(client, task);
-    if (!beforeDeadline(task) || observation?.status !== 1 || observation.timestamp >= chainTimes(task.draft).submissionEnd) throw notFound();
+  return chainTransaction(token, { scope: "tasks:read", taskId: id, readOnly: true }, async (client, actor, _accounts, chain) => {
+    const task = await marketSnapshot(client, id);
+    if (!open(task, await chain.observe(client, task))) throw notFound();
     return { task: await projection(client, task), reservation: await activeReservation(client, id, actor.id) };
-  }, "tasks:read");
+  });
 }
 
 export async function activeReservation(client: PoolClient, id: string, operator: string) {
@@ -160,12 +210,43 @@ export async function activeReservation(client: PoolClient, id: string, operator
   return row ?? null;
 }
 
+/**
+ * Re-entry limits. U-8 (per-account entry limits and re-entry after release or expiry) is unresolved, so Vector applies
+ * none by default: an operator may release and reserve again while slots are open, as the approved spec allows. An
+ * operator of a deployment may opt in to a per-task reservation cap and a cool-down; both are off unless configured.
+ */
+export function reservationLimits(env: Record<string, string | undefined> = process.env) {
+  const cap = env.VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK;
+  const perTask = cap === undefined || cap === "" ? null : Number(cap);
+  if (perTask !== null && (!Number.isInteger(perTask) || perTask < 1 || perTask > 1000)) {
+    throw new PilotError(503, "VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK must be unset or an integer from 1 to 1000.");
+  }
+  const cooldownSeconds = Number(env.VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS || 0);
+  if (!Number.isInteger(cooldownSeconds) || cooldownSeconds < 0 || cooldownSeconds > 86_400) {
+    throw new PilotError(503, "VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS must be an integer from 0 to 86400.");
+  }
+  return { perTask, cooldownSeconds };
+}
+
+/** Why an operator with this reservation history on a task may not reserve again now under the configured limits, or null. */
+export function reservationRefusal(history: { count: number; last: Date | null; now: Date }, limits: ReturnType<typeof reservationLimits>) {
+  if (limits.perTask !== null && history.count >= limits.perTask) {
+    return new PilotError(409, `This deployment allows ${limits.perTask} reservation${limits.perTask === 1 ? "" : "s"} per task, and you have used them.`, undefined, undefined, "reservation-limit");
+  }
+  const cooldown = limits.cooldownSeconds * 1000;
+  if (cooldown && history.last && history.last.getTime() > history.now.getTime() - cooldown) {
+    const retry = Math.ceil((history.last.getTime() + cooldown - history.now.getTime()) / 1000);
+    return new PilotError(429, "This deployment applies a cool-down after a released or lapsed reservation. Retry later.", undefined, retry, "reservation-cooldown");
+  }
+  return null;
+}
+
 export function reserveSlot(id: string, token: string, digest: unknown) {
-  return transaction(token, async (client, actor) => {
+  return chainTransaction(token, { scope: "reservations:write", taskId: id }, async (client, actor, _accounts, chain) => {
     const task = await marketTask(client, id);
     if (digest !== task.digest) throw new PilotError(409, "Accept the current manifest hash to reserve a slot.");
     if (participantConflict(task, actor.id)) throw new PilotError(403, "Sponsors and appointed reviewers cannot enter their own competition.");
-    await requireOpen(client, task);
+    await requireOpen(client, task, chain);
     const existing = await activeReservation(client, id, actor.id);
     if (existing) return { reservation: existing };
     const address = await linkedWallet(client, actor.id);
@@ -173,6 +254,14 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
     if ((await projection(client, task)).availableSlots <= 0) throw new PilotError(409, "There are no open submission slots.");
     await client.query(`UPDATE vector_competitive_reservations SET state = 'expired', closed_at = clock_timestamp()
       WHERE task_id = $1 AND state = 'active' AND expires_at <= clock_timestamp()`, [id]);
+    const limits = reservationLimits();
+    if (limits.perTask !== null || limits.cooldownSeconds) {
+      const { rows: [history] } = await client.query<{ count: number; last: Date | null; now: Date }>(`SELECT count(*)::int AS count,
+        max(CASE WHEN state IN ('active', 'expired') THEN expires_at ELSE closed_at END) AS last, clock_timestamp() AS now
+        FROM vector_competitive_reservations WHERE task_id = $1 AND operator_id = $2`, [id, actor.id]);
+      const refusal = reservationRefusal(history, limits);
+      if (refusal) throw refusal;
+    }
     const { rows: [reservation] } = await client.query<Reservation>(`INSERT INTO vector_competitive_reservations
       (id, task_id, operator_id, payout_address, expires_at, created_at)
       SELECT $1, $2, $3, $4, least($5::timestamptz, now_at + interval '30 minutes'), now_at
@@ -180,7 +269,7 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
     [randomUUID(), id, actor.id, address, task.draft.submissionDeadline]);
     if (!reservation) throw new PilotError(409, "The submission deadline has passed.");
     return { reservation };
-  }, "reservations:write");
+  });
 }
 
 export function releaseSlot(id: string, token: string) {
@@ -195,21 +284,26 @@ export function releaseSlot(id: string, token: string) {
 
 export function participationHistory(token: string) {
   return transaction(token, async (client, actor) => {
-    const { rows } = await client.query<Reservation & { title: string; submissionId: string | null }>(`SELECT r.id, r.task_id AS "taskId",
+    const { rows } = await client.query<Reservation & LifecycleRow & { title: string; submissionId: string | null; taskState: LifecycleRow["state"];
+      verification: string | null; escalated: boolean | null; winner: string | null }>(`SELECT r.id, r.task_id AS "taskId",
       r.payout_address AS "payoutAddress", r.created_at AS "createdAt", r.expires_at AS "expiresAt",
       CASE WHEN r.state = 'active' AND r.expires_at <= clock_timestamp() THEN 'expired' ELSE r.state END AS state,
-      t.draft->>'title' AS title, s.id AS "submissionId" FROM vector_competitive_reservations r
-      JOIN vector_competitive_tasks t ON t.id=r.task_id LEFT JOIN vector_competitive_submissions s ON s.reservation_id=r.id
+      t.draft->>'title' AS title, t.draft, t.state AS "taskState", s.id AS "submissionId", j.status AS verification, j.escalated_at IS NOT NULL AS escalated,
+      (SELECT convert_from(x.content, 'UTF8')::jsonb->>'winner' FROM vector_competitive_resolutions x WHERE x.task_id = t.id) AS winner, ${lifecycleColumns}
+      FROM vector_competitive_reservations r JOIN vector_competitive_tasks t ON t.id=r.task_id
+      LEFT JOIN vector_competitive_submissions s ON s.reservation_id=r.id LEFT JOIN vector_competitive_jobs j ON j.submission_id = s.id
       WHERE r.operator_id = $1 ORDER BY r.created_at DESC LIMIT 100`, [actor.id]);
-    return { reservations: rows };
+    return { reservations: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, taskState, winner, ...row }) => ({ ...row,
+      outcome: !resolutionDecision || !row.submissionId ? null : winner === row.submissionId ? "won" : "not-selected",
+      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state: taskState }) })) };
   }, "tasks:read");
 }
 
 export function participationInput(taskId: string, token: string, inputId?: string) {
-  return transaction(token, async (client, actor) => {
-    const task = await marketTask(client, taskId);
+  return chainTransaction(token, { scope: "tasks:read", taskId, readOnly: true }, async (client, actor, _accounts, chain) => {
+    const task = await marketSnapshot(client, taskId);
     if (!(await activeReservation(client, taskId, actor.id))) throw notFound();
-    await requireOpen(client, task);
+    await requireOpen(client, task, chain);
     if (inputId) {
       const { rows: [file] } = await client.query<{ name: string; content: Buffer; digest: string }>(`SELECT name, content, digest
         FROM vector_competitive_inputs WHERE task_id = $1 AND id = $2`, [taskId, inputId]);
@@ -218,5 +312,5 @@ export function participationInput(taskId: string, token: string, inputId?: stri
     }
     const { rows: [manifest] } = await client.query<{ content: Buffer }>("SELECT content FROM vector_competitive_manifests WHERE task_id = $1", [taskId]);
     return { file: { name: `vector-manifest-${taskId}.json`, content: manifest.content, digest: task.digest } };
-  }, "tasks:read");
+  });
 }

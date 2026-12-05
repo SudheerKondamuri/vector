@@ -1,8 +1,10 @@
-import { PilotError } from "../pilot-server/errors.ts";
-import { object, onlyKeys } from "../pilot-server/validation.ts";
-import { parseStrictJson } from "../vector/canonical.ts";
+import { PilotError } from "../platform/errors.ts";
+import { object, onlyKeys } from "../platform/request.ts";
+import { parseStrictJson } from "../platform/canonical.ts";
 import { ARTIFACT_FORMATS, CRITERION_METHODS, SELECTION_METHODS, type AgreementDraft, type ArtifactFormat } from "./types.ts";
 import { automatedCriterion } from "./evaluation.ts";
+import { adapter } from "../verification/adapters.ts";
+import { sandboxConfigured } from "../verification/profile.ts";
 
 const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection"];
 export const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -63,10 +65,17 @@ export function draftInput(value: unknown): AgreementDraft {
     return { name: text(item.name, "deliverable name", 100, safeFilename), format: choice(item.format, ARTIFACT_FORMATS, "deliverable format") };
   });
   if (raw.criteria !== undefined) draft.criteria = list(raw.criteria, "criteria", item => {
-    onlyKeys(item, ["id", "description", "method", "deliverable"]);
+    onlyKeys(item, ["id", "description", "method", "deliverable", "config"]);
+    const id = text(item.id, "criterion ID", 80, identifier);
+    const method = choice(item.method, CRITERION_METHODS, "criterion method version");
+    let config: unknown;
+    try {
+      if (item.config !== undefined && JSON.stringify(item.config).length > 40000) throw new Error("Configuration may be at most 40 KB.");
+      config = adapter(method).config(item.config);
+    } catch (error) { invalid(`Criterion ${id} (${method}): ${(error as Error).message}`); }
     return {
-      id: text(item.id, "criterion ID", 80, identifier), description: text(item.description, "criterion description", 2000),
-      method: choice(item.method, CRITERION_METHODS, "criterion method version"), deliverable: text(item.deliverable, "criterion deliverable", 100, safeFilename),
+      id, description: text(item.description, "criterion description", 2000), method,
+      deliverable: text(item.deliverable, "criterion deliverable", 100, safeFilename), ...(config === undefined ? {} : { config }),
     };
   });
   if (raw.selection !== undefined) {
@@ -100,15 +109,32 @@ export function completeDraft(draft: AgreementDraft) {
   if (criteria.some(item => !names.has(item.deliverable)) || deliverables.some(item => !criteria.some(criterion => criterion.deliverable === item.name))) {
     invalid("Link each criterion to a deliverable and cover every deliverable.");
   }
-  const metrics = criteria.filter(criterion => criterion.method === "json-array-length@1");
-  if (metrics.some(criterion => !deliverables.some(item => item.name === criterion.deliverable && item.format === "json"))) {
-    invalid("The JSON array measurement requires a JSON deliverable.");
+  for (const criterion of criteria) {
+    const { capabilities } = adapter(criterion.method);
+    const format = deliverables.find(item => item.name === criterion.deliverable)!.format;
+    if (!capabilities.formats.includes(format)) invalid(`Criterion ${criterion.id}: ${criterion.method} accepts ${capabilities.formats.join(", ")} deliverables, not ${format}.`);
+    if (criterion.method === "document-structure@1" && format !== "markdown" && (criterion.config as { requiredHeadings?: string[] })?.requiredHeadings) {
+      invalid(`Criterion ${criterion.id}: required headings need a Markdown deliverable.`);
+    }
+    if (capabilities.executesSubmission && !sandboxConfigured()) {
+      invalid(`Criterion ${criterion.id}: ${criterion.method} needs an execution sandbox that this deployment does not provide.`);
+    }
   }
-  if (selection.method === "best-measured" && !metrics.some(criterion => criterion.id === selection.metric)) {
-    invalid("Measured selection must name a committed JSON array measurement criterion.");
+  if (selection.method === "best-measured" && !criteria.some(criterion => criterion.id === selection.metric && adapter(criterion.method).capabilities.metric)) {
+    invalid("Measured selection must name a committed criterion whose method produces a measurement.");
   }
   return { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
     primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection };
+}
+
+/** Commit-time check that every input a criterion depends on is a committed text input of the task. */
+export function checkCriterionInputs(criteria: NonNullable<AgreementDraft["criteria"]>, inputs: { name: string; format: ArtifactFormat }[]) {
+  for (const criterion of criteria) {
+    const definition = adapter(criterion.method);
+    for (const name of definition.inputNames?.(definition.config(criterion.config)) ?? []) {
+      if (!inputs.some(input => input.name === name)) invalid(`Criterion ${criterion.id} needs the committed input ${name}. Attach it before committing.`);
+    }
+  }
 }
 
 export function inputMetadata(name: string | null, format: string | null): { name: string; format: ArtifactFormat } {

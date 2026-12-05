@@ -1,7 +1,6 @@
 import { createPublicClient, encodeAbiParameters, http, keccak256, parseAbi, type Address, type Hex } from "viem";
 import { foundry } from "viem/chains";
-import type { PoolClient } from "pg";
-import { PilotError } from "../pilot-server/errors.ts";
+import { PilotError } from "../platform/errors.ts";
 import { settlementProfile } from "./validation.ts";
 import type { AgreementDraft } from "./types.ts";
 
@@ -64,12 +63,7 @@ export function fundingRecord(task: MarketTask): FundingRecord | null {
   return sponsor && primary && backup && escrowKey ? { sponsor, primary, backup, escrowKey } : null;
 }
 
-export function chainTimes(draft: AgreementDraft) {
-  const submissionEnd = BigInt(Math.ceil(Date.parse(draft.submissionDeadline!) / 1000));
-  const reviewSeconds = BigInt(draft.reviewHours! * 3600);
-  const challengeSeconds = BigInt(draft.challengeHours! * 3600);
-  return { submissionEnd, reviewSeconds, challengeSeconds, challengeEnd: submissionEnd + reviewSeconds + challengeSeconds };
-}
+export { chainTimes } from "./lifecycle.ts";
 
 export function competitionRpc(profile: Profile) {
   if (!localCompetitionProfile(profile) || Object.entries(testPolicy).some(([key, value]) => profile[key as keyof typeof testPolicy] !== value)) {
@@ -82,45 +76,4 @@ export function competitionRpc(profile: Profile) {
     throw new PilotError(503, "The fixture escrow requires a loopback chain RPC.");
   }
   return createPublicClient({ chain: foundry, transport: http(rpc.href, { timeout: 2000, retryCount: 0 }), cacheTime: 0 });
-}
-
-export async function inspectChain(task: MarketTask, intent: FundingRecord) {
-  const rpc = competitionRpc(task.profile);
-  const address = task.profile.contractAddress as Address;
-  try {
-    if (await rpc.getChainId() !== testPolicy.chainId) throw new Error("Wrong network");
-    // Two confirmations including the block that contains the transaction.
-    const head = await rpc.getBlockNumber();
-    const block = await rpc.getBlock({ blockNumber: head > BigInt(0) ? head - BigInt(1) : BigInt(0) });
-    const [record, asset] = await Promise.all([
-      rpc.readContract({ address, abi: competitionAbi, functionName: "getEscrow", args: [intent.escrowKey], blockNumber: block.number }),
-      rpc.readContract({ address, abi: competitionAbi, functionName: "token", blockNumber: block.number }),
-    ]);
-    if ((await rpc.getBlock({ blockNumber: block.number })).hash !== block.hash) throw new Error("Chain changed during observation");
-    if (asset.toLowerCase() !== task.profile.tokenAddress) throw new Error("Wrong escrow token");
-    if (record.status === 0) return { status: 0, recorded: false, block: block.number, hash: block.hash, timestamp: block.timestamp };
-    const { submissionEnd, challengeEnd } = chainTimes(task.draft);
-    const matches = record.sponsor.toLowerCase() === intent.sponsor && record.manifest === `0x${task.digest}`
-      && record.reward === BigInt(task.draft.rewardAtomic!) && record.primary.toLowerCase() === intent.primary
-      && record.backup.toLowerCase() === intent.backup && record.submissionEnd === submissionEnd && record.challengeEnd === challengeEnd;
-    return { status: matches ? record.status : 0, recorded: true, block: block.number, hash: block.hash, timestamp: block.timestamp };
-  } catch { throw new PilotError(503, "Competitive chain confirmation is temporarily unavailable."); }
-}
-
-export async function observeChain(client: PoolClient, task: MarketTask) {
-  const intent = fundingRecord(task);
-  if (!intent) return null;
-  const observation = await inspectChain(task, intent);
-  const { rows: [previous] } = await client.query<{ status: number; block_hash: string }>(
-    "SELECT status, block_hash FROM vector_competitive_chain_observations WHERE task_id = $1 ORDER BY id DESC LIMIT 1", [task.id],
-  );
-  if (previous?.status !== observation.status || previous.block_hash !== observation.hash) {
-    await client.query("INSERT INTO vector_competitive_chain_observations (task_id, status, block_number, block_hash) VALUES ($1, $2, $3, $4)",
-      [task.id, observation.status, observation.block.toString(), observation.hash]);
-  }
-  return observation;
-}
-
-export async function observeFunding(client: PoolClient, task: MarketTask) {
-  return (await observeChain(client, task))?.status ?? 0;
 }
