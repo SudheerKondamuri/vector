@@ -286,6 +286,25 @@ describe("competitive API commands", () => {
     }
   });
 
+  it("requests the reviewer-timeout refund plan and records verification corrections", async () => {
+    const taskId = "7d2e1f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a";
+    const submission = "1a2b3c4d-1b2c-4d3e-8f4a-5b6c7d8e9f0a";
+    let data = await setup(); let fetcher = ok({ policy: "sponsor-refund-after-reviewer-timeout@1" });
+    expect(await runCli(["settlement", "fallback", taskId], { ...data.options, fetch: fetcher })).toBe(0);
+    expect(String(fetcher.mock.calls[0][0])).toBe(`${api}/settlements/${taskId}/fallback`);
+    expect(fetcher.mock.calls[0][1]?.method).toBe("POST");
+    const reason = "The adapter misread a valid file.";
+    data = await setup(); fetcher = ok({ correction: { sequence: 1 } });
+    expect(await runCli(["review", "correct", taskId, "--submission", submission, "--disposition", "re-execute", "--basis", "adapter-defect", "--reason", reason], { ...data.options, fetch: fetcher })).toBe(0);
+    expect(String(fetcher.mock.calls[0][0])).toBe(`${api}/reviews/${taskId}/corrections`);
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ submissionId: submission, disposition: "re-execute", basis: "adapter-defect", reason });
+    for (const args of [["--disposition", "passed", "--basis", "adapter-defect"], ["--disposition", "re-execute"]]) {
+      data = await setup(); fetcher = ok({});
+      expect(await runCli(["review", "correct", taskId, "--submission", submission, "--reason", reason, ...args], { ...data.options, fetch: fetcher })).toBe(2);
+      expect(fetcher).not.toHaveBeenCalled();
+    }
+  });
+
   describe("offline submission check", () => {
     const base = "export const add = (a, b) => a - b;\n";
     const manifest = { schemaVersion: 2, taskId: "t", deliverables: [{ name: "data.json", format: "json" }, { name: "fix.patch", format: "unified-diff" }],
@@ -365,7 +384,7 @@ describe("competitive API commands", () => {
     expect(await runCli(["--help"], data.options)).toBe(0);
     const help = data.stdout.join("");
     for (const line of ["vector settlement reconcile TASK_ID", "vector settlement status TASK_ID", "vector notification list [--unread]", "vector notification read NOTIFICATION_ID",
-      "vector submission retry SUBMISSION_ID --reason TEXT", "vector capability list", "--expected-root SHA256 [--sandbox]"]) expect(help).toContain(line);
+      "vector submission retry SUBMISSION_ID --reason TEXT", "vector capability list", "vector settlement fallback TASK_ID", "vector review correct TASK_ID", "--expected-root SHA256 [--sandbox]"]) expect(help).toContain(line);
   });
 });
 

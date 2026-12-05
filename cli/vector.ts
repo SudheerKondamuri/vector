@@ -64,6 +64,11 @@ vector challenge open SUBMISSION_ID --reason TEXT [--criterion-id ID]
                                                ID contests the sponsor's pass of a human criterion on the provisional
                                                winner; neither contests the selection. Only in the challenge window.
 vector review status TASK_ID                    Competitive: review stage, schedule, outcome and challenges you can see
+vector review correct TASK_ID --submission ID --disposition re-execute|unrecoverable --basis BASIS --reason TEXT
+                                               Competitive, active reviewer session only (account login): invalidate
+                                               demonstrably incorrect automated evidence and re-run verification, or
+                                               declare it unrecoverable. BASIS: replay-mismatch, environment-defect,
+                                               adapter-defect, infrastructure-defect. Never sets a result.
 vector participation list                       Competitive: your reservations, submissions and outcomes
 vector transaction plan TASK_ID --request ACTION.json
 vector transaction record TASK_ID --request BROADCAST.json
@@ -79,6 +84,9 @@ vector escrow refund TASK_ID
 vector escrow timeout TASK_ID
 vector settlement status TASK_ID                Competitive: recorded receipts and live escrow status (read-only)
 vector settlement reconcile TASK_ID             Competitive: scan the escrow's events now and record receipts
+vector settlement fallback TASK_ID              Competitive: the unsigned reviewer-timeout refund transaction, available
+                                               to any party once both reviewer windows ended without settlement.
+                                               It pays only the sponsor. Broadcast it with your own wallet.
 vector notification list [--unread]
 vector notification read NOTIFICATION_ID [NOTIFICATION_ID ...]
 vector capability list                          Competitive: verification methods this deployment can run
@@ -343,6 +351,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "transaction plan": ["--request"], "transaction record": ["--request"],
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
       "submission commit": [], "proposal create": ["--request"], "review attest": ["--request"], "review adjudicate": ["--request"],
+      "review correct": ["--submission", "--disposition", "--basis", "--reason"], "settlement fallback": [],
       "settlement status": [], "settlement reconcile": [], "notification list": ["--unread"], "notification read": [], "capability list": [],
     };
     const command = `${family} ${action}`;
@@ -556,11 +565,17 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const status = await request(submissionPath);
       emit(competitive ? { verdict: verdictSummary(status), ...status } : status);
     }
-    else if (["submission retry", "settlement status", "settlement reconcile", "notification list", "notification read", "capability list"].includes(command)) {
+    else if (["submission retry", "settlement status", "settlement reconcile", "settlement fallback", "review correct", "notification list", "notification read", "capability list"].includes(command)) {
       if (!competitive) throw new CliError("invalid_arguments", "Use the explicit /api/marketplace/v2 endpoint for this command.");
       if (command === "submission retry") emit(await request(`${submissionPath}/retry`, "POST", { reason: required("--reason") }));
       else if (command === "settlement status") emit(await request(`/settlements/${encodeURIComponent(id)}`));
       else if (command === "settlement reconcile") emit(await request(`/settlements/${encodeURIComponent(id)}/reconcile`, "POST", {}));
+      else if (command === "settlement fallback") emit(await request(`/settlements/${encodeURIComponent(id)}/fallback`, "POST", {}));
+      else if (command === "review correct") {
+        const disposition = required("--disposition");
+        if (disposition !== "re-execute" && disposition !== "unrecoverable") throw new CliError("invalid_arguments", "--disposition must be re-execute or unrecoverable");
+        emit(await request(`/reviews/${encodeURIComponent(id)}/corrections`, "POST", { submissionId: required("--submission"), disposition, basis: required("--basis"), reason: required("--reason") }));
+      }
       else if (command === "notification list") emit(await request(flags.has("--unread") ? "/notifications?unread=true" : "/notifications"));
       else if (command === "notification read") emit(await request("/notifications/read", "POST", { ids: positional.slice(2) }));
       else emit(await request("/capabilities"));
