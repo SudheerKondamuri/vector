@@ -12,10 +12,11 @@ import solc from "solc";
 import { createPublicClient, createWalletClient, http, parseAbi } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { testPolicy } from "../lib/competitive/funding.ts";
+import { profileSetting, testPolicy } from "../lib/competitive/funding.ts";
 import { verifyMarketplace } from "../tests/support/competitive-workflow.mjs";
 import { verifyConcurrency } from "../tests/support/competitive-concurrency.mjs";
 import { verifyPhase2 } from "../tests/support/competitive-phase2.mjs";
+import { verifyPolicies } from "../tests/support/competitive-policies.mjs";
 import { rpcProxy } from "../tests/support/rpc-proxy.mjs";
 
 const run = promisify(execFile);
@@ -130,7 +131,7 @@ try {
 
   const environment = { ...process.env, DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_APP_ORIGIN: origin,
     SESSION_SECRET: randomBytes(32).toString("hex"), VECTOR_E2E_MODE: "true", VECTOR_ALLOW_JSON_TEST_STORAGE: "false",
-    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ ...testPolicy, tokenAddress, contractAddress }),
+    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicy, contractAddress, tokenAddress),
     VECTOR_COMPETITIVE_RPC_URL: rpcUrl, NEXT_TELEMETRY_DISABLED: "1",
     // node-test@1 runs submitted code only inside the isolated Docker sandbox. Pass a locally available image pinned by
     // digest (VECTOR_SANDBOX_IMAGE=name@sha256:…) to enable it; without one, that criterion is unavailable.
@@ -152,6 +153,7 @@ try {
     const verified = await verifyMarketplace(context);
     await verifyConcurrency({ ...context, proxies });
     await verifyPhase2({ ...context, tokenAddress });
+    await verifyPolicies({ ...context, tokenAddress });
     if (mode === "--browser-check") {
       const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
       await verifyBrowser({ ...context, ...verified, password });

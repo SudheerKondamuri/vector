@@ -3,11 +3,15 @@
  * Seeds a running local stack (`node scripts/competitive-local.mjs --serve`) with funded competitive tasks, and later
  * settles them, so an owner or an external agent can try the operator workflow without the browser setup.
  *
- *   node scripts/competitive-seed.mjs ACCESS_JSON              Links wallets, funds the demo tasks and issues an
- *                                                               operator credential for operator-a.
+ *   node scripts/competitive-seed.mjs ACCESS_JSON              Links wallets, funds the demo tasks and issues
+ *                                                               operator credentials for operator-a and operator-b.
  *   node scripts/competitive-seed.mjs ACCESS_JSON --settle ID  Moves the disposable chain past the task's review and
- *                                                               challenge windows, finalizes it as the primary reviewer
- *                                                               and settles it from the reviewer's wallet.
+ *                                                               challenge windows, finalizes it as the primary reviewer,
+ *                                                               signs the settlement authorization (U-2) and executes it
+ *                                                               from the winner's wallet (the sponsor's for a refund).
+ *   node scripts/competitive-seed.mjs ACCESS_JSON --timeout ID Moves the disposable chain past both reviewer windows
+ *                                                               without settling, so the reviewer-timeout refund (U-1)
+ *                                                               can be tried in the workspace or with the CLI.
  *
  * ACCESS_JSON is the private file the launcher prints. It works only against loopback chain 31337 with the public Anvil
  * test mnemonic. The operator credential is written next to ACCESS_JSON with mode 0600; its value is never printed.
@@ -19,8 +23,8 @@ import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 
 const [accessPath, flag, settleId] = process.argv.slice(2);
-if (!accessPath || (flag && (flag !== "--settle" || !settleId))) {
-  process.stderr.write("Usage: node scripts/competitive-seed.mjs ACCESS_JSON [--settle TASK_ID]\n");
+if (!accessPath || (flag && (!["--settle", "--timeout"].includes(flag) || !settleId))) {
+  process.stderr.write("Usage: node scripts/competitive-seed.mjs ACCESS_JSON [--settle TASK_ID | --timeout TASK_ID]\n");
   process.exit(2);
 }
 const access = JSON.parse(await readFile(accessPath, "utf8"));
@@ -83,6 +87,23 @@ const sponsor = await signIn("sponsor");
 const primary = await signIn("primary");
 const backup = await signIn("backup");
 
+async function advanceTo(seconds) {
+  const now = Number((await chain.getBlock()).timestamp);
+  if (now > seconds) return;
+  await chain.request({ method: "evm_setNextBlockTimestamp", params: [`0x${(Math.ceil(seconds) + 1).toString(16)}`] });
+  await chain.request({ method: "evm_mine" });
+  await chain.request({ method: "evm_mine" });
+}
+
+if (flag === "--timeout") {
+  const { data: status } = await call(`/settlements/${settleId}`, { session: sponsor.session });
+  if (status.status !== "confirmed") throw new Error(`The escrow is ${status.status}; only a funded, unsettled escrow can time out.`);
+  await advanceTo(Date.parse(status.fallback.availableAt) / 1000);
+  const { data: after } = await call(`/settlements/${settleId}`, { session: sponsor.session });
+  process.stdout.write(`${JSON.stringify({ task: settleId, fallback: after.fallback.available ? "available" : "not yet available", availableAt: after.fallback.availableAt }, null, 2)}\n`);
+  process.exit(0);
+}
+
 if (flag === "--settle") {
   const { data: review } = await call(`/reviews/${settleId}`, { session: primary.session });
   const closes = Math.max(...review.schedule.map(stage => Date.parse(stage.endsAt) / 1000).filter(Number.isFinite).slice(0, 3));
@@ -96,16 +117,20 @@ if (flag === "--settle") {
     body: { reason: "Review and challenge windows closed; the committed selection rule decides the outcome." } });
   const endpoint = `/settlements/${settleId}`;
   const { data: { typedData } } = await call(`${endpoint}/plan`, { session: primary.session, body: {} });
-  const { data: { transaction } } = await call(`${endpoint}/plan`, { session: primary.session, body: { signature: await primary.key.signTypedData(typedData) } });
-  await send(primary, transaction);
+  // U-2 (reviewer-signature@1): the reviewer only signs; the sponsor's wallet executes the recorded authorization.
+  await call(`${endpoint}/plan`, { session: primary.session, body: { signature: await primary.key.signTypedData(typedData) } });
+  const { data: { authorization } } = await call(endpoint, { session: sponsor.session });
+  const winner = access.accounts.find(item => item.wallet.toLowerCase() === String(resolution.recipient).toLowerCase() && item.email !== "sponsor@example.test");
+  const executor = winner ? await signIn(winner.email.split("@")[0]) : sponsor;
+  await send(executor, authorization.transaction);
   await chain.request({ method: "evm_mine" });
   const { data: settled } = await call(`${endpoint}/reconcile`, { session: sponsor.session, body: {} });
-  process.stdout.write(`${JSON.stringify({ task: settleId, decision: resolution.decision, winner: resolution.winner ?? null, settlement: settled.status }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ task: settleId, decision: resolution.decision, winner: resolution.winner ?? null, executedBy: executor.name, settlement: settled.status }, null, 2)}\n`);
   process.exit(0);
 }
 
-const operator = await signIn("operator-a");
-for (const person of [sponsor, primary, backup, operator]) await linkWallet(person);
+const operators = [await signIn("operator-a"), await signIn("operator-b")];
+for (const person of [sponsor, primary, backup, ...operators]) await linkWallet(person);
 const { data: { adapters } } = await call("/capabilities", { session: sponsor.session });
 const sandbox = adapters.find(item => item.id === "node-test@1")?.available === true;
 
@@ -124,6 +149,7 @@ const tasks = [await fund(sponsor, [primary, backup], { ...common,
   objective: "Produce summary.json with one entry per customer giving the number of paid orders and their total in cents.",
   scope: "Use orders.csv. Count only rows whose status is paid. Treat customer names case-insensitively after trimming spaces and report them in upper case. A repeated order_id is a duplicate: count it once. Sort customers alphabetically.",
   capacity: 3, selection: { method: "first-valid" }, deliverables: [{ name: "summary.json", format: "json" }],
+  participation: { maxReservationsPerAccount: 2, cooldownMinutes: 5 },
   criteria: [
     { id: "shape", method: "json-schema@1", deliverable: "summary.json", description: "Matches the committed summary schema.", config: { schema: summarySchema } },
     { id: "customers", method: "numeric-metric@1", deliverable: "summary.json", description: "Reports exactly the customers with paid orders.", config: { aggregate: "count", pointer: "/customers", minimum: 3, maximum: 3 } },
@@ -150,12 +176,16 @@ if (sandbox) {
   [{ name: "slugify.mjs", format: "text", content: source }, { name: "slugify.test.mjs", format: "text", content: test }]));
 }
 
-const { data: { token } } = await call(`${access.origin}/api/pilot/auth/api-tokens`, { session: operator.session,
-  body: { name: "Seeded agent operator", scopes: ["tasks:read", "reservations:write", "submissions:read", "submissions:write"], expiresInDays: 1 } });
-const credentialPath = join(dirname(accessPath), "operator-a-credential.json");
-await writeFile(credentialPath, `${JSON.stringify({ token })}\n`, { mode: 0o600 });
+const credentials = [];
+for (const operator of operators) {
+  const { data: { token } } = await call(`${access.origin}/api/pilot/auth/api-tokens`, { session: operator.session,
+    body: { name: "Seeded agent operator", scopes: ["tasks:read", "reservations:write", "submissions:read", "submissions:write"], expiresInDays: 1 } });
+  const credentialPath = join(dirname(accessPath), `${operator.name}-credential.json`);
+  await writeFile(credentialPath, `${JSON.stringify({ token })}\n`, { mode: 0o600 });
+  credentials.push({ operator: operator.name, credentialFile: credentialPath, wallet: operator.key.address });
+}
 process.stdout.write(`${JSON.stringify({
-  apiUrl: api, operatorCredentialFile: credentialPath, operatorWallet: operator.key.address,
+  apiUrl: api, operators: credentials,
   tasks: tasks.map(task => ({ id: task.id, title: task.draft.title })),
   ...(sandbox ? {} : { note: "Set VECTOR_SANDBOX_IMAGE before starting the stack to also seed the node-test@1 software task." }),
 }, null, 2)}\n`);

@@ -3,8 +3,9 @@
  * Together with competitive-workflow.mjs (JSON best-measured with an upheld dispute and payment; Markdown sponsor-choice
  * with a justified refund) these cover every selection method and three artifact categories:
  *
- *  A. CSV dataset, csv-schema@1, first-valid. An automated rejection is challenged, heard and dismissed (P2-7: no
- *     approved authority overrides automated evidence); the earliest valid entry is paid; its evidence replays via the CLI.
+ *  A. CSV dataset, csv-schema@1, first-valid. An automated rejection is challenged; the reviewer could uphold it only by
+ *     invalidating the evidence (P2-7 policy) and, since the evidence is correct, dismisses it. A challenge to the computed
+ *     selection cannot be upheld. The earliest valid entry is paid; its evidence replays via the CLI.
  *  B. Markdown report, document-structure@1 + sponsor review, sponsor-choice. A selection challenge is dismissed by the
  *     independent reviewer, and the sponsor's nominee is paid.
  *  C. Software patch, node-test@1 in the isolated Docker sandbox (only when VECTOR_SANDBOX_IMAGE is configured): a
@@ -25,8 +26,9 @@ const run = promisify(execFile);
 const prefix = "/api/marketplace/v2";
 const HOUR = 3600;
 
-export async function verifyPhase2({ origin, accounts, chain, scratch, tokenAddress }) {
-  const [sponsor, primary, backup, a, b, c] = accounts;
+/** Shared helpers for the end-to-end scenarios (also used by competitive-policies.mjs). */
+export function harness({ origin, accounts, chain, scratch, tokenAddress }) {
+  const [sponsor, primary, backup, a] = accounts;
 
   async function request(path, account, body, status = 200, extras = {}) {
     const external = account?.external?.token && /^\/(discovery|submissions)/.test(path) && !extras.human;
@@ -90,12 +92,16 @@ export async function verifyPhase2({ origin, accounts, chain, scratch, tokenAddr
     }
     throw new Error(`verification of ${submission.id} did not finish`);
   }
-  async function settle(taskId, reviewer, outcome) {
+  /** U-2: the reviewer authorizes by signing; a separate party (default: the sponsor) executes the recorded authorization. */
+  async function settle(taskId, reviewer, outcome, executor = sponsor) {
     const endpoint = `/settlements/${taskId}`;
     const { typedData } = await request(`${endpoint}/plan`, reviewer, {});
     assert.equal(typedData.message.outcome, outcome);
-    const { transaction } = await request(`${endpoint}/plan`, reviewer, { signature: await reviewer.key.signTypedData(typedData) });
-    await send(reviewer, transaction);
+    const signed = await request(`${endpoint}/plan`, reviewer, { signature: await reviewer.key.signTypedData(typedData) });
+    assert.equal(signed.authorized, true);
+    const { authorization } = await request(endpoint, executor);
+    assert.deepEqual(authorization.transaction, signed.transaction);
+    await send(executor, authorization.transaction);
     await chain.request({ method: "evm_mine" });
     assert.equal((await request(endpoint, sponsor)).status, "awaiting-reconciliation");
     const reconciled = await cli(a, ["settlement", "reconcile", taskId]).catch(() => null);
@@ -109,6 +115,12 @@ export async function verifyPhase2({ origin, accounts, chain, scratch, tokenAddr
     assert.ok(result.reproduced.length > 0, "the replay reproduced at least one criterion");
     return result;
   }
+  return { request, cli, send, advance, balance, encode, fundedTask, enter, verified, settle, replay };
+}
+
+export async function verifyPhase2(context) {
+  const [sponsor, primary, , a, b, c] = context.accounts;
+  const { request, advance, balance, fundedTask, enter, verified, settle, replay } = harness(context);
 
   // A. CSV dataset, first valid entry, dismissed challenge to an automated result.
   {
@@ -129,10 +141,15 @@ export async function verifyPhase2({ origin, accounts, chain, scratch, tokenAddr
     const challenge = await request(`${review}/challenge`, a, { submissionId: invalid.id, criterion: "schema",
       reason: "The negative score reflects a documented refund and should be accepted." }, 201);
     assert.equal(challenge.kind, "rejection");
-    assert.equal((await request(review, sponsor)).disputes.find(item => item.id === challenge.id).upholdable, false);
+    // Under reviewer-evidence-correction@1 an automated result is upholdable only as invalidation and re-execution.
+    assert.equal((await request(review, sponsor)).disputes.find(item => item.id === challenge.id).upholdable, true);
+    const selection = await request(`${review}/challenge`, c, { submissionId: later.id, reason: "My dataset has more rows and should win over a two-row entry." }, 201);
+    assert.equal(selection.kind, "selection");
     await advance(end + 2 * HOUR + 1);
-    const refused = await request(`${review}/rule`, primary, { disputeId: challenge.id, outcome: "upheld", reason: "Attempting to override the automated check." }, 409);
+    const refused = await request(`${review}/rule`, primary, { disputeId: selection.id, outcome: "upheld", reason: "Attempting to override the computed selection." }, 409);
     assert.equal(refused.code, "override-not-authorized");
+    await request(`${review}/rule`, primary, { disputeId: selection.id, outcome: "dismissed", reason: "First valid entry is the committed rule; size is not a criterion." });
+    await request(`${review}/rule`, primary, { disputeId: challenge.id, outcome: "upheld", reason: "Upholding needs a stated basis for invalid evidence." }, 400);
     assert.equal((await request(`${review}/rule`, primary, { disputeId: challenge.id, outcome: "dismissed",
       reason: "The committed schema requires non-negative scores; the evidence shows a negative value." })).effect, "none");
     const { resolution } = await request(`${review}/finalize`, primary, { reason: "First valid entry under the committed rule after the challenge was dismissed." });
@@ -141,7 +158,7 @@ export async function verifyPhase2({ origin, accounts, chain, scratch, tokenAddr
     await settle(task.id, primary, 1);
     assert.equal((await balance(b.key.address)) - before, 1_000_000n);
     assert.equal((await replay(valid, b)).notReplayed.length, 0);
-    process.stdout.write("Phase 2 A verified: CSV schema adapter, first-valid selection, automated-result challenge heard and dismissed, payment, CLI replay.\n");
+    process.stdout.write("Phase 2 A verified: CSV schema adapter, first-valid selection, automated-result challenge dismissed (evidence correct), computed-selection override refused, reviewer authorization executed by the sponsor, payment, CLI replay.\n");
   }
 
   // B. Markdown report, sponsor choice with an independent ruling on a selection challenge.
