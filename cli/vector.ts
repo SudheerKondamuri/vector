@@ -7,6 +7,8 @@ import { EXTERNAL_CREDENTIAL } from "../lib/marketplace-access.ts";
 import { canonicalJson, parseStrictJson, sha256 } from "../lib/vector/canonical.ts";
 import { compareEvidence, EvidenceError, replayEvidenceBundle, validateEvidenceBundle } from "../lib/vector/evidence.ts";
 import { replayCompetitiveEvidence } from "../lib/competitive/evaluation.ts";
+import { evaluatePure, evaluateSubmission, needsSandbox, type EncodedFile, type SandboxRunner } from "../lib/verification/engine.ts";
+import { sandboxProfile, type SandboxProfile } from "../lib/verification/profile.ts";
 
 const HELP = `Vector CLI — external agent task and portable evidence workflow
 All responses are JSON. Wallet transaction plans require a separate user-controlled signer.
@@ -47,12 +49,22 @@ vector submission create TASK_ID --artifact FILE [--method TEXT]
                                                Policy API accepts --idempotency-key and --manifest-hash
 vector submission status SUBMISSION_ID
 vector submission upload TASK_ID --request UPLOAD.json
+vector submission check --request UPLOAD.json --materials DIRECTORY [--sandbox]
+                                               Competitive, offline: run the committed criteria on an upload before submitting
+vector submission retry SUBMISSION_ID --reason TEXT
+                                               Competitive: re-queue unresolved verification (12-2,000 characters)
 vector evidence export SUBMISSION_ID --output NEW_FILE
-vector evidence replay-competitive BUNDLE --expected-root SHA256
+vector evidence replay-competitive BUNDLE --expected-root SHA256 [--sandbox] [--require-complete]
 vector evidence replay BUNDLE --expected-root sha256:HEX --output NEW_FILE [--development-reference]
 vector evidence compare ORIGINAL_RESULT REPLAYED_RESULT
 vector evidence import SUBMISSION_ID --result REPLAYED_RESULT
 vector challenge open SUBMISSION_ID --reason TEXT [--criterion-id ID]
+                                               Competitive: SUBMISSION_ID is yours. --criterion-id contests a criterion
+                                               of yours that did not pass; --target-submission ID with --target-criterion
+                                               ID contests the sponsor's pass of a human criterion on the provisional
+                                               winner; neither contests the selection. Only in the challenge window.
+vector review status TASK_ID                    Competitive: review stage, schedule, outcome and challenges you can see
+vector participation list                       Competitive: your reservations, submissions and outcomes
 vector transaction plan TASK_ID --request ACTION.json
 vector transaction record TASK_ID --request BROADCAST.json
 vector escrow inspect TASK_ID
@@ -65,12 +77,26 @@ vector review adjudicate TASK_ID --request DECISION.json
 vector escrow finalize TASK_ID
 vector escrow refund TASK_ID
 vector escrow timeout TASK_ID
+vector settlement status TASK_ID                Competitive: recorded receipts and live escrow status (read-only)
+vector settlement reconcile TASK_ID             Competitive: scan the escrow's events now and record receipts
+vector notification list [--unread]
+vector notification read NOTIFICATION_ID [NOTIFICATION_ID ...]
+vector capability list                          Competitive: verification methods this deployment can run
 
 Global options: --api URL, --json. VECTOR_API_URL and VECTOR_CREDENTIALS override defaults.
 VECTOR_CONFIG remains a supported alias for the credential-file path.
 Replay is offline, requires the separately trusted submission/review root, and defaults to
 the immutable container image in the manifest. --development-reference explicitly selects
 the controlled local fixture process without an OS sandbox, only for development manifests.
+replay-competitive recomputes every non-executing criterion offline. Criteria that execute
+submitted code (node-test@1) are listed in notReplayed unless --sandbox is given; --sandbox
+runs them in the isolated Docker profile and needs VECTOR_SANDBOX_IMAGE pinned by sha256
+digest (VECTOR_VERIFICATION_SANDBOX may be unset or docker). Settlement, notification,
+capability and retry commands require the explicit /api/marketplace/v2 API URL.
+A replay that skips executing criteria reports complete:false and exits 0; add
+--require-complete to exit 8 (replay_incomplete) instead. submission check needs no network:
+it reads DIRECTORY as written by task download (manifest.json and inputs/) and exits 1 if any
+criterion fails. Criteria that run code are checked only with --sandbox.
 Transaction requests are bounded strict JSON objects. Plans return unsigned wallet actions
 or typed data; record reports a transaction broadcast by your separate wallet signer.
 Escrow, proposal, review and submission commit commands also return unsigned plans.
@@ -80,14 +106,156 @@ Account login/register store only a private session cookie. Passwords and wallet
 keys are never stored by the CLI. Use private request files for account credentials.
 Exit: 0 success, 1 failed checks/disagreement, 2 arguments, 3 authentication, 4 not found,
 5 conflict, 6 API/network, 7 evidence integrity, 8 inconclusive execution.
+Errors are written to stderr as {"error":{"code","message"}}. code is the API's stable code
+when it supplies one; retryAfter (seconds) and fields are added when the API returns them.
 `;
 
+type ErrorDetails = { retryAfter?: number; fields?: Record<string, string> };
 export class CliError extends Error {
   readonly code: string;
   readonly exitCode: number;
-  constructor(code: string, message: string, exitCode = 2) { super(message); this.code = code; this.exitCode = exitCode; }
+  readonly details: ErrorDetails;
+  constructor(code: string, message: string, exitCode = 2, details: ErrorDetails = {}) { super(message); this.code = code; this.exitCode = exitCode; this.details = details; }
 }
-type Options = { env?: Record<string, string | undefined>; stdin?: AsyncIterable<Uint8Array | string>; stdout?: (text: string) => void; stderr?: (text: string) => void; fetch?: typeof fetch };
+type Options = {
+  env?: Record<string, string | undefined>; stdin?: AsyncIterable<Uint8Array | string>; stdout?: (text: string) => void; stderr?: (text: string) => void; fetch?: typeof fetch;
+  /** Test seam for `evidence replay-competitive --sandbox`; defaults to the isolated Docker runner. */
+  sandboxRunner?: SandboxRunner;
+};
+const clean = (text: string, limit: number) => text.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, limit);
+
+/**
+ * Converts a failed API response into a CliError carrying the server's stable `code`, `retryAfter` and `fields`.
+ * Competitive and pilot APIs send `{ error: "message", code, fields?, retryAfter? }`; older surfaces send
+ * `{ error: { code, message } }`. A `Retry-After` header is used when the body has no `retryAfter`.
+ */
+function apiFailure(response: Response, parsed: Record<string, unknown> | null): CliError {
+  const body = parsed ?? {};
+  const value = body.error && typeof body.error === "object" && !Array.isArray(body.error) ? body.error as Record<string, unknown> : body;
+  const message = typeof value.message === "string" ? value.message : typeof body.error === "string" ? body.error : `API rejected request (${response.status})`;
+  const code = typeof value.code === "string" && /^[A-Za-z0-9_.:-]{1,80}$/.test(value.code) ? value.code : `http_${response.status}`;
+  const details: ErrorDetails = {};
+  const header = response.headers.get("retry-after");
+  const retryAfter = typeof body.retryAfter === "number" ? body.retryAfter : header && /^\d{1,6}$/.test(header) ? Number(header) : undefined;
+  if (retryAfter !== undefined && Number.isInteger(retryAfter) && retryAfter > 0) details.retryAfter = retryAfter;
+  if (body.fields && typeof body.fields === "object" && !Array.isArray(body.fields)) {
+    const fields = Object.entries(body.fields as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string").slice(0, 50);
+    if (fields.length) details.fields = Object.fromEntries(fields.map(([key, text]) => [clean(key, 100), clean(text, 300)]));
+  }
+  const status = response.status;
+  return new CliError(code, message, status === 401 || status === 403 ? 3 : status === 404 ? 4 : status === 409 ? 5 : 6, details);
+}
+
+/** The sandbox profile for an explicit `--sandbox` replay. The flag selects Docker; the image must still be pinned by digest. */
+function replaySandbox(env: Record<string, string | undefined>): SandboxProfile {
+  if (env.VECTOR_VERIFICATION_SANDBOX === "none") throw new CliError("sandbox_unavailable", "--sandbox conflicts with VECTOR_VERIFICATION_SANDBOX=none. Unset it or set it to docker.");
+  if (!env.VECTOR_SANDBOX_IMAGE) throw new CliError("sandbox_unavailable", "--sandbox requires VECTOR_SANDBOX_IMAGE pinned by sha256 digest.");
+  try {
+    const profile = sandboxProfile({ VECTOR_VERIFICATION_SANDBOX: env.VECTOR_VERIFICATION_SANDBOX || "docker", VECTOR_SANDBOX_IMAGE: env.VECTOR_SANDBOX_IMAGE });
+    if (profile) return profile;
+  } catch (error) { throw new CliError("sandbox_misconfigured", `--sandbox requires a valid sandbox profile: ${(error as Error).message}`); }
+  throw new CliError("sandbox_unavailable", "--sandbox requires VECTOR_SANDBOX_IMAGE pinned by sha256 digest.");
+}
+
+/**
+ * Offline replay of a competitive evidence receipt. Without a sandbox, criteria that execute submitted code are
+ * reported in `notReplayed` (never trusted). With one, every criterion is recomputed; a sandbox infrastructure
+ * failure makes the replay inconclusive (exit 8) rather than a mismatch.
+ */
+async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: string, profile: SandboxProfile | null, runner?: SandboxRunner) {
+  const infrastructure: string[] = [];
+  let sandbox: { profile: SandboxProfile; runner: SandboxRunner } | undefined;
+  if (profile) {
+    const base = runner ?? (await import("../lib/verification/sandbox.ts")).runNodeTests;
+    sandbox = { profile, runner: async (selected, files, config) => {
+      const outcome = await base(selected, files, config);
+      if (outcome.kind === "infrastructure") infrastructure.push(`${outcome.code}: ${outcome.message}`);
+      return outcome;
+    } };
+  }
+  let result: Awaited<ReturnType<typeof replayCompetitiveEvidence>>;
+  try { result = await replayCompetitiveEvidence(bundle, expectedRoot, sandbox); }
+  catch (error) {
+    if (infrastructure.length) throw new CliError("replay_inconclusive", `The sandbox could not execute a criterion: ${infrastructure[0]}`, 8);
+    throw new CliError("evidence_mismatch", error instanceof Error ? error.message : "The evidence could not be replayed.", 7);
+  }
+  if (infrastructure.length) throw new CliError("replay_inconclusive", `The sandbox could not execute a criterion: ${infrastructure[0]}`, 8);
+  const { notReplayed } = result;
+  return { ...result, complete: notReplayed.length === 0, sandbox: profile ? { runtime: profile.runtime, image: profile.image } : null,
+    ...(notReplayed.length ? { notice: `Criteria ${notReplayed.join(", ")} execute submitted code and were not replayed. Their recorded results are not verified by this replay. Rerun with --sandbox (Docker and VECTOR_SANDBOX_IMAGE pinned by digest) to reproduce them.` } : {}) };
+}
+/** Per-criterion outcome of the current receipt, so callers need not search receipts for it. */
+function verdictSummary(status: Record<string, unknown>) {
+  const verification = (status.verification ?? {}) as { status?: unknown; currentEvidence?: unknown; guidance?: unknown };
+  const receipts = Array.isArray(status.receipts) ? status.receipts as { evidenceHash?: unknown; status?: unknown; results?: unknown }[] : [];
+  const receipt = receipts.find(item => item.evidenceHash === verification.currentEvidence);
+  const results = receipt && Array.isArray(receipt.results) ? receipt.results as { criterion?: unknown; status?: unknown; summary?: unknown }[] : [];
+  const criteria = results.map(item => ({ criterion: item.criterion, status: item.status, ...(item.summary ? { summary: item.summary } : {}) }));
+  const count = (value: string) => criteria.filter(item => item.status === value).length;
+  return { verification: verification.status ?? null, receipt: receipt?.status ?? null, criteria,
+    passed: count("passed"), failed: count("failed"), pendingHumanReview: count("pending-human-review"), executionErrors: count("execution-error"),
+    ...(verification.guidance ? { guidance: verification.guidance } : {}) };
+}
+
+/** A regular file's bytes, refusing symlinks and oversized files. */
+async function fileBytes(path: string, maxBytes: number): Promise<Buffer> {
+  const stat = await lstat(path).catch(() => { throw new CliError("invalid_file", `${path} is missing`); });
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes) throw new CliError("invalid_file", `${path} must be a bounded regular file, not a symlink`);
+  return readFile(path);
+}
+
+/**
+ * Offline pre-submission check: runs the committed criteria of a downloaded task (`task download` output) on an upload
+ * request, exactly as the verifier would. Nothing is sent. Human criteria stay pending; criteria that execute code run
+ * only with a sandbox profile and are otherwise listed in notChecked.
+ */
+async function checkUpload(requestPath: string, materials: string, profile: SandboxProfile | null, runner?: SandboxRunner) {
+  const manifestText = await fileText(join(materials, "manifest.json"), 1024 * 1024);
+  let manifest: { criteria?: unknown; deliverables?: unknown; inputs?: unknown };
+  try { manifest = parseStrictJson(manifestText) as typeof manifest; } catch { throw new CliError("invalid_manifest", "manifest.json is not strict JSON", 7); }
+  const criteria = manifest.criteria as { id: string; method: string; deliverable: string; config?: unknown }[];
+  const deliverables = manifest.deliverables as { name: string; format: EncodedFile["format"] }[];
+  const committedInputs = (manifest.inputs ?? []) as { name: string; format: EncodedFile["format"]; sha256: string }[];
+  if (!Array.isArray(criteria) || !Array.isArray(deliverables) || !Array.isArray(committedInputs)) throw new CliError("invalid_manifest", "manifest.json is not a competitive manifest", 7);
+  const manifestHash = sha256(manifestText);
+  const upload = await requestFile(requestPath, 6 * 1024 * 1024);
+  const problems: string[] = [];
+  if (upload.manifestHash !== manifestHash) problems.push(`manifestHash must be ${manifestHash}, the SHA-256 of materials/manifest.json.`);
+  const sent = Array.isArray(upload.artifacts) ? upload.artifacts as { name?: unknown; base64?: unknown }[] : [];
+  const names = sent.map(item => item.name);
+  for (const deliverable of deliverables) if (!names.includes(deliverable.name)) problems.push(`Missing deliverable ${deliverable.name}.`);
+  for (const name of names) if (!deliverables.some(item => item.name === name)) problems.push(`${String(name)} is not a committed deliverable.`);
+  if (new Set(names).size !== names.length) problems.push("Each deliverable may appear once.");
+  if (problems.length) throw new CliError("invalid_upload", problems.join(" "));
+  const artifacts: EncodedFile[] = sent.map(item => {
+    const base64 = String(item.base64 ?? "");
+    const bytes = Buffer.from(base64, "base64");
+    if (!bytes.length || bytes.toString("base64") !== base64) throw new CliError("invalid_upload", `${String(item.name)} needs canonical, non-empty base64 content.`);
+    return { name: String(item.name), format: deliverables.find(entry => entry.name === item.name)!.format, sha256: sha256(bytes), base64 };
+  });
+  const inputs: EncodedFile[] = [];
+  for (const input of committedInputs) {
+    const bytes = await fileBytes(join(materials, "inputs", input.name), 1024 * 1024);
+    if (sha256(bytes) !== input.sha256) throw new CliError("invalid_task_bundle", `inputs/${input.name} does not match the manifest`, 7);
+    inputs.push({ name: input.name, format: input.format, sha256: input.sha256, base64: bytes.toString("base64") });
+  }
+  const evaluation = { criteria, artifacts, inputs };
+  let results;
+  try {
+    const pure = evaluatePure(evaluation);
+    results = profile ? (await evaluateSubmission(evaluation, pure, profile, runner ?? (await import("../lib/verification/sandbox.ts")).runNodeTests)).results : pure;
+  } catch (error) { throw new CliError("invalid_upload", `The upload could not be evaluated: ${(error as Error).message}`); }
+  const notChecked = profile ? [] : criteria.filter(criterion => needsSandbox(criterion.method)).map(criterion => criterion.id);
+  const shown = results.filter(item => !notChecked.includes(item.criterion));
+  return {
+    manifestHash, results: shown.map(({ criterion, method, status, summary }) => ({ criterion, method, status, summary })),
+    failed: shown.filter(item => item.status === "failed").map(item => item.criterion),
+    pendingHumanReview: shown.filter(item => item.status === "pending-human-review").map(item => item.criterion),
+    notChecked,
+    ...(notChecked.length ? { notice: `Criteria ${notChecked.join(", ")} run submitted code and were not checked. Add --sandbox (Docker and VECTOR_SANDBOX_IMAGE) to run them.` } : {}),
+  };
+}
+
 type Auth = { api: string; token: string; kind?: "session" | "api-token" };
 
 function apiUrl(value: string, external = false): string {
@@ -105,7 +273,7 @@ function parsedArgs(args: string[]): { positional: string[]; flags: Map<string, 
     const arg = args[index];
     if (!arg.startsWith("--")) { positional.push(arg); continue; }
     if (flags.has(arg)) throw new CliError("invalid_arguments", `Duplicate option ${arg}`);
-    if (["--json", "--help", "--development-reference"].includes(arg)) flags.set(arg, "true");
+    if (["--json", "--help", "--development-reference", "--sandbox", "--unread", "--require-complete"].includes(arg)) flags.set(arg, "true");
     else {
       if (!args[index + 1] || args[index + 1].startsWith("--")) throw new CliError("invalid_arguments", `Missing value for ${arg}`);
       flags.set(arg, args[++index]);
@@ -170,22 +338,43 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "profile inspect": [], "profile challenge": ["--request"], "profile save": ["--request"], "directory list": [],
       "task create": ["--request"], "task post": ["--request"], "task consent": ["--manifest-hash"], "task manifest": ["--output"],
       "task list": [], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
-      "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": [], "submission upload": ["--request"], "evidence export": ["--output"],
-      "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id"],
+      "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": [], "submission upload": ["--request"], "submission retry": ["--reason"], "submission check": ["--request", "--materials", "--sandbox"], "evidence export": ["--output"],
+      "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root", "--sandbox", "--require-complete"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id", "--target-submission", "--target-criterion"], "review status": [], "participation list": [],
       "transaction plan": ["--request"], "transaction record": ["--request"],
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
       "submission commit": [], "proposal create": ["--request"], "review attest": ["--request"], "review adjudicate": ["--request"],
+      "settlement status": [], "settlement reconcile": [], "notification list": ["--unread"], "notification read": [], "capability list": [],
     };
     const command = `${family} ${action}`;
     if (!Object.hasOwn(commands, command)) throw new CliError("invalid_command", "Unknown command. Use --help for supported commands");
     const allowed = new Set(["--api", "--json", ...commands[command]]);
     for (const flag of flags.keys()) if (!allowed.has(flag)) throw new CliError("invalid_arguments", `Unsupported option ${flag}`);
-    const withoutId = ["auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list"];
-    if (withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
+    const withoutId = ["submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
+    if (command === "notification read" ? positional.length < 3 || positional.length > 102 : withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
     const required = (flag: string): string => { const value = flags.get(flag); if (!value) throw new CliError("invalid_arguments", `${flag} is required`); return value; };
     if (command === "evidence replay-competitive") {
-      emit(replayCompetitiveEvidence(await requestFile(id, 7 * 1024 * 1024), required("--expected-root")));
+      const expectedRoot = required("--expected-root");
+      if (!/^[a-f0-9]{64}$/.test(expectedRoot)) throw new CliError("invalid_arguments", "--expected-root must be the 64-character lowercase hex evidence digest");
+      const profile = flags.has("--sandbox") ? replaySandbox(env) : null;
+      const replayed = await competitiveReplay(await requestFile(id, 7 * 1024 * 1024), expectedRoot, profile, options.sandboxRunner);
+      if (flags.has("--require-complete") && !replayed.complete) {
+        throw new CliError("replay_incomplete", `Criteria ${replayed.notReplayed.join(", ")} were not replayed. Rerun with --sandbox to reproduce them.`, 8);
+      }
+      emit(replayed);
       return 0;
+    }
+    if (command === "submission check") {
+      const profile = flags.has("--sandbox") ? replaySandbox(env) : null;
+      const outcome = await checkUpload(required("--request"), required("--materials"), profile, options.sandboxRunner);
+      emit(outcome);
+      return outcome.failed.length ? 1 : 0;
+    }
+    if (command === "submission retry") {
+      const reason = required("--reason");
+      if (reason.trim().length < 12 || reason.length > 2000 || reason.includes("\0")) throw new CliError("invalid_arguments", "--reason must explain the retry in 12 to 2,000 characters");
+    }
+    if (command === "notification read" && positional.slice(2).some(value => !(/^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= BigInt("9223372036854775807")))) {
+      throw new CliError("invalid_arguments", "Notification IDs are positive integers");
     }
     if (command === "evidence replay") {
       const expectedRoot = required("--expected-root"); const output = required("--output");
@@ -254,7 +443,12 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       let response: Response;
       try { response = await fetcher(`${api}${path}`, { headers: credentials, redirect: "error", signal: AbortSignal.timeout(15_000) }); }
       catch { throw new CliError("network_error", "Download failed or timed out", 6); }
-      if (!response.ok) throw new CliError(`http_${response.status}`, "The attachment is unavailable for this participant", 6);
+      if (!response.ok) {
+        let parsed: unknown = null;
+        try { parsed = parseStrictJson(await response.text()); } catch { parsed = null; }
+        const failure = apiFailure(response, parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null);
+        throw new CliError(failure.code, parsed ? failure.message : "The attachment is unavailable for this participant", failure.exitCode, failure.details);
+      }
       return new Uint8Array(await response.arrayBuffer());
     };
     const request = async (path: string, method = "GET", body?: unknown, key?: string): Promise<Record<string, unknown>> => {
@@ -270,13 +464,15 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       } catch { throw new CliError("network_error", "API request failed or timed out", 6); }
       const raw = await response.text();
       let parsed: Record<string, unknown>;
-      try { parsed = parseStrictJson(raw) as Record<string, unknown>; } catch { throw new CliError("invalid_api_response", "API did not return bounded valid JSON", 6); }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new CliError("invalid_api_response", "API response requires an object", 6);
-      if (!response.ok) {
-        const value = parsed.error && typeof parsed.error === "object" ? parsed.error as Record<string, unknown> : parsed;
-        const message = typeof value.message === "string" ? value.message : typeof parsed.error === "string" ? parsed.error : `API rejected request (${response.status})`;
-        throw new CliError(typeof value.code === "string" ? value.code : `http_${response.status}`, message, response.status === 401 || response.status === 403 ? 3 : response.status === 404 ? 4 : response.status === 409 ? 5 : 6);
+      try { parsed = parseStrictJson(raw) as Record<string, unknown>; } catch {
+        if (!response.ok) throw apiFailure(response, null);
+        throw new CliError("invalid_api_response", "API did not return bounded valid JSON", 6);
       }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        if (!response.ok) throw apiFailure(response, null);
+        throw new CliError("invalid_api_response", "API response requires an object", 6);
+      }
+      if (!response.ok) throw apiFailure(response, parsed);
       responseContext.headers = response.headers;
       responseContext.raw = raw;
       return parsed;
@@ -356,7 +552,19 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       manifestHash: required("--manifest-hash"), ...(competitive ? {} : { payoutAddress: required("--payout-address") }),
     }));
     else if (command === "task release") emit(await request(`${competitive ? marketPath : taskPath}/${pilot ? "release-reservation" : "release"}`, "POST", {}));
-    else if (command === "submission status") emit(await request(submissionPath));
+    else if (command === "submission status") {
+      const status = await request(submissionPath);
+      emit(competitive ? { verdict: verdictSummary(status), ...status } : status);
+    }
+    else if (["submission retry", "settlement status", "settlement reconcile", "notification list", "notification read", "capability list"].includes(command)) {
+      if (!competitive) throw new CliError("invalid_arguments", "Use the explicit /api/marketplace/v2 endpoint for this command.");
+      if (command === "submission retry") emit(await request(`${submissionPath}/retry`, "POST", { reason: required("--reason") }));
+      else if (command === "settlement status") emit(await request(`/settlements/${encodeURIComponent(id)}`));
+      else if (command === "settlement reconcile") emit(await request(`/settlements/${encodeURIComponent(id)}/reconcile`, "POST", {}));
+      else if (command === "notification list") emit(await request(flags.has("--unread") ? "/notifications?unread=true" : "/notifications"));
+      else if (command === "notification read") emit(await request("/notifications/read", "POST", { ids: positional.slice(2) }));
+      else emit(await request("/capabilities"));
+    }
     else if (command === "submission upload") {
       if (!competitive) throw new CliError("invalid_arguments", "Use the explicit /api/marketplace/v2 endpoint for competitive uploads.");
       emit(await request(`${marketPath}/submissions`, "POST", await requestFile(required("--request"), 6 * 1024 * 1024)));
@@ -423,10 +631,16 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const output = required("--output");
       if (competitive) {
         const bundle = await request(`${submissionPath}/evidence`);
-        const receipt = (bundle.receipts as { evidenceHash: string }[] | undefined)?.[0];
-        if (!receipt) throw new CliError("evidence_not_ready", "The worker has not recorded an attempt yet", 5);
+        // The current receipt is named by verification.currentEvidence; receipts themselves are served exactly as hashed.
+        const receipts = Array.isArray(bundle.receipts) ? bundle.receipts as { evidenceHash?: unknown; status?: unknown }[] : [];
+        const verification = bundle.verification && typeof bundle.verification === "object" ? bundle.verification as { currentEvidence?: unknown } : null;
+        const current = verification ? verification.currentEvidence : receipts[0]?.evidenceHash;
+        const receipt = typeof current === "string" ? receipts.find(item => item.evidenceHash === current) : undefined;
+        if (!receipt) throw new CliError("evidence_not_ready", "The worker has not recorded a current evidence receipt yet", 5);
+        // Only an evaluated receipt can be replayed; an execution-error receipt would fail replay and look like tampering.
+        if (receipt.status !== "evaluated") throw new CliError("evidence_not_ready", `The current receipt records ${String(receipt.status)}, not an evaluation. Wait for verification to complete (see submission status) and export again.`, 5);
         await newFile(output, `${canonicalJson(bundle)}\n`);
-        emit({ output: resolve(output), expectedRoot: receipt.evidenceHash });
+        emit({ output: resolve(output), expectedRoot: current, status: receipt.status ?? null, receipts: receipts.length });
         return 0;
       }
       if (pilot) {
@@ -443,6 +657,19 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const replayed = await requestFile(required("--result"), 1024 * 1024 - 16);
       const comparison = await request(`${submissionPath}/compare`, "POST", { replayed });
       emit(comparison); return comparison.matches ? 0 : comparison.diagnosis === "inconclusive" ? 8 : 1;
+    } else if (command === "challenge open" && competitive) {
+      const reason = required("--reason");
+      if (reason.trim().length < 12 || reason.length > 2000) throw new CliError("invalid_arguments", "--reason must explain the challenge in 12 to 2,000 characters");
+      const criterion = flags.get("--criterion-id"); const targetSubmission = flags.get("--target-submission"); const targetCriterion = flags.get("--target-criterion");
+      if (Boolean(targetSubmission) !== Boolean(targetCriterion)) throw new CliError("invalid_arguments", "--target-submission and --target-criterion go together");
+      if (criterion && targetSubmission) throw new CliError("invalid_arguments", "Contest either your own criterion or the provisional winner's assessment, not both");
+      const { submission } = await request(submissionPath) as { submission?: { taskId?: unknown } };
+      if (typeof submission?.taskId !== "string") throw new CliError("not_found", "Submission not found", 4);
+      emit(await request(`/reviews/${encodeURIComponent(submission.taskId)}/challenge`, "POST", { submissionId: id, reason,
+        ...(criterion ? { criterion } : {}), ...(targetSubmission ? { target: { submissionId: targetSubmission, criterion: targetCriterion } } : {}) }));
+    } else if (command === "review status" || command === "participation list") {
+      if (!competitive) throw new CliError("invalid_arguments", `${command} requires the /api/marketplace/v2 API URL`);
+      emit(await request(command === "review status" ? `/reviews/${encodeURIComponent(id ?? "")}` : "/participation"));
     } else if (command === "challenge open") emit(await request(`${submissionPath}/challenges`, "POST", { reason: required("--reason"), criterionId: flags.get("--criterion-id") ?? "checks" }));
     else if (command === "transaction plan" || command === "transaction record") {
       const payload = await requestFile(required("--request"));
@@ -451,8 +678,8 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     return 0;
   } catch (error) {
     const code = error instanceof CliError ? error.code : error instanceof EvidenceError ? error.code : (error as NodeJS.ErrnoException).code === "EEXIST" ? "output_exists" : "operation_failed";
-    const message = (error instanceof Error ? error.message : "CLI operation failed").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 1000);
-    err(`${canonicalJson({ error: { code, message } })}\n`);
+    const message = clean(error instanceof Error ? error.message : "CLI operation failed", 1000);
+    err(`${canonicalJson({ error: { code, message, ...(error instanceof CliError ? error.details : {}) } })}\n`);
     return error instanceof CliError ? error.exitCode : error instanceof EvidenceError ? 7 : 2;
   }
 }
