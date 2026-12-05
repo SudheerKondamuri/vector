@@ -117,15 +117,19 @@ contract VectorCompetitionEscrowInvariantsTest {
         require(escrow.getEscrow(id).status == VectorCompetitionEscrow.Status.Paid);
     }
 
-    function testNoAuthorityAfterBothStagesUntilRecovery() public {
+    function testAfterBothStagesOnlyTheTimeoutRefundRemains() public {
         bytes32 id = fund(keccak256("late"), 5);
+        uint256 before = token.balanceOf(address(this));
         VectorCompetitionEscrow.Resolution memory paid = decision(id, winner, 1, keccak256("artifact"));
         vm.warp(challengeEnd(id) + 2 days);
         (uint8 v, bytes32 r, bytes32 s) = signed(BACKUP_KEY, paid);
         vm.expectRevert(VectorCompetitionEscrow.InvalidResolution.selector);
         escrow.settle(paid, v, r, s);
+        escrow.refundAfterReviewerTimeout(id);
+        require(token.balanceOf(address(this)) == before + 5 && token.balanceOf(winner) == 0);
+        require(escrow.getEscrow(id).status == VectorCompetitionEscrow.Status.TimeoutRefunded);
         vm.expectRevert(VectorCompetitionEscrow.InvalidResolution.selector);
-        escrow.recoverUnresolved(id); // recovery grace has not elapsed
+        escrow.settle(paid, v, r, s);
     }
 
     function testJustifiedRefundReturnsRewardOnlyToSponsorWithoutArtifact() public {

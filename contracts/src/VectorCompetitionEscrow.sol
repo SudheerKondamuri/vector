@@ -7,10 +7,16 @@ interface ICompetitionToken {
     function transferFrom(address owner, address receiver, uint256 amount) external returns (bool);
 }
 
-/// @notice Local-chain fixture for the proposed competitive settlement policy.
-/// @dev Reviewers authorize off-chain judgments. The contract does not verify the eligibility computation.
+/// @notice Competition escrow for the provisional MVP policies (local Anvil and Base Sepolia only).
+/// @dev Settlement authority (policy reviewer-signature, version 1): during the first stage after the challenge window the
+/// primary reviewer, then the backup reviewer, may sign a resolution; anyone may submit it. Vector holds no key.
+/// Terminal fallback (policy sponsor-refund-after-reviewer-timeout, version 1): when both stages end without settlement,
+/// anyone may return the reward to the sponsor. The two are contiguous: settlement is accepted strictly before
+/// challengeEnd + 2 stages and the refund from that instant, so they never overlap and nothing is left unreachable.
+/// Reviewers authorize off-chain judgments. The contract does not verify the eligibility computation.
 contract VectorCompetitionEscrow {
-    enum Status { None, Funded, Paid, Refunded, Unresolved }
+    /// TimeoutRefunded: returned to the sponsor because no reviewer settled. It makes no ruling on eligibility.
+    enum Status { None, Funded, Paid, Refunded, TimeoutRefunded }
 
     struct Escrow {
         address sponsor;
@@ -38,8 +44,8 @@ contract VectorCompetitionEscrow {
     event Funded(bytes32 indexed escrowId, address indexed sponsor, bytes32 indexed manifest, uint128 reward);
     event Settled(bytes32 indexed escrowId, Status status, address recipient, bytes32 resolutionHash, bytes32 artifactHash);
 
+    string public constant VERSION = "vector-competition-escrow/2";
     uint64 public constant STAGE_LENGTH = 1 days;
-    uint64 public constant RECOVERY_GRACE = 30 days;
     bytes32 private constant DOMAIN = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant RESOLUTION = keccak256("Resolution(bytes32 escrowId,bytes32 resolutionHash,bytes32 artifactHash,address recipient,uint8 outcome)");
     uint256 private constant HALF_ORDER = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
@@ -48,7 +54,7 @@ contract VectorCompetitionEscrow {
     bool private entered;
 
     constructor(address asset) {
-        if (block.chainid != 31337) revert WrongNetwork();
+        if (block.chainid != 31337 && block.chainid != 84532) revert WrongNetwork();
         if (asset.code.length == 0) revert InvalidEscrow();
         token = ICompetitionToken(asset);
     }
@@ -70,7 +76,7 @@ contract VectorCompetitionEscrow {
         }
         uint64 challengeEnd = submissionEnd + reviewSeconds + challengeSeconds;
         // Ensure all derived execution deadlines fit their representation.
-        if (challengeEnd > type(uint64).max - 2 * STAGE_LENGTH - RECOVERY_GRACE) revert InvalidEscrow();
+        if (challengeEnd > type(uint64).max - 2 * STAGE_LENGTH) revert InvalidEscrow();
         escrows[id] = Escrow(msg.sender, manifest, reward, primary, backup, submissionEnd, challengeEnd, Status.Funded);
         uint256 escrowBalance = token.balanceOf(address(this));
         uint256 sponsorBalance = token.balanceOf(msg.sender);
@@ -109,14 +115,15 @@ contract VectorCompetitionEscrow {
         emit Settled(decision.escrowId, outcome, decision.recipient, decision.resolutionHash, decision.artifactHash);
     }
 
-    /// @notice Test-only liveness escape. The unresolved outcome gives no ruling on eligibility.
-    function recoverUnresolved(bytes32 id) external nonReentrant {
+    /// @notice Reviewer-timeout refund. Available to anyone once both reviewer stages have ended without settlement.
+    /// The reward can only go to the sponsor, and only once.
+    function refundAfterReviewerTimeout(bytes32 id) external nonReentrant {
         Escrow storage agreement = escrows[id];
-        if (agreement.status != Status.Funded || block.timestamp < agreement.challengeEnd + 2 * STAGE_LENGTH + RECOVERY_GRACE) {
+        if (agreement.status != Status.Funded || block.timestamp < agreement.challengeEnd + 2 * STAGE_LENGTH) {
             revert InvalidResolution();
         }
-        deliver(agreement, Status.Unresolved, agreement.sponsor);
-        emit Settled(id, Status.Unresolved, agreement.sponsor, bytes32(0), bytes32(0));
+        deliver(agreement, Status.TimeoutRefunded, agreement.sponsor);
+        emit Settled(id, Status.TimeoutRefunded, agreement.sponsor, bytes32(0), bytes32(0));
     }
 
     function deliver(Escrow storage agreement, Status outcome, address recipient) private {
