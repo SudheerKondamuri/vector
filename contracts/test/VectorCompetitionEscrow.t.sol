@@ -8,6 +8,8 @@ interface VmCompetition {
     function sign(uint256 key, bytes32 digest) external returns (uint8, bytes32, bytes32);
     function warp(uint256 timestamp) external;
     function expectRevert() external;
+    function chainId(uint256 newChainId) external;
+    function prank(address sender) external;
 }
 
 contract CompetitionTestToken {
@@ -79,13 +81,58 @@ contract VectorCompetitionEscrowTest {
         escrow.settle(decision, v, r, s);
     }
 
-    function testUnresolvedFixtureRecoveryIsDifferentFromRefund() public {
+    function signedPayment(bytes32 id, uint256 key) private returns (VectorCompetitionEscrow.Resolution memory decision, uint8 v, bytes32 r, bytes32 s) {
+        decision = VectorCompetitionEscrow.Resolution(id, keccak256("resolution"), keccak256("artifact"), recipient, 1);
+        (v, r, s) = vm.sign(key, escrow.resolutionDigest(decision));
+    }
+
+    function testTimeoutRefundOpensExactlyWhenBackupAuthorityEnds() public {
+        uint256 start = block.timestamp;
         bytes32 id = fund();
+        uint256 challengeEnd = start + 3 hours;
+        (VectorCompetitionEscrow.Resolution memory decision, uint8 v, bytes32 r, bytes32 s) = signedPayment(id, 2);
+        vm.warp(challengeEnd + 2 days - 1);
         vm.expectRevert();
-        escrow.recoverUnresolved(id);
-        vm.warp(block.timestamp + 33 days);
-        escrow.recoverUnresolved(id);
+        escrow.refundAfterReviewerTimeout(id); // the backup can still settle
+        vm.warp(challengeEnd + 2 days);
+        vm.expectRevert();
+        escrow.settle(decision, v, r, s); // backup authority has ended at the same instant
+        vm.prank(vm.addr(9)); // any account may trigger the refund; the reward still goes to the sponsor
+        escrow.refundAfterReviewerTimeout(id);
         require(token.balanceOf(address(this)) == 100);
-        require(escrow.getEscrow(id).status == VectorCompetitionEscrow.Status.Unresolved);
+        require(token.balanceOf(vm.addr(9)) == 0 && token.balanceOf(address(escrow)) == 0);
+        require(escrow.getEscrow(id).status == VectorCompetitionEscrow.Status.TimeoutRefunded);
+        vm.expectRevert();
+        escrow.refundAfterReviewerTimeout(id); // no duplicate settlement
+    }
+
+    function testBackupSettlementAtLastSecondPreventsTimeoutRefund() public {
+        uint256 start = block.timestamp;
+        bytes32 id = fund();
+        (VectorCompetitionEscrow.Resolution memory decision, uint8 v, bytes32 r, bytes32 s) = signedPayment(id, 2);
+        vm.warp(start + 3 hours + 2 days - 1);
+        escrow.settle(decision, v, r, s);
+        require(token.balanceOf(recipient) == 25);
+        vm.warp(start + 3 hours + 2 days);
+        vm.expectRevert();
+        escrow.refundAfterReviewerTimeout(id);
+    }
+
+    function testTimeoutRefundRejectsUnknownEscrow() public {
+        vm.warp(block.timestamp + 400 days);
+        vm.expectRevert();
+        escrow.refundAfterReviewerTimeout(keccak256("missing"));
+    }
+
+    function testDeploysOnlyOnLocalOrBaseSepolia() public {
+        vm.chainId(84532);
+        new VectorCompetitionEscrow(address(token));
+        vm.chainId(8453); // Base mainnet
+        vm.expectRevert();
+        new VectorCompetitionEscrow(address(token));
+        vm.chainId(1);
+        vm.expectRevert();
+        new VectorCompetitionEscrow(address(token));
+        vm.chainId(31337);
     }
 }

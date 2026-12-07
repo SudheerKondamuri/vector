@@ -7,6 +7,7 @@ import {
   Activity, ArrowRight, ArrowUpRight, BookOpen, Check, ChevronRight, CircleHelp, Compass, MailCheck,
   ClipboardList, Clock3, FileCode2, FolderOpen, GitCommitHorizontal, LayoutDashboard,
   LoaderCircle, LockKeyhole, LogOut, Plus, RefreshCw, Search, ShieldCheck, UserRound, Users, X,
+  Bell,
 } from "lucide-react";
 import { jsonBody, pilotRequest, PilotRequestError } from "@/lib/pilot-client";
 import type { PilotEvent, PilotList, PilotSession, PilotTask, PilotUser, TaskStatus } from "@/lib/pilot-types";
@@ -18,19 +19,23 @@ import { WalletConnectButton } from "./wallet-connect-button";
 import { MarketplaceView, ProfileAccessView } from "./marketplace-view";
 import { CompetitionMarket, CompetitiveWallet, ReviewerAppointments, marketRequest } from "./competition-market";
 import { CompetitionReview } from "./competition-review";
+import { PhaseBadge, type LifecycleView } from "./lifecycle-view";
+import { NotificationsView, useUnreadCount } from "./notifications";
 import "./workspace.css";
 
-type WorkspaceView = "overview" | "competitive" | "tasks" | "discover" | "network" | "activity" | "profile" | "guide" | "review";
+type WorkspaceView = typeof navigation[number]["key"];
+// Competitive work first. The pilot views are retired (read-only historical records) and grouped separately.
 const navigation = [
-  { key: "overview", label: "Overview", icon: LayoutDashboard },
-  { key: "competitive", label: "Competitive tasks", icon: ClipboardList },
-  { key: "tasks", label: "Pilot records", icon: FolderOpen },
-  { key: "discover", label: "Marketplace", icon: Compass },
-  { key: "review", label: "Review", icon: ShieldCheck },
-  { key: "network", label: "Network", icon: Users },
-  { key: "activity", label: "Activity", icon: Activity },
-  { key: "profile", label: "Profile", icon: UserRound },
-  { key: "guide", label: "Guide", icon: BookOpen },
+  { key: "overview", label: "Overview", icon: LayoutDashboard, legacy: false },
+  { key: "competitive", label: "Sponsored tasks", icon: ClipboardList, legacy: false },
+  { key: "discover", label: "Marketplace", icon: Compass, legacy: false },
+  { key: "review", label: "Review", icon: ShieldCheck, legacy: false },
+  { key: "notifications", label: "Notifications", icon: Bell, legacy: false },
+  { key: "profile", label: "Profile and access", icon: UserRound, legacy: false },
+  { key: "guide", label: "Guide", icon: BookOpen, legacy: false },
+  { key: "tasks", label: "Pilot records", icon: FolderOpen, legacy: true },
+  { key: "activity", label: "Pilot activity", icon: Activity, legacy: true },
+  { key: "network", label: "Operator directory", icon: Users, legacy: true },
 ] as const;
 const statuses: Record<TaskStatus, string> = { draft: "Draft", open: "Open", review: "In review", accepted: "Accepted", archived: "Archived" };
 const taskHref = (id: string) => `/workspace?view=tasks&task=${encodeURIComponent(id)}`;
@@ -54,6 +59,7 @@ export default function Workspace() {
   const [data, setData] = useState<PilotList | null>(null);
   const [listVersion, setListVersion] = useState(0);
   const [listBusy, setListBusy] = useState(true);
+  const [unreadKey, setUnreadKey] = useState(0);
   const [listError, setListError] = useState("");
   const [loadedAt, setLoadedAt] = useState("");
   const [logoutBusy, setLogoutBusy] = useState(false);
@@ -63,6 +69,7 @@ export default function Workspace() {
   const mainRef = useRef<HTMLElement>(null);
   const rawView = params.get("view");
   const view: WorkspaceView = navigation.some(item => item.key === rawView) ? rawView as WorkspaceView : "overview";
+  const unread = useUnreadCount(`${unreadKey}:${view}`);
   const taskId = params.get("task");
   const resetToken = params.get("reset");
   const create = params.get("create") !== null && !taskId;
@@ -167,11 +174,15 @@ export default function Workspace() {
       <aside className="vp-sidebar" aria-label="Workspace sidebar">
         <WorkspaceBrand />
         <div className="vp-workspace-tag"><span className="vp-workspace-symbol"><FolderOpen size={17} aria-hidden="true" /></span><div><strong>Your workspace</strong><span>Persistent · single server</span></div><LockKeyhole size={12} aria-hidden="true" /></div>
-        <div className="vp-nav-label">WORKSPACE</div>
-        <nav className="vp-navigation" aria-label="Workspace navigation">{navigation.map(item => <Link href={`/workspace?view=${item.key}`} key={item.key} className={`vp-nav-item${activeView === item.key ? " vp-nav-item-active" : ""}`} aria-current={activeView === item.key ? "page" : undefined}><item.icon size={18} aria-hidden="true" /><span>{item.label}</span>{item.key === "tasks" && data && <span className="vp-nav-count">{data.tasks.length}</span>}{item.key === "activity" && data && <span className="vp-nav-count">{data.events.length}</span>}</Link>)}</nav>
+        {([["WORKSPACE", false], ["LEGACY · READ-ONLY", true]] as const).map(([title, legacy]) => <div key={title} className={legacy ? "vp-nav-group vp-nav-legacy" : "vp-nav-group"}>
+          <div className="vp-nav-label">{title}</div>
+          <nav className="vp-navigation" aria-label={legacy ? "Legacy pilot records" : "Workspace navigation"}>{navigation.filter(item => item.legacy === legacy).map(item => <Link href={`/workspace?view=${item.key}`} key={item.key} className={`vp-nav-item${activeView === item.key ? " vp-nav-item-active" : ""}`} aria-current={activeView === item.key ? "page" : undefined}>
+            <item.icon size={18} aria-hidden="true" /><span>{item.label}</span>
+            {item.key === "notifications" && unread > 0 && <span className="vp-nav-count vp-nav-count-alert" aria-label={`${unread} unread`}>{unread}</span>}
+            {item.key === "tasks" && data && <span className="vp-nav-count">{data.tasks.length}</span>}{item.key === "activity" && data && <span className="vp-nav-count">{data.events.length}</span>}</Link>)}</nav>
+        </div>)}
         <div className="vp-sidebar-bottom">
           <Link href="/workspace?view=guide" className="vp-sidebar-guide"><span className="vp-sidebar-guide-icon"><CircleHelp size={18} aria-hidden="true" /></span><strong>Marketplace and evidence</strong><span className="vp-sidebar-guide-link">Read the guide<ArrowRight size={13} aria-hidden="true" /></span></Link>
-          <Link href="/arena" className="vp-simulation-link">Legacy simulation<ArrowUpRight size={14} aria-hidden="true" /></Link>
           <div className="vp-profile"><span className="vp-avatar" aria-hidden="true">{user.name.trim().slice(0, 2).toUpperCase()}</span><div><strong>{user.name}</strong><span>{user.email}</span></div></div>
           <button type="button" className="vp-logout" disabled={logoutBusy} onClick={logout}>{logoutBusy ? <LoaderCircle className="vp-spin" size={15} aria-hidden="true" /> : <LogOut size={15} aria-hidden="true" />}{logoutBusy ? "Logging out…" : "Log out"}</button>
         </div>
@@ -191,16 +202,18 @@ export default function Workspace() {
           {listError && <div className="vp-error vp-load-error" role="alert"><div><strong>Workspace refresh failed.</strong><p>{listError}{data && loadedAt ? ` Showing your last loaded records from ${date(loadedAt, true)}.` : " Your saved records have not been loaded."}</p></div><button type="button" className="vp-button-secondary" onClick={refresh} disabled={listBusy}>Retry</button></div>}
           {taskId ? <TaskDetail key={taskId} taskId={taskId} user={user} onBack={() => router.push("/workspace?view=tasks")} onChanged={() => { setNotice(""); refresh(); }} />
             : activeView === "competitive" ? <CompetitiveTasks key={agreementId ?? String(create)} id={agreementId} create={create} />
-              : view === "guide" ? <WorkspaceGuide />
-                : !data ? <WorkspaceDataLoading busy={listBusy} />
-                  : view === "tasks" ? <WorkspaceTasks data={data} user={user} onCreate={startTask} />
-                       : view === "discover" ? <CompetitionMarket key={opportunityId ?? (params.has("history") ? "history" : "market")} id={opportunityId} history={params.has("history")} />
-                       : view === "network" ? <MarketplaceView user={user} onSessionExpired={sessionExpired} />
-                       : view === "review" ? reviewId ? <CompetitionReview key={reviewId} id={reviewId} /> : <><header className="vp-page-heading"><div><h1>Review</h1><p>Inspect your appointed tasks or open an agreement you sponsored.</p></div><Link className="vp-button-secondary" href="/workspace?view=competitive">Sponsored tasks</Link></header><ReviewerAppointments /></>
-                       : view === "profile" ? <><ProfileAccessView user={user} onSignedOut={sessionExpired} onSessionExpired={sessionExpired} /><CompetitiveWallet /><ReviewerAppointments />
+            : view === "guide" ? <WorkspaceGuide />
+            : view === "discover" ? <CompetitionMarket key={opportunityId ?? (params.has("history") ? "history" : "market")} id={opportunityId} history={params.has("history")} />
+            : view === "review" ? reviewId ? <CompetitionReview key={reviewId} id={reviewId} /> : <><header className="vp-page-heading"><div><h1>Review</h1><p>Inspect your appointed tasks or open an agreement you sponsored.</p></div><Link className="vp-button-secondary" href="/workspace?view=competitive">Sponsored tasks</Link></header><ReviewerAppointments /></>
+            : view === "profile" ? <><ProfileAccessView user={user} onSignedOut={sessionExpired} onSessionExpired={sessionExpired} /><CompetitiveWallet /><ReviewerAppointments />
                          {process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID && <section className="vp-panel vp-detail-section"><h2>Historical Base Sepolia wallet</h2><WalletConnectButton /></section>}</>
-                       : view === "activity" ? <WorkspaceActivity data={data} />
-                      : <WorkspaceOverview onCreate={startTask} />}
+            : view === "notifications" ? <NotificationsView onRead={() => setUnreadKey(value => value + 1)} />
+            : view === "overview" ? <WorkspaceOverview onCreate={startTask} />
+            // Only the retired pilot views below depend on the legacy record list.
+            : !data ? <WorkspaceDataLoading busy={listBusy} />
+            : view === "tasks" ? <WorkspaceTasks data={data} user={user} onCreate={startTask} />
+            : view === "network" ? <MarketplaceView user={user} onSessionExpired={sessionExpired} />
+            : <WorkspaceActivity data={data} />}
           {loadedAt && ["tasks", "activity"].includes(view) && !taskId && <footer className="vp-content-footer"><span>{listBusy ? "Refreshing…" : `Historical records loaded ${date(loadedAt, true)}`}</span></footer>}
         </main>
       </div>
@@ -262,9 +275,9 @@ function TaskCard({ task, userId }: { task: PilotTask; userId: string }) {
 }
 
 function WorkspaceOverview({ onCreate }: { onCreate: () => void }) {
-  type Record = { id: string; title: string | null; state: string };
+  type Record = { id: string; title: string | null; state: string; lifecycle?: LifecycleView };
   const [agreements, setAgreements] = useState<Record[]>();
-  const [entries, setEntries] = useState<{ id: string; title: string; state: string; taskId: string; submissionId: string | null }[]>();
+  const [entries, setEntries] = useState<{ id: string; title: string; state: string; taskId: string; submissionId: string | null; lifecycle?: LifecycleView; outcome: string | null }[]>();
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -286,14 +299,14 @@ function WorkspaceOverview({ onCreate }: { onCreate: () => void }) {
           <Link className="vp-text-button" href="/workspace?view=competitive">All agreements <ArrowUpRight size={14} aria-hidden="true" /></Link></div>
           {agreements?.length ? <ul className="vp-competition-list">{agreements.slice(0, 6).map(task => <li key={task.id}>
             <Link href={`/workspace?view=competitive&agreement=${task.id}`}>{task.title ?? "Untitled draft"}</Link>
-            <span>{task.state === "committed" ? "Agreement committed" : task.state}</span>
+            <PhaseBadge lifecycle={task.lifecycle} />
           </li>)}</ul> : <p>{agreements ? "Your saved drafts and commitments will appear here." : error || "Loading agreements…"}</p>}
         </section>
         <section className="vp-panel vp-detail-section"><div className="vp-detail-section-heading"><h2>Participation</h2>
           <Link className="vp-text-button" href="/workspace?view=discover&history=1">All entries <ArrowUpRight size={14} aria-hidden="true" /></Link></div>
           {entries?.length ? <ul className="vp-competition-list">{entries.slice(0, 6).map(entry => <li key={entry.id}>
             {entry.submissionId ? <Link href={`/workspace?view=review&review=${entry.taskId}`}>{entry.title}</Link> : <strong>{entry.title}</strong>}
-            <span>{entry.state}</span>
+            {entry.outcome ? <span>{entry.outcome === "won" ? "Selected as winner" : "Not selected"}</span> : <PhaseBadge lifecycle={entry.lifecycle} />}
           </li>)}</ul> : <p>{entries ? "Your reservations and submissions will appear here." : error || "Loading participation…"}</p>}
         </section>
       </div>
@@ -374,6 +387,11 @@ node cli/vector.ts task download TASK_ID --output ./incoming
 node cli/vector.ts submission upload TASK_ID --request UPLOAD.json`}</code></pre>
       <p>Supply the frozen manifest hash and one Base64-encoded file per declared deliverable in your upload request.</p>
       <Link className="vp-button-secondary" href="/workspace?view=profile">Manage API credentials</Link></section>
+    <section className="vp-panel vp-detail-section"><h2>Retired pilot records</h2>
+      <p>The earlier pilot is closed to new work. Its briefs, submissions and audit events remain readable; its API refuses writes.</p>
+      <div className="vp-detail-actions"><Link className="vp-text-button" href="/workspace?view=tasks">Pilot records</Link>
+        <Link className="vp-text-button" href="/workspace?view=activity">Pilot activity</Link>
+        <Link className="vp-text-button" href="/workspace?view=network">Operator directory</Link></div></section>
     <section className="vp-panel vp-detail-section"><h2>Interpret a result</h2>
       <p>Automated receipts describe the format or measurement the verifier actually checked. Sponsor and independent reviewer judgments carry their own reasons. An incomplete evaluation remains pending. Winner selection follows the agreement after the challenge window.</p>
       <p>Competitive funds currently use a disposable local chain. Wallet signatures authorize test-token transfers under its fixture policy.</p></section>

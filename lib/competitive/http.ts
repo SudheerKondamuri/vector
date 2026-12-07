@@ -1,17 +1,21 @@
-import { accessToken } from "../pilot-server/auth.ts";
-import { PilotError } from "../pilot-server/errors.ts";
-import { requireSameOrigin } from "../pilot-server/origin.ts";
-import { object, onlyKeys } from "../pilot-server/validation.ts";
+import { accessToken, requireSameOrigin } from "../platform/request.ts";
+import { errorCode, PilotError } from "../platform/errors.ts";
+import { object, onlyKeys } from "../platform/request.ts";
 import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
-import { parseStrictJson } from "../vector/canonical.ts";
+import { parseStrictJson } from "../platform/canonical.ts";
 import { MAX_INPUT_BYTES } from "./types.ts";
 import { draftInput, inputMetadata, validateInputContent } from "./validation.ts";
-import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, updateDraft } from "./service.ts";
+import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
 import { discover, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
 import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
 import { inspectSubmission, readArtifact, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
-import { counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
-import { settlementPlan, settlementStatus } from "./settlement.ts";
+import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
+import { fallbackPlan, settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
+import { admit, withAdmission, type RateClass } from "./admission.ts";
+import { retryVerification } from "./verification.ts";
+import { listNotifications, markNotificationsRead } from "./notifications.ts";
+import { capabilityList } from "../verification/adapters.ts";
+import { sandboxConfigured } from "../verification/profile.ts";
 
 const prefix = "/api/marketplace/v2/";
 const headers = {
@@ -22,7 +26,7 @@ const headers = {
   vary: "Cookie, Authorization",
 };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
+const json = (value: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(value, { status, headers: { ...headers, ...extra } });
 
 async function bytes(request: Request, limit: number) {
   const length = request.headers.get("content-length");
@@ -74,6 +78,23 @@ export async function handleCompetitiveRequest(request: Request) {
     if (request.method !== "GET" && !external) requireSameOrigin(request);
     const path = new URL(request.url).pathname;
     if (!path.startsWith(prefix)) throw new PilotError(404, "Competitive route not found.");
+    // Every authenticated request is charged to its account before any body is read or any chain call is made.
+    const rate: RateClass = request.method !== "GET" ? "write" : path.replace(/\/$/, "") === `${prefix}discovery` ? "discovery" : "read";
+    const admission = await admit(token, rate);
+    return await withAdmission(admission, () => route(request, token, external, path));
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+function failure(error: unknown) {
+  if (!(error instanceof PilotError)) return json({ error: "The competitive request could not be completed.", code: "internal-error" }, 500);
+  return json({ error: error.message, code: errorCode(error), ...(error.fields ? { fields: error.fields } : {}), ...(error.retryAfter ? { retryAfter: error.retryAfter } : {}) },
+    error.status, error.retryAfter ? { "retry-after": String(error.retryAfter) } : {});
+}
+
+async function route(request: Request, token: string, external: boolean, path: string) {
+  try {
     const segments = path.slice(prefix.length).replace(/\/$/, "").split("/");
     if (segments.some(segment => !segment)) throw new PilotError(404, "Competitive route not found.");
     const [resource, id, action, inputId, ...extra] = segments;
@@ -102,6 +123,15 @@ export async function handleCompetitiveRequest(request: Request) {
       }
       throw new PilotError(404, "Competitive route not found.");
     }
+    // Authenticated like every other route: an unknown or revoked token is refused.
+    if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => ({ adapters: capabilityList(sandboxConfigured()) }), "tasks:read"));
+    if (resource === "notifications" && !action) {
+      if (!id && method === "GET") return json(await listNotifications(token, new URL(request.url).searchParams.get("unread") === "true"));
+      if (id === "read" && method === "POST") return json(await markNotificationsRead(token, await jsonBody(request)));
+    }
+    if (resource === "submissions" && id && uuid.test(id) && action === "retry" && !inputId && method === "POST") {
+      return json(await retryVerification(id, token, !external, await jsonBody(request)), 202);
+    }
     if (resource === "submissions" && id && uuid.test(id) && method === "GET") {
       if (!action || (action === "evidence" && !inputId)) return json(await inspectSubmission(id, token, !external, action === "evidence"));
       if (action === "artifacts" && inputId) {
@@ -112,6 +142,8 @@ export async function handleCompetitiveRequest(request: Request) {
     if (resource === "participation" && !id && method === "GET") return json(await participationHistory(token));
     if (resource === "settlements" && id && uuid.test(id) && !inputId) {
       if (!action && method === "GET") return json(await settlementStatus(id, token, !external));
+      if (action === "reconcile" && method === "POST") return json(await reconcileSettlement(id, token, !external));
+      if (action === "fallback" && method === "POST") return json(await fallbackPlan(id, token, !external));
       if (action === "plan" && method === "POST") {
         if (external) throw new PilotError(403, "Settlement signing requires a human reviewer session.");
         return json(await settlementPlan(id, token, await jsonBody(request)));
@@ -131,6 +163,7 @@ export async function handleCompetitiveRequest(request: Request) {
         if (action === "counter") return json(await counterDispute(id, token, await jsonBody(request)));
         if (action === "assessment") return json(await independentAssessment(id, token, await jsonBody(request)));
         if (action === "rule") return json(await ruleOnDispute(id, token, await jsonBody(request)));
+        if (action === "corrections") return json(await correctVerification(id, token, await jsonBody(request)));
         if (action === "finalize") return json(await finalizeResolution(id, token, await jsonBody(request)));
       }
     }
@@ -203,8 +236,6 @@ export async function handleCompetitiveRequest(request: Request) {
     }
     throw new PilotError(404, "Competitive route not found.");
   } catch (error) {
-    return error instanceof PilotError
-      ? json({ error: error.message }, error.status)
-      : json({ error: "The competitive request could not be completed." }, 500);
+    return failure(error);
   }
 }

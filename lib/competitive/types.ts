@@ -1,6 +1,7 @@
-export const ARTIFACT_FORMATS = ["json", "unified-diff", "text", "markdown", "csv"] as const;
-export type ArtifactFormat = typeof ARTIFACT_FORMATS[number];
-export const CRITERION_METHODS = ["sponsor-review@1", "artifact-format@1", "json-array-length@1"] as const;
+import { ADAPTER_IDS, ARTIFACT_FORMATS, type ArtifactFormat } from "../verification/methods.ts";
+
+export { ARTIFACT_FORMATS, type ArtifactFormat };
+export const CRITERION_METHODS = ADAPTER_IDS;
 export const SELECTION_METHODS = ["sponsor-choice", "first-valid", "best-measured"] as const;
 export const MAX_INPUT_BYTES = 1024 * 1024;
 export const MAX_TASK_INPUT_BYTES = 4 * MAX_INPUT_BYTES;
@@ -18,8 +19,10 @@ export interface AgreementDraft {
   backupReviewerId?: string;
   rewardAtomic?: string;
   deliverables?: { name: string; format: ArtifactFormat }[];
-  criteria?: { id: string; description: string; deliverable: string; method: typeof CRITERION_METHODS[number] }[];
+  criteria?: { id: string; description: string; deliverable: string; method: typeof CRITERION_METHODS[number]; config?: unknown }[];
   selection?: { method: typeof SELECTION_METHODS[number]; rules?: string; metric?: string; direction?: "min" | "max" };
+  /** U-8 (provisional): optional per-task reservation limits, fixed at commitment. Absent means no limits. */
+  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number };
 }
 
 export interface InputDescriptor {
@@ -39,4 +42,6 @@ export interface CompetitiveTask {
   manifestHash: string | null;
   committedAt: string | null;
   inputs: InputDescriptor[];
+  lifecycle?: import("./lifecycle.ts").Lifecycle & { reward: { atomic: string; display: string; symbol: string; decimals: number } | null };
+  actions?: { edit: boolean; commit: boolean; fund: boolean; abandon: boolean; review: boolean; submissions: boolean };
 }

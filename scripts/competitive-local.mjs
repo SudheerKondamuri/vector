@@ -12,14 +12,19 @@ import solc from "solc";
 import { createPublicClient, createWalletClient, http, parseAbi } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { testPolicy } from "../lib/competitive/funding.ts";
+import { profileSetting, testPolicy } from "../lib/competitive/funding.ts";
 import { verifyMarketplace } from "../tests/support/competitive-workflow.mjs";
+import { verifyConcurrency } from "../tests/support/competitive-concurrency.mjs";
+import { verifyPhase2 } from "../tests/support/competitive-phase2.mjs";
+import { verifyPolicies } from "../tests/support/competitive-policies.mjs";
+import { rpcProxy } from "../tests/support/rpc-proxy.mjs";
 
 const run = promisify(execFile);
 const mode = process.argv[2] || "--serve";
 if (!["--serve", "--check", "--browser-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check]");
 const scratch = await mkdtemp(join(tmpdir(), "vector-competitive-"));
 const children = [];
+const proxies = [];
 let container;
 
 async function port() {
@@ -58,20 +63,24 @@ async function seed(database, accounts, password) {
   const db = new pg.Client({ connectionString: database });
   await db.connect();
   try {
-    const { rows: [{ payload }] } = await db.query("SELECT payload FROM vector_pilot_state WHERE id = 1");
-    if (payload.users.length) throw new Error("The demo database must be empty.");
+    // Accounts live in the relational identity tables (migration 011).
+    const { rows: [{ count }] } = await db.query("SELECT count(*)::int AS count FROM vector_accounts");
+    if (count) throw new Error("The demo database must be empty.");
     const time = new Date().toISOString();
     const salt = randomBytes(16).toString("hex");
     const derived = scryptSync(password, Buffer.from(salt, "hex"), 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
     const passwordHash = `scrypt$16384$8$1$${salt}$${derived.toString("hex")}`;
+    await db.query("BEGIN");
     for (const account of accounts) {
-      payload.users.push({ id: account.id, name: account.name, email: account.email, passwordHash,
-        role: account.name === "admin" ? "admin" : "member", createdAt: time, emailVerifiedAt: time });
-      payload.sessions.push({ userId: account.id, tokenHash: createHash("sha256").update(account.session).digest("hex"),
-        createdAt: time, expiresAt: new Date(Date.now() + 7200000).toISOString() });
+      await db.query(`INSERT INTO vector_accounts (id, name, email, created_at, password_hash, role, email_verified_at) VALUES ($1,$2,$3,$4,$5,$6,$4)`,
+        [account.id, account.name, account.email, time, passwordHash, account.name === "admin" ? "admin" : "member"]);
+      await db.query("INSERT INTO vector_account_sessions (token_hash, user_id, created_at, expires_at) VALUES ($1,$2,$3,$4)",
+        [createHash("sha256").update(account.session).digest("hex"), account.id, time, new Date(Date.now() + 7200000).toISOString()]);
     }
-    payload.reviewerGrants = ["fixture-primary", "fixture-backup"].map(userId => ({ userId, grantedBy: "fixture-admin", grantedAt: time }));
-    await db.query("UPDATE vector_pilot_state SET payload = $1 WHERE id = 1", [payload]);
+    for (const userId of ["fixture-primary", "fixture-backup"]) {
+      await db.query("INSERT INTO vector_reviewer_grants (user_id, granted_by, granted_at) VALUES ($1, 'fixture-admin', $2)", [userId, time]);
+    }
+    await db.query("COMMIT");
   } finally { await db.end(); }
 }
 
@@ -122,20 +131,29 @@ try {
 
   const environment = { ...process.env, DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_APP_ORIGIN: origin,
     SESSION_SECRET: randomBytes(32).toString("hex"), VECTOR_E2E_MODE: "true", VECTOR_ALLOW_JSON_TEST_STORAGE: "false",
-    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ ...testPolicy, tokenAddress, contractAddress }),
-    VECTOR_COMPETITIVE_RPC_URL: rpcUrl, NEXT_TELEMETRY_DISABLED: "1" };
-  const startWeb = (listenPort, appOrigin) => launch(process.execPath,
-    ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(listenPort)], { ...environment, VECTOR_APP_ORIGIN: appOrigin });
-  await startWeb(webPort, origin);
+    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicy, contractAddress, tokenAddress),
+    VECTOR_COMPETITIVE_RPC_URL: rpcUrl, NEXT_TELEMETRY_DISABLED: "1",
+    // node-test@1 runs submitted code only inside the isolated Docker sandbox. Pass a locally available image pinned by
+    // digest (VECTOR_SANDBOX_IMAGE=name@sha256:…) to enable it; without one, that criterion is unavailable.
+    ...(process.env.VECTOR_SANDBOX_IMAGE && !process.env.VECTOR_VERIFICATION_SANDBOX ? { VECTOR_VERIFICATION_SANDBOX: "docker" } : {}) };
+  const startWeb = (listenPort, appOrigin, rpc = rpcUrl) => launch(process.execPath,
+    ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(listenPort)],
+    { ...environment, VECTOR_APP_ORIGIN: appOrigin, VECTOR_COMPETITIVE_RPC_URL: rpc });
+  // Checks put each web process behind its own loopback RPC proxy so tests can slow one provider independently.
+  if (mode !== "--serve") proxies.push(await rpcProxy(rpcUrl), await rpcProxy(rpcUrl));
+  await startWeb(webPort, origin, proxies[0]?.url);
   await launch(process.execPath, ["worker/competitive.ts"], environment);
   await ready("the built Vector app", async () => (await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
   if (mode !== "--serve") {
     const otherPort = await port();
     const secondary = `http://127.0.0.1:${otherPort}`;
-    await startWeb(otherPort, secondary);
+    await startWeb(otherPort, secondary, proxies[1].url);
     await ready("second Vector process", async () => (await fetch(`${secondary}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
     const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database };
     const verified = await verifyMarketplace(context);
+    await verifyConcurrency({ ...context, proxies });
+    await verifyPhase2({ ...context, tokenAddress });
+    await verifyPolicies({ ...context, tokenAddress });
     if (mode === "--browser-check") {
       const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
       await verifyBrowser({ ...context, ...verified, password });
@@ -152,5 +170,6 @@ try {
   for (const child of children) if (child.pid && child.exitCode === null) {
     try { process.kill(-child.pid, "SIGTERM"); } catch { /* Already exited. */ }
   }
+  for (const proxy of proxies) await proxy.close().catch(() => undefined);
   if (container) await run("docker", ["stop", container]).catch(() => undefined);
 }

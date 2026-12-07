@@ -69,15 +69,17 @@ test("landing leads to real signup, session restoration, navigation and login", 
   await nav.getByRole("link", { name: "Marketplace" }).click();
   await expect(page.getByRole("heading", { name: "Marketplace", exact: true })).toBeVisible();
   await noOverflow(page);
-   await nav.getByRole("link", { name: "Pilot records" }).click();
-   await expect(page.getByRole("heading", { name: "Pilot records", exact: true })).toBeVisible();
-   await nav.getByRole("link", { name: "Network" }).click();
-   await expect(page.getByRole("heading", { name: /Work with a/ })).toBeVisible();
-   await expect(page.getByRole("tab", { name: /Find briefs/ })).toBeVisible();
-   await nav.getByRole("link", { name: "Profile" }).click();
-   await expect(page.getByRole("heading", { name: /Your profile/ })).toBeVisible();
-   await expect(page.getByRole("heading", { name: "API credentials", exact: true })).toBeVisible();
-   await nav.getByRole("link", { name: "Activity" }).click();
+  await nav.getByRole("link", { name: "Profile and access" }).click();
+  await expect(page.getByRole("heading", { name: /Your profile/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "API credentials", exact: true })).toBeVisible();
+  // Retired pilot surfaces stay reachable, read-only, from their own navigation group (Phase 2, B7).
+  const legacy = page.getByRole("navigation", { name: "Legacy pilot records" });
+  await legacy.getByRole("link", { name: "Pilot records" }).click();
+  await expect(page.getByRole("heading", { name: "Pilot records", exact: true })).toBeVisible();
+  await legacy.getByRole("link", { name: "Operator directory" }).click();
+  await expect(page.getByRole("heading", { name: /Work with a/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Find briefs/ })).toBeVisible();
+  await legacy.getByRole("link", { name: "Pilot activity" }).click();
   await expect(page.getByRole("heading", { name: "Work leaves a record." })).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
@@ -116,27 +118,26 @@ test("a verified account can recover access with an emailed single-use link", as
   await expect(page.getByRole("heading", { name: "From brief to proof." })).toBeVisible();
 });
 
-test("keeps a historical pilot draft readable with intake closed", async ({ page, request }) => {
-  await signup(page, request);
+test("keeps a historical pilot draft readable with intake closed", async ({ page }) => {
+  // The draft is seeded in playwright.config.ts for the seeded administrator, because legacy intake is closed. That seed is
+  // JSON storage; the M2 browser mode (VECTOR_M2_BROWSER_DATABASE_URL) runs the app on PostgreSQL, so this test runs in
+  // the default configuration only.
+  test.skip(Boolean(process.env.VECTOR_M2_BROWSER_DATABASE_URL), "The historical draft is seeded in JSON storage; this run uses PostgreSQL storage.");
+  await page.goto("/workspace");
   const origin = new URL(page.url()).origin;
-  const title = `Historical pilot record ${test.info().project.name}`;
-  const created = await page.request.post("/api/pilot/tasks", { headers: { origin }, data: {
-    title, description: "A historical reference draft retained for inspection.", fixture: "external",
-    repoUrl: "https://example.test/fixture", baseCommit: "a".repeat(40), target: "Example.target",
-    scopePaths: ["src/Example.sol"], constraints: "Preserve the brief.", minImprovementPct: 10,
-    deadline: new Date(Date.now() + 86400_000).toISOString(), maxSubmissions: 5, priceUsd: 100,
-    operatorRewardUsd: 50, paymentTerms: "Recorded separately.", reviewTerms: "Historical review.", inviteEmails: [],
-  } });
-  expect(created.status()).toBe(201);
-  const { task } = await created.json();
-  await page.goto(`/workspace?view=tasks&task=${task.id}`);
-  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await page.context().addCookies([{ name: "vector_pilot_session", value: e2eAdminSessionToken, url: origin }]);
+  const taskId = "4f1c8d2e-9a3b-4c5d-8e7f-0a1b2c3d4e5f";
+  await page.goto(`/workspace?view=tasks&task=${taskId}`);
+  await expect(page.getByRole("heading", { name: "Historical pilot record" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Publish task" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Submit patch" })).toHaveCount(0);
+  const refused = await page.request.post("/api/pilot/tasks", { headers: { origin }, data: {} });
+  expect(refused.status()).toBe(410);
+  expect((await refused.json()).code).toBe("legacy-retired");
   for (const action of ["publish", "reserve", "submissions"]) {
-    expect((await page.request.post(`/api/pilot/tasks/${task.id}/${action}`, { headers: { origin }, data: {} })).status()).toBe(410);
+    expect((await page.request.post(`/api/pilot/tasks/${taskId}/${action}`, { headers: { origin }, data: {} })).status()).toBe(410);
   }
-  const history = await page.request.get(`/api/pilot/tasks/${task.id}`);
+  const history = await page.request.get(`/api/pilot/tasks/${taskId}`);
   expect(history.ok()).toBe(true);
   expect((await history.json()).task.status).toBe("draft");
 });

@@ -7,15 +7,8 @@ export const TASK_FIELDS = ["title", "description", "fixture", "repoUrl", "baseC
 export const LEDGER_NUMBERS = ["serviceRevenueUsd", "operatorPaidUsd", "computeUsd", "supportUsd", "paymentFeesUsd", "platformMinutes", "platformHourlyUsd", "operatorComputeUsd", "operatorMinutes", "operatorHourlyUsd", "baselineMinutes", "setupMinutes", "reviewMinutes", "reworkMinutes"] as const;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new PilotError(400, "A JSON object is required.");
-  return value as Record<string, unknown>;
-}
-
-export function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): void {
-  const unknown = Object.keys(value).filter(key => !keys.includes(key));
-  if (unknown.length) throw new PilotError(400, "The request contains unsupported fields.", Object.fromEntries(unknown.map(key => [key, "Unsupported field."])));
-}
+import { object, onlyKeys } from "../platform/request.ts";
+export { object, onlyKeys };
 
 export function normalizedEmail(value: unknown): string | null {
   if (typeof value !== "string" || value.trim().length > 254 || !emailPattern.test(value.trim())) return null;

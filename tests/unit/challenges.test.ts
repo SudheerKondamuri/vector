@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { handleHistoricalFixture as handlePilotRequest } from "../support/legacy-pilot";
 import { getPilotStore } from "../../lib/pilot-server/store";
 
+// This suite exercises the retired legacy surface, so it re-enables legacy writes explicitly (see lib/platform/legacy.ts).
+process.env.VECTOR_LEGACY_WRITES = "enabled";
+
 const origin = "http://localhost:3000";
 const patch = "diff --git a/src/Target.sol b/src/Target.sol\n--- a/src/Target.sol\n+++ b/src/Target.sol\n@@ -1 +1 @@\n-contract Target {}\n+contract Target { uint256 value; }\n";
 const input = { title: "Challengeable task", description: "A public technical task with a bounded acceptance process.", fixture: "external", repoUrl: "https://example.com/repository", baseCommit: "a".repeat(40), target: "Target.run", scopePaths: ["src/Target.sol"], constraints: "Preserve behavior and ABI.", minImprovementPct: 10, deadline: new Date(Date.now() + 86_400_000).toISOString(), maxSubmissions: 5, priceUsd: 100, operatorRewardUsd: 50, paymentTerms: "Recorded separately.", reviewTerms: "Sponsor reviews the report.", inviteEmails: [] };

@@ -1,8 +1,10 @@
+import { isLegacyPilotWrite, legacyWritesEnabled, refuseLegacyWrite } from "../platform/legacy.ts";
 import { accessToken, createInvitation, e2eMailbox, forgotPassword, login, logout, logoutAll, register, resendVerification, resetPassword, sessionCookie, sessionUser, verifyEmail } from "./auth";
 import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access";
 import { requireMarketplace, authorizeExternalRoute, createApiToken, grantReviewer, listApiTokens, listReviewerGrants, revokeApiToken, revokeReviewer } from "./marketplace-access";
 import { requireSameOrigin } from "./origin";
-import { PilotError } from "./errors";
+import { clientAddress } from "../platform/request.ts";
+import { errorCode, PilotError } from "./errors";
 import { getPilotStore } from "./store";
 import { archiveTask, createTask, editTask, exportTask, getProfile, getTask, inspectMarketplaceTask, listTasks, marketplaceProfiles, openChallenge, recordReport, referenceBundle, releaseTaskReservation, reviewSubmission, submissionArtifact, submissionResult, taskMaterials, updateLedger, updateProfile, verifySubmission } from "./service";
 import { createEscrowIntent, getEscrow, recordChallengeTransaction, recordFinalization, recordFunding, recordReleaseRequest } from "./settlement";
@@ -92,6 +94,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     const parts = url.pathname.slice("/api/pilot/".length).replace(/\/$/, "").split("/");
     if (parts.some(part => !/^[a-zA-Z0-9_-]+$/.test(part))) throw new PilotError(404, "Endpoint not found.");
     const path = parts.join("/");
+    if (isLegacyPilotWrite(request.method, parts) && !legacyWritesEnabled()) refuseLegacyWrite("pilot");
     const token = accessToken(request);
     const external = Boolean(token && EXTERNAL_CREDENTIAL.test(token));
     const credential = await authorizeExternalRoute(token, marketplacePermission(request.method, parts));
@@ -122,7 +125,8 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (path === "auth/register" || path === "auth/login") {
       supportedMethod(request, ["POST"]);
-      const result = path === "auth/register" ? await register(value) : await login(value);
+      const source = clientAddress(request);
+      const result = path === "auth/register" ? await register(value, source) : await login(value, source);
       return json({ user: result.user }, path === "auth/register" ? 201 : 200, { "set-cookie": sessionCookie(request, result.token) });
     }
     if (path === "auth/logout") {
@@ -271,7 +275,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     throw new PilotError(404, "Endpoint not found.");
   } catch (error) {
-    if (error instanceof PilotError) return json({ error: error.message, ...(error.fields ? { fields: error.fields } : {}) }, error.status, error.retryAfter ? { "retry-after": String(error.retryAfter) } : {});
+    if (error instanceof PilotError) return json({ error: error.message, code: errorCode(error), ...(error.fields ? { fields: error.fields } : {}) }, error.status, error.retryAfter ? { "retry-after": String(error.retryAfter) } : {});
     // Never expose filesystem paths, credentials, verifier output, stack traces or unknown exception messages.
     return json({ error: "The pilot request could not be completed. Please try again." }, 500);
   }

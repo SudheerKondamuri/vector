@@ -9,6 +9,9 @@ import { handleVectorRequest } from "../../lib/vector/http";
 import { getPilotStore, sha256 } from "../../lib/pilot-server/store";
 import { runCli } from "../../cli/vector";
 
+// This suite exercises the retired legacy surface, so it re-enables legacy writes explicitly (see lib/platform/legacy.ts).
+process.env.VECTOR_LEGACY_WRITES = "enabled";
+
 const origin = "http://localhost:3000";
 let directory: string;
 const request = (path: string, method = "GET", body?: unknown, headers: HeadersInit = {}, api = "pilot", historical = false) => {

@@ -18,7 +18,12 @@ test("commits and abandons a private task without changing export bytes", async 
   await page.getByLabel("Challenge window (hours)").fill("48");
   await page.getByLabel("Primary reviewer").selectOption({ label: "Test Primary" });
   await page.getByLabel("Backup reviewer").selectOption({ label: "Test Backup" });
-  await page.getByLabel("Reward in token base units").fill("1000000");
+  // The reward is entered in display units and stored exactly in base units (6 decimals: 1 = 1000000).
+  await page.getByLabel(/^Reward \(/).fill("1");
+  await expect(page.getByText("Stored exactly as 1000000 base units.")).toBeVisible();
+  // Per-task participation limits (provisional policy per-task-reservation-limits@1), sealed at commitment.
+  await page.getByLabel("Reservations per account (optional)").fill("2");
+  await page.getByLabel("Cool-down after a release (minutes, optional)").fill("15");
   await page.getByLabel("Selection method").selectOption("sponsor-choice");
   await page.getByLabel("Selection rules").fill("Prefer complete and consistent records among eligible submissions.");
   await page.getByRole("button", { name: "Add deliverable" }).click();
@@ -31,7 +36,8 @@ test("commits and abandons a private task without changing export bytes", async 
   await page.getByRole("button", { name: "Attach input" }).click();
   await expect(page.getByRole("link", { name: "source.json" })).toBeVisible();
   await page.getByRole("button", { name: "Commit agreement" }).click();
-  await expect(page.getByText("Awaiting funding", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Committed, awaiting funding", { exact: true })).toBeVisible();
+  await expect(page.getByText("At most 2 per account · 15 min cool-down after a release")).toBeVisible();
   await expect(page.getByRole("button", { name: /publish|fund task|reserve/i })).toHaveCount(0);
 
   const exportLink = page.getByRole("link", { name: "Download manifest" });

@@ -8,6 +8,9 @@ test-results/
 .env*
 !.env.example
 !.env.production.example
+!.env.competitive.example
 .data/
 .vector/
 .next-dev/
+# Foundry cache when forge runs from the repository root
+/cache/

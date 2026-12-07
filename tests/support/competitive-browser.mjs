@@ -62,7 +62,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, first, scra
     await page.getByLabel("Challenge window (hours)").fill("1");
     await page.getByLabel("Primary reviewer").selectOption(primary.id);
     await page.getByLabel("Backup reviewer").selectOption(backup.id);
-    await page.getByLabel("Reward in token base units").fill("250000");
+    await page.getByLabel("Reward (TEST)").fill("0.25");
     await page.getByLabel("Selection method").selectOption("first-valid");
     await page.getByRole("button", { name: "Add deliverable" }).click();
     await page.getByLabel("Deliverable 1 name").fill("report.md");
@@ -115,6 +115,16 @@ export async function verifyBrowser({ origin, accounts, chain, task, first, scra
     }
     assert.deepEqual(errors, []);
     process.stdout.write(`M7 verified: browser login, draft, reviewer consent, actual wallet-signed local funding, reservation, upload, evidence and settled history at 390/768/1440px.\nScreenshots: ${output}\n`);
+  } catch (error) {
+    // Keep the failing screens and any visible error text, so a failure names its cause.
+    if (errors.length) process.stderr.write(`Page errors: ${errors.join(" | ").slice(0, 1200)}\n`);
+    let index = 0;
+    for (const context of contexts) for (const open of context.pages()) {
+      await open.screenshot({ path: `${output}/failure-${++index}.png`, fullPage: true }).catch(() => undefined);
+      const shown = await open.locator("[role=alert], .vp-error, .vp-notice-error").allInnerTexts().catch(() => []);
+      if (shown.length) process.stderr.write(`Page ${index} shows: ${shown.join(" | ").slice(0, 400)}\n`);
+    }
+    throw error;
   } finally {
     for (const context of contexts) await context.close();
     await browser.close();

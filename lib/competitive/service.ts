@@ -1,18 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { requireUser } from "../pilot-server/auth.ts";
-import { PilotError, unavailable } from "../pilot-server/errors.ts";
-import { hasReviewerGrant, requireMarketplace } from "../pilot-server/marketplace-access.ts";
+import { PilotError } from "../platform/errors.ts";
 import type { MarketplaceScope } from "../marketplace-access.ts";
-import { getPilotStore, poolFor, validateState } from "../pilot-server/store.ts";
-import { canonicalJson } from "../vector/canonical.ts";
+import { authorize, hasReviewerGrant, lookupToken, reviewerDirectory, type Actor, type Directory } from "./identity.ts";
+import { canonicalJson } from "../platform/canonical.ts";
 import { MAX_TASK_INPUT_BYTES, MAX_TASK_INPUTS, type AgreementDraft, type ArtifactFormat, type CompetitiveTask, type InputDescriptor } from "./types.ts";
-import { completeDraft, draftInput, settlementProfile } from "./validation.ts";
-import { chainTimes, fundingRecord, inspectChain, marketColumns, marketTables, type MarketTask } from "./funding.ts";
+import { checkCriterionInputs, completeDraft, draftInput, settlementProfile } from "./validation.ts";
+import { agreementPolicies } from "./policies.ts";
+import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
+import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
+import { chainAdmission, database } from "./admission.ts";
+import { chainChanged, chainView, inspectTasks, settleObservations, type ChainView, type Observation } from "./observation.ts";
 
 type TaskRow = Pick<CompetitiveTask, "id" | "revision" | "state" | "draft"> & { createdAt: Date };
-type Actor = ReturnType<typeof requireUser>;
-type AccountState = ReturnType<typeof validateState>;
+type AccountState = Directory;
 const taskColumns = 'id, revision, state, draft, created_at AS "createdAt"';
 const inputColumns = 'id, name, format, size_bytes AS "sizeBytes", digest AS sha256';
 
@@ -21,18 +22,13 @@ export async function transaction<T>(
   operation: (client: PoolClient, actor: Actor, accounts: AccountState) => Promise<T>,
   scope?: MarketplaceScope,
 ): Promise<T> {
-  if (!("postgres" in getPilotStore()) || !process.env.DATABASE_URL) {
-    throw new PilotError(503, "Competitive drafts require PostgreSQL with current migrations.");
-  }
+  const pool = database();
   let client: PoolClient | undefined;
   try {
-    client = await poolFor(process.env.DATABASE_URL).connect();
+    client = await pool.connect();
     await client.query("BEGIN");
-    const account = await client.query("SELECT payload FROM vector_pilot_state WHERE id = 1 FOR SHARE");
-    if (!account.rowCount) throw unavailable();
-    const accounts = validateState(account.rows[0].payload);
-    const actor = scope ? requireMarketplace(accounts, token, scope).user : requireUser(accounts, token);
-    if (!actor.emailVerified) throw new PilotError(403, "Verify your email to manage competitive tasks.");
+    const actor = authorize(await lookupToken(client, token, true), scope);
+    const accounts = await reviewerDirectory(client, true);
     const result = await operation(client, actor, accounts);
     await client.query("COMMIT");
     return result;
@@ -43,6 +39,70 @@ export async function transaction<T>(
   } finally {
     client?.release();
   }
+}
+
+
+/** Chain reads bound to one task, prepared before its locking transaction began. */
+export interface TaskChain<P> {
+  /** The validated, recorded observation for the task's funding intent, or null when the task has none. */
+  observe(client: PoolClient, task: MarketTask): Promise<Observation | null>;
+  /** The operation-specific chain data prepared before the transaction. */
+  prepared(): P;
+}
+
+type Prepare<P> = (task: MarketTask, observation: Observation | null, context: { actor: Actor; view: () => Promise<ChainView> }) => Promise<P>;
+
+/**
+ * Runs `operation` in the same locking transaction as `transaction`, after doing its chain I/O without any database lock.
+ * Phase one authenticates against an unlocked account snapshot so anonymous callers cause no RPC, reads the task row
+ * without locking it, then performs every RPC read. RPC failures are captured and only thrown where the operation asks
+ * for chain data, so authorization and validation errors keep their original precedence. Phase two re-authenticates,
+ * re-reads and locks what it writes, and accepts the prepared observation only if no conflicting one was recorded since.
+ */
+export async function chainTransaction<T, P = undefined>(
+  token: string | undefined,
+  options: { scope?: MarketplaceScope; taskId: string; prepare?: Prepare<P>; readOnly?: boolean },
+  operation: (client: PoolClient, actor: Actor, accounts: AccountState, chain: TaskChain<P>) => Promise<T>,
+): Promise<T> {
+  const admission = await chainAdmission(token);
+  const actor = authorize(admission.lookup, options.scope);
+  let snapshot: MarketTask | undefined;
+  try {
+    snapshot = (await database().query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = $1`, [options.taskId])).rows[0];
+  } catch { throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations."); }
+  let observed: Observation | PilotError | null = null;
+  let prepared: { value: P } | { error: unknown } | null = null;
+  if (snapshot?.state === "committed") {
+    if (fundingRecord(snapshot)) observed = (await inspectTasks([snapshot], admission.notBefore)).get(snapshot.id) ?? null;
+    if (options.prepare) {
+      try {
+        const observation = observed instanceof PilotError ? null : observed;
+        prepared = { value: await options.prepare(snapshot, observation, { actor, view: () => chainView(snapshot!.profile, admission.notBefore) }) };
+      } catch (error) { prepared = { error }; }
+    }
+  }
+  let settled: Promise<Observation | null> | undefined;
+  const chain: TaskChain<P> = {
+    observe(client, task) {
+      settled ??= (async () => {
+        // Funding rows are immutable, so the only possible change is a funding intent created by a concurrent request.
+        if (task.escrowKey !== (snapshot?.escrowKey ?? null)) throw chainChanged();
+        if (!task.escrowKey) return null;
+        if (observed instanceof PilotError) throw observed;
+        if (!observed) throw chainChanged();
+        const conflicts = await settleObservations(client, admission.ticket, [{ taskId: task.id, observation: observed }], !options.readOnly);
+        if (conflicts.size) throw chainChanged();
+        return observed;
+      })();
+      return settled;
+    },
+    prepared() {
+      if (!prepared) throw chainChanged();
+      if ("error" in prepared) throw prepared.error;
+      return prepared.value;
+    },
+  };
+  return transaction(token, (client, current, accounts) => operation(client, current, accounts, chain), options.scope);
 }
 
 async function taskFor(client: PoolClient, id: string, owner: string, lock = false): Promise<TaskRow> {
@@ -57,11 +117,14 @@ async function inputList(client: PoolClient, taskId: string) {
 
 async function detail(client: PoolClient, task: TaskRow): Promise<CompetitiveTask> {
   const manifest = await client.query<{ digest: string; committed_at: Date }>("SELECT digest, committed_at FROM vector_competitive_manifests WHERE task_id = $1", [task.id]);
+  const { rows: [status] } = await client.query<LifecycleRow>(`SELECT t.state, t.draft, ${lifecycleColumns} FROM vector_competitive_tasks t WHERE t.id = $1`, [task.id]);
+  const lifecycle = lifecycleOf(status);
   return {
     ...task, createdAt: task.createdAt.toISOString(),
     manifestHash: manifest.rows[0]?.digest ?? null,
     committedAt: manifest.rows[0]?.committed_at.toISOString() ?? null,
     inputs: await inputList(client, task.id),
+    lifecycle, actions: sponsorActions(lifecycle.phase),
   };
 }
 
@@ -76,15 +139,21 @@ function editable(task: TaskRow, revision: number) {
 
 export function listTasks(token?: string) {
   return transaction(token, async (client, actor, accounts) => {
-    const items = await client.query<Pick<TaskRow, "id" | "state"> & { title: string | null }>(
-      "SELECT id, state, draft->>'title' AS title FROM vector_competitive_tasks WHERE owner_id = $1 ORDER BY created_at DESC, id", [actor.id],
+    const rows = await client.query<Pick<TaskRow, "id" | "state" | "createdAt"> & LifecycleRow & { title: string | null; submissions: number }>(
+      `SELECT t.id, t.state, t.draft, t.draft->>'title' AS title, t.created_at AS "createdAt", ${lifecycleColumns},
+        (SELECT count(*)::int FROM vector_competitive_submissions s WHERE s.task_id = t.id) AS submissions
+       FROM vector_competitive_tasks t WHERE t.owner_id = $1 ORDER BY t.created_at DESC, t.id`, [actor.id],
     );
+    const items = { rows: rows.rows.map(({ id, state, title, createdAt, submissions, ...row }) => {
+      const lifecycle = lifecycleOf({ ...row, state });
+      return { id, state, title, createdAt, submissions, lifecycle, actions: sponsorActions(lifecycle.phase) };
+    }) };
     let settlementReady = false;
     try { settlementReady = Boolean(settlementProfile()); }
     catch (error) { if (!(error instanceof PilotError)) throw error; }
     return {
-      tasks: items.rows, settlementReady,
-      reviewers: accounts.users.filter(user => user.id !== actor.id && hasReviewerGrant(accounts, user.id)).map(({ id, name }) => ({ id, name })),
+      tasks: items.rows, settlementReady, token: tokenDisplay(),
+      reviewers: [...accounts].filter(([id]) => id !== actor.id).map(([id, name]) => ({ id, name })),
     };
   });
 }
@@ -156,16 +225,20 @@ export function commitDraft(id: string, revision: number, token?: string) {
       if (id === actor.id || !hasReviewerGrant(accounts, id)) throw new PilotError(409, "Each reviewer must hold an active grant and be independent of the sponsor.");
       return id;
     };
-    const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, ...agreement } = terms;
+    const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = terms;
+    const inputs = await inputList(client, id);
+    checkCriterionInputs(agreement.criteria, inputs);
     const manifest = canonicalJson({
       schemaVersion: 2,
       taskId: id,
       sponsorId: actor.id,
       ...agreement,
-      inputs: await inputList(client, id),
+      inputs,
       selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
       review: { reviewHours, challengeHours, primaryReviewerId: reviewer(primaryReviewerId), backupReviewerId: reviewer(backupReviewerId) },
       settlement,
+      // Provisional MVP policies, fixed with the agreement. See lib/competitive/policies.ts.
+      policies: agreementPolicies(terms),
     });
     await client.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest, "utf8")]);
     return detail(client, await taskFor(client, id, actor.id));
@@ -173,14 +246,14 @@ export function commitDraft(id: string, revision: number, token?: string) {
 }
 
 export function abandonCommitment(id: string, token?: string) {
-  return transaction(token, async (client, actor) => {
+  return chainTransaction(token, { taskId: id }, async (client, actor, _accounts, chain) => {
     const task = await taskFor(client, id, actor.id, true);
     if (task.state === "abandoned") return detail(client, task);
     if (task.state !== "committed") throw new PilotError(409, "Only an unfunded commitment can be abandoned.");
     const { rows: [market] } = await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id=$1`, [id]);
     const intent = market && fundingRecord(market);
     if (intent) {
-      const observation = await inspectChain(market, intent);
+      const observation = (await chain.observe(client, market))!;
       if (observation.recorded || observation.timestamp < chainTimes(task.draft).submissionEnd) {
         throw new PilotError(409, "A funding plan exists. Abandonment needs a confirmed elapsed submission deadline with no deposit.");
       }

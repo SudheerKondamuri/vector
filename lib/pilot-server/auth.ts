@@ -5,7 +5,8 @@ import { audit, getPilotStore, sha256, type OutboxMessage, type PilotState, type
 import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
 import { credentials } from "./validation.ts";
 
-export const SESSION_COOKIE = "vector_pilot_session";
+import { SESSION_COOKIE, accessToken, cookieToken } from "../platform/request.ts";
+export { SESSION_COOKIE, accessToken, cookieToken };
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const ATTEMPT_WINDOW = 15 * 60 * 1000;
 const TOKEN_SECONDS = 60 * 60;
@@ -101,19 +102,6 @@ function actionPassword(value: unknown): { token: string; password: string } {
   return { token: input.token, password: input.password };
 }
 
-export function cookieToken(request: Request): string | undefined {
-  const value = request.headers.get("cookie")?.split(";").map(part => part.trim()).find(part => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
-  return value && /^[a-zA-Z0-9_-]{43}$/.test(value) ? value : undefined;
-}
-
-export function accessToken(request: Request): string | undefined {
-  const authorization = request.headers.get("authorization");
-  if (authorization === null) return cookieToken(request);
-  const bearer = /^Bearer (\S+)$/i.exec(authorization)?.[1];
-  if (!bearer || !EXTERNAL_CREDENTIAL.test(bearer)) throw new PilotError(401, "Use a valid restricted marketplace credential.");
-  return bearer;
-}
-
 export function sessionUser(state: PilotState, token?: string): PilotUser | null {
   if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
   const session = state.sessions.find(item => item.tokenHash === sha256(token) && Date.parse(item.expiresAt) > Date.now());
@@ -142,30 +130,56 @@ function newSession(state: PilotState, user: PilotUser): string {
   return token;
 }
 
-/** Persist throttle counters before any expensive password work; neither client IP headers nor memory resets bypass them. */
-async function reserveAttempt(operation: "login" | "register", email: string): Promise<void> {
+type Bucket = readonly [label: string, limit: number, windowMs: number];
+
+/**
+ * Throttle buckets for one sign-in or registration attempt.
+ *
+ * No bucket shared by every visitor can be exhausted cheaply, so one source's failures cannot lock everyone out.
+ * A single targeted account can still be locked for a window: by 8 failures from anywhere when no trusted proxy is
+ * configured, or by 40 failures spread over at least 5 sources behind one. Removing that needs a second factor such
+ * as emailed unlock links or a challenge. `source` is the client address from a trusted proxy (`clientAddress`),
+ * or null when none is configured; forwarding headers are never trusted otherwise.
+ * - With a source: per source and account (stops guessing from one place), per account (caps guessing spread over
+ *   many sources) and per source (stops one place spraying many accounts).
+ * - Without a source: per account only.
+ * - Always: a flood backstop per minute. It bounds password-hashing work and stored counters, and it is set high enough
+ *   that reaching it takes a sustained flood rather than a handful of requests.
+ */
+export function attemptBuckets(operation: "login" | "register", email: string, source: string | null): Bucket[] {
+  const minute = 60_000;
+  if (operation === "login") return source
+    ? [[`login:pair:${source}:${email}`, 8, ATTEMPT_WINDOW], [`login:account:${email}`, 40, ATTEMPT_WINDOW], [`login:source:${source}`, 60, ATTEMPT_WINDOW], ["login:flood", 300, minute]]
+    : [[`login:account:${email}`, 8, ATTEMPT_WINDOW], ["login:flood", 300, minute]];
+  return source
+    ? [[`register:account:${email}`, 8, ATTEMPT_WINDOW], [`register:source:${source}`, 30, ATTEMPT_WINDOW], ["register:flood", 120, minute]]
+    : [[`register:account:${email}`, 8, ATTEMPT_WINDOW], ["register:flood", 120, minute]];
+}
+
+/** Persist throttle counters before any expensive password work; neither forged headers nor memory resets bypass them. */
+async function reserveAttempt(operation: "login" | "register", email: string, source: string | null): Promise<void> {
   const blocked = await getPilotStore().mutate(state => {
     const now = Date.now();
     state.attempts = state.attempts.filter(attempt => Date.parse(attempt.resetAt) > now);
-    const buckets = [[`${operation}:account:${email}`, 8], [`${operation}:global`, operation === "register" ? 30 : 60]] as const;
+    const buckets = attemptBuckets(operation, email, source);
     for (const [label, limit] of buckets) {
       const found = state.attempts.find(attempt => attempt.key === sha256(label));
       if (found && found.count >= limit) return Math.max(1, Math.ceil((Date.parse(found.resetAt) - now) / 1000));
     }
-    for (const [label] of buckets) {
+    for (const [label, , windowMs] of buckets) {
       const key = sha256(label);
       const found = state.attempts.find(attempt => attempt.key === key);
       if (found) found.count++;
-      else state.attempts.push({ key, count: 1, resetAt: new Date(now + ATTEMPT_WINDOW).toISOString() });
+      else state.attempts.push({ key, count: 1, resetAt: new Date(now + windowMs).toISOString() });
     }
     return 0;
   });
   if (blocked) throw new PilotError(429, "Too many sign-in attempts. Try again later.", undefined, blocked);
 }
 
-export async function register(value: unknown): Promise<{ user: PilotUser; token: string }> {
+export async function register(value: unknown, source: string | null = null): Promise<{ user: PilotUser; token: string }> {
   const input = credentials(value, true);
-  await reserveAttempt("register", input.email);
+  await reserveAttempt("register", input.email, source);
   if (inviteOnly()) {
     const invitation = input.invitationToken ? (await getPilotStore().read()).invitations.find(item => item.email === input.email && item.tokenHash === sha256(input.invitationToken!) && !item.usedAt && Date.parse(item.expiresAt) > Date.now()) : undefined;
     if (!invitation) throw new PilotError(403, "This account requires a valid invitation.");
@@ -190,9 +204,9 @@ export async function register(value: unknown): Promise<{ user: PilotUser; token
   });
 }
 
-export async function login(value: unknown): Promise<{ user: PilotUser; token: string }> {
+export async function login(value: unknown, source: string | null = null): Promise<{ user: PilotUser; token: string }> {
   const input = credentials(value, false);
-  await reserveAttempt("login", input.email);
+  await reserveAttempt("login", input.email, source);
   const state = await getPilotStore().read();
   const stored = state.users.find(user => user.email === input.email);
   const matches = await passwordMatches(input.password, stored?.passwordHash);
