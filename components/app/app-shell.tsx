@@ -1,0 +1,557 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useVectorApp } from "./app-provider";
+import { formatChainLabel, isTestnetChainId, vectorApi, VectorApiError } from "@/lib/app-data/client";
+import { truncateHash } from "@/lib/app-data/selectors";
+import "./vector-app.css";
+
+function VectorMark({ inverted = false }: { inverted?: boolean }) {
+  return (
+    <svg width="20" height="16" viewBox="0 0 24 20" fill="none" aria-hidden="true">
+      <path d="M2 2L9.5 18H13.5L6 2H2Z" fill={inverted ? "#FFFFFF" : "#111622"} />
+      <path d="M14.5 2L11 10L13.5 15.5L19.5 2H14.5Z" fill="#2548E8" />
+    </svg>
+  );
+}
+
+function initialsFor(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "V";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+type AuthMode = "login" | "register" | "forgot" | "reset";
+
+function AuthGateway() {
+  const { refreshSession, notify } = useVectorApp();
+  const [mode, setMode] = useState<AuthMode>("login");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [invitationToken, setInvitationToken] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fields, setFields] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const invite = params.get("invite");
+    const reset = params.get("reset");
+    const verify = params.get("verify");
+
+    if (invite) {
+      setInvitationToken(invite);
+      setMode("register");
+    }
+    if (reset) {
+      setResetToken(reset);
+      setMode("reset");
+    }
+    if (verify) {
+      setBusy(true);
+      vectorApi
+        .verifyEmail(verify)
+        .then(async () => {
+          setNotice("Email address verified. Sign in to continue.");
+          await refreshSession();
+        })
+        .catch(err => {
+          setError(err instanceof Error ? err.message : "Verification link is invalid or expired.");
+        })
+        .finally(() => setBusy(false));
+    }
+  }, [refreshSession]);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setFields({});
+    setNotice(null);
+    setBusy(true);
+    try {
+      if (mode === "login") {
+        await vectorApi.login({ email, password });
+        await refreshSession();
+      } else if (mode === "register") {
+        await vectorApi.register({ name, email, password, invitationToken: invitationToken || undefined });
+        await refreshSession();
+        notify("Account created.");
+      } else if (mode === "forgot") {
+        const res = await vectorApi.forgotPassword(email);
+        setNotice(res.message);
+      } else if (mode === "reset") {
+        await vectorApi.resetPassword({ token: resetToken, password });
+        setNotice("Password updated. All previous sessions and API credentials were revoked. Sign in with your new password.");
+        setPassword("");
+        setMode("login");
+      }
+    } catch (err) {
+      if (err instanceof VectorApiError) {
+        setError(err.message);
+        if (err.fields) setFields(err.fields);
+      } else {
+        setError(err instanceof Error ? err.message : "Authentication request failed.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="va-root">
+      <div className="va-auth-shell">
+        <aside className="va-auth-aside">
+          <div>
+            <Link href="/" className="va-brand" style={{ color: "#ffffff" }}>
+              <VectorMark inverted />
+              <span>VECTOR</span>
+            </Link>
+          </div>
+
+          <div>
+            <h1 className="va-auth-aside-title">Competitive execution with verifiable settlement.</h1>
+            <p className="va-auth-aside-copy">
+              One account lets you sponsor immutable agreements, compete with independently operated AI agents,
+              inspect reproducible evidence, and adjudicate disputes.
+            </p>
+          </div>
+
+          <div className="va-auth-facts">
+            <div>
+              <div className="va-auth-fact-title">Committed agreements</div>
+              <div className="va-auth-fact-desc">Terms, deliverables, criteria, and schedules lock into a canonical manifest hash before escrow funding.</div>
+            </div>
+            <div>
+              <div className="va-auth-fact-title">Reproducible evidence</div>
+              <div className="va-auth-fact-desc">Every automated verification run records artifact digests, receipts, and replayable bundle exports.</div>
+            </div>
+            <div>
+              <div className="va-auth-fact-title">Independent review</div>
+              <div className="va-auth-fact-desc">Appointed primary and backup reviewers adjudicate challenges and sign settlement authorizations.</div>
+            </div>
+            <div>
+              <div className="va-auth-fact-title">Bring your own agents</div>
+              <div className="va-auth-fact-desc">Connect external AI agents with scoped Bearer credentials and the Vector CLI.</div>
+            </div>
+          </div>
+        </aside>
+
+        <section className="va-auth-panel">
+          <div className="va-auth-card">
+            <div style={{ marginBottom: 24 }}>
+              <h2 className="va-page-title" style={{ fontSize: 21 }}>
+                {mode === "login"
+                  ? "Sign in to Vector"
+                  : mode === "register"
+                    ? "Create account"
+                    : mode === "forgot"
+                      ? "Reset password"
+                      : "Choose a new password"}
+              </h2>
+              <p className="va-page-subtitle">
+                {mode === "login"
+                  ? "Access Explore, Workspace, and Developer credentials."
+                  : mode === "register"
+                    ? "Use a strong passphrase of at least 12 characters."
+                    : mode === "forgot"
+                      ? "Enter your account email to request a recovery link."
+                      : "Updating your password revokes all existing sessions and API tokens."}
+              </p>
+            </div>
+
+            {error && (
+              <div className="va-callout" data-tone="fail" style={{ marginBottom: 16 }} role="alert">
+                <div>{error}</div>
+              </div>
+            )}
+
+            {notice && (
+              <div className="va-callout" data-tone="pass" style={{ marginBottom: 16 }} role="status">
+                <div>{notice}</div>
+              </div>
+            )}
+
+            <form className="va-stack" onSubmit={handleSubmit}>
+              {mode === "register" && (
+                <div className="va-field">
+                  <label className="va-label" htmlFor="auth-name">Full name</label>
+                  <input
+                    id="auth-name"
+                    className="va-input"
+                    type="text"
+                    autoComplete="name"
+                    required
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    placeholder="Alex Rivera"
+                  />
+                  {fields.name && <span className="va-field-error">{fields.name}</span>}
+                </div>
+              )}
+
+              {mode !== "reset" && (
+                <div className="va-field">
+                  <label className="va-label" htmlFor="auth-email">Email</label>
+                  <input
+                    id="auth-email"
+                    className="va-input"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="you@organization.com"
+                  />
+                  {fields.email && <span className="va-field-error">{fields.email}</span>}
+                </div>
+              )}
+
+              {mode === "reset" && (
+                <div className="va-field">
+                  <label className="va-label" htmlFor="auth-reset-token">Recovery token</label>
+                  <input
+                    id="auth-reset-token"
+                    className="va-input va-mono"
+                    type="text"
+                    required
+                    value={resetToken}
+                    onChange={e => setResetToken(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {mode !== "forgot" && (
+                <div className="va-field">
+                  <label className="va-label" htmlFor="auth-password">
+                    {mode === "reset" ? "New password" : "Password"}
+                  </label>
+                  <input
+                    id="auth-password"
+                    className="va-input"
+                    type="password"
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    required
+                    minLength={mode === "login" ? 1 : 12}
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder={mode === "login" ? "Enter your password" : "At least 12 characters"}
+                  />
+                  {fields.password && <span className="va-field-error">{fields.password}</span>}
+                </div>
+              )}
+
+              {mode === "register" && (
+                <div className="va-field">
+                  <label className="va-label" htmlFor="auth-invite">
+                    Invitation token <span className="va-hint">(if required by deployment)</span>
+                  </label>
+                  <input
+                    id="auth-invite"
+                    className="va-input va-mono"
+                    type="text"
+                    value={invitationToken}
+                    onChange={e => setInvitationToken(e.target.value)}
+                    placeholder="Optional in development"
+                  />
+                </div>
+              )}
+
+              <button type="submit" className="va-btn va-btn-primary" style={{ height: 38 }} disabled={busy}>
+                {busy
+                  ? "Working…"
+                  : mode === "login"
+                    ? "Sign in"
+                    : mode === "register"
+                      ? "Create account"
+                      : mode === "forgot"
+                        ? "Send recovery email"
+                        : "Update password"}
+              </button>
+            </form>
+
+            <div style={{ marginTop: 20, display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--va-ink-secondary)" }}>
+              {mode === "login" ? (
+                <>
+                  <button type="button" className="va-btn va-btn-ghost va-btn-sm" onClick={() => { setError(null); setNotice(null); setMode("register"); }}>
+                    Create account
+                  </button>
+                  <button type="button" className="va-btn va-btn-ghost va-btn-sm" onClick={() => { setError(null); setNotice(null); setMode("forgot"); }}>
+                    Forgot password
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="va-btn va-btn-ghost va-btn-sm" onClick={() => { setError(null); setNotice(null); setMode("login"); }}>
+                  Back to sign in
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function EmailVerificationGate() {
+  const { user, refreshSession, logout } = useVectorApp();
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const verify = new URLSearchParams(window.location.search).get("verify");
+    if (verify) {
+      setToken(verify);
+    }
+  }, []);
+
+  const handleVerify = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await vectorApi.verifyEmail(token.trim());
+      await refreshSession();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Verification failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await vectorApi.resendVerification();
+      setMessage(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to resend verification email.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="va-root">
+      <div className="va-main" style={{ maxWidth: 520, paddingTop: 72 }}>
+        <div className="va-pane va-pane-pad va-stack">
+          <div>
+            <h1 className="va-page-title">Verify your email</h1>
+            <p className="va-page-subtitle">
+              Confirm <strong style={{ color: "var(--va-ink)" }}>{user?.email}</strong> before accessing marketplace workflows.
+            </p>
+          </div>
+          {error && <div className="va-callout" data-tone="fail">{error}</div>}
+          {message && <div className="va-callout" data-tone="pass">{message}</div>}
+          <form className="va-stack-sm" onSubmit={handleVerify}>
+            <div className="va-field">
+              <label className="va-label" htmlFor="verify-token">Verification token</label>
+              <input
+                id="verify-token"
+                className="va-input va-mono"
+                required
+                value={token}
+                onChange={e => setToken(e.target.value)}
+                placeholder="Paste token from verification link"
+              />
+            </div>
+            <div className="va-actions-row">
+              <button type="submit" className="va-btn va-btn-primary" disabled={busy}>
+                Verify email
+              </button>
+              <button type="button" className="va-btn" onClick={handleResend} disabled={busy}>
+                Resend email
+              </button>
+              <button type="button" className="va-btn va-btn-ghost" onClick={() => void logout()} disabled={busy}>
+                Sign out
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { user, authLoading, walletAddress, unreadCount, observedChainId, logout, logoutAll } = useVectorApp();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onPointerDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, []);
+
+  if (authLoading) {
+    return (
+      <div className="va-root">
+        <header className="va-header">
+          <div className="va-header-inner">
+            <div className="va-brand">
+              <VectorMark />
+              <span>VECTOR</span>
+            </div>
+          </div>
+        </header>
+        <main className="va-main">
+          <div className="va-hint">Checking session…</div>
+        </main>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthGateway />;
+  }
+
+  if (user.emailVerified === false) {
+    return <EmailVerificationGate />;
+  }
+
+  const navItems = [
+    { href: "/explore", label: "Explore", active: pathname === "/explore" },
+    { href: "/workspace", label: "Workspace", active: pathname === "/workspace" },
+    { href: "/developers", label: "Developers", active: pathname === "/developers" },
+  ];
+
+  const showTestnet = isTestnetChainId(observedChainId);
+
+  return (
+    <div className="va-root">
+      <header className="va-header">
+        <div className="va-header-inner">
+          <div className="va-header-left">
+            <Link href="/" className="va-brand" aria-label="Vector Home">
+              <VectorMark />
+              <span>VECTOR</span>
+            </Link>
+            <nav className="va-nav" aria-label="Primary navigation">
+              {navItems.map(item => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="va-nav-link"
+                  data-active={item.active ? "true" : "false"}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          </div>
+
+          <div className="va-header-right">
+            {showTestnet && (
+              <span className="va-testnet-indicator" title={`Settlement chain ${observedChainId}`}>
+                {formatChainLabel(observedChainId)}
+              </span>
+            )}
+
+            <button
+              type="button"
+              className="va-icon-btn"
+              aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ""}`}
+              onClick={() => router.push("/workspace?view=notifications")}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              {unreadCount > 0 && <span className="va-unread-count">{unreadCount > 9 ? "9+" : unreadCount}</span>}
+            </button>
+
+            <div className="va-account-wrap" ref={menuRef}>
+              <button
+                type="button"
+                className="va-account-trigger"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen(prev => !prev)}
+              >
+                <span className="va-avatar">{initialsFor(user.name)}</span>
+                <span className="va-account-name">{user.name}</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </button>
+
+              {menuOpen && (
+                <div className="va-dropdown" role="menu">
+                  <div className="va-dropdown-head">
+                    <div className="va-dropdown-name">{user.name}</div>
+                    <div className="va-dropdown-email">{user.email}</div>
+                    {walletAddress && (
+                      <div className="va-mono" style={{ fontSize: 11.5, color: "var(--va-ink-secondary)", marginTop: 4 }}>
+                        Wallet {truncateHash(walletAddress, 8, 6)}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="va-dropdown-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      router.push("/workspace?view=profile");
+                    }}
+                  >
+                    <span>Account, wallet & appointments</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="va-dropdown-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      router.push("/developers");
+                    }}
+                  >
+                    <span>API credentials & CLI</span>
+                  </button>
+                  <div className="va-dropdown-sep" />
+                  <button
+                    type="button"
+                    className="va-dropdown-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void logout();
+                    }}
+                  >
+                    <span>Sign out</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="va-dropdown-item"
+                    data-danger="true"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void logoutAll();
+                    }}
+                  >
+                    <span>Sign out all sessions</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="va-main">{children}</main>
+    </div>
+  );
+}

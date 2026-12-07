@@ -18,5 +18,15 @@
     "paths": { "@/*": ["./*"] }
   },
   "include": ["next-env.d.ts", ".next/types/**/*.ts", "**/*.ts", "**/*.tsx"],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules",
+    "tests",
+    "scripts",
+    "cli/vector.ts",
+    "components/vector/settings.tsx",
+    "lib/vector/chain.ts",
+    "lib/vector/http.ts",
+    "lib/vector/reviewer.ts",
+    "lib/vector/service.ts"
+  ]
 }

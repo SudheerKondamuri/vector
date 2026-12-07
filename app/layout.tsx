@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { IBM_Plex_Mono, Instrument_Serif, Inter } from 'next/font/google';
+import { IBM_Plex_Mono, Instrument_Serif, Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 
 const instrumentSerif = Instrument_Serif({
@@ -14,6 +14,13 @@ const inter = Inter({
   subsets: ['latin'],
   weight: ['400', '500', '600'],
   variable: '--font-vec-sans',
+  display: 'swap',
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['500', '600', '700'],
+  variable: '--font-vec-app',
   display: 'swap',
 });
 
@@ -40,7 +47,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html
       lang="en"
-      className={`${instrumentSerif.variable} ${inter.variable} ${ibmPlexMono.variable}`}
+      className={`${instrumentSerif.variable} ${inter.variable} ${plusJakartaSans.variable} ${ibmPlexMono.variable}`}
     >
       <body>{children}</body>
     </html>

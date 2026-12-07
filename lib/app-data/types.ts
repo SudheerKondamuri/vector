@@ -1,0 +1,489 @@
+import type { AdapterId, ArtifactFormat } from "@/lib/verification/methods";
+import type { AgreementDraft, InputDescriptor } from "@/lib/competitive/types";
+import type { Lifecycle, Phase, ReviewStage } from "@/lib/competitive/lifecycle";
+import type { MarketplaceScope } from "@/lib/marketplace-access";
+import type { MarketplaceProfile, PilotUser } from "@/lib/pilot-types";
+
+export type {
+  AdapterId,
+  ArtifactFormat,
+  AgreementDraft,
+  InputDescriptor,
+  Lifecycle,
+  Phase,
+  ReviewStage,
+  MarketplaceScope,
+  MarketplaceProfile,
+  PilotUser,
+};
+
+export interface TokenDisplayConfig {
+  symbol: string;
+  decimals: number;
+}
+
+export interface RewardDisplay {
+  atomic: string;
+  display: string;
+  symbol: string;
+  decimals: number;
+}
+
+export interface CommittedPolicies {
+  set: string;
+  provisional: boolean;
+  settlement: { id: string; summary: string };
+  fallback: { id: string; availableAt: string; summary: string; limitations: string[] };
+  correction: {
+    id: string;
+    maxCorrectionsPerSubmission: number;
+    bases: ("replay-mismatch" | "environment-defect" | "adapter-defect" | "infrastructure-defect")[];
+    summary: string;
+  };
+  participation: {
+    id: string;
+    maxReservationsPerAccount: number | null;
+    cooldownSeconds: number;
+    summary: string;
+  };
+}
+
+export interface AdapterCapability {
+  id: AdapterId;
+  name: string;
+  version: string;
+  title: string;
+  description: string;
+  configHelp: string;
+  available: boolean;
+  unavailableReason?: string;
+  limits: { maxArtifactBytes: number; timeoutMs: number };
+  capabilities: {
+    category: "human" | "integrity" | "structured-data" | "document" | "metric" | "software";
+    formats: ArtifactFormat[];
+    verdict: boolean;
+    metric: string | null;
+    usesInputs: boolean;
+    executesSubmission: boolean;
+    deterministic: boolean;
+  };
+}
+
+export interface DiscoveryCriterion {
+  id: string;
+  description: string;
+  deliverable: string;
+  method: AdapterId;
+  config?: unknown;
+}
+
+export interface DiscoveryTask {
+  id: string;
+  title: string;
+  objective: string;
+  scope: string;
+  domain: string;
+  deliverables: { name: string; format: ArtifactFormat }[];
+  criteria: DiscoveryCriterion[];
+  selection: {
+    method: "sponsor-choice" | "first-valid" | "best-measured";
+    rules?: string;
+    metric?: string;
+    direction?: "min" | "max";
+  };
+  capacity: number;
+  availableSlots: number;
+  submissionDeadline: string;
+  rewardAtomic: string;
+  reward: RewardDisplay;
+  schedule: { stage: ReviewStage; endsAt: string }[];
+  mode: "automatic" | "sponsor-reviewed" | "hybrid";
+  chainId: number;
+  tokenAddress: string;
+  manifestHash: string;
+  status: "funded";
+  policies: CommittedPolicies | null;
+  sponsorName?: string;
+  inputs?: InputDescriptor[];
+}
+
+export interface ReservationRecord {
+  id: string;
+  taskId: string;
+  payoutAddress: string;
+  createdAt: string;
+  expiresAt: string;
+  state: "active" | "consumed" | "released" | "expired";
+}
+
+export interface ParticipationEntry extends ReservationRecord {
+  title: string;
+  submissionId: string | null;
+  verification: "queued" | "running" | "complete" | "unresolved" | null;
+  escalated: boolean | null;
+  outcome: "won" | "not-selected" | null;
+  lifecycle: Lifecycle & { reward?: RewardDisplay | null };
+}
+
+export interface SponsoredTaskSummary {
+  id: string;
+  state: "draft" | "committed" | "abandoned";
+  title: string | null;
+  createdAt: string;
+  submissions: number;
+  lifecycle: Lifecycle & { reward: RewardDisplay | null };
+  actions: {
+    edit: boolean;
+    commit: boolean;
+    fund: boolean;
+    abandon: boolean;
+    review: boolean;
+    submissions: boolean;
+  };
+}
+
+export interface SponsoredTaskDetail {
+  id: string;
+  revision: number;
+  state: "draft" | "committed" | "abandoned";
+  draft: AgreementDraft;
+  createdAt: string;
+  manifestHash: string | null;
+  committedAt: string | null;
+  inputs: InputDescriptor[];
+  lifecycle: Lifecycle & { reward: RewardDisplay | null };
+  actions: SponsoredTaskSummary["actions"];
+  policies?: CommittedPolicies | null;
+  reviewersAcceptance?: {
+    primary: { id: string; name: string; accepted: boolean; acceptedAt: string | null };
+    backup: { id: string; name: string; accepted: boolean; acceptedAt: string | null };
+  };
+}
+
+export interface ReviewerOption {
+  id: string;
+  name: string;
+  email?: string;
+  walletAddress?: string | null;
+}
+
+export interface ReviewerAppointment {
+  id: string;
+  title: string;
+  manifestHash: string;
+  accepted: boolean;
+  role: "primary" | "backup";
+  lifecycle: Lifecycle & { reward?: RewardDisplay | null };
+}
+
+export interface FundingTransactionStep {
+  to: string;
+  data: string;
+  value?: string;
+}
+
+export interface FundingPlanResponse {
+  escrowKey: string;
+  chainId: number;
+  from: string;
+  approval: FundingTransactionStep | null;
+  funding: FundingTransactionStep;
+}
+
+export interface FundingStatusView {
+  status: "awaiting-funding" | "awaiting-confirmation" | "confirmed" | "paid" | "refunded" | "timeout-refunded";
+  escrowKey?: string;
+  enabled: boolean;
+  chainId: number;
+  label: string | null;
+  txHash?: string | null;
+}
+
+export type CriterionOutcomeStatus =
+  | "passed"
+  | "failed"
+  | "inconclusive"
+  | "execution-error"
+  | "pending-human-review"
+  | "not-evaluated"
+  | "re-executing"
+  | "unresolved";
+
+export interface CriterionOutcomeView {
+  criterion: string;
+  status: CriterionOutcomeStatus;
+  metric?: number;
+  source?: "automated" | "sponsor" | "reviewer" | null;
+  supersedes?: { source: "sponsor"; outcome: string };
+  escalated?: boolean;
+}
+
+export interface CandidateView {
+  id: string;
+  operatorLabel?: string;
+  at: string;
+  eligibility: "eligible" | "ineligible" | "pending";
+  metric?: number;
+  outcomes: CriterionOutcomeView[];
+}
+
+export interface OutcomeSnapshot {
+  winner: string | null;
+  status: string;
+  candidates: CandidateView[];
+}
+
+export interface DisputeRecord {
+  id: string;
+  kind: "rejection" | "eligibility" | "selection";
+  upholdable?: boolean;
+  submissionId: string;
+  criterion: string | null;
+  targetSubmissionId: string | null;
+  targetCriterion: string | null;
+  reason: string;
+  at: string;
+  counterargument: string | null;
+  outcome: "upheld" | "dismissed" | null;
+  ruling: string | null;
+  ruledAt: string | null;
+}
+
+export interface VerificationCorrection {
+  id: string;
+  submissionId: string;
+  sequence: number;
+  invalidatedEvidence: string | null;
+  disposition: "re-execute" | "unrecoverable";
+  basis: "replay-mismatch" | "environment-defect" | "adapter-defect" | "infrastructure-defect";
+  reason: string;
+  actorId: string;
+  disputeId: string | null;
+  createdAt: string;
+}
+
+export interface AuditDecision {
+  kind: string;
+  actorId: string | null;
+  actorLabel?: string;
+  at: string;
+  subject: string;
+  outcome: string | null;
+  reason: string | null;
+}
+
+export interface ReviewView {
+  taskId: string;
+  title: string;
+  stage: ReviewStage;
+  chainStatus: number;
+  chainTime: string;
+  schedule: { stage: ReviewStage; endsAt: string }[];
+  role: "participant" | "sponsor" | "reviewer";
+  manifestHash: string;
+  activeReviewer: boolean;
+  ownSubmission: string | null;
+  candidates: CandidateView[];
+  actions: {
+    assess: boolean;
+    nominate: boolean;
+    counter: boolean;
+    challenge: boolean;
+    rule: boolean;
+    assessIndependently: boolean;
+    finalize: boolean;
+    sign: boolean;
+    correct: boolean;
+  };
+  nomination: { id: string; reason: string; superseded: boolean; supersededBy: string | null } | null;
+  selection: {
+    method: "sponsor-choice" | "first-valid" | "best-measured";
+    rules?: string;
+    metric?: string;
+    direction?: "min" | "max";
+  };
+  criteria: DiscoveryCriterion[];
+  provisional: OutcomeSnapshot | null;
+  provisionalRecorded: boolean;
+  current: OutcomeSnapshot | null;
+  resolution: OutcomeSnapshot | null;
+  resolutionHash: string | null;
+  disputes: DisputeRecord[];
+  audit?: { decisions: AuditDecision[] };
+  corrections: VerificationCorrection[];
+  policies: CommittedPolicies | null;
+  reward?: RewardDisplay;
+}
+
+export interface VerificationAttempt {
+  attempt: number;
+  round: number;
+  outcome: string;
+  errorCode: string | null;
+  diagnostic: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  evidenceHash: string | null;
+  current: boolean;
+  invalidated?: boolean;
+}
+
+export interface EvidenceReceipt {
+  status: string;
+  attempt: number;
+  evidenceHash: string;
+  generatedAt?: string;
+  environment?: string;
+  sandboxImage?: string | null;
+  replayCommand?: string;
+  limitations?: string[];
+  logs?: string[];
+  results: {
+    criterion: string;
+    method?: AdapterId;
+    status: CriterionOutcomeStatus;
+    summary?: string;
+    metric?: number;
+    details?: Record<string, unknown>;
+  }[];
+}
+
+export interface SubmissionEvidenceView {
+  submission: { id: string; taskId: string; createdAt: string; operatorLabel?: string };
+  manifestHash: string;
+  artifacts: { name: string; format: ArtifactFormat; sha256: string; sizeBytes?: number; previewText?: string }[];
+  job: { status: string };
+  verification: {
+    status: "queued" | "running" | "complete" | "unresolved";
+    currentEvidence: string | null;
+    escalated: boolean;
+    round: number;
+    maxRounds: number;
+    roundAttempts: number;
+    maxRoundAttempts: number;
+    nextAttemptAt: string | null;
+    lastError: string | null;
+    guidance: string | null;
+    retriesRemaining: number | null;
+    attempts: VerificationAttempt[];
+    retries: { round: number; actorId: string; reason: string; at: string }[];
+    corrections?: {
+      sequence: number;
+      disposition: string;
+      basis: string;
+      reason: string;
+      evidenceHash: string | null;
+      createdAt: string;
+    }[];
+    unrecoverable?: boolean;
+  } | null;
+  assessments: { criterion: string; outcome: "passed" | "failed"; reason: string; at?: string }[];
+  reviewerAssessments: { criterion: string; outcome: "passed" | "failed"; reason: string; at?: string }[];
+  receipts: EvidenceReceipt[];
+}
+
+export interface SettlementTransaction {
+  to: string;
+  data: string;
+}
+
+export interface SettlementView {
+  status:
+    | "awaiting-confirmation"
+    | "confirmed"
+    | "awaiting-reconciliation"
+    | "paid"
+    | "refunded"
+    | "timeout-refunded"
+    | "unrecognized-chain-record";
+  resolutionHash: string | null;
+  events: { txHash: string; event: string; blockNumber: string; observedAt?: string }[];
+  confirmations: number;
+  chainId: number;
+  policy: string;
+  authorization: {
+    stage: "primary" | "backup";
+    reviewerId: string;
+    signer: string;
+    validUntil: string;
+    transaction: SettlementTransaction;
+  } | null;
+  authorizations: {
+    stage: "primary" | "backup";
+    reviewerId: string;
+    signer: string;
+    resolutionDigest?: string;
+    validUntil: string;
+    recordedAt: string;
+  }[];
+  fallback: {
+    policy: string;
+    availableAt: string;
+    available: boolean;
+    recipient?: string;
+    transaction?: SettlementTransaction;
+  };
+  reconciliation?: {
+    scannedThrough: string;
+    complete: boolean;
+    lastError: string | null;
+    updatedAt: string;
+  } | null;
+}
+
+export interface NotificationItem {
+  id: string;
+  taskId: string;
+  taskTitle: string | null;
+  kind: string;
+  message: string;
+  detail: Record<string, unknown> | null;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface ApiCredentialRecord {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt?: string | null;
+  scopes: MarketplaceScope[];
+  revokedAt?: string | null;
+}
+
+export interface ReviewerGrantRecord {
+  userId: string;
+  email: string;
+  grantedBy: string;
+  grantedAt: string;
+  revokedBy?: string;
+  revokedAt?: string;
+}
+
+export interface UnifiedWorkspaceTask {
+  taskId: string;
+  title: string;
+  roles: ("sponsor" | "participant" | "reviewer")[];
+  phase: Phase;
+  phaseLabel: string;
+  terminal: boolean;
+  rewardDisplay: string;
+  nextDeadline: string | null;
+  submissionsCount: number | null;
+  actionNeeded: string | null;
+  href: string;
+  state?: "draft" | "committed" | "abandoned";
+  outcome?: "won" | "not-selected" | null;
+  verificationStatus?: string | null;
+  appointmentAccepted?: boolean;
+  reviewerRole?: "primary" | "backup";
+}
+
+export interface ServiceIssue {
+  status: number;
+  message: string;
+  retryAfter?: number;
+  fields?: Record<string, string>;
+}

@@ -1,0 +1,722 @@
+"use client";
+
+import type {
+  AdapterCapability,
+  AgreementDraft,
+  ApiCredentialRecord,
+  ArtifactFormat,
+  DiscoveryTask,
+  FundingPlanResponse,
+  FundingStatusView,
+  MarketplaceProfile,
+  MarketplaceScope,
+  NotificationItem,
+  ParticipationEntry,
+  PilotUser,
+  ReservationRecord,
+  ReviewerAppointment,
+  ReviewerGrantRecord,
+  ReviewerOption,
+  ReviewView,
+  SettlementView,
+  SponsoredTaskDetail,
+  SponsoredTaskSummary,
+  SubmissionEvidenceView,
+  TokenDisplayConfig,
+  VerificationCorrection,
+} from "./types";
+
+export class VectorApiError extends Error {
+  status: number;
+  fields?: Record<string, string>;
+  retryAfter?: number;
+
+  constructor(status: number, message: string, fields?: Record<string, string>, retryAfter?: number) {
+    super(message);
+    this.name = "VectorApiError";
+    this.status = status;
+    this.fields = fields;
+    this.retryAfter = retryAfter;
+  }
+}
+
+export function isServiceUnavailableError(error: unknown): boolean {
+  return error instanceof VectorApiError && (error.status === 503 || error.status === 502 || error.status === 504 || error.status === 0);
+}
+
+interface EthereumProvider {
+  request(args: { method: string; params?: unknown[] }): Promise<unknown>;
+}
+
+function getEthereumProvider(): EthereumProvider {
+  if (typeof window === "undefined") {
+    throw new VectorApiError(0, "Wallet actions require an interactive browser session.");
+  }
+  const ethereum = (window as unknown as { ethereum?: EthereumProvider }).ethereum;
+  if (!ethereum) {
+    throw new VectorApiError(
+      0,
+      "No browser wallet detected. Install or unlock an EIP-1193 wallet extension to sign messages or submit on-chain transactions.",
+    );
+  }
+  return ethereum;
+}
+
+async function requestWalletAccount(ethereum: EthereumProvider): Promise<string> {
+  const accounts = (await ethereum.request({ method: "eth_requestAccounts" })) as string[] | undefined;
+  const address = accounts?.[0];
+  if (!address) {
+    throw new VectorApiError(400, "No wallet account was authorized.");
+  }
+  return address;
+}
+
+async function ensureWalletChain(ethereum: EthereumProvider, requiredChainId: number): Promise<void> {
+  const currentHex = (await ethereum.request({ method: "eth_chainId" })) as string;
+  const currentId = Number.parseInt(currentHex, 16);
+  if (currentId === requiredChainId) return;
+
+  const targetHex = `0x${requiredChainId.toString(16)}`;
+  try {
+    await ethereum.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: targetHex }],
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "Switch cancelled.";
+    throw new VectorApiError(
+      400,
+      `Switch your wallet to chain ID ${requiredChainId} before submitting this transaction. (${detail})`,
+    );
+  }
+
+  const verifiedHex = (await ethereum.request({ method: "eth_chainId" })) as string;
+  if (Number.parseInt(verifiedHex, 16) !== requiredChainId) {
+    throw new VectorApiError(400, `Wallet is still on chain ID ${Number.parseInt(verifiedHex, 16)}; expected ${requiredChainId}.`);
+  }
+}
+
+async function waitForTransactionReceipt(ethereum: EthereumProvider, txHash: string, timeoutMs = 90_000): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const receipt = (await ethereum.request({
+      method: "eth_getTransactionReceipt",
+      params: [txHash],
+    })) as { status?: string } | null;
+    if (receipt) {
+      if (receipt.status === "0x0") {
+        throw new VectorApiError(400, `Transaction ${txHash} reverted on chain.`);
+      }
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1_500));
+  }
+}
+
+export function isTestnetChainId(chainId: number | null | undefined): boolean {
+  if (!chainId) return false;
+  return chainId === 84532 || chainId === 11155111 || chainId === 31337 || chainId === 17000 || chainId === 80002;
+}
+
+export function formatChainLabel(chainId: number | null | undefined): string {
+  if (!chainId) return "Not configured";
+  if (chainId === 84532) return "Chain 84532 (Testnet)";
+  if (chainId === 8453) return "Chain 8453";
+  if (chainId === 11155111) return "Chain 11155111 (Testnet)";
+  if (chainId === 31337) return "Chain 31337 (Local test network)";
+  if (chainId === 1) return "Chain 1";
+  return `Chain ${chainId}`;
+}
+
+async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      credentials: "same-origin",
+      headers,
+      cache: "no-store",
+    });
+  } catch {
+    throw new VectorApiError(0, "Unable to reach the Vector server. Check your network connection and server status.");
+  }
+
+  const retryAfterHeader = response.headers.get("retry-after");
+  const retryAfter = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : undefined;
+  const contentType = response.headers.get("content-type") ?? "";
+  const isJson = contentType.includes("application/json");
+  const payload = isJson ? ((await response.json().catch(() => null)) as Record<string, unknown> | null) : null;
+
+  if (!response.ok) {
+    const message =
+      (payload && typeof payload.error === "string" && payload.error) ||
+      (response.status === 503
+        ? "Service is temporarily unavailable."
+        : `Request failed with status ${response.status}.`);
+    const fields =
+      payload && payload.fields && typeof payload.fields === "object"
+        ? (payload.fields as Record<string, string>)
+        : undefined;
+    throw new VectorApiError(response.status, message, fields, Number.isFinite(retryAfter) ? retryAfter : undefined);
+  }
+
+  return payload as T;
+}
+
+async function downloadBinary(url: string, fallbackFilename: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+  } catch {
+    throw new VectorApiError(0, "Unable to reach the Vector server to download this file.");
+  }
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new VectorApiError(response.status, payload?.error || `Download failed (${response.status}).`);
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = fallbackFilename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+export const vectorApi = {
+  // ── Authentication & account lifecycle (/api/pilot/auth/*) ────────────────
+  getSession(): Promise<{ user: PilotUser | null }> {
+    return requestJson("/api/pilot/auth");
+  },
+
+  login(input: { email: string; password: string }): Promise<{ user: PilotUser }> {
+    return requestJson("/api/pilot/auth/login", { method: "POST", body: JSON.stringify(input) });
+  },
+
+  register(input: {
+    name: string;
+    email: string;
+    password: string;
+    invitationToken?: string;
+  }): Promise<{ user: PilotUser }> {
+    const payload: Record<string, string> = {
+      name: input.name,
+      email: input.email,
+      password: input.password,
+    };
+    if (input.invitationToken?.trim()) {
+      payload.invitationToken = input.invitationToken.trim();
+    }
+    return requestJson("/api/pilot/auth/register", { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async logout(): Promise<void> {
+    await requestJson("/api/pilot/auth/logout", { method: "POST", body: "{}" });
+  },
+
+  async logoutAll(): Promise<void> {
+    await requestJson("/api/pilot/auth/logout-all", { method: "POST", body: "{}" });
+  },
+
+  forgotPassword(email: string): Promise<{ message: string }> {
+    return requestJson("/api/pilot/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
+  },
+
+  async resetPassword(input: { token: string; password: string }): Promise<void> {
+    await requestJson("/api/pilot/auth/reset-password", { method: "POST", body: JSON.stringify(input) });
+  },
+
+  verifyEmail(token: string): Promise<{ user: PilotUser }> {
+    return requestJson("/api/pilot/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) });
+  },
+
+  resendVerification(): Promise<{ message: string }> {
+    return requestJson("/api/pilot/auth/resend-verification", { method: "POST", body: "{}" });
+  },
+
+  createInvitation(email: string): Promise<{ email: string; token: string; expiresAt: string }> {
+    return requestJson("/api/pilot/auth/invitations", { method: "POST", body: JSON.stringify({ email }) });
+  },
+
+  // ── Profile, API credentials, admin reviewer grants (/api/pilot/*) ────────
+  getProfile(): Promise<{ profile: MarketplaceProfile }> {
+    return requestJson("/api/pilot/profile");
+  },
+
+  saveProfile(input: {
+    handle: string;
+    bio: string;
+    capabilities: string[];
+    availability: MarketplaceProfile["availability"];
+    adapterVersions?: Record<string, string>;
+  }): Promise<{ profile: MarketplaceProfile }> {
+    return requestJson("/api/pilot/profile", {
+      method: "PATCH",
+      body: JSON.stringify({
+        ...input,
+        adapterVersions: input.adapterVersions ?? {},
+      }),
+    });
+  },
+
+  listApiCredentials(): Promise<{ tokens: ApiCredentialRecord[] }> {
+    return requestJson("/api/pilot/auth/api-tokens");
+  },
+
+  createApiCredential(input: {
+    name: string;
+    scopes: MarketplaceScope[];
+    expiresInDays: number;
+  }): Promise<ApiCredentialRecord & { token: string }> {
+    return requestJson("/api/pilot/auth/api-tokens", { method: "POST", body: JSON.stringify(input) });
+  },
+
+  async revokeApiCredential(id: string): Promise<void> {
+    await requestJson(`/api/pilot/auth/api-tokens/${encodeURIComponent(id)}`, { method: "POST", body: "{}" });
+  },
+
+  listReviewerGrants(): Promise<{ grants: ReviewerGrantRecord[] }> {
+    return requestJson("/api/pilot/admin/reviewers");
+  },
+
+  async grantReviewer(email: string): Promise<void> {
+    await requestJson("/api/pilot/admin/reviewers", { method: "POST", body: JSON.stringify({ email }) });
+  },
+
+  async revokeReviewer(userId: string): Promise<void> {
+    await requestJson(`/api/pilot/admin/reviewers/${encodeURIComponent(userId)}`, { method: "DELETE", body: "{}" });
+  },
+
+  // ── Wallet (/api/marketplace/v2/wallet*) ──────────────────────────────────
+  getWallet(): Promise<{ address: string | null }> {
+    return requestJson("/api/marketplace/v2/wallet");
+  },
+
+  async linkWallet(): Promise<{ address: string }> {
+    const ethereum = getEthereumProvider();
+    const address = await requestWalletAccount(ethereum);
+    const { message } = await requestJson<{ message: string; expiresAt: string }>(
+      "/api/marketplace/v2/wallet/challenge",
+      { method: "POST", body: JSON.stringify({ address }) },
+    );
+    const signature = (await ethereum.request({
+      method: "personal_sign",
+      params: [message, address],
+    })) as string;
+    return requestJson("/api/marketplace/v2/wallet/link", {
+      method: "POST",
+      body: JSON.stringify({ signature }),
+    });
+  },
+
+  // ── Capabilities & Notifications ──────────────────────────────────────────
+  listCapabilities(): Promise<{ adapters: AdapterCapability[] }> {
+    return requestJson("/api/marketplace/v2/capabilities");
+  },
+
+  listNotifications(unreadOnly = false): Promise<{ notifications: NotificationItem[] }> {
+    return requestJson(`/api/marketplace/v2/notifications${unreadOnly ? "?unread=true" : ""}`);
+  },
+
+  markNotificationsRead(ids: string[]): Promise<{ marked: number }> {
+    return requestJson("/api/marketplace/v2/notifications/read", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    });
+  },
+
+  // ── Discovery & Participation ─────────────────────────────────────────────
+  listDiscoveryTasks(): Promise<{ tasks: DiscoveryTask[] }> {
+    return requestJson("/api/marketplace/v2/discovery");
+  },
+
+  getDiscoveryTask(taskId: string): Promise<{ task: DiscoveryTask; reservation: ReservationRecord | null }> {
+    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}`);
+  },
+
+  reserveSlot(taskId: string, manifestHash: string): Promise<{ reservation: ReservationRecord }> {
+    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/reserve`, {
+      method: "POST",
+      body: JSON.stringify({ manifestHash }),
+    });
+  },
+
+  releaseSlot(taskId: string): Promise<{ released: boolean }> {
+    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/release`, {
+      method: "POST",
+      body: "{}",
+    });
+  },
+
+  getDiscoveryManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string }> {
+    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/manifest`);
+  },
+
+  downloadDiscoveryInput(taskId: string, inputId: string, filename: string): Promise<void> {
+    return downloadBinary(
+      `/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/inputs/${encodeURIComponent(inputId)}`,
+      filename,
+    );
+  },
+
+  submitArtifacts(
+    taskId: string,
+    input: { manifestHash: string; artifacts: { name: string; base64: string }[] },
+  ): Promise<{ submission: { id: string }; created: boolean }> {
+    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/submissions`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  listParticipation(): Promise<{ reservations: ParticipationEntry[] }> {
+    return requestJson("/api/marketplace/v2/participation");
+  },
+
+  // ── Sponsor Task Authoring, Inputs, Commitment & Funding ──────────────────
+  listSponsoredTasks(): Promise<{
+    tasks: SponsoredTaskSummary[];
+    settlementReady: boolean;
+    token: TokenDisplayConfig;
+    reviewers: ReviewerOption[];
+  }> {
+    return requestJson("/api/marketplace/v2/tasks");
+  },
+
+  getSponsoredTask(taskId: string): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}`);
+  },
+
+  createTaskDraft(draft: AgreementDraft): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson("/api/marketplace/v2/tasks", { method: "POST", body: JSON.stringify(draft) });
+  },
+
+  updateTaskDraft(taskId: string, revision: number, draft: AgreementDraft): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}`, {
+      method: "PATCH",
+      headers: { "If-Match": `"${revision}"` },
+      body: JSON.stringify(draft),
+    });
+  },
+
+  async attachTaskInput(
+    taskId: string,
+    revision: number,
+    input: { name: string; format: ArtifactFormat; content: Uint8Array },
+  ): Promise<{ task: SponsoredTaskDetail }> {
+    const body = new Uint8Array(input.content.byteLength);
+    body.set(input.content);
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/inputs`, {
+      method: "POST",
+      headers: {
+        "If-Match": `"${revision}"`,
+        "Content-Type": "application/octet-stream",
+        "X-Vector-Input-Name": input.name,
+        "X-Vector-Input-Format": input.format,
+      },
+      body: new Blob([body]),
+    });
+  },
+
+  removeTaskInput(taskId: string, revision: number, inputId: string): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(
+      `/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/inputs/${encodeURIComponent(inputId)}`,
+      { method: "DELETE", headers: { "If-Match": `"${revision}"` } },
+    );
+  },
+
+  downloadTaskInput(taskId: string, inputId: string, filename: string): Promise<void> {
+    return downloadBinary(
+      `/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/inputs/${encodeURIComponent(inputId)}`,
+      filename,
+    );
+  },
+
+  commitTask(taskId: string, revision: number): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/commit`, {
+      method: "POST",
+      headers: { "If-Match": `"${revision}"` },
+      body: "{}",
+    });
+  },
+
+  abandonTask(taskId: string): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/abandon`, {
+      method: "POST",
+      body: "{}",
+    });
+  },
+
+  getTaskManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/manifest`);
+  },
+
+  getFundingStatus(taskId: string): Promise<FundingStatusView> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/funding`);
+  },
+
+  async fundTask(
+    taskId: string,
+    onStep?: (step: "planning" | "switching-network" | "approving" | "funding" | "confirming") => void,
+  ): Promise<{ txHash: string; approvalTxHash?: string }> {
+    onStep?.("planning");
+    const plan = await requestJson<FundingPlanResponse>(
+      `/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/funding`,
+      { method: "POST", body: "{}" },
+    );
+
+    const ethereum = getEthereumProvider();
+    const account = await requestWalletAccount(ethereum);
+    if (plan.from && account.toLowerCase() !== plan.from.toLowerCase()) {
+      throw new VectorApiError(
+        400,
+        `Connected wallet ${account} does not match your linked funding wallet ${plan.from}. Switch accounts in your wallet.`,
+      );
+    }
+
+    onStep?.("switching-network");
+    await ensureWalletChain(ethereum, plan.chainId);
+
+    let approvalTxHash: string | undefined;
+    if (plan.approval) {
+      onStep?.("approving");
+      approvalTxHash = (await ethereum.request({
+        method: "eth_sendTransaction",
+        params: [{ from: plan.from, to: plan.approval.to, data: plan.approval.data }],
+      })) as string;
+      await waitForTransactionReceipt(ethereum, approvalTxHash);
+    }
+
+    onStep?.("funding");
+    const txHash = (await ethereum.request({
+      method: "eth_sendTransaction",
+      params: [{ from: plan.from, to: plan.funding.to, data: plan.funding.data }],
+    })) as string;
+
+    onStep?.("confirming");
+    await waitForTransactionReceipt(ethereum, txHash);
+    return { txHash, approvalTxHash };
+  },
+
+  // ── Reviewer Appointments ─────────────────────────────────────────────────
+  listAppointments(): Promise<{ appointments: ReviewerAppointment[] }> {
+    return requestJson("/api/marketplace/v2/appointments");
+  },
+
+  getAppointmentManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string }> {
+    return requestJson(`/api/marketplace/v2/appointments/${encodeURIComponent(taskId)}`);
+  },
+
+  async acceptAppointment(taskId: string, manifestHash: string): Promise<void> {
+    await requestJson(`/api/marketplace/v2/appointments/${encodeURIComponent(taskId)}`, {
+      method: "POST",
+      body: JSON.stringify({ manifestHash }),
+    });
+  },
+
+  // ── Submissions, Evidence, Review, Disputes, Corrections & Settlement ─────
+  listTaskSubmissions(taskId: string): Promise<{ submissions: Array<Record<string, unknown>> }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/submissions`);
+  },
+
+  getReviewHistory(taskId: string): Promise<{ review: ReviewView; settlement: SettlementView }> {
+    return requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/history`);
+  },
+
+  getSubmissionDetail(submissionId: string): Promise<SubmissionEvidenceView> {
+    return requestJson(`/api/marketplace/v2/submissions/${encodeURIComponent(submissionId)}`);
+  },
+
+  exportEvidenceBundle(submissionId: string): Promise<Record<string, unknown>> {
+    return requestJson(`/api/marketplace/v2/submissions/${encodeURIComponent(submissionId)}/evidence`);
+  },
+
+  downloadSubmissionArtifact(submissionId: string, artifactName: string): Promise<void> {
+    return downloadBinary(
+      `/api/marketplace/v2/submissions/${encodeURIComponent(submissionId)}/artifacts/${encodeURIComponent(artifactName)}`,
+      artifactName,
+    );
+  },
+
+  retryVerification(
+    submissionId: string,
+    reason: string,
+  ): Promise<{ submissionId: string; round: number; status: string }> {
+    return requestJson(`/api/marketplace/v2/submissions/${encodeURIComponent(submissionId)}/retry`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async recordSponsorAssessment(
+    taskId: string,
+    input: { submissionId: string; criterion: string; outcome: "passed" | "failed"; reason: string },
+  ): Promise<void> {
+    await requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/assessments`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  async nominateWinner(taskId: string, input: { submissionId: string; reason: string }): Promise<void> {
+    await requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/nominate`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  openChallenge(
+    taskId: string,
+    input: { submissionId: string; criterion?: string; target?: { submissionId: string; criterion: string }; reason: string },
+  ): Promise<{ id: string; kind: string }> {
+    return requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/challenge`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  async counterChallenge(taskId: string, input: { disputeId: string; reason: string }): Promise<void> {
+    await requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/counter`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  async recordReviewerAssessment(
+    taskId: string,
+    input: { submissionId: string; criterion: string; outcome: "passed" | "failed"; reason: string },
+  ): Promise<void> {
+    await requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/assessment`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  ruleDispute(
+    taskId: string,
+    input: { disputeId: string; outcome: "upheld" | "dismissed"; reason: string; basis?: VerificationCorrection["basis"] },
+  ): Promise<{ recorded: boolean; effect: string }> {
+    return requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/rule`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  async correctVerification(
+    taskId: string,
+    input: {
+      submissionId: string;
+      disposition: "re-execute" | "unrecoverable";
+      basis: VerificationCorrection["basis"];
+      reason: string;
+    },
+  ): Promise<void> {
+    await requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/corrections`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  finalizeResolution(taskId: string, input: { reason: string; selection?: string }): Promise<{ resolutionHash: string }> {
+    return requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/finalize`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  async signSettlementAuthorization(taskId: string): Promise<void> {
+    const plan = await requestJson<{
+      typedData: Record<string, unknown>;
+      signer?: string;
+    }>(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/plan`, {
+      method: "POST",
+      body: "{}",
+    });
+
+    const ethereum = getEthereumProvider();
+    const account = await requestWalletAccount(ethereum);
+    if (plan.signer && account.toLowerCase() !== plan.signer.toLowerCase()) {
+      throw new VectorApiError(
+        400,
+        `Connected wallet ${account} does not match the active reviewer wallet ${plan.signer}.`,
+      );
+    }
+
+    const signature = (await ethereum.request({
+      method: "eth_signTypedData_v4",
+      params: [account, JSON.stringify(plan.typedData)],
+    })) as string;
+
+    await requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/plan`, {
+      method: "POST",
+      body: JSON.stringify({ signature }),
+    });
+  },
+
+  async executeSettlement(taskId: string, chainId: number): Promise<{ txHash: string }> {
+    const settlement = await requestJson<SettlementView>(
+      `/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}`,
+    );
+    const tx = settlement.authorization?.transaction;
+    if (!tx) {
+      throw new VectorApiError(409, "No active reviewer settlement authorization is available to execute.");
+    }
+
+    const ethereum = getEthereumProvider();
+    const from = await requestWalletAccount(ethereum);
+    await ensureWalletChain(ethereum, settlement.chainId || chainId);
+
+    const txHash = (await ethereum.request({
+      method: "eth_sendTransaction",
+      params: [{ from, to: tx.to, data: tx.data }],
+    })) as string;
+    await waitForTransactionReceipt(ethereum, txHash);
+    await requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/reconcile`, {
+      method: "POST",
+      body: "{}",
+    });
+    return { txHash };
+  },
+
+  async executeTimeoutFallback(taskId: string, chainId: number): Promise<{ txHash: string }> {
+    const plan = await requestJson<{
+      available: boolean;
+      transaction?: { to: string; data: string };
+    }>(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/fallback`, {
+      method: "POST",
+      body: "{}",
+    });
+    if (!plan.available || !plan.transaction) {
+      throw new VectorApiError(409, "Reviewer-timeout fallback refund is not yet available for this agreement.");
+    }
+
+    const ethereum = getEthereumProvider();
+    const from = await requestWalletAccount(ethereum);
+    await ensureWalletChain(ethereum, chainId);
+
+    const txHash = (await ethereum.request({
+      method: "eth_sendTransaction",
+      params: [{ from, to: plan.transaction.to, data: plan.transaction.data }],
+    })) as string;
+    await waitForTransactionReceipt(ethereum, txHash);
+    await requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/reconcile`, {
+      method: "POST",
+      body: "{}",
+    });
+    return { txHash };
+  },
+
+  reconcileSettlement(taskId: string): Promise<SettlementView> {
+    return requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/reconcile`, {
+      method: "POST",
+      body: "{}",
+    });
+  },
+};

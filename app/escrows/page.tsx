@@ -1,8 +1,5 @@
-import VectorApp from "@/components/vector-app";
+import { redirect } from "next/navigation";
 
-// Browser-only simulation (U-6 unresolved): kept because the approved landing page links to it, but never indexed.
-export const metadata = { title: "Vector simulation", robots: { index: false, follow: false } };
-
-export default function EscrowsPage() {
-  return <VectorApp />;
+export default function EscrowsRedirectPage() {
+  redirect("/workspace");
 }

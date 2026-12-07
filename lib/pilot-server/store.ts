@@ -4,8 +4,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import type { EscrowEventRecord, EscrowRecord, MarketplaceProfile, PilotEvent, PilotSubmission, PilotTask, PilotUser, ReviewChallenge, VerificationJob } from "../pilot-types.ts";
 import { MARKETPLACE_SCOPES, type MarketplaceScope } from "../marketplace-access.ts";
-import { validateVectorState } from "../vector/model.ts";
-import type { VectorState } from "../vector/types.ts";
 import { PilotError, unavailable } from "./errors.ts";
 import { closePool, poolFor, postgresSelected } from "../platform/database.ts";
 import { loadIdentity, syncIdentity, withoutIdentity } from "./identity-store.ts";
@@ -57,7 +55,7 @@ export interface PilotState {
   tasks: PilotTask[];
   submissions: PilotSubmission[];
   events: AuditEvent[];
-  vector?: VectorState;
+  vector?: Record<string, unknown>;
 }
 
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
@@ -112,7 +110,7 @@ export function validateState(value: unknown): PilotState {
     value.marketplaceCredentials ??= [];
     value.reviewerGrants ??= [];
     keys(value, ["version", "users", "sessions", "apiTokens", "marketplaceCredentials", "reviewerGrants", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events", "vector"]);
-    if (value.vector !== undefined) validateVectorState(value.vector);
+    if (value.vector !== undefined) assert(record(value.vector));
     for (const key of ["users", "sessions", "apiTokens", "marketplaceCredentials", "reviewerGrants", "reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events"]) assert(Array.isArray(value[key]) && (value[key] as unknown[]).length <= 100_000);
     const state = value as unknown as PilotState;
     for (const user of state.users) {

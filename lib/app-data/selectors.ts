@@ -1,0 +1,343 @@
+import type {
+  AgreementDraft,
+  CriterionOutcomeStatus,
+  CriterionOutcomeView,
+  DiscoveryCriterion,
+  DiscoveryTask,
+  ParticipationEntry,
+  ReviewerAppointment,
+  SponsoredTaskSummary,
+  UnifiedWorkspaceTask,
+} from "./types";
+
+export interface DiscoveryFilters {
+  query: string;
+  mode: "all" | "automatic" | "sponsor-reviewed" | "hybrid";
+  selection: "all" | "sponsor-choice" | "first-valid" | "best-measured";
+  domain: string;
+  onlyOpenSlots: boolean;
+  sort: "reward-desc" | "deadline-asc" | "slots-desc";
+}
+
+export const DEFAULT_DISCOVERY_FILTERS: DiscoveryFilters = {
+  query: "",
+  mode: "all",
+  selection: "all",
+  domain: "all",
+  onlyOpenSlots: false,
+  sort: "reward-desc",
+};
+
+export function filterAndSortDiscoveryTasks(tasks: DiscoveryTask[], filters: DiscoveryFilters): DiscoveryTask[] {
+  const q = filters.query.trim().toLowerCase();
+  const filtered = tasks.filter(task => {
+    if (filters.mode !== "all" && task.mode !== filters.mode) return false;
+    if (filters.selection !== "all" && task.selection.method !== filters.selection) return false;
+    if (filters.domain !== "all" && task.domain.toLowerCase() !== filters.domain.toLowerCase()) return false;
+    if (filters.onlyOpenSlots && task.availableSlots <= 0) return false;
+    if (q) {
+      const haystack = [
+        task.title,
+        task.objective,
+        task.scope,
+        task.domain,
+        task.id,
+        ...task.deliverables.map(d => `${d.name} ${d.format}`),
+        ...task.criteria.map(c => `${c.id} ${c.description} ${c.method}`),
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const sorted = [...filtered];
+  sorted.sort((a, b) => {
+    if (filters.sort === "reward-desc") {
+      const diff = BigInt(b.rewardAtomic) - BigInt(a.rewardAtomic);
+      const zero = BigInt(0);
+      return diff > zero ? 1 : diff < zero ? -1 : a.title.localeCompare(b.title);
+    }
+    if (filters.sort === "deadline-asc") {
+      return Date.parse(a.submissionDeadline) - Date.parse(b.submissionDeadline);
+    }
+    return b.availableSlots - a.availableSlots || Date.parse(a.submissionDeadline) - Date.parse(b.submissionDeadline);
+  });
+  return sorted;
+}
+
+export function extractDiscoveryDomains(tasks: DiscoveryTask[]): string[] {
+  const seen = new Set<string>();
+  for (const task of tasks) {
+    if (task.domain?.trim()) seen.add(task.domain.trim());
+  }
+  return Array.from(seen).sort((a, b) => a.localeCompare(b));
+}
+
+export function mergeUnifiedWorkspaceTasks(input: {
+  sponsored: SponsoredTaskSummary[];
+  participation: ParticipationEntry[];
+  appointments: ReviewerAppointment[];
+}): UnifiedWorkspaceTask[] {
+  const byId = new Map<string, UnifiedWorkspaceTask>();
+
+  const sponsorActionFor = (task: SponsoredTaskSummary): string | null => {
+    if (task.state === "draft") return "Finish draft & commit";
+    if (task.actions.fund && task.lifecycle.phase === "awaiting-funding") return "Fund escrow";
+    if (task.lifecycle.phase === "funding-unconfirmed") return "Confirming escrow deposit";
+    if (task.lifecycle.phase === "sponsor-review") return "Assess & nominate winner";
+    if (task.lifecycle.phase === "challenge") return "Monitor challenge window";
+    if (task.lifecycle.phase === "primary-review" || task.lifecycle.phase === "backup-review") return "Respond in review";
+    if (task.lifecycle.phase === "resolution-overdue") return "Timeout refund available";
+    if (task.lifecycle.phase === "resolved") return "Execute settlement";
+    return null;
+  };
+
+  for (const task of input.sponsored) {
+    byId.set(task.id, {
+      taskId: task.id,
+      title: task.title || "Untitled draft",
+      roles: ["sponsor"],
+      phase: task.lifecycle.phase,
+      phaseLabel: task.lifecycle.label,
+      terminal: task.lifecycle.terminal,
+      rewardDisplay: task.lifecycle.reward?.display ?? "—",
+      nextDeadline: task.lifecycle.nextDeadline,
+      submissionsCount: task.submissions,
+      actionNeeded: sponsorActionFor(task),
+      href:
+        task.state === "draft" ||
+        task.lifecycle.phase === "awaiting-funding" ||
+        task.lifecycle.phase === "funding-unconfirmed" ||
+        task.lifecycle.phase === "funding-lapsed"
+          ? `/workspace?view=compose&task=${encodeURIComponent(task.id)}`
+          : `/workspace?view=task&task=${encodeURIComponent(task.id)}`,
+      state: task.state,
+    });
+  }
+
+  for (const entry of input.participation) {
+    const existing = byId.get(entry.taskId);
+    const participantAction =
+      entry.state === "active" && !entry.submissionId
+        ? "Submit artifacts"
+        : entry.verification === "unresolved"
+          ? "Retry or inspect error"
+          : entry.lifecycle.phase === "challenge"
+            ? "Review provisional outcome"
+            : entry.lifecycle.phase === "resolved" && entry.outcome === "won"
+              ? "Execute payout"
+              : null;
+
+    if (existing) {
+      if (!existing.roles.includes("participant")) existing.roles.push("participant");
+      existing.outcome = entry.outcome;
+      existing.verificationStatus = entry.verification;
+      if (!existing.actionNeeded && participantAction) existing.actionNeeded = participantAction;
+    } else {
+      byId.set(entry.taskId, {
+        taskId: entry.taskId,
+        title: entry.title,
+        roles: ["participant"],
+        phase: entry.lifecycle.phase,
+        phaseLabel: entry.lifecycle.label,
+        terminal: entry.lifecycle.terminal,
+        rewardDisplay: entry.lifecycle.reward?.display ?? "—",
+        nextDeadline: entry.lifecycle.nextDeadline,
+        submissionsCount: null,
+        actionNeeded: participantAction,
+        href:
+          entry.state === "active" && !entry.submissionId
+            ? `/explore?task=${encodeURIComponent(entry.taskId)}`
+            : `/workspace?view=task&task=${encodeURIComponent(entry.taskId)}`,
+        outcome: entry.outcome,
+        verificationStatus: entry.verification,
+      });
+    }
+  }
+
+  for (const appt of input.appointments) {
+    const existing = byId.get(appt.id);
+    const reviewerAction = !appt.accepted
+      ? "Review & accept appointment"
+      : appt.lifecycle.phase === "primary-review" || appt.lifecycle.phase === "backup-review"
+        ? "Adjudicate & finalize"
+        : appt.lifecycle.phase === "resolved"
+          ? "Sign settlement authorization"
+          : null;
+
+    if (existing) {
+      if (!existing.roles.includes("reviewer")) existing.roles.push("reviewer");
+      existing.appointmentAccepted = appt.accepted;
+      existing.reviewerRole = appt.role;
+      if (reviewerAction) existing.actionNeeded = reviewerAction;
+    } else {
+      byId.set(appt.id, {
+        taskId: appt.id,
+        title: appt.title,
+        roles: ["reviewer"],
+        phase: appt.lifecycle.phase,
+        phaseLabel: appt.lifecycle.label,
+        terminal: appt.lifecycle.terminal,
+        rewardDisplay: appt.lifecycle.reward?.display ?? "—",
+        nextDeadline: appt.lifecycle.nextDeadline,
+        submissionsCount: null,
+        actionNeeded: reviewerAction,
+        href: !appt.accepted
+          ? `/workspace?view=profile&appointment=${encodeURIComponent(appt.id)}`
+          : `/workspace?view=task&task=${encodeURIComponent(appt.id)}`,
+        appointmentAccepted: appt.accepted,
+        reviewerRole: appt.role,
+      });
+    }
+  }
+
+  const urgency = (item: UnifiedWorkspaceTask): number => {
+    if (item.terminal) return 3;
+    if (item.actionNeeded) return 0;
+    return 1;
+  };
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const rank = urgency(a) - urgency(b);
+    if (rank !== 0) return rank;
+    if (a.nextDeadline && b.nextDeadline) return Date.parse(a.nextDeadline) - Date.parse(b.nextDeadline);
+    if (a.nextDeadline) return -1;
+    if (b.nextDeadline) return 1;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+export function classifyCriterionOutcome(status: CriterionOutcomeStatus): {
+  category: "pass" | "fail" | "infra-error" | "pending";
+  label: string;
+  isInfrastructureError: boolean;
+} {
+  switch (status) {
+    case "passed":
+      return { category: "pass", label: "Passed", isInfrastructureError: false };
+    case "failed":
+      return { category: "fail", label: "Failed", isInfrastructureError: false };
+    case "execution-error":
+      return { category: "infra-error", label: "Execution error", isInfrastructureError: true };
+    case "unresolved":
+      return { category: "infra-error", label: "Unresolved (infra)", isInfrastructureError: true };
+    case "inconclusive":
+      return { category: "pending", label: "Inconclusive", isInfrastructureError: false };
+    case "re-executing":
+      return { category: "pending", label: "Re-executing", isInfrastructureError: false };
+    case "pending-human-review":
+      return { category: "pending", label: "Awaiting human review", isInfrastructureError: false };
+    case "not-evaluated":
+    default:
+      return { category: "pending", label: "Not evaluated", isInfrastructureError: false };
+  }
+}
+
+export function splitCriteriaByVerificationType(
+  criteria: DiscoveryCriterion[],
+  outcomes: CriterionOutcomeView[],
+): {
+  automated: Array<{ criterion: DiscoveryCriterion; outcome: CriterionOutcomeView | null }>;
+  human: Array<{ criterion: DiscoveryCriterion; outcome: CriterionOutcomeView | null }>;
+} {
+  const byId = new Map(outcomes.map(item => [item.criterion, item]));
+  const automated: Array<{ criterion: DiscoveryCriterion; outcome: CriterionOutcomeView | null }> = [];
+  const human: Array<{ criterion: DiscoveryCriterion; outcome: CriterionOutcomeView | null }> = [];
+  for (const criterion of criteria) {
+    const entry = { criterion, outcome: byId.get(criterion.id) ?? null };
+    if (criterion.method === "sponsor-review@1") {
+      human.push(entry);
+    } else {
+      automated.push(entry);
+    }
+  }
+  return { automated, human };
+}
+
+export function validateDraftReadiness(draft: AgreementDraft): { ready: boolean; issues: string[] } {
+  const issues: string[] = [];
+  if (!draft.title?.trim() || draft.title.trim().length < 4) issues.push("Add a clear task title (at least 4 characters).");
+  if (!draft.objective?.trim() || draft.objective.trim().length < 10) issues.push("Describe the objective clearly.");
+  if (!draft.scope?.trim() || draft.scope.trim().length < 10) issues.push("Define explicit scope boundaries.");
+  if (!draft.deliverables?.length) issues.push("Add at least one deliverable file.");
+  const deliverableNames = new Set((draft.deliverables ?? []).map(d => d.name.trim()).filter(Boolean));
+  if (deliverableNames.size !== (draft.deliverables ?? []).length) {
+    issues.push("Deliverable filenames must be unique and non-empty.");
+  }
+  if (!draft.criteria?.length) issues.push("Add at least one acceptance criterion.");
+  for (const criterion of draft.criteria ?? []) {
+    if (!criterion.id.trim()) issues.push("Every criterion needs a unique identifier.");
+    if (!criterion.description.trim()) issues.push(`Criterion "${criterion.id || "unnamed"}" needs a description.`);
+    if (!deliverableNames.has(criterion.deliverable)) {
+      issues.push(`Criterion "${criterion.id || "unnamed"}" references unknown deliverable "${criterion.deliverable}".`);
+    }
+  }
+  if (!draft.selection?.method) issues.push("Choose a winner selection method.");
+  if (draft.selection?.method === "best-measured" && !draft.selection.metric?.trim()) {
+    issues.push("Best-measured selection requires a metric name.");
+  }
+  if (!draft.rewardAtomic || !/^\d+$/.test(draft.rewardAtomic) || BigInt(draft.rewardAtomic) <= BigInt(0)) {
+    issues.push("Enter a positive escrow reward amount.");
+  }
+  if (!draft.capacity || draft.capacity < 1 || draft.capacity > 50) {
+    issues.push("Participant slot capacity must be between 1 and 50.");
+  }
+  if (!draft.reviewHours || draft.reviewHours < 1) {
+    issues.push("Specify sponsor review window hours (at least 1 hour).");
+  }
+  if (!draft.challengeHours || draft.challengeHours < 1) {
+    issues.push("Specify challenge window hours (at least 1 hour).");
+  }
+  if (!draft.primaryReviewerId || !draft.backupReviewerId) {
+    issues.push("Assign both a primary and backup independent reviewer.");
+  } else if (draft.primaryReviewerId === draft.backupReviewerId) {
+    issues.push("Primary and backup reviewers must be two distinct accounts.");
+  }
+  const deadlineMs = draft.submissionDeadline ? Date.parse(draft.submissionDeadline) : NaN;
+  if (!Number.isFinite(deadlineMs) || deadlineMs <= Date.now()) {
+    issues.push("Submission deadline must be in the future.");
+  }
+  return { ready: issues.length === 0, issues };
+}
+
+export function formatRelativeTime(iso: string | null | undefined, nowMs = Date.now()): string {
+  if (!iso) return "—";
+  const target = Date.parse(iso);
+  if (!Number.isFinite(target)) return "—";
+  const diff = target - nowMs;
+  const abs = Math.abs(diff);
+  const mins = Math.floor(abs / 60_000);
+  const hours = Math.floor(abs / 3_600_000);
+  const days = Math.floor(abs / 86_400_000);
+  const text =
+    days >= 2
+      ? `${days}d`
+      : hours >= 1
+        ? `${hours}h ${Math.floor((abs % 3_600_000) / 60_000)}m`
+        : `${Math.max(1, mins)}m`;
+  return diff >= 0 ? `${text} left` : `${text} ago`;
+}
+
+export function formatShortTimestamp(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function truncateHash(hash: string | null | undefined, leading = 10, trailing = 6): string {
+  if (!hash) return "—";
+  if (hash.length <= leading + trailing + 2) return hash;
+  return `${hash.slice(0, leading)}…${hash.slice(-trailing)}`;
+}
+
+export function buildReplayCommand(submissionId: string, origin = "http://localhost:3000"): string {
+  return `npx tsx cli/vector.ts evidence ${submissionId} --out ./evidence-${submissionId.slice(0, 8)}.json --api ${origin}`;
+}
