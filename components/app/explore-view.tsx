@@ -6,8 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { formatChainLabel, isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import {
   DEFAULT_DISCOVERY_FILTERS,
-  extractDiscoveryDomains,
-  filterAndSortDiscoveryTasks,
+  discoveryQueryFor,
   formatRelativeTime,
   formatShortTimestamp,
   type DiscoveryFilters,
@@ -62,17 +61,29 @@ export function ExploreView() {
   const [manifestJson, setManifestJson] = useState<string | null>(null);
   const [artifactDrafts, setArtifactDrafts] = useState<Record<string, { base64: string; text?: string; filename?: string; bytes: number }>>({});
 
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // The search box is debounced so typing does not send a request per keystroke.
+  const [debouncedQuery, setDebouncedQuery] = useState(filters.query);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(filters.query), 300);
+    return () => clearTimeout(timer);
+  }, [filters.query]);
+  const serverFilters = useMemo(() => ({ ...filters, query: debouncedQuery }), [filters, debouncedQuery]);
+  const filtered = serverFilters.query.trim() !== "" || serverFilters.mode !== "all" || serverFilters.selection !== "all" || serverFilters.onlyOpenSlots;
+
   const loadTasks = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await vectorApi.listDiscoveryTasks();
+      const res = await vectorApi.listDiscoveryTasks(discoveryQueryFor(serverFilters));
       setTasks(res.tasks);
+      setNextCursor(res.nextCursor);
       if (res.tasks[0]?.chainId) {
         reportChainId(res.tasks[0].chainId);
       }
       setSelectedId(prev => {
-        if (requestedTaskId && res.tasks.some(item => item.id === requestedTaskId)) return requestedTaskId;
+        if (requestedTaskId) return requestedTaskId;
         if (prev && res.tasks.some(item => item.id === prev)) return prev;
         return res.tasks[0]?.id ?? null;
       });
@@ -84,11 +95,25 @@ export function ExploreView() {
     } finally {
       setLoading(false);
     }
-  }, [reportChainId, requestedTaskId]);
+  }, [reportChainId, requestedTaskId, serverFilters]);
 
   useEffect(() => {
     void loadTasks();
   }, [loadTasks]);
+
+  const loadMore = async () => {
+    if (!nextCursor) return;
+    setLoadingMore(true);
+    try {
+      const res = await vectorApi.listDiscoveryTasks(discoveryQueryFor(serverFilters, nextCursor));
+      setTasks(prev => [...prev, ...res.tasks.filter(task => !prev.some(item => item.id === task.id))]);
+      setNextCursor(res.nextCursor);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to load more tasks.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const loadDetail = useCallback(async (taskId: string) => {
     setDetailLoading(true);
@@ -114,8 +139,7 @@ export function ExploreView() {
     }
   }, [selectedId, loadDetail]);
 
-  const domains = useMemo(() => extractDiscoveryDomains(tasks), [tasks]);
-  const visibleTasks = useMemo(() => filterAndSortDiscoveryTasks(tasks, filters), [tasks, filters]);
+  const visibleTasks = tasks;
 
   const handleReserve = async () => {
     if (!detail) return;
@@ -285,22 +309,6 @@ export function ExploreView() {
                 <option value="sponsor-choice">Sponsor choice</option>
               </select>
 
-              {domains.length > 0 && (
-                <select
-                  aria-label="Domain"
-                  className="va-select"
-                  style={{ width: "auto", height: 34 }}
-                  value={filters.domain}
-                  onChange={e => setFilters(prev => ({ ...prev, domain: e.target.value }))}
-                >
-                  <option value="all">All domains</option>
-                  {domains.map(domain => (
-                    <option key={domain} value={domain}>
-                      {domain}
-                    </option>
-                  ))}
-                </select>
-              )}
 
               <select
                 aria-label="Sort tasks"
@@ -309,9 +317,9 @@ export function ExploreView() {
                 value={filters.sort}
                 onChange={e => setFilters(prev => ({ ...prev, sort: e.target.value as DiscoveryFilters["sort"] }))}
               >
-                <option value="reward-desc">Highest reward</option>
-                <option value="deadline-asc">Soonest deadline</option>
-                <option value="slots-desc">Most open slots</option>
+                <option value="reward">Highest reward</option>
+                <option value="deadline">Soonest deadline</option>
+                <option value="newest">Newest</option>
               </select>
 
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--va-ink-secondary)", cursor: "pointer" }}>
@@ -331,12 +339,12 @@ export function ExploreView() {
             <div className="va-empty-state">
               <h2 className="va-empty-title">No funded tasks match</h2>
               <p className="va-empty-body">
-                {tasks.length === 0
+                {!filtered
                   ? "There are currently no funded competitive agreements open for discovery. Create a task agreement and fund its escrow to publish work here."
                   : "Adjust your search or filter criteria to inspect other open agreements."}
               </p>
               <div className="va-actions-row">
-                {tasks.length > 0 && (
+                {filtered && (
                   <button type="button" className="va-btn" onClick={() => setFilters(DEFAULT_DISCOVERY_FILTERS)}>
                     Reset filters
                   </button>
@@ -372,7 +380,6 @@ export function ExploreView() {
                           <td>
                             <div className="va-row-title">{task.title}</div>
                             <div className="va-row-meta">
-                              <span>{task.domain}</span>
                               <span>{selectionMethodLabel(task.selection.method)}</span>
                               <span>{task.deliverables.length} deliverable{task.deliverables.length === 1 ? "" : "s"}</span>
                             </div>
@@ -397,6 +404,13 @@ export function ExploreView() {
                     })}
                   </tbody>
                 </table>
+                {nextCursor && (
+                  <div style={{ padding: 12, textAlign: "center" }}>
+                    <button type="button" className="va-btn" onClick={() => void loadMore()} disabled={loadingMore}>
+                      {loadingMore ? "Loading…" : "Load more tasks"}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <aside className="va-pane va-pane-pad va-sticky">
@@ -412,7 +426,6 @@ export function ExploreView() {
                         </div>
                       </div>
                       <div className="va-row-meta" style={{ marginTop: 6 }}>
-                        <span>{detail.task.domain}</span>
                         <span>{formatChainLabel(detail.task.chainId)}</span>
                         <HashDigest hash={detail.task.manifestHash} leading={8} trailing={6} />
                       </div>

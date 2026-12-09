@@ -5,6 +5,7 @@ import type {
   AgreementDraft,
   ApiCredentialRecord,
   ArtifactFormat,
+  DiscoveryQuery,
   DiscoveryTask,
   ReservationEligibility,
   FundingPlanResponse,
@@ -355,8 +356,12 @@ export const vectorApi = {
   },
 
   // ── Discovery & Participation ─────────────────────────────────────────────
-  listDiscoveryTasks(): Promise<{ tasks: DiscoveryTask[] }> {
-    return requestJson("/api/marketplace/v2/discovery");
+  /** Server-side search, filters, sort and paging; pass `cursor` (the previous page's nextCursor) for the next page. */
+  listDiscoveryTasks(query: DiscoveryQuery = {}): Promise<{ tasks: DiscoveryTask[]; nextCursor: string | null }> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+    const search = params.toString();
+    return requestJson(`/api/marketplace/v2/discovery${search ? `?${search}` : ""}`);
   },
 
   getDiscoveryTask(taskId: string): Promise<{ task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility }> {

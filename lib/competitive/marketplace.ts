@@ -171,18 +171,81 @@ export async function requireOpen<P>(client: PoolClient, task: MarketTask, chain
   if (!open(task, await chain.observe(client, task))) throw new PilotError(409, "Competitive participation is closed.");
 }
 
+export type DiscoveryQuery = { q: string | null; mode: "automatic" | "sponsor-reviewed" | "hybrid" | null;
+  selection: "sponsor-choice" | "first-valid" | "best-measured" | null; openSlots: boolean; sort: "newest" | "reward" | "deadline"; limit: number; offset: number };
+
+const discoveryParams = ["q", "mode", "selection", "open", "sort", "limit", "cursor"];
+const discoveryOrder = {
+  newest: "t.created_at DESC, t.id",
+  reward: "(t.draft->>'rewardAtomic')::numeric DESC, t.created_at DESC, t.id",
+  deadline: "(t.draft->>'submissionDeadline')::timestamptz ASC, t.created_at DESC, t.id",
+} as const;
+
+/** Parses discovery search parameters strictly: an unknown parameter or value is a 400, never silently ignored. */
+export function discoveryQuery(params: URLSearchParams): DiscoveryQuery {
+  const fields: Record<string, string> = {};
+  for (const key of new Set(params.keys())) {
+    if (!discoveryParams.includes(key)) fields[key] = "Unknown discovery parameter.";
+    else if (params.getAll(key).length > 1) fields[key] = "Give this parameter once.";
+  }
+  const pick = <T extends string>(key: string, allowed: readonly T[]) => {
+    const value = params.get(key);
+    if (value === null || value === "") return null;
+    if (!(allowed as readonly string[]).includes(value)) { fields[key] = `Use one of: ${allowed.join(", ")}.`; return null; }
+    return value as T;
+  };
+  const q = params.get("q")?.trim() || null;
+  if (q && q.length > 200) fields.q = "Search with at most 200 characters.";
+  const mode = pick("mode", ["automatic", "sponsor-reviewed", "hybrid"] as const);
+  const selection = pick("selection", ["sponsor-choice", "first-valid", "best-measured"] as const);
+  const openValue = pick("open", ["true", "false"] as const);
+  const sort = pick("sort", ["newest", "reward", "deadline"] as const) ?? "newest";
+  const limitText = params.get("limit");
+  const limit = limitText === null ? 20 : Number(limitText);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) fields.limit = "Use a page size from 1 to 50.";
+  const cursor = params.get("cursor");
+  const offset = cursor === null ? 0 : Number(/^o([0-9]{1,4})$/.exec(cursor)?.[1] ?? NaN);
+  if (!Number.isInteger(offset)) fields.cursor = "Use the nextCursor value from a previous page.";
+  if (Object.keys(fields).length) throw new PilotError(400, "Check the discovery search parameters.", fields);
+  return { q, mode, selection, openSlots: openValue === "true", sort, limit, offset };
+}
+
+/** Escapes LIKE wildcards so a search matches its text literally. */
+function likePattern(text: string) {
+  return `%${text.replace(/[\\%_]/g, character => `\\${character}`)}%`;
+}
+
 /**
- * Lists funded tasks without locking task rows. All tasks share one chain view; their observations are validated and
- * recorded in one short transaction. A task whose chain state is unavailable, stale or contested is omitted (fail closed).
+ * Lists funded tasks without locking task rows, filtered, sorted and paged in SQL. All tasks share one chain view;
+ * their observations are validated and recorded in one short transaction. A task whose chain state is unavailable, stale
+ * or contested is omitted (fail closed), so a page can hold fewer than `limit` tasks; `nextCursor` is null on the last page.
  */
-export async function discover(token: string) {
+export async function discover(token: string, query: DiscoveryQuery = discoveryQuery(new URLSearchParams())) {
   const admission = await chainAdmission(token);
   const actor = authorize(admission.lookup, "tasks:read");
+  const where = ["t.state = 'committed'", "f.task_id IS NOT NULL", "(t.draft->>'submissionDeadline')::timestamptz > statement_timestamp()"];
+  const values: unknown[] = [];
+  if (query.q) {
+    values.push(likePattern(query.q));
+    where.push(`concat_ws(' ', t.draft->>'title', t.draft->>'objective', t.draft->>'scope', t.draft->>'deliverables', t.draft->>'criteria', t.id::text) ILIKE $${values.length}`);
+  }
+  if (query.selection) { values.push(query.selection); where.push(`t.draft->'selection'->>'method' = $${values.length}`); }
+  if (query.mode) {
+    const human = "(SELECT count(*) FROM jsonb_array_elements(t.draft->'criteria') c WHERE c->>'method' = 'sponsor-review@1')";
+    where.push(query.mode === "automatic" ? `${human} = 0` : query.mode === "sponsor-reviewed" ? `${human} = jsonb_array_length(t.draft->'criteria')`
+      : `${human} BETWEEN 1 AND jsonb_array_length(t.draft->'criteria') - 1`);
+  }
+  if (query.openSlots) where.push(`(t.draft->>'capacity')::int > (SELECT count(*) FROM vector_competitive_reservations r WHERE r.task_id = t.id
+    AND (r.state = 'consumed' OR (r.state = 'active' AND r.expires_at > clock_timestamp())))`);
+  values.push(query.limit + 1, query.offset);
   let rows: MarketTask[];
   try {
-    rows = (await database().query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.state = 'committed'
-      AND f.task_id IS NOT NULL AND (t.draft->>'submissionDeadline')::timestamptz > statement_timestamp() ORDER BY t.created_at DESC LIMIT 50`)).rows;
+    rows = (await database().query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE ${where.join(" AND ")}
+      ORDER BY ${discoveryOrder[query.sort]} LIMIT $${values.length - 1} OFFSET $${values.length}`, values)).rows;
   } catch { throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations."); }
+  const more = rows.length > query.limit;
+  rows = rows.slice(0, query.limit);
+  const nextCursor = more && query.offset + query.limit <= 9999 ? `o${query.offset + query.limit}` : null;
   const observed = await inspectTasks(rows, admission.notBefore);
   return transaction(token, async (client) => {
     const current = new Map((await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = ANY($1::uuid[])`,
@@ -196,7 +259,7 @@ export async function discover(token: string) {
     const conflicts = await settleObservations(client, admission.ticket, entries.map(({ task, observation }) => ({ taskId: task.id, observation })), false);
     const tasks = [];
     for (const { task, observation } of entries) if (!conflicts.has(task.id) && open(task, observation)) tasks.push({ ...(await projection(client, task)), role: taskRole(task, actor.id) });
-    return { tasks };
+    return { tasks, nextCursor };
   }, "tasks:read");
 }
 
@@ -252,7 +315,7 @@ export async function activeReservation(client: PoolClient, id: string, operator
 }
 
 /**
- * U-8 (provisional policy per-task-reservation-limits@1): the limits a sponsor committed in the agreement. They count
+ * U-8 (provisional policies per-task-reservation-limits@1 and per-task-reservation-terms@2): the limits a sponsor committed in the agreement. They count
  * every reservation of the account, whichever credential made it. Agreements committed without policies have none.
  */
 export function reservationRefusal(history: { count: number; last: Date | null; now: Date }, limits: Participation) {
@@ -291,9 +354,9 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
     }
     const { rows: [reservation] } = await client.query<Reservation>(`INSERT INTO vector_competitive_reservations
       (id, task_id, operator_id, payout_address, expires_at, created_at)
-      SELECT $1, $2, $3, $4, least($5::timestamptz, now_at + interval '30 minutes'), now_at
+      SELECT $1, $2, $3, $4, least($5::timestamptz, now_at + make_interval(secs => $6)), now_at
       FROM (SELECT clock_timestamp() AS now_at) instant WHERE $5::timestamptz > now_at RETURNING ${reservationColumns}`,
-    [randomUUID(), id, actor.id, address, task.draft.submissionDeadline]);
+    [randomUUID(), id, actor.id, address, task.draft.submissionDeadline, limits.reservationSeconds]);
     if (!reservation) throw new PilotError(409, "The submission deadline has passed.");
     return { reservation };
   });

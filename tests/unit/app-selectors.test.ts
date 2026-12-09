@@ -1,69 +1,23 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it } from "vitest";
 import {
   buildReplayCommand,
   classifyCriterionOutcome,
   DEFAULT_DISCOVERY_FILTERS,
-  extractDiscoveryDomains,
-  filterAndSortDiscoveryTasks,
+  discoveryQueryFor,
   mergeUnifiedWorkspaceTasks,
   splitCriteriaByVerificationType,
   truncateHash,
   validateDraftReadiness,
-} from "./selectors";
-import type { AgreementDraft, DiscoveryTask, ParticipationEntry, ReviewerAppointment, SponsoredTaskSummary } from "./types";
+} from "../../lib/app-data/selectors";
+import type { AgreementDraft, DiscoveryCriterion, ParticipationEntry, ReviewerAppointment, SponsoredTaskSummary } from "../../lib/app-data/types";
 
-const sampleTask = (overrides: Partial<DiscoveryTask>): DiscoveryTask => ({
-  id: "task-1",
-  title: "Deterministic JSON parser repair",
-  objective: "Fix edge-case parsing bugs and pass the committed fixture suite.",
-  scope: "Modify parser only.",
-  domain: "Systems",
-  deliverables: [{ name: "patch.diff", format: "unified-diff" }],
-  criteria: [
-    { id: "c1", description: "Fixture tests pass", deliverable: "patch.diff", method: "node-test@1" },
-    { id: "c2", description: "Audit report clarity", deliverable: "patch.diff", method: "sponsor-review@1" },
-  ],
-  selection: { method: "first-valid" },
-  capacity: 5,
-  availableSlots: 3,
-  submissionDeadline: new Date(Date.now() + 86_400_000).toISOString(),
-  rewardAtomic: "1500000000",
-  reward: { atomic: "1500000000", display: "1,500.00 USDC", symbol: "USDC", decimals: 6 },
-  schedule: [],
-  mode: "hybrid",
-  chainId: 84532,
-  tokenAddress: "0x0000000000000000000000000000000000000001",
-  manifestHash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  status: "funded",
-  policies: null,
-  ...overrides,
-});
-
-describe("filterAndSortDiscoveryTasks", () => {
-  const tasks = [
-    sampleTask({ id: "t1", title: "Alpha Benchmark", domain: "Systems", mode: "automatic", availableSlots: 0, rewardAtomic: "500000000", submissionDeadline: "2027-01-10T00:00:00Z" }),
-    sampleTask({ id: "t2", title: "Beta Verification", domain: "Security", mode: "hybrid", availableSlots: 4, rewardAtomic: "2500000000", submissionDeadline: "2027-01-05T00:00:00Z" }),
-    sampleTask({ id: "t3", title: "Gamma Synthesis", domain: "Data", mode: "sponsor-reviewed", availableSlots: 2, rewardAtomic: "1200000000", submissionDeadline: "2027-01-02T00:00:00Z" }),
-  ];
-
-  it("sorts by descending atomic reward using BigInt", () => {
-    const out = filterAndSortDiscoveryTasks(tasks, DEFAULT_DISCOVERY_FILTERS);
-    assert.deepEqual(out.map(t => t.id), ["t2", "t3", "t1"]);
-  });
-
-  it("filters by open slots, mode, and query text", () => {
-    const out = filterAndSortDiscoveryTasks(tasks, {
-      ...DEFAULT_DISCOVERY_FILTERS,
-      onlyOpenSlots: true,
-      mode: "hybrid",
-      query: "security",
-    });
-    assert.deepEqual(out.map(t => t.id), ["t2"]);
-  });
-
-  it("extracts sorted unique domains", () => {
-    assert.deepEqual(extractDiscoveryDomains(tasks), ["Data", "Security", "Systems"]);
+describe("discoveryQueryFor", () => {
+  it("sends only the filters that narrow the search, as the server's parameters", () => {
+    assert.deepEqual(discoveryQueryFor(DEFAULT_DISCOVERY_FILTERS),
+      { q: undefined, mode: undefined, selection: undefined, open: undefined, sort: "reward", limit: 20, cursor: undefined });
+    assert.deepEqual(discoveryQueryFor({ query: "  parser ", mode: "hybrid", selection: "best-measured", onlyOpenSlots: true, sort: "deadline" }, "o20"),
+      { q: "parser", mode: "hybrid", selection: "best-measured", open: true, sort: "deadline", limit: 20, cursor: "o20" });
   });
 });
 
@@ -152,8 +106,11 @@ describe("classifyCriterionOutcome & splitCriteriaByVerificationType", () => {
   });
 
   it("splits automated criteria from human review criteria", () => {
-    const task = sampleTask({});
-    const split = splitCriteriaByVerificationType(task.criteria, [
+    const criteria: DiscoveryCriterion[] = [
+      { id: "c1", description: "Fixture tests pass", deliverable: "patch.diff", method: "node-test@1" },
+      { id: "c2", description: "Audit report clarity", deliverable: "patch.diff", method: "sponsor-review@1" },
+    ];
+    const split = splitCriteriaByVerificationType(criteria, [
       { criterion: "c1", status: "passed", source: "automated" },
       { criterion: "c2", status: "pending-human-review", source: null },
     ]);

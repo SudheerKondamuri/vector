@@ -6,7 +6,7 @@ import { parseStrictJson } from "../platform/canonical.ts";
 import { MAX_INPUT_BYTES } from "./types.ts";
 import { draftInput, inputMetadata, validateInputContent } from "./validation.ts";
 import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
-import { discover, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
+import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
 import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
 import { inspectSubmission, readArtifact, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
 import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
@@ -101,7 +101,7 @@ async function route(request: Request, token: string, external: boolean, path: s
     if (extra.length) throw new PilotError(404, "Competitive route not found.");
     const method = request.method;
     if (resource === "discovery") {
-      if (!id && method === "GET") return json(await discover(token));
+      if (!id && method === "GET") return json(await discover(token, discoveryQuery(new URL(request.url).searchParams)));
       if (!id || !uuid.test(id)) throw new PilotError(404, "Competitive task not found.");
       if (!action && method === "GET") return json(await discoverTask(id, token));
       if (!inputId && action === "reserve" && method === "POST") {

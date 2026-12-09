@@ -3,7 +3,7 @@ import type {
   CriterionOutcomeStatus,
   CriterionOutcomeView,
   DiscoveryCriterion,
-  DiscoveryTask,
+  DiscoveryQuery,
   ParticipationEntry,
   ReviewerAppointment,
   SponsoredTaskSummary,
@@ -14,65 +14,29 @@ export interface DiscoveryFilters {
   query: string;
   mode: "all" | "automatic" | "sponsor-reviewed" | "hybrid";
   selection: "all" | "sponsor-choice" | "first-valid" | "best-measured";
-  domain: string;
   onlyOpenSlots: boolean;
-  sort: "reward-desc" | "deadline-asc" | "slots-desc";
+  sort: "newest" | "reward" | "deadline";
 }
 
 export const DEFAULT_DISCOVERY_FILTERS: DiscoveryFilters = {
   query: "",
   mode: "all",
   selection: "all",
-  domain: "all",
   onlyOpenSlots: false,
-  sort: "reward-desc",
+  sort: "reward",
 };
 
-export function filterAndSortDiscoveryTasks(tasks: DiscoveryTask[], filters: DiscoveryFilters): DiscoveryTask[] {
-  const q = filters.query.trim().toLowerCase();
-  const filtered = tasks.filter(task => {
-    if (filters.mode !== "all" && task.mode !== filters.mode) return false;
-    if (filters.selection !== "all" && task.selection.method !== filters.selection) return false;
-    if (filters.domain !== "all" && task.domain.toLowerCase() !== filters.domain.toLowerCase()) return false;
-    if (filters.onlyOpenSlots && task.availableSlots <= 0) return false;
-    if (q) {
-      const haystack = [
-        task.title,
-        task.objective,
-        task.scope,
-        task.domain,
-        task.id,
-        ...task.deliverables.map(d => `${d.name} ${d.format}`),
-        ...task.criteria.map(c => `${c.id} ${c.description} ${c.method}`),
-      ]
-        .join(" ")
-        .toLowerCase();
-      if (!haystack.includes(q)) return false;
-    }
-    return true;
-  });
-
-  const sorted = [...filtered];
-  sorted.sort((a, b) => {
-    if (filters.sort === "reward-desc") {
-      const diff = BigInt(b.rewardAtomic) - BigInt(a.rewardAtomic);
-      const zero = BigInt(0);
-      return diff > zero ? 1 : diff < zero ? -1 : a.title.localeCompare(b.title);
-    }
-    if (filters.sort === "deadline-asc") {
-      return Date.parse(a.submissionDeadline) - Date.parse(b.submissionDeadline);
-    }
-    return b.availableSlots - a.availableSlots || Date.parse(a.submissionDeadline) - Date.parse(b.submissionDeadline);
-  });
-  return sorted;
-}
-
-export function extractDiscoveryDomains(tasks: DiscoveryTask[]): string[] {
-  const seen = new Set<string>();
-  for (const task of tasks) {
-    if (task.domain?.trim()) seen.add(task.domain.trim());
-  }
-  return Array.from(seen).sort((a, b) => a.localeCompare(b));
+/** Discovery filters as the server's search parameters (search, filtering and sorting happen in the API). */
+export function discoveryQueryFor(filters: DiscoveryFilters, cursor?: string): DiscoveryQuery {
+  return {
+    q: filters.query.trim() || undefined,
+    mode: filters.mode === "all" ? undefined : filters.mode,
+    selection: filters.selection === "all" ? undefined : filters.selection,
+    open: filters.onlyOpenSlots || undefined,
+    sort: filters.sort,
+    limit: 20,
+    cursor,
+  };
 }
 
 export function mergeUnifiedWorkspaceTasks(input: {
