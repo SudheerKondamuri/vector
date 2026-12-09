@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
-  buildReplayCommand,
   classifyCriterionOutcome,
   DEFAULT_DISCOVERY_FILTERS,
   discoveryQueryFor,
@@ -146,6 +145,5 @@ describe("validateDraftReadiness & formatting", () => {
 
   it("truncates long hashes and formats CLI replay command", () => {
     assert.equal(truncateHash("0x1234567890abcdef1234567890abcdef", 8, 4), "0x123456…cdef");
-    assert.ok(buildReplayCommand("sub-12345678", "https://vector.example").includes("cli/vector.ts evidence sub-12345678"));
   });
 });

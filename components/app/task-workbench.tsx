@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatChainLabel, isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import {
-  buildReplayCommand,
   classifyCriterionOutcome,
   formatRelativeTime,
   formatShortTimestamp,
@@ -13,6 +12,7 @@ import {
 import type { ReviewView, SettlementView, SubmissionEvidenceView, VerificationCorrection } from "@/lib/app-data/types";
 import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
+import { replayCommands } from "@/lib/app-data/cli-commands";
 import {
   CopyTextButton,
   CriterionStatusLabel,
@@ -490,9 +490,9 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                     <div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                         <span className="va-obsidian-muted">Offline CLI replay</span>
-                        <CopyTextButton value={buildReplayCommand(submission.submission.id, origin)} label="Copy" />
+                        <CopyTextButton value={replayCommands(submission.submission.id)} label="Copy" />
                       </div>
-                      <pre className="va-code-block">{buildReplayCommand(submission.submission.id, origin)}</pre>
+                      <pre className="va-code-block">{replayCommands(submission.submission.id)}</pre>
                     </div>
 
                     {submission.verification?.attempts && submission.verification.attempts.length > 0 && (

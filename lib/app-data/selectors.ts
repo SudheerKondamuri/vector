@@ -302,6 +302,3 @@ export function truncateHash(hash: string | null | undefined, leading = 10, trai
   return `${hash.slice(0, leading)}…${hash.slice(-trailing)}`;
 }
 
-export function buildReplayCommand(submissionId: string, origin = "http://localhost:3000"): string {
-  return `npx tsx cli/vector.ts evidence ${submissionId} --out ./evidence-${submissionId.slice(0, 8)}.json --api ${origin}`;
-}

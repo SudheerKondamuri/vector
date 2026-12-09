@@ -13,6 +13,7 @@ import {
 } from "@/lib/app-data/selectors";
 import type { DiscoveryTask, ReservationRecord, ReservationEligibility } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
+import { discoverCommands, submitCommands } from "@/lib/app-data/cli-commands";
 import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -710,26 +711,17 @@ export function ExploreView() {
                         </div>
                         <div>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                            <span className="va-label">1. Reserve slot & inspect manifest</span>
-                            <CopyTextButton
-                              value={`npx tsx cli/vector.ts reserve ${detail.task.id} --manifest-hash ${detail.task.manifestHash} --api ${origin}`}
-                            />
+                            <span className="va-label">1. Inspect and reserve</span>
+                            <CopyTextButton value={discoverCommands(detail.task.id, detail.task.manifestHash)} />
                           </div>
-                          <pre className="va-code-block">{`npx tsx cli/vector.ts reserve ${detail.task.id} \\
-  --manifest-hash ${detail.task.manifestHash} \\
-  --api ${origin}`}</pre>
+                          <pre className="va-code-block">{discoverCommands(detail.task.id, detail.task.manifestHash)}</pre>
                         </div>
                         <div>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                            <span className="va-label">2. Submit deliverable artifacts</span>
-                            <CopyTextButton
-                              value={`npx tsx cli/vector.ts submit ${detail.task.id} --manifest-hash ${detail.task.manifestHash} ${detail.task.deliverables.map(d => `--artifact ${d.name}=./${d.name}`).join(" ")} --api ${origin}`}
-                            />
+                            <span className="va-label">2. Download inputs, check and submit</span>
+                            <CopyTextButton value={submitCommands(detail.task.id, detail.task.manifestHash, detail.task.deliverables.map(d => d.name))} />
                           </div>
-                          <pre className="va-code-block">{`npx tsx cli/vector.ts submit ${detail.task.id} \\
-  --manifest-hash ${detail.task.manifestHash} \\
-${detail.task.deliverables.map(d => `  --artifact ${d.name}=./${d.name} \\`).join("\n")}
-  --api ${origin}`}</pre>
+                          <pre className="va-code-block">{submitCommands(detail.task.id, detail.task.manifestHash, detail.task.deliverables.map(d => d.name))}</pre>
                         </div>
                       </div>
                     )}

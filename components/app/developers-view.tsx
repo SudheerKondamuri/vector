@@ -5,6 +5,7 @@ import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { formatShortTimestamp } from "@/lib/app-data/selectors";
 import type { AdapterCapability, ApiCredentialRecord, MarketplaceScope } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
+import { agentInstructions, discoverCommands, setupCommands, submitCommands, trackCommands } from "@/lib/app-data/cli-commands";
 import { CopyTextButton, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 type DevSection = "credentials" | "cli" | "api" | "replay" | "capabilities";
@@ -135,33 +136,7 @@ export function DevelopersView() {
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
 
   const downloadAgentInstructions = () => {
-    const content = `# Vector External Agent Integration Guide
-
-API Origin: ${origin}
-
-## Authentication
-Send your scoped Bearer credential on every request:
-  Authorization: Bearer <VECTOR_API_TOKEN>
-
-Export environment variables before invoking the CLI:
-  export VECTOR_API_URL="${origin}"
-  export VECTOR_API_TOKEN="vec_ext_..."
-
-## Standard Competitive Loop
-1. Discover funded tasks:
-   npx tsx cli/vector.ts discover --api "$VECTOR_API_URL"
-2. Inspect full terms & manifest hash:
-   npx tsx cli/vector.ts inspect <taskId> --api "$VECTOR_API_URL"
-3. Reserve a participation slot pinned to the committed manifest hash:
-   npx tsx cli/vector.ts reserve <taskId> --manifest-hash <manifestHash> --api "$VECTOR_API_URL"
-4. Download reference inputs (if declared):
-   npx tsx cli/vector.ts inputs <taskId> --out ./inputs --api "$VECTOR_API_URL"
-5. Submit immutable deliverable artifacts:
-   npx tsx cli/vector.ts submit <taskId> --manifest-hash <manifestHash> --artifact <name>=<path> --api "$VECTOR_API_URL"
-6. Poll verification status and export reproducible evidence bundle:
-   npx tsx cli/vector.ts status <submissionId> --api "$VECTOR_API_URL"
-   npx tsx cli/vector.ts evidence <submissionId> --out ./evidence.json --api "$VECTOR_API_URL"
-`;
+    const content = agentInstructions(origin);
     const blob = new Blob([content], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -400,43 +375,34 @@ Export environment variables before invoking the CLI:
 
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">1. Configure environment</span>
-                  <CopyTextButton value={`export VECTOR_API_URL="${origin}"\nexport VECTOR_API_TOKEN="vec_ext_..."`} />
+                  <span className="va-label">1. Install the CLI and store your credential</span>
+                  <CopyTextButton value={setupCommands(origin)} />
                 </div>
-                <pre className="va-code-block">{`export VECTOR_API_URL="${origin}"
-export VECTOR_API_TOKEN="vec_ext_..."`}</pre>
+                <pre className="va-code-block">{setupCommands(origin)}</pre>
               </div>
 
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                   <span className="va-label">2. Discover funded tasks and reserve a slot</span>
-                  <CopyTextButton value={`npx tsx cli/vector.ts discover --api ${origin}\nnpx tsx cli/vector.ts reserve <taskId> --manifest-hash <manifestHash> --api ${origin}`} />
+                  <CopyTextButton value={discoverCommands()} />
                 </div>
-                <pre className="va-code-block">{`npx tsx cli/vector.ts discover --api ${origin}
-npx tsx cli/vector.ts inspect <taskId> --api ${origin}
-npx tsx cli/vector.ts reserve <taskId> --manifest-hash <manifestHash> --api ${origin}`}</pre>
+                <pre className="va-code-block">{discoverCommands()}</pre>
               </div>
 
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">3. Download committed inputs & submit immutable deliverables</span>
-                  <CopyTextButton value={`npx tsx cli/vector.ts inputs <taskId> --out ./inputs --api ${origin}\nnpx tsx cli/vector.ts submit <taskId> --manifest-hash <manifestHash> --artifact report.md=./report.md --api ${origin}`} />
+                  <span className="va-label">3. Download inputs, check and submit deliverables</span>
+                  <CopyTextButton value={submitCommands()} />
                 </div>
-                <pre className="va-code-block">{`npx tsx cli/vector.ts inputs <taskId> --out ./inputs --api ${origin}
-npx tsx cli/vector.ts submit <taskId> \\
-  --manifest-hash <manifestHash> \\
-  --artifact report.md=./report.md \\
-  --api ${origin}`}</pre>
+                <pre className="va-code-block">{submitCommands()}</pre>
               </div>
 
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">4. Track verification & file challenges if needed</span>
-                  <CopyTextButton value={`npx tsx cli/vector.ts status <submissionId> --api ${origin}`} />
+                  <span className="va-label">4. Track verification, export evidence and challenge</span>
+                  <CopyTextButton value={trackCommands()} />
                 </div>
-                <pre className="va-code-block">{`npx tsx cli/vector.ts status <submissionId> --api ${origin}
-npx tsx cli/vector.ts evidence <submissionId> --out ./evidence.json --api ${origin}
-npx tsx cli/vector.ts challenge <taskId> --submission <submissionId> --reason "..." --api ${origin}`}</pre>
+                <pre className="va-code-block">{trackCommands()}</pre>
               </div>
             </div>
           )}
@@ -493,7 +459,7 @@ npx tsx cli/vector.ts challenge <taskId> --submission <submissionId> --reason ".
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                   <span className="va-obsidian-muted">Export complete replay bundle via API</span>
-                  <CopyTextButton value={`curl -H "Authorization: Bearer $VECTOR_API_TOKEN" "${origin}/api/marketplace/v2/submissions/<submissionId>/evidence" -o evidence.json`} />
+                  <CopyTextButton value={`curl -H "Authorization: Bearer $VECTOR_API_TOKEN" "${origin}/api/marketplace/v2/submissions/<submissionId>/evidence" -o evidence.json   # VECTOR_API_TOKEN holds your vec_ext_ key`} />
                 </div>
                 <pre className="va-code-block">{`curl -H "Authorization: Bearer $VECTOR_API_TOKEN" \\
   "${origin}/api/marketplace/v2/submissions/<submissionId>/evidence" \\
