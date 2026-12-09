@@ -388,6 +388,19 @@ describe("competitive API commands", () => {
   });
 });
 
+describe("discovery filters", () => {
+  it("passes filters, sorting and the paging cursor to GET /discovery", async () => {
+    const data = await setup();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ tasks: [], nextCursor: null }));
+    expect(await runCli(["task", "list", "--query", "50% off", "--mode", "automatic", "--open", "--sort", "reward", "--limit", "5", "--cursor", "o5"],
+      { ...data.options, fetch: fetcher })).toBe(0);
+    const url = new URL(String(fetcher.mock.calls[0][0]));
+    expect(url.pathname.endsWith("/api/marketplace/v2/discovery")).toBe(true);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ q: "50% off", mode: "automatic", open: "true", sort: "reward", limit: "5", cursor: "o5" });
+    expect(await runCli(["task", "list", "--sort"], { ...data.options, fetch: fetcher })).not.toBe(0);
+  });
+});
+
 describe("API error propagation", () => {
   const failing = (status: number, body: unknown, headers: Record<string, string> = {}) => vi.fn<typeof fetch>().mockResolvedValue(
     typeof body === "string" ? new Response(body, { status, headers }) : Response.json(body, { status, headers }));
