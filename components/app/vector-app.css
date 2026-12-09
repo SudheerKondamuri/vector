@@ -678,12 +678,14 @@
 
 .va-row-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--va-ink-muted);
 }
+.va-row-meta > span { white-space: nowrap; }
 
 /* ── Inline Status Text (Zero Pill Overload) ────────────────────────────── */
 .va-status {

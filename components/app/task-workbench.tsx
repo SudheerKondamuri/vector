@@ -226,6 +226,9 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
     );
   }
 
+  // Once the escrow has left the funded state, signing and the timeout refund no longer apply.
+  const escrowSettled = ["awaiting-reconciliation", "paid", "refunded", "timeout-refunded"].includes(settlement.status);
+
   const humanCriteria = review.criteria.filter(c => c.method === "sponsor-review@1");
 
   return (
@@ -986,6 +989,20 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                   <div className="va-hint">Signer: <HashDigest hash={settlement.authorization.signer} leading={8} trailing={6} /></div>
                   <div className="va-hint va-num">Valid until {formatShortTimestamp(settlement.authorization.validUntil)}</div>
                 </>
+              ) : settlement.authorizations.length > 0 ? (
+                <>
+                  <StatusIndicator
+                    label={`Signed by ${settlement.authorizations[settlement.authorizations.length - 1].stage} reviewer${escrowSettled ? " · executed" : " · expired"}`}
+                    tone={escrowSettled ? "pass" : "neutral"}
+                  />
+                  <div className="va-hint">Signer: <HashDigest hash={settlement.authorizations[settlement.authorizations.length - 1].signer} leading={8} trailing={6} /></div>
+                  <div className="va-hint va-num">Recorded {formatShortTimestamp(settlement.authorizations[settlement.authorizations.length - 1].recordedAt)}</div>
+                </>
+              ) : escrowSettled ? (
+                <>
+                  <StatusIndicator label="No reviewer authorization" tone="neutral" />
+                  <div className="va-hint">The escrow settled without a recorded reviewer signature{settlement.status === "timeout-refunded" ? ": the reward was returned to the sponsor by the reviewer-timeout refund." : "."}</div>
+                </>
               ) : (
                 <>
                   <StatusIndicator label="Awaiting reviewer signature" tone="warn" />
@@ -1058,10 +1075,17 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
               <div>
                 <h3 className="va-section-title">Reviewer-timeout fallback refund</h3>
                 <div className="va-hint">
-                  Policy <span className="va-mono">{settlement.fallback.policy}</span> · Eligible{" "}
-                  <span className="va-num">{formatShortTimestamp(settlement.fallback.availableAt)}</span> ({formatRelativeTime(settlement.fallback.availableAt)})
+                  Policy <span className="va-mono">{settlement.fallback.policy}</span> ·{" "}
+                  {escrowSettled ? (
+                    settlement.status === "timeout-refunded" ? "Executed: the reward was returned to the sponsor." : "Not applicable: the escrow has already settled."
+                  ) : (
+                    <>
+                      Eligible <span className="va-num">{formatShortTimestamp(settlement.fallback.availableAt)}</span> ({formatRelativeTime(settlement.fallback.availableAt)})
+                    </>
+                  )}
                 </div>
               </div>
+              {!escrowSettled && (
               <button
                 type="button"
                 className="va-btn"
@@ -1075,8 +1099,9 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
               >
                 {settlement.fallback.available ? "Execute timeout refund" : "Not yet eligible"}
               </button>
+              )}
             </div>
-            {review.policies?.fallback.limitations && review.policies.fallback.limitations.length > 0 && (
+            {!escrowSettled && review.policies?.fallback.limitations && review.policies.fallback.limitations.length > 0 && (
               <div className="va-hint">{review.policies.fallback.limitations.join(" ")}</div>
             )}
           </section>
