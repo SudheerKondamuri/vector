@@ -177,6 +177,19 @@ async function reserveAttempt(operation: "login" | "register", email: string, so
   if (blocked) throw new PilotError(429, "Too many sign-in attempts. Try again later.", undefined, blocked);
 }
 
+/**
+ * A correct password gives back the attempt it reserved on the account's own counters, so only failures accumulate
+ * there and an owner signing in repeatedly is never locked out. Source and flood counters keep it: they bound how much
+ * password hashing one place can cause, whatever the outcome.
+ */
+function refundAccountAttempt(state: { attempts: { key: string; count: number }[] }, email: string, source: string | null) {
+  for (const [label] of attemptBuckets("login", email, source)) {
+    if (!label.includes(`:${email}`)) continue;
+    const found = state.attempts.find(attempt => attempt.key === sha256(label));
+    if (found && found.count > 0) found.count--;
+  }
+}
+
 export async function register(value: unknown, source: string | null = null): Promise<{ user: PilotUser; token: string }> {
   const input = credentials(value, true);
   await reserveAttempt("register", input.email, source);
@@ -219,6 +232,7 @@ export async function login(value: unknown, source: string | null = null): Promi
     if (!current || current.passwordHash !== stored!.passwordHash) throw new PilotError(401, "Email or password is incorrect.");
     const user = publicUser(current);
     const token = newSession(next, user);
+    refundAccountAttempt(next, input.email, source);
     audit(next, user, "", "auth.login", "Signed in with a new private session.");
     return { user, token };
   });

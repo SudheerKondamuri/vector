@@ -119,11 +119,20 @@ async function detail(client: PoolClient, task: TaskRow): Promise<CompetitiveTas
   const manifest = await client.query<{ digest: string; committed_at: Date }>("SELECT digest, committed_at FROM vector_competitive_manifests WHERE task_id = $1", [task.id]);
   const { rows: [status] } = await client.query<LifecycleRow>(`SELECT t.state, t.draft, ${lifecycleColumns} FROM vector_competitive_tasks t WHERE t.id = $1`, [task.id]);
   const lifecycle = lifecycleOf(status);
+  // When each appointed reviewer accepted the committed agreement (null: not yet). Funding needs both.
+  let reviewerAcceptance: CompetitiveTask["reviewerAcceptance"] = null;
+  if (task.state === "committed" && task.draft.primaryReviewerId && task.draft.backupReviewerId) {
+    const { rows } = await client.query<{ user_id: string; accepted_at: Date }>(
+      "SELECT user_id, accepted_at FROM vector_competitive_appointments WHERE task_id = $1", [task.id]);
+    const at = (id: string) => rows.find(row => row.user_id === id)?.accepted_at.toISOString() ?? null;
+    reviewerAcceptance = { primary: at(task.draft.primaryReviewerId), backup: at(task.draft.backupReviewerId) };
+  }
   return {
     ...task, createdAt: task.createdAt.toISOString(),
     manifestHash: manifest.rows[0]?.digest ?? null,
     committedAt: manifest.rows[0]?.committed_at.toISOString() ?? null,
     inputs: await inputList(client, task.id),
+    reviewerAcceptance,
     lifecycle, actions: sponsorActions(lifecycle.phase),
   };
 }

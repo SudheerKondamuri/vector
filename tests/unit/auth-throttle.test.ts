@@ -121,4 +121,12 @@ describe("sign-in throttling", () => {
     for (let index = 0; index < 40; index++) expect((await login("owner@example.com", "wrong password", `198.51.100.${index}`)).status).toBe(401);
     expect((await login("owner@example.com", "wrong password", "198.51.100.250")).status).toBe(429);
   }, 60_000);
+
+  it("counts failures, not correct sign-ins: an owner who signs in repeatedly is never locked out", async () => {
+    await register("owner@example.com");
+    for (let index = 0; index < 12; index++) expect((await login("owner@example.com", "a secure test password")).status).toBe(200);
+    // Failures still accumulate to the same limit afterwards.
+    for (let index = 0; index < 8; index++) expect((await login("owner@example.com", "wrong password")).status).toBe(401);
+    expect((await login("owner@example.com", "a secure test password")).status).toBe(429);
+  }, 60_000);
 });

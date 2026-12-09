@@ -577,12 +577,13 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                       <th key={crit.id}>{crit.id}</th>
                     ))}
                     <th>Submitted</th>
+                    <th>Outcome</th>
                   </tr>
                 </thead>
                 <tbody>
                   {review.candidates.map(cand => (
                     <tr key={cand.id}>
-                      <td className="va-mono">{cand.id.slice(0, 10)}</td>
+                      <td className="va-mono">{cand.id.slice(0, 8)}</td>
                       <td>
                         <StatusIndicator
                           label={cand.eligibility}
@@ -598,6 +599,13 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                         );
                       })}
                       <td className="va-num" style={{ color: "var(--va-ink-muted)" }}>{formatShortTimestamp(cand.at)}</td>
+                      <td>
+                        {cand.id === (review.resolution?.winner ?? review.current?.winner) ? (
+                          <StatusIndicator label={review.resolution ? "Winner (frozen)" : "Computed winner"} tone="pass" />
+                        ) : (
+                          <span className="va-hint">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -753,12 +761,19 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 }}
               >
                 <h3 className="va-section-title">Automated evidence correction</h3>
+                <div className="va-hint">Only for demonstrably incorrect automated evidence. It re-runs verification of the same bytes or leaves the result unresolved; it never sets a result.</div>
+                <label className="va-label" htmlFor="correction-submission">Submission</label>
+                <select id="correction-submission" className="va-select va-mono" value={selectedSubId} onChange={e => setSelectedSubId(e.target.value)}>
+                  {review.candidates.map(c => (
+                    <option key={c.id} value={c.id}>{c.id.slice(0, 8)} · {c.eligibility}</option>
+                  ))}
+                </select>
                 <div className="va-grid-2">
-                  <select className="va-select" value={correctionDisposition} onChange={e => setCorrectionDisposition(e.target.value as "re-execute" | "unrecoverable")}>
+                  <select className="va-select" aria-label="Correction" value={correctionDisposition} onChange={e => setCorrectionDisposition(e.target.value as "re-execute" | "unrecoverable")}>
                     <option value="re-execute">Invalidate & re-execute</option>
                     <option value="unrecoverable">Declare unrecoverable</option>
                   </select>
-                  <select className="va-select" value={correctionBasis} onChange={e => setCorrectionBasis(e.target.value as VerificationCorrection["basis"])}>
+                  <select className="va-select" aria-label="Basis" value={correctionBasis} onChange={e => setCorrectionBasis(e.target.value as VerificationCorrection["basis"])}>
                     <option value="replay-mismatch">Replay mismatch</option>
                     <option value="environment-defect">Environment defect</option>
                     <option value="adapter-defect">Adapter defect</option>
@@ -769,11 +784,12 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                   className="va-textarea"
                   rows={2}
                   required
+                  aria-label="Correction reason"
                   placeholder="Document the reproduction discrepancy or defect…"
                   value={correctionReason}
                   onChange={e => setCorrectionReason(e.target.value)}
                 />
-                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Record correction</button>
+                <button type="submit" className="va-btn" disabled={busy}>Record correction</button>
               </form>
             )}
 
@@ -795,16 +811,29 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 }}
               >
                 <h3 className="va-section-title">Finalize resolution</h3>
-                <select className="va-select va-mono" value={finalizeSelection} onChange={e => setFinalizeSelection(e.target.value)}>
-                  <option value="">Use computed outcome (or refund if no winner)</option>
-                  {review.candidates.filter(c => c.eligibility === "eligible").map(c => (
-                    <option key={c.id} value={c.id}>Select {c.id.slice(0, 12)}</option>
-                  ))}
-                </select>
+                <div className="va-hint">
+                  {review.current?.winner
+                    ? <>Computed from the committed rule ({review.selection.method}): winner <span className="va-mono">{review.current.winner.slice(0, 8)}</span>. Freezing records this outcome for settlement.</>
+                    : review.current?.status === "pending"
+                      ? "The outcome is still pending: some criteria are unresolved."
+                      : "No eligible submission: the frozen resolution refunds the sponsor."}
+                </div>
+                {review.selection.method === "sponsor-choice" && (!review.nomination || review.nomination.superseded) && (
+                  <>
+                    <label className="va-label" htmlFor="finalize-selection">Winner (no valid sponsor nomination stands)</label>
+                    <select id="finalize-selection" className="va-select va-mono" value={finalizeSelection} onChange={e => setFinalizeSelection(e.target.value)}>
+                      <option value="">Use computed outcome</option>
+                      {review.candidates.filter(c => c.eligibility === "eligible").map(c => (
+                        <option key={c.id} value={c.id}>{c.id.slice(0, 8)}</option>
+                      ))}
+                    </select>
+                  </>
+                )}
                 <textarea
                   className="va-textarea"
                   rows={2}
                   required
+                  aria-label="Resolution rationale"
                   placeholder="Final adjudication rationale…"
                   value={finalizeReason}
                   onChange={e => setFinalizeReason(e.target.value)}

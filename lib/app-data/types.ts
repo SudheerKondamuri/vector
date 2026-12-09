@@ -179,10 +179,8 @@ export interface SponsoredTaskDetail {
   lifecycle: Lifecycle & { reward: RewardDisplay | null };
   actions: SponsoredTaskSummary["actions"];
   policies?: CommittedPolicies | null;
-  reviewersAcceptance?: {
-    primary: { id: string; name: string; accepted: boolean; acceptedAt: string | null };
-    backup: { id: string; name: string; accepted: boolean; acceptedAt: string | null };
-  };
+  /** For a committed agreement: when the primary and backup reviewers accepted (null until they do). */
+  reviewerAcceptance?: { primary: string | null; backup: string | null } | null;
 }
 
 export interface ReviewerOption {

@@ -264,9 +264,14 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
       expect((await call(`${api}/appointments/${task.id}`, { token: primary.session })).body).toMatchObject({ manifestHash: task.manifestHash });
       expect((await call(`${api}/appointments/${task.id}`, { token: outsider.session })).status).toBe(404);
       await appoint(pool, task.id, backup.id);
+      expect((await call(`${api}/tasks/${task.id}`, { token: sponsor.session })).body.task.reviewerAcceptance.primary).toBeNull();
       await pool.query("INSERT INTO vector_competitive_wallets (user_id, address) VALUES ($1, $2) ON CONFLICT DO NOTHING", [primary.id, fixtureWallet(primary.id)]);
       expect((await call(`${api}/appointments/${task.id}`, { method: "POST", token: primary.session, body: { manifestHash: task.manifestHash } })).status).toBe(200);
       expect((await call(`${api}/appointments`, { token: primary.session })).body.appointments.find((item: { id: string }) => item.id === task.id).accepted).toBe(true);
+      // The sponsor's task detail shows who has accepted (the backup was appointed directly in the fixture).
+      const sponsorView = (await call(`${api}/tasks/${task.id}`, { token: sponsor.session })).body.task;
+      expect(sponsorView.reviewerAcceptance.primary).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/));
+      expect(sponsorView.reviewerAcceptance.backup).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/));
     });
 
     it("links a wallet over HTTP using the request origin in the challenge", async () => {

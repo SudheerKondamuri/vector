@@ -65,6 +65,15 @@ function emptyDraft(): AgreementDraft {
   };
 }
 
+const FUNDING_LABELS: Record<FundingStatusView["status"], string> = {
+  "awaiting-funding": "Awaiting funding",
+  "awaiting-confirmation": "Deposit sent, awaiting confirmations",
+  confirmed: "Funded and confirmed",
+  paid: "Paid to winner",
+  refunded: "Refunded to sponsor",
+  "timeout-refunded": "Refunded after reviewer timeout",
+};
+
 export function TaskComposer({
   taskId,
   onBack,
@@ -203,12 +212,17 @@ export function TaskComposer({
       return null;
     }
     if (!prepared) return null;
+    // A draft may be saved at any step: fields not chosen yet (reviewers, reward) are left out, not sent empty.
+    const payload: AgreementDraft = { ...prepared };
+    for (const key of ["primaryReviewerId", "backupReviewerId", "rewardAtomic"] as const) {
+      if (!payload[key]) delete payload[key];
+    }
 
     setSaving(true);
     try {
       const res = task
-        ? await vectorApi.updateTaskDraft(task.id, task.revision, prepared)
-        : await vectorApi.createTaskDraft(prepared);
+        ? await vectorApi.updateTaskDraft(task.id, task.revision, payload)
+        : await vectorApi.createTaskDraft(payload);
       setTask(res.task);
       setDraft(res.task.draft);
       notify(task ? `Draft saved (rev ${res.task.revision}).` : "Draft created.");
@@ -648,8 +662,9 @@ export function TaskComposer({
                 <div key={idx} className="va-pane-soft" style={{ padding: 16 }}>
                   <div className="va-grid-3" style={{ marginBottom: 12 }}>
                     <div className="va-field">
-                      <label className="va-label">Criterion ID</label>
+                      <label className="va-label" htmlFor={`criterion-${idx}-id`}>Criterion ID</label>
                       <input
+                        id={`criterion-${idx}-id`}
                         className="va-input va-mono"
                         disabled={isLocked}
                         value={crit.id}
@@ -657,8 +672,9 @@ export function TaskComposer({
                       />
                     </div>
                     <div className="va-field">
-                      <label className="va-label">Target deliverable</label>
+                      <label className="va-label" htmlFor={`criterion-${idx}-deliverable`}>Target deliverable</label>
                       <select
+                        id={`criterion-${idx}-deliverable`}
                         className="va-select va-mono"
                         disabled={isLocked}
                         value={crit.deliverable}
@@ -670,8 +686,9 @@ export function TaskComposer({
                       </select>
                     </div>
                     <div className="va-field">
-                      <label className="va-label">Verification method</label>
+                      <label className="va-label" htmlFor={`criterion-${idx}-method`}>Verification method</label>
                       <select
+                        id={`criterion-${idx}-method`}
                         className="va-select"
                         disabled={isLocked}
                         value={crit.method}
@@ -694,8 +711,9 @@ export function TaskComposer({
                   )}
 
                   <div className="va-field" style={{ marginBottom: 10 }}>
-                    <label className="va-label">Description</label>
+                    <label className="va-label" htmlFor={`criterion-${idx}-description`}>Description</label>
                     <input
+                      id={`criterion-${idx}-description`}
                       className="va-input"
                       disabled={isLocked}
                       value={crit.description}
@@ -706,8 +724,9 @@ export function TaskComposer({
 
                   {crit.method !== "sponsor-review@1" && (
                     <div className="va-field">
-                      <label className="va-label">Adapter configuration (JSON, optional)</label>
+                      <label className="va-label" htmlFor={`criterion-${idx}-config`}>Adapter configuration (JSON, optional)</label>
                       <textarea
+                        id={`criterion-${idx}-config`}
                         className="va-textarea va-mono"
                         rows={3}
                         disabled={isLocked}
@@ -758,6 +777,7 @@ export function TaskComposer({
                 </select>
                 <input
                   type="file"
+                  aria-label="Attach input file"
                   disabled={saving}
                   onChange={e => void handleAttachInput(e.target.files?.[0] ?? null)}
                 />
@@ -1103,42 +1123,38 @@ export function TaskComposer({
                   </button>
                 </div>
 
-                {task.reviewersAcceptance && (
+                {task.reviewerAcceptance && (
                   <div className="va-grid-2">
-                    <div className="va-pane-soft" style={{ padding: 12 }}>
-                      <div className="va-kv-label">Primary reviewer</div>
-                      <div style={{ fontWeight: 600 }}>{task.reviewersAcceptance.primary.name}</div>
-                      <div style={{ marginTop: 4 }}>
-                        <StatusIndicator
-                          label={task.reviewersAcceptance.primary.accepted ? "Accepted" : "Pending acceptance"}
-                          tone={task.reviewersAcceptance.primary.accepted ? "pass" : "warn"}
-                        />
-                      </div>
-                    </div>
-                    <div className="va-pane-soft" style={{ padding: 12 }}>
-                      <div className="va-kv-label">Backup reviewer</div>
-                      <div style={{ fontWeight: 600 }}>{task.reviewersAcceptance.backup.name}</div>
-                      <div style={{ marginTop: 4 }}>
-                        <StatusIndicator
-                          label={task.reviewersAcceptance.backup.accepted ? "Accepted" : "Pending acceptance"}
-                          tone={task.reviewersAcceptance.backup.accepted ? "pass" : "warn"}
-                        />
-                      </div>
-                    </div>
+                    {(["primary", "backup"] as const).map(stage => {
+                      const id = stage === "primary" ? task.draft.primaryReviewerId : task.draft.backupReviewerId;
+                      const acceptedAt = task.reviewerAcceptance![stage];
+                      return (
+                        <div key={stage} className="va-pane-soft" style={{ padding: 12 }}>
+                          <div className="va-kv-label">{stage === "primary" ? "Primary reviewer" : "Backup reviewer"}</div>
+                          <div style={{ fontWeight: 600 }}>{reviewers.find(item => item.id === id)?.name ?? id}</div>
+                          <div style={{ marginTop: 4 }}>
+                            <StatusIndicator label={acceptedAt ? `Accepted ${formatShortTimestamp(acceptedAt)}` : "Pending acceptance"} tone={acceptedAt ? "pass" : "warn"} />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
+                )}
+                {task.reviewerAcceptance && (!task.reviewerAcceptance.primary || !task.reviewerAcceptance.backup) && (
+                  <div className="va-hint">Funding opens once both reviewers accept the appointment from their Account & wallet page.</div>
                 )}
 
                 <div className="va-pane-soft va-stack-sm" style={{ padding: 14 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <span className="va-label">Escrow funding status</span>
                     <StatusIndicator
-                      label={fundingStatus?.label || task.lifecycle.label}
-                      tone={phaseTone(task.lifecycle.phase)}
+                      label={fundingStatus ? FUNDING_LABELS[fundingStatus.status] : task.lifecycle.label}
+                      tone={fundingStatus ? (fundingStatus.status === "awaiting-funding" || fundingStatus.status === "awaiting-confirmation" ? "warn" : "pass") : phaseTone(task.lifecycle.phase)}
                     />
                   </div>
                   {fundingStatus && (
                     <div className="va-hint">
-                      Network: {formatChainLabel(fundingStatus.chainId)}
+                      Network: {fundingStatus.label ? `${fundingStatus.label} · ` : ""}{formatChainLabel(fundingStatus.chainId)}
                       {fundingStatus.escrowKey ? ` · Key ${fundingStatus.escrowKey.slice(0, 12)}…` : ""}
                     </div>
                   )}

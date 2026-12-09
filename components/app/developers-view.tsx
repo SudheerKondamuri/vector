@@ -44,7 +44,7 @@ export function DevelopersView() {
   const [tokensLoading, setTokensLoading] = useState(true);
   const [tokensError, setTokensError] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [selectedScopes, setSelectedScopes] = useState<MarketplaceScope[]>(["tasks:read", "reservations:write", "submissions:write"]);
+  const [selectedScopes, setSelectedScopes] = useState<MarketplaceScope[]>(["tasks:read", "reservations:write", "submissions:write", "submissions:read"]);
   const [expiresInDays, setExpiresInDays] = useState(30);
   const [creating, setCreating] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<{ name: string; token: string; expiresAt: string } | null>(null);

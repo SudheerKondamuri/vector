@@ -28,7 +28,10 @@ test("manages scoped credentials on Developers and reviewer grants from an admin
   const headers = { authorization: `Bearer ${secret}` };
   const issued = await request.get("/api/pilot/auth/credential", { headers });
   expect(issued.status()).toBe(200);
-  expect(JSON.stringify(await issued.json())).not.toContain("reservations:write");
+  const issuedScopes = JSON.stringify(await issued.json());
+  expect(issuedScopes).not.toContain("reservations:write");
+  // Agents can read their own verification results by default (the external agent demo found this missing).
+  expect(issuedScopes).toContain("submissions:read");
   await page.getByRole("button", { name: "I have stored this secret" }).click();
   await expect(page.locator("code").filter({ hasText: /^vec_ext_/ })).toHaveCount(0);
   // The CLI instructions name real commands (checked against vector --help in tests/unit/app-cli-commands.test.ts).

@@ -663,9 +663,10 @@ export const vectorApi = {
   },
 
   async signSettlementAuthorization(taskId: string): Promise<void> {
+    // The API names the expected signer (the active appointed reviewer's wallet) `from`.
     const plan = await requestJson<{
       typedData: Record<string, unknown>;
-      signer?: string;
+      from: string;
     }>(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/plan`, {
       method: "POST",
       body: "{}",
@@ -673,10 +674,10 @@ export const vectorApi = {
 
     const ethereum = getEthereumProvider();
     const account = await requestWalletAccount(ethereum);
-    if (plan.signer && account.toLowerCase() !== plan.signer.toLowerCase()) {
+    if (account.toLowerCase() !== plan.from.toLowerCase()) {
       throw new VectorApiError(
         400,
-        `Connected wallet ${account} does not match the active reviewer wallet ${plan.signer}.`,
+        `Connected wallet ${account} does not match the active reviewer wallet ${plan.from}. Switch accounts in your wallet and try again.`,
       );
     }
 

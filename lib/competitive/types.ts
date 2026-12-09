@@ -42,6 +42,8 @@ export interface CompetitiveTask {
   manifestHash: string | null;
   committedAt: string | null;
   inputs: InputDescriptor[];
+  /** For a committed agreement: when the primary and backup reviewers accepted (null until they do). */
+  reviewerAcceptance?: { primary: string | null; backup: string | null } | null;
   lifecycle?: import("./lifecycle.ts").Lifecycle & { reward: { atomic: string; display: string; symbol: string; decimals: number } | null };
   actions?: { edit: boolean; commit: boolean; fund: boolean; abandon: boolean; review: boolean; submissions: boolean };
 }

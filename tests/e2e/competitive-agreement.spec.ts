@@ -10,6 +10,10 @@ test("commits and abandons a private task without changing its manifest bytes", 
   const title = `Private dataset agreement ${test.info().project.name}`;
   await page.getByLabel("Task title").fill(title);
   await page.getByRole("button", { name: /Next: Verification & inputs/ }).click();
+  // Attaching an input saves the draft first; that must work before reviewers and the reward are chosen.
+  await page.getByLabel("Input file format").selectOption("json");
+  await page.getByLabel("Attach input file").setInputFiles({ name: "records.json", mimeType: "application/json", buffer: Buffer.from('{ "rows": [1] }\n') });
+  await expect(page.getByText("Attached input records.json.")).toBeVisible();
   await page.getByRole("button", { name: /Next: Selection & schedule/ }).click();
   await page.getByLabel("Maximum concurrent slots").fill("6");
   await page.getByLabel("Submission deadline").fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 16));
@@ -38,6 +42,7 @@ test("commits and abandons a private task without changing its manifest bytes", 
     return body;
   };
   const initial = await readManifest();
+  expect(JSON.parse(initial.toString("utf8")).inputs.map((item: { name: string }) => item.name)).toEqual(["records.json"]);
   expect(JSON.parse(initial.toString("utf8")).policies.participation).toMatchObject({ id: "per-task-reservation-terms@2", reservationSeconds: 5400,
     maxReservationsPerAccount: 2, cooldownSeconds: 900 });
   await expect(page.getByRole("button", { name: /reserve/i })).toHaveCount(0);
