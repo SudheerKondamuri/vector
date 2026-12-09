@@ -88,6 +88,7 @@ describe.skipIf(!testDatabaseUrl)("review, challenges and resolution on PostgreS
     const early = await view(taskId, c);
     expect(early.current).toMatchObject({ status: "pending", winner: null });
     expect(early.current!.candidates.map(item => item.id)).toEqual([third]);
+    expect(early.candidates.map(item => item.id)).toEqual([third]);
     chain.now = END + HOUR;
     const opening = await view(taskId, a);
     expect(opening).toMatchObject({ stage: "challenge", role: "participant", provisional: { winner: second }, provisionalRecorded: false, actions: { challenge: true, rule: false } });

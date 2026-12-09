@@ -483,6 +483,7 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
                               type="button"
                               className="va-btn va-btn-danger va-btn-sm"
                               disabled={adminBusy}
+                              aria-label={`Revoke reviewer eligibility for ${grant.email}`}
                               onClick={() => void handleRevokeReviewer(grant.userId)}
                             >
                               Revoke

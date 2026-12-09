@@ -154,7 +154,13 @@ describe.skipIf(!url)("M2 agreements on PostgreSQL", () => {
     expect((await upload(Buffer.from("{}"), "../outside.json")).status).toBe(400);
     expect((await upload(Buffer.alloc(1048577))).status).toBe(413);
     vi.stubEnv("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", "");
-    expect((await request(path + "/commit", "POST", {}, sponsor, match(t))).status).toBe(409);
+    const unconfigured = await request(path + "/commit", "POST", {}, sponsor, match(t));
+    expect(unconfigured.status).toBe(409);
+    // Only a stale revision is a revision conflict; the composer offers "reload" for that code alone.
+    expect((await unconfigured.json()).code).not.toBe("revision-conflict");
+    const stale = await request(path + "/commit", "POST", {}, sponsor, { ...match(t), "if-match": `"${t.revision + 5}"` });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).code).toBe("revision-conflict");
     vi.stubEnv("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", profile);
     const raced = await Promise.all([
       request(path + "/commit", "POST", {}, sponsor, match(t)),

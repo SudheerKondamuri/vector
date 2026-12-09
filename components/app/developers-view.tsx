@@ -346,7 +346,10 @@ export function DevelopersView() {
                                   <button
                                     type="button"
                                     className="va-btn va-btn-danger va-btn-sm"
-                                    onClick={() => void handleRevoke(tok.id, tok.name)}
+                                    aria-label={`Revoke ${tok.name}`}
+                                    onClick={() => {
+                                      if (window.confirm(`Revoke "${tok.name}"? Agents using it lose access immediately. This cannot be undone.`)) void handleRevoke(tok.id, tok.name);
+                                    }}
                                   >
                                     Revoke
                                   </button>

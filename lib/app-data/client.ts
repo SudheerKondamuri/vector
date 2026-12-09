@@ -32,13 +32,16 @@ export class VectorApiError extends Error {
   status: number;
   fields?: Record<string, string>;
   retryAfter?: number;
+  /** The server's machine-readable reason, such as `revision-conflict`. */
+  code?: string;
 
-  constructor(status: number, message: string, fields?: Record<string, string>, retryAfter?: number) {
+  constructor(status: number, message: string, fields?: Record<string, string>, retryAfter?: number, code?: string) {
     super(message);
     this.name = "VectorApiError";
     this.status = status;
     this.fields = fields;
     this.retryAfter = retryAfter;
+    this.code = code;
   }
 }
 
@@ -164,7 +167,8 @@ async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
       payload && payload.fields && typeof payload.fields === "object"
         ? (payload.fields as Record<string, string>)
         : undefined;
-    throw new VectorApiError(response.status, message, fields, Number.isFinite(retryAfter) ? retryAfter : undefined);
+    const code = payload && typeof payload.code === "string" ? payload.code : undefined;
+    throw new VectorApiError(response.status, message, fields, Number.isFinite(retryAfter) ? retryAfter : undefined, code);
   }
 
   return payload as T;

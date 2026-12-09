@@ -215,7 +215,7 @@ export function TaskComposer({
       return res.task;
     } catch (err) {
       if (err instanceof VectorApiError) {
-        if (err.status === 409 || err.status === 412) setConflict(true);
+        if (err.code === "revision-conflict") setConflict(true);
         setActionError(err.message);
         if (err.fields) setFieldErrors(err.fields);
       } else {
@@ -246,7 +246,7 @@ export function TaskComposer({
       setTask(res.task);
       notify(`Attached input ${file.name}.`);
     } catch (err) {
-      if (err instanceof VectorApiError && (err.status === 409 || err.status === 412)) setConflict(true);
+      if (err instanceof VectorApiError && err.code === "revision-conflict") setConflict(true);
       setActionError(err instanceof Error ? err.message : "Unable to attach input file.");
     } finally {
       setSaving(false);
@@ -262,7 +262,7 @@ export function TaskComposer({
       setTask(res.task);
       notify("Input removed.");
     } catch (err) {
-      if (err instanceof VectorApiError && (err.status === 409 || err.status === 412)) setConflict(true);
+      if (err instanceof VectorApiError && err.code === "revision-conflict") setConflict(true);
       setActionError(err instanceof Error ? err.message : "Unable to remove input.");
     } finally {
       setSaving(false);
@@ -288,7 +288,7 @@ export function TaskComposer({
       }
     } catch (err) {
       if (err instanceof VectorApiError) {
-        if (err.status === 409 || err.status === 412) setConflict(true);
+        if (err.code === "revision-conflict") setConflict(true);
         setActionError(err.message);
         if (err.fields) setFieldErrors(err.fields);
       } else {
@@ -323,6 +323,7 @@ export function TaskComposer({
 
   const handleAbandon = async () => {
     if (!task) return;
+    if (!window.confirm("Abandon this committed agreement? It can never be funded, and the commitment record stays as it is.")) return;
     setSaving(true);
     setActionError(null);
     try {

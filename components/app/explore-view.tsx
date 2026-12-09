@@ -672,10 +672,11 @@ export function ExploreView() {
                               return (
                                 <div key={deliverable.name} className="va-field" style={{ padding: 12, border: "1px solid var(--va-border)", borderRadius: 6 }}>
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                                    <label className="va-label va-mono">{deliverable.name}</label>
+                                    <label className="va-label va-mono" htmlFor={`artifact-file-${deliverable.name}`}>{deliverable.name}</label>
                                     <span className="va-hint">{deliverable.format}</span>
                                   </div>
                                   <input
+                                    id={`artifact-file-${deliverable.name}`}
                                     type="file"
                                     style={{ fontSize: 12.5 }}
                                     onChange={e => void handleFileChange(deliverable.name, e.target.files?.[0] ?? null)}
@@ -683,6 +684,7 @@ export function ExploreView() {
                                   <textarea
                                     className="va-textarea va-mono"
                                     rows={4}
+                                    aria-label={`${deliverable.name} content`}
                                     placeholder={`Or paste ${deliverable.format} content for ${deliverable.name}…`}
                                     value={current?.text ?? ""}
                                     onChange={e => handleTextChange(deliverable.name, e.target.value)}

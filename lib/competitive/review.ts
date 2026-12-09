@@ -244,7 +244,8 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
       role: sponsor ? "sponsor" : full ? "reviewer" : "participant", activeReviewer, actions,
       provisional: relevant(initial?.document), provisionalRecorded: initial?.recorded ?? false,
       current: relevant(current), resolution: relevant(record?.document), resolutionHash: record?.digest ?? null,
-      candidates: full ? entries : [], disputes: full ? cases : cases.filter(item => item.actorId === actor.id), corrections,
+      // A participant sees its own entry (its outcomes and eligibility only) so the task page can show its evidence.
+      candidates: full ? entries : entries.filter(item => item.id === entry?.id), disputes: full ? cases : cases.filter(item => item.actorId === actor.id), corrections,
       policies: task.policies ? { correction: task.policies.correction, fallback: task.policies.fallback } : null,
       ...(audit ? { audit } : {}) };
   });

@@ -129,7 +129,7 @@ async function detail(client: PoolClient, task: TaskRow): Promise<CompetitiveTas
 }
 
 function requireRevision(task: TaskRow, revision: number) {
-  if (task.revision !== revision) throw new PilotError(409, "This draft changed. Reload it and review the latest revision.");
+  if (task.revision !== revision) throw new PilotError(409, "This draft changed. Reload it and review the latest revision.", undefined, undefined, "revision-conflict");
 }
 
 function editable(task: TaskRow, revision: number) {
