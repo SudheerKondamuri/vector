@@ -15,12 +15,12 @@ Resume point for the owner-approved completion mandate (2026-12-09). Branch `mvp
 | # | Batch | Status |
 |---|---|---|
 | 0 | Consolidation and cleanup | done (see below) |
-| 1 | Critical correctness and security (spec §2) | in progress |
-| 2 | Frontend integration audit and fixes (§3) | pending |
-| 3 | UX of the six priority interfaces (§4) | pending |
-| 4 | Additional functionality (§5) | pending |
-| 5 | End-to-end validation, browser tests rewritten for the new UI (§7) | pending |
-| 6 | Base Sepolia readiness, CI, docs (§8) | pending |
+| 1 | Critical correctness and security (spec §2) | done |
+| 2 | Frontend integration audit and fixes (§3) | done (browser walk-through of every role) |
+| 3 | UX of the six priority interfaces (§4) | partly: targeted fixes only (see batch 2/4), no redesign |
+| 4 | Additional functionality (§5) | done except wallet replacement (documentation only) |
+| 5 | End-to-end validation, browser tests rewritten for the new UI (§7) | done (scripted clients; no AI agent run) |
+| 6 | Base Sepolia readiness, CI, docs (§8) | done locally; deployment needs owner credentials |
 
 ### Batch 0: consolidation and cleanup (done)
 
@@ -38,4 +38,56 @@ Done:
 - **Chain-time lists.** Migration 015 `vector_competitive_chain_clock`; the worker's reconciliation pass records the deployment chain head through the validated chain view. List lifecycles use it projected to now (`clock: "observed-chain"`), falling back to the server clock when no head was recorded in 10 minutes.
 - Tests: `tests/unit/competitive-contracts.test.ts` (8 passing, incl. the Foundry artifact).
 
-Next: server-derived reservation eligibility on discovery views; stale/unavailable RPC states; verification unresolved states; then batch 2.
+- **Server-derived eligibility.** Discovery detail returns `eligibility` (`role`, `canReserve`, `reason`, `message`, `retryAfter`) computed with `reserveSlot`'s rules; list items carry `role`. Tests in the marketplace and submission suites.
+- Stub chains in tests serve `eth_getCode` / `VERSION()` from the registered runtime; new tests cover the mismatch, generation-1 settlement and recovery, and the chain clock.
+- Commits: `5f62100`, `6a7c6f6`, `277cc9a`.
+
+### Batch 2: frontend integration audit (done)
+
+Walked every role's screens in the real app (Playwright script, 28 screens, console and API errors logged). Fixed (`038efd7`):
+- Manifest downloads (client expected a JSON wrapper; the API serves canonical bytes and `X-Vector-Manifest-SHA256`).
+- Explore offers Reserve only when the server's eligibility allows it, and explains refusals (sponsor, reviewer, full, limit, cool-down, no wallet).
+- Task page shows the settlement outcome (Paid, Refunded…) instead of the time-based stage, opens on the tab with the caller's pending action, and redirects deep links for drafts, unfunded tasks and unaccepted appointments.
+- Downloadable agent instructions and every CLI snippet named commands the CLI does not have; now generated from `lib/app-data/cli-commands.ts` and tested against `vector --help` (`65748df`).
+
+### Batch 4: additional functionality (done)
+
+- Discovery search, filters, sort, pagination in SQL with strict parameter validation (`c0f3282`).
+- Per-task reservation duration: policy set `vector-mvp-provisional@2` with `per-task-reservation-terms@2`; set `@1` agreements keep 30 minutes (`e2f00b7`).
+- Installable CLI: `npm run cli:pack` → `dist/cli/vector-cli-VERSION.tgz`, verified with `npm install -g --prefix`; fixed the bin symlink entry check (`7be89c3`).
+- Templates that fill an unsaved draft (validated against commit rules in a unit test), participation terms in the builder, reviewer wallet readiness, Get started checklist (`335f9af`).
+- Already present in the AI Studio frontend: reviewer selection from grant holders, appointment acceptance, notifications with next deadlines, evidence export.
+
+### Batch 5: end-to-end validation (done)
+
+- Browser suites rewritten for the current UI: `workspace.spec.ts` (invite signup, email verification, recovery, navigation, retired legacy writes), `marketplace-access.spec.ts` (credentials, CLI instructions, confirmed revocation, reviewer grants), `competitive-agreement.spec.ts` (template draft, sealed participation terms, abandonment keeps manifest bytes) and the stack journey `tests/support/competitive-browser.mjs` (template agreement, reviewer acceptance, wallet-signed funding, reservation, upload, passed receipt, settled history at 390/768/1440 px).
+- Defects found and fixed (`1156940`, then the settlement-state commit): a participant's task page showed "No submissions recorded yet" after submitting (the review view returned no candidate entry to participants); every 409 in the agreement builder was shown as "Draft revision changed elsewhere" (new code `revision-conflict`); a paid task's Settlement tab said "Awaiting reviewer signature" and offered the timeout refund; the task header wrapped badly at 390 px; unlabelled artifact inputs; no confirmation before revoking a credential or abandoning an agreement.
+- The PostgreSQL browser run uses a fixture local settlement profile (`playwright.config.ts`).
+- Not done: a run with real external AI agents. Every scripted participant is a deterministic test client.
+
+### Batch 6: docs, CI, Base Sepolia readiness (done locally)
+
+- API reference: discovery parameters and `nextCursor`, `eligibility`, `role`, policy set `@2` and `reservationSeconds`, `revision-conflict`, `escrow-mismatch`, `observed-chain`, escrow generations. Agent quickstart: installable CLI, current UI paths, `@2` terms. Owner guide: current UI walkthrough, PostgreSQL browser run, browser-check scope. Policy records: memo (U-8 `@2`, U-6 and U-7 status), spec, architecture, `MVP_POLICIES_PROGRESS.md`. New `WALLET_REPLACEMENT_EVALUATION.md` (evaluation only, recommends keeping links permanent for the pilot).
+- CLI: `vector task list` takes `--query --mode --selection --open --sort --limit --cursor`.
+- CI: added `node scripts/escrow-code.mjs --check` and `npm run cli:pack` to the application job. The workflow has never run on GitHub.
+- Base Sepolia runbook notes the app's identity check. Deployment still needs the owner's RPC URL, testnet deployer key and go-ahead.
+- Screenshots: `docs/screenshots/completion/`.
+
+## Verification (2026-12-09, Node v26.8.1)
+
+| Check | Result |
+|---|---|
+| `npm run check` | 514 passed, 91 skipped (PostgreSQL suites; they run in `test:competitive`) |
+| `npm run test:competitive` | 213 passed, coverage gate met |
+| `forge test` | 42 passed |
+| `npx playwright test` (JSON storage) | 8 passed, 2 skipped (agreement spec needs PostgreSQL) |
+| `npx playwright test` (PostgreSQL) | 8 passed, 2 skipped (historical record seeded only in JSON storage) |
+| `competitive-local.mjs --browser-check` with sandbox | all 15 stages passed |
+| `npm run build`, `escrow-code.mjs --check`, `cli:pack` | pass |
+
+## Remaining
+
+- Real external AI agents have not taken part in a run.
+- Base Sepolia deployment (owner credentials and approval).
+- Owner decisions still open: U-4, U-5, U-6 (resolved in practice), U-7, P2-1, wallet replacement.
+- CI has never run on GitHub.

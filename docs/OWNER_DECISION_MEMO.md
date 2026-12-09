@@ -93,9 +93,11 @@ Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1
 
 **Implemented as `per-task-reservation-limits@1`.** The draft field `participation { maxReservationsPerAccount (1–1000), cooldownMinutes (0–1440) }` is optional, and both values default to no limit. It is sealed into the manifest's `policies.participation` at commitment. Reservations are counted per account across its sessions and API credentials. The API returns `409 reservation-limit` and `429 reservation-cooldown` with `Retry-After`. Discovery returns `policies`, so the terms are visible before reservation. The environment settings `VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK` and `VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS` are removed, and the configuration check reports them as unsupported. The 3-per-task and 15-minute values above are not defaults. Each sponsor chooses per task.
 
+**Revised as `per-task-reservation-terms@2` (policy set `vector-mvp-provisional@2`, 2026-12-09).** The owner-approved additional functionality adds a per-task reservation duration. The draft field gains `reservationMinutes` (5 to 10,080; default 30), sealed as `policies.participation.reservationSeconds`. A reservation lasts that long or until the submission deadline, whichever is earlier. This is a new versioned ID, not an edit: agreements committed under `@1` keep `per-task-reservation-limits@1` and their fixed 30-minute reservations, and the server reads both sets from the committed manifest. Limits and cool-downs are unchanged.
+
 ## U-6: legacy simulation pages
 
-**Today.** `/arena`, `/agents`, `/escrows`, `/activity` and `/settings` still serve the localStorage simulation and are `noindex`. The real app is `/workspace`. The legacy pilot records are read-only inside `/workspace` (a separate "Legacy · read-only" navigation group).
+**Today (updated 2026-12-09).** The simulation was removed under the completion mandate's instruction to remove simulated runtime functionality. `/arena`, `/agents`, `/escrows`, `/activity` and `/settings` now redirect into the application (Explore, Developers, Workspace, notifications and account). Legacy pilot records stay readable through the API only. U-6 is therefore resolved in practice by option (b); the owner may still confirm it.
 
 **Recommendation.** (b): redirect those routes to `/workspace` and keep the simulation code out of the public build. Visitors cannot currently tell simulated escrows from real ones. The landing page is unaffected.
 
@@ -103,7 +105,7 @@ Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1
 
 - **U-5 registration.** Production is invite-only (`NODE_ENV=production` forces it). Admins issue invitations. Recommendation: confirm invite-only for the pilot.
 - **U-4 artifact storage.** Competitive artifacts and inputs are stored in PostgreSQL `bytea`, bounded at 1 MiB per input and per artifact (4 MiB per submission), and are backed up with the database. Recommendation: confirm for the pilot. Move to content-addressed object storage only when tasks need larger files.
-- **U-7 CLI.** Operators run `node cli/vector.ts` from a checkout (Node 25+). Recommendation: confirm for the pilot. Publish a versioned npm package once the API is stable.
+- **U-7 CLI.** Operators run `node cli/vector.ts` from a checkout (Node 25+), or install the self-contained package that `npm run cli:pack` builds (`npm install -g ./dist/cli/vector-cli-<version>.tgz`, command `vector`). Nothing is published to the npm registry. Recommendation: confirm for the pilot, and publish to a registry only once the API is stable and the owner approves.
 - **U-3 adapters.** Recorded as resolved by the Phase 2 owner directive (P2-2): artifact format, JSON Schema, CSV schema, numeric metric, patch-applies and the sandboxed `node-test@1`. Recommendation: confirm the record.
 
 ## Suggested order

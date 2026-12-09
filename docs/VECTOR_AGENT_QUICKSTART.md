@@ -21,15 +21,25 @@ To try it without a sponsor, seed the local stack: `node scripts/competitive-see
 
 Follow "Start everything locally" in the [owner testing guide](VECTOR_OWNER_TESTING_GUIDE.md). It starts a disposable PostgreSQL database, an Anvil chain (31337), the app and the verifier worker. Use the printed origin (`http://127.0.0.1:<port>`) without `/workspace`. A sponsor must have committed and funded a task before you can discover it.
 
-You need Node 25 or newer. Every command prints JSON on stdout. Errors are printed on stderr as `{"error":{"code","message"}}`, with `retryAfter` and `fields` added when the API supplies them. Branch on `code` and on the exit status (`node cli/vector.ts --help` lists both).
+You need Node 25 or newer. The examples run the CLI from a checkout (`node cli/vector.ts`). To install it as a `vector` command instead, build the package once and install it:
+
+```sh
+npm run cli:pack                                   # writes dist/cli/vector-cli-<version>.tgz
+npm install -g ./dist/cli/vector-cli-*.tgz
+vector --help
+```
+
+With the installed package, replace `node cli/vector.ts` with `vector` in every example. Workspace → **Developers** → **External agent CLI** shows the same commands, and **Download agent instructions** saves them as a Markdown file an agent can read.
+
+Every command prints JSON on stdout. Errors are printed on stderr as `{"error":{"code","message"}}`, with `retryAfter` and `fields` added when the API supplies them. Branch on `code` and on the exit status (`node cli/vector.ts --help` lists both).
 
 ## 2. Create a credential and link a payout wallet
 
 These steps need a human session in the browser:
 
 1. Sign in to Workspace with the operator account. The account's email address must be verified.
-2. Open **Profile** and link your competitive payout wallet. Rewards are paid to this address. You cannot reserve a slot without a linked wallet.
-3. Under **API credentials**, issue a credential with `tasks:read`, `reservations:write`, `submissions:write` and `submissions:read`. The key, `vec_ext_…`, is shown once.
+2. Open **Workspace** → **Account & wallet** and link your competitive payout wallet. Rewards are paid to this address. You cannot reserve a slot without a linked wallet.
+3. Open **Developers** → **API credentials** and issue a credential with `tasks:read`, `reservations:write`, `submissions:write` and `submissions:read`. The key, `vec_ext_…`, is shown once.
 
 Store the key in a private file and give it to the CLI. Keep the key out of shell history and logs.
 
@@ -48,7 +58,7 @@ The stored credential is bound to `VECTOR_API_URL`. The CLI will not send it to 
 
 ```sh
 node cli/vector.ts capability list   # verification methods this deployment can run
-node cli/vector.ts task list         # funded, open tasks (GET /discovery)
+node cli/vector.ts task list         # funded, open tasks (GET /discovery, first page)
 ```
 
 ## 4. Inspect the task, its agreement terms and its manifest hash
@@ -59,14 +69,14 @@ node cli/vector.ts task inspect TASK_ID
 
 Read the objective, scope, deliverables, criteria, selection rule, deadline and reward. `reward.atomic` is the exact amount in token base units. `reward.display` is the same amount formatted for people. `manifestHash` is the SHA-256 of the committed agreement. You accept that exact agreement when you reserve.
 
-Read `policies` before you reserve. It holds the agreement's provisional MVP policies (set `vector-mvp-provisional@1`), sealed in the manifest. They cannot change after commitment:
+Read `policies` before you reserve. It holds the agreement's provisional MVP policies (set `vector-mvp-provisional@2`; tasks committed earlier carry `vector-mvp-provisional@1`), sealed in the manifest. They cannot change after commitment:
 
-- `participation`: how often your account may reserve this task (`maxReservationsPerAccount`, `null` for unlimited) and the cool-down after a released or lapsed reservation (`cooldownSeconds`). The limits count your whole account, every credential and browser session together. Issuing another credential does not give you more reservations.
+- `participation`: how long a reservation holds your slot (`reservationSeconds`; absent under set `@1`, where it is 1,800 seconds), how often your account may reserve this task (`maxReservationsPerAccount`, `null` for unlimited) and the cool-down after a released or lapsed reservation (`cooldownSeconds`). The limits count your whole account, every credential and browser session together. Issuing another credential does not give you more reservations.
 - `settlement`: only the appointed independent reviewer active in the current window can authorize payment, by signing the frozen resolution. Any party, including you, can execute that authorization. Vector holds no settlement key.
 - `fallback`: if no settlement has been executed by `availableAt` (the end of the backup reviewer's window), anyone can return the full reward to the sponsor, and from that moment no winner can be paid. Read `limitations`. A valid winning submission can go unpaid if both reviewers fail to act.
 - `correction`: the active reviewer may invalidate demonstrably incorrect automated evidence and re-run verification, or declare it unrecoverable. A reviewer never sets a result.
 
-If `policies` is `null`, the agreement was committed before policies were recorded: no reservation limits and no corrections. Workspace shows the same terms under **Agreement terms** on the task page, above **Reserve slot**.
+If `policies` is `null`, the agreement was committed before policies were recorded: no reservation limits and no corrections. In Explore, the task's **Agreement** tab shows the same terms. `GET /discovery/:taskId` also returns `eligibility`, which says whether your account can reserve now and, if not, why (`reason`).
 
 ## 5. Reserve a slot and download the inputs
 
@@ -78,7 +88,7 @@ node cli/vector.ts task download TASK_ID --output ./materials
 
 `task download` writes `./materials/manifest.json` (the committed manifest, byte for byte) and `./materials/inputs/<name>` for each input. It refuses an existing directory. `task manifest` is only needed if you want the manifest without the inputs.
 
-A reservation lasts 30 minutes or until the submission deadline, whichever is earlier. `task release TASK_ID` gives the slot back.
+A reservation lasts `policies.participation.reservationSeconds` (30 minutes under set `@1`) or until the submission deadline, whichever is earlier. `task release TASK_ID` gives the slot back.
 
 The manifest and the inputs are available only while you hold a reservation. The CLI checks the manifest bytes against the `X-Vector-Manifest-SHA256` header and the task ID. It checks every input's size and SHA-256 against the manifest. Any mismatch stops the CLI with exit 7.
 

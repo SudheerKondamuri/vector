@@ -73,6 +73,8 @@ These specific codes replace the generic ones:
 | `correction-limit` | 409 | The submission has used the corrections its agreement allows (2). |
 | `verification-unrecoverable` | 409 | A retry was requested for a verification that the reviewer declared unrecoverable. It stays unresolved. |
 | `override-not-authorized` | 409 | A reviewer tried to uphold a challenge that may only be dismissed: a challenge to a selection computed from the committed rule, or, in an agreement committed without policies, a challenge to an automated result. Under `reviewer-evidence-correction@1` an automated result is corrected, not overridden. |
+| `revision-conflict` | 409 | The draft changed since the revision named in `If-Match`. Reload the draft and review the latest revision. Other `409` refusals on draft routes (incomplete draft, reviewer without a grant, no settlement profile) use `conflict`. |
+| `escrow-mismatch` | 503 | The deployed escrow contract at the settlement profile's address is not the registered contract: its runtime code (immutable values masked) does not match `lib/competitive/escrow-code.json`, or its `VERSION()` differs. Funding, reconciliation and settlement are refused until the configuration is corrected. |
 | `legacy-retired` | 410 | A write to a retired legacy surface. See [Legacy surfaces](#legacy-surfaces). |
 
 Two `503` cases are transient and carry `retryAfter`. If a concurrent request recorded a newer chain observation than the one this request read, the request fails with `retryAfter: 1`. If the chain cannot be reached, reconciliation fails with `retryAfter: 5`. If storage, the chain or the deployment configuration is unavailable, `503` is returned without `retryAfter`.
@@ -81,7 +83,7 @@ Two `503` cases are transient and carry `retryAfter`. If a concurrent request re
 
 **Amounts.** A reward is stored as `rewardAtomic`: an exact decimal string of token base units, never a float. Responses that show a reward also include `reward: { atomic, display, symbol, decimals }`. `display` is formatted exactly with the deployment's `VECTOR_COMPETITIVE_TOKEN_DISPLAY`, a JSON object `{"symbol":"…","decimals":N}`. The default is `{"symbol":"TEST","decimals":6}`. An invalid value makes the affected responses fail with `503`. Do arithmetic on `atomic`, not `display`.
 
-**Lifecycle.** Sponsor task views include `lifecycle: { phase, label, terminal, clock, nextDeadline, schedule, funded, resolution, reward }` (`lib/competitive/lifecycle.ts`, `lib/competitive/status.ts`). `clock` is `server` when stage timing used the database clock, and `chain` when it used the confirmed chain timestamp. Review and settlement decisions always use the chain clock.
+**Lifecycle.** Sponsor task views include `lifecycle: { phase, label, terminal, clock, nextDeadline, schedule, funded, resolution, reward }` (`lib/competitive/lifecycle.ts`, `lib/competitive/status.ts`). `clock` says which time the stage was computed from: `chain` is the confirmed chain timestamp read for this request; `observed-chain` is the chain head the worker last recorded, projected to now (lists use it, so they agree with review pages even when the chain clock runs ahead of the server's); `server` is the database clock, used only when no chain head was recorded in the last 10 minutes. Review and settlement decisions always use the chain clock.
 
 | Phase | Label | Phase | Label |
 |---|---|---|---|
@@ -106,9 +108,9 @@ Paths are relative to `/api/marketplace/v2`. Columns: **Scope** is the credentia
 
 | Method and path | Scope | Class | Notes |
 |---|---|---|---|
-| `GET /discovery` | `tasks:read` | discovery | Up to 50 funded tasks that are open now. A task whose chain state is unavailable, stale or contested is left out. Response: `{ tasks: [Task] }`. |
-| `GET /discovery/:taskId` | `tasks:read` | read | `{ task: Task, reservation: Reservation \| null }`. Returns `404` unless the task is funded, confirmed and open. |
-| `POST /discovery/:taskId/reserve` | `reservations:write` | write | Body `{ manifestHash }`, the exact `Task.manifestHash`. Reserving accepts the agreement, including its `policies`. Response: `{ reservation }`. If the caller already holds an active or used reservation, that one is returned. A reservation lasts 30 minutes or until the submission deadline, whichever is earlier. |
+| `GET /discovery` | `tasks:read` | discovery | Funded tasks that are open now. A task whose chain state is unavailable, stale or contested is left out. Query parameters (all optional; an unknown parameter or invalid value returns `400` with `fields`): `q` (text matched literally against title, objective and scope, up to 200 characters), `mode` (`automatic`, `sponsor-reviewed` or `hybrid`), `selection` (`first-valid`, `best-score` or `sponsor-choice`), `open=true` (only tasks with a free slot), `sort` (`newest`, the default; `reward`, highest first; `deadline`, soonest first), `limit` (1–50, default 20) and `cursor` (the previous page's `nextCursor`). Response: `{ tasks: [Task & { role }], nextCursor: string \| null }`. |
+| `GET /discovery/:taskId` | `tasks:read` | read | `{ task: Task, reservation: Reservation \| null, eligibility }`. Returns `404` unless the task is funded, confirmed and open. `eligibility` is `{ role, canReserve, reason, message, retryAfter? }`, computed by the server from the same rules the reserve route enforces. `role` is `sponsor`, `reviewer` or `participant`. `reason` is `null` when `canReserve`, otherwise `sponsor`, `reviewer`, `reserved`, `submitted`, `full`, `wallet-required`, `reservation-limit` or `reservation-cooldown`. Clients should show the reserve action only when `canReserve` is true. |
+| `POST /discovery/:taskId/reserve` | `reservations:write` | write | Body `{ manifestHash }`, the exact `Task.manifestHash`. Reserving accepts the agreement, including its `policies`. Response: `{ reservation }`. If the caller already holds an active or used reservation, that one is returned. A reservation lasts `policies.participation.reservationSeconds` (set by the sponsor, 5 minutes to 7 days; 30 minutes for agreements committed under policy set `vector-mvp-provisional@1` or without policies) or until the submission deadline, whichever is earlier. |
 | `POST /discovery/:taskId/release` | `reservations:write` | write | Body `{}`. Response: `{ released: boolean }`. |
 | `GET /discovery/:taskId/manifest` | `tasks:read` | read | The exact committed manifest bytes, with header `X-Vector-Manifest-SHA256`. Requires the caller's reservation and an open task. |
 | `GET /discovery/:taskId/inputs/:inputId` | `tasks:read` | read | Input bytes (`application/octet-stream`). Requires the same as the manifest. Check each file's size and `sha256` against the manifest. |
@@ -120,14 +122,14 @@ Paths are relative to `/api/marketplace/v2`. Columns: **Scope** is the credentia
 `policies` is the committed policy block, exactly as sealed in the manifest, so the terms are disclosed before reservation. It is `null` for an agreement committed before policies were recorded, which has no reservation limits and no corrections. Otherwise it has this shape:
 
 ```json
-{ "set": "vector-mvp-provisional@1", "provisional": true,
+{ "set": "vector-mvp-provisional@2", "provisional": true,
   "settlement":    { "id": "reviewer-signature@1", "summary": "…" },
   "fallback":      { "id": "sponsor-refund-after-reviewer-timeout@1", "availableAt": "ISO time", "summary": "…", "limitations": ["…"] },
   "correction":    { "id": "reviewer-evidence-correction@1", "maxCorrectionsPerSubmission": 2, "bases": ["replay-mismatch", "environment-defect", "adapter-defect", "infrastructure-defect"], "summary": "…" },
-  "participation": { "id": "per-task-reservation-limits@1", "maxReservationsPerAccount": 2, "cooldownSeconds": 0, "summary": "…" } }
+  "participation": { "id": "per-task-reservation-terms@2", "reservationSeconds": 1800, "maxReservationsPerAccount": 2, "cooldownSeconds": 0, "summary": "…" } }
 ```
 
-`maxReservationsPerAccount` is `null` when unlimited. These are provisional MVP policies (see the [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md), Section 6). An agreement naming a policy set the server does not know is refused with `409`. `Reservation` is `{ id, taskId, payoutAddress, createdAt, expiresAt, state }`. `state` is `active`, `consumed`, `released` or `expired`.
+`maxReservationsPerAccount` is `null` when unlimited. Agreements committed under the earlier set `vector-mvp-provisional@1` carry `per-task-reservation-limits@1`, which has no `reservationSeconds` field; their reservations last 30 minutes. Both sets remain valid and are read from the manifest as committed. These are provisional MVP policies (see the [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md), Section 6). An agreement naming a policy set the server does not know is refused with `409`. `Reservation` is `{ id, taskId, payoutAddress, createdAt, expiresAt, state }`. `state` is `active`, `consumed`, `released` or `expired`.
 
 Reservation errors: `409` when the manifest hash is stale, the task is closed, no slots are open, the caller has no linked payout wallet (linking needs a human session) or the deadline has passed; `403` when the caller is the sponsor or an appointed reviewer; plus `reservation-limit` and `reservation-cooldown` when the agreement sets limits. Submission errors: `409` when the manifest hash is stale, the task is closed, there is no active reservation or a different bundle was already submitted; `400` for missing, extra, duplicate or invalid files; `413` when the files or body are too large.
 
@@ -186,6 +188,8 @@ The other fields:
 - `authorizations` lists every recorded authorization, `{ stage, reviewerId, signer, resolutionDigest, validUntil, recordedAt }`, without the signature.
 - `fallback` is `{ policy, availableAt, available, transaction? }`. `transaction` is included only while the refund is available and the escrow is still funded.
 
+**Escrow generations.** Every settlement profile names one registered escrow generation, and the contract's deployed code is checked against it before any chain read is trusted (`escrow-mismatch`). Profiles `local-competitive` v2 and `base-sepolia-competitive` v2 use generation 2 (`vector-competition-escrow/2`, with `refundAfterReviewerTimeout`). Agreements committed against the earlier local profile `local-competitive-v1` (generation 1) keep their committed semantics: reviewers settle them the same way, and their fallback is `legacy-unresolved-recovery@1`, which calls `recoverUnresolved` and opens 30 days after the backup reviewer's window. Its terminal status is reported as `timeout-refunded`. For those agreements `fallback.policy` names the legacy policy and `fallback-not-available` names its later time.
+
 `reconciliation` is `{ scannedThrough, complete, lastError, updatedAt }`, or `null`. Reconcile returns `409` when the task has no funding intent. It returns `503` when the chain is unavailable (with `retryAfter: 5`) or when a reorganization was detected below the cursor (no `retryAfter`; an operator must review it). If another process is already reconciling the task, the call still succeeds and returns the current view.
 
 ### Review and history
@@ -211,13 +215,13 @@ A credential calling any of these routes gets `403`. Writes must be same-origin.
 | Method and path | Class | Body and response |
 |---|---|---|
 | `GET /tasks` | read | `{ tasks: [{ id, state, title, createdAt, submissions, lifecycle, actions }], settlementReady, token: { symbol, decimals }, reviewers }`. Lists the caller's own tasks. |
-| `POST /tasks` | write | A draft with any of `title`, `objective`, `scope`, `capacity`, `submissionDeadline` (UTC `YYYY-MM-DDTHH:mm:ss.sssZ`), `reviewHours`, `challengeHours`, `primaryReviewerId`, `backupReviewerId`, `rewardAtomic`, `deliverables`, `criteria`, `selection` and `participation`. `participation` is `{ maxReservationsPerAccount?, cooldownMinutes? }`: an integer from 1 to 1,000 and an integer from 0 to 1,440, each optional or `null` (no limit). Response: `201 { task }`. |
+| `POST /tasks` | write | A draft with any of `title`, `objective`, `scope`, `capacity`, `submissionDeadline` (UTC `YYYY-MM-DDTHH:mm:ss.sssZ`), `reviewHours`, `challengeHours`, `primaryReviewerId`, `backupReviewerId`, `rewardAtomic`, `deliverables`, `criteria`, `selection` and `participation`. `participation` is `{ maxReservationsPerAccount?, cooldownMinutes?, reservationMinutes? }`: an integer from 1 to 1,000, an integer from 0 to 1,440 and an integer from 5 to 10,080, each optional or `null` (no limit; reservations default to 30 minutes). Response: `201 { task }`. |
 | `GET /tasks/:id` | read | `{ task }`, including `revision`, `manifestHash`, `inputs`, `lifecycle` and `actions`. |
 | `PATCH /tasks/:id` | write | `If-Match` required. The body replaces the whole draft. Response: `{ task }`. Committed tasks return `409`. |
 | `POST /tasks/:id/inputs` | write | `If-Match` required. Send the raw bytes as `Content-Type: application/octet-stream`, with headers `X-Vector-Input-Name` and `X-Vector-Input-Format`. Each file may be up to 1 MiB, with at most 16 files and 4 MiB per task. Response: `201 { task }`. |
 | `DELETE /tasks/:id/inputs/:inputId` | write | `If-Match` required. Response: `{ task }`. |
 | `GET /tasks/:id/inputs/:inputId` | read | Input bytes. |
-| `POST /tasks/:id/commit` | write | `If-Match` required, body `{}`. Seals the canonical manifest, including the deployment's settlement profile and the `policies` block (policy set `vector-mvp-provisional@1`, with the draft's `participation` limits). It needs a complete draft, two independent reviewers who hold grants, and a registered settlement profile. Response: `{ task }`. |
+| `POST /tasks/:id/commit` | write | `If-Match` required, body `{}`. Seals the canonical manifest, including the deployment's settlement profile and the `policies` block (policy set `vector-mvp-provisional@2`, with the draft's `participation` terms). It needs a complete draft, two independent reviewers who hold grants, and a registered settlement profile. A stale `If-Match` returns `409 revision-conflict`. Response: `{ task }`. |
 | `POST /tasks/:id/abandon` | write | Body `{}`. Allowed only for an unfunded commitment. Response: `{ task }`. |
 | `GET /tasks/:id/manifest` | read | Manifest bytes, with `X-Vector-Manifest-SHA256`. |
 | `GET /tasks/:id/funding` | read | `{ status, escrowKey?, enabled, chainId, label }`. `status` is `awaiting-funding`, `awaiting-confirmation`, `confirmed`, `paid`, `refunded` or `timeout-refunded`. Read-only. |
