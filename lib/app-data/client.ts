@@ -6,6 +6,7 @@ import type {
   ApiCredentialRecord,
   ArtifactFormat,
   DiscoveryTask,
+  ReservationEligibility,
   FundingPlanResponse,
   FundingStatusView,
   MarketplaceProfile,
@@ -166,6 +167,27 @@ async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   }
 
   return payload as T;
+}
+
+/**
+ * Committed manifests are served as their exact canonical bytes (not wrapped in JSON) with the SHA-256 digest in
+ * X-Vector-Manifest-SHA256, so clients can verify the bytes they reserve or accept against.
+ */
+async function requestManifest(url: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string; canonical: string }> {
+  let response: Response;
+  try {
+    response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+  } catch {
+    throw new VectorApiError(0, "Unable to reach the Vector server. Check your network connection and server status.");
+  }
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    const retryAfter = Number.parseInt(response.headers.get("retry-after") ?? "", 10);
+    throw new VectorApiError(response.status, payload?.error || `Request failed with status ${response.status}.`, undefined,
+      Number.isFinite(retryAfter) ? retryAfter : undefined);
+  }
+  const canonical = await response.text();
+  return { manifest: JSON.parse(canonical) as Record<string, unknown>, manifestHash: response.headers.get("x-vector-manifest-sha256") ?? "", canonical };
 }
 
 async function downloadBinary(url: string, fallbackFilename: string): Promise<void> {
@@ -337,7 +359,7 @@ export const vectorApi = {
     return requestJson("/api/marketplace/v2/discovery");
   },
 
-  getDiscoveryTask(taskId: string): Promise<{ task: DiscoveryTask; reservation: ReservationRecord | null }> {
+  getDiscoveryTask(taskId: string): Promise<{ task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility }> {
     return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}`);
   },
 
@@ -355,8 +377,8 @@ export const vectorApi = {
     });
   },
 
-  getDiscoveryManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string }> {
-    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/manifest`);
+  getDiscoveryManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string; canonical: string }> {
+    return requestManifest(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/manifest`);
   },
 
   downloadDiscoveryInput(taskId: string, inputId: string, filename: string): Promise<void> {
@@ -454,8 +476,8 @@ export const vectorApi = {
     });
   },
 
-  getTaskManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string }> {
-    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/manifest`);
+  getTaskManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string; canonical: string }> {
+    return requestManifest(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/manifest`);
   },
 
   getFundingStatus(taskId: string): Promise<FundingStatusView> {

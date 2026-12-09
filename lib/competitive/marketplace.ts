@@ -220,9 +220,13 @@ export function taskRole(task: MarketTask, id: string): "sponsor" | "reviewer" |
  * Whether the caller may reserve now, and if not why, computed with the same rules `reserveSlot` enforces so that a
  * client never offers an action the server will refuse. Advisory: `reserveSlot` re-checks everything under its locks.
  */
-export async function reservationEligibility(client: PoolClient, task: MarketTask, actorId: string, reservation: Reservation | null, availableSlots: number) {
+export type ReservationEligibility = { role: ReturnType<typeof taskRole>; canReserve: boolean; reason: string | null; message: string; retryAfter?: number };
+
+export async function reservationEligibility(client: PoolClient, task: MarketTask, actorId: string, reservation: Reservation | null,
+  availableSlots: number): Promise<ReservationEligibility> {
   const role = taskRole(task, actorId);
-  const refuse = (reason: string, message: string, retryAfter?: number) => ({ role, canReserve: false, reason, message, ...(retryAfter ? { retryAfter } : {}) });
+  const refuse = (reason: string, message: string, retryAfter?: number): ReservationEligibility =>
+    ({ role, canReserve: false, reason, message, ...(retryAfter ? { retryAfter } : {}) });
   if (role === "sponsor") return refuse("sponsor", "You sponsor this task, so you cannot enter it.");
   if (role === "reviewer") return refuse("reviewer", "You are an appointed reviewer of this task, so you cannot enter it.");
   if (reservation?.state === "consumed") return refuse("submitted", "You have already submitted to this task.");

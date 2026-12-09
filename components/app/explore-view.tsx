@@ -12,7 +12,7 @@ import {
   formatShortTimestamp,
   type DiscoveryFilters,
 } from "@/lib/app-data/selectors";
-import type { DiscoveryTask, ReservationRecord } from "@/lib/app-data/types";
+import type { DiscoveryTask, ReservationRecord, ReservationEligibility } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
 import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
@@ -53,7 +53,7 @@ export function ExploreView() {
   const [filters, setFilters] = useState<DiscoveryFilters>(DEFAULT_DISCOVERY_FILTERS);
 
   const [selectedId, setSelectedId] = useState<string | null>(requestedTaskId);
-  const [detail, setDetail] = useState<{ task: DiscoveryTask; reservation: ReservationRecord | null } | null>(null);
+  const [detail, setDetail] = useState<{ task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<"spec" | "submit" | "agent">("spec");
 
@@ -488,7 +488,7 @@ export function ExploreView() {
                             </button>
                           </div>
                         </div>
-                      ) : !walletAddress ? (
+                      ) : detail.eligibility.reason === "wallet-required" ? (
                         <div className="va-stack-sm">
                           <div style={{ fontWeight: 500, fontSize: 13.5 }}>Link a payout wallet to reserve a slot</div>
                           <div className="va-hint">Your linked wallet receives escrowed settlement if your submission wins.</div>
@@ -498,20 +498,33 @@ export function ExploreView() {
                             </Link>
                           </div>
                         </div>
+                      ) : detail.eligibility.role !== "participant" ? (
+                        <div className="va-stack-sm">
+                          <div style={{ fontWeight: 500, fontSize: 13.5 }}>
+                            {detail.eligibility.role === "sponsor" ? "You sponsor this task" : "You are a reviewer on this task"}
+                          </div>
+                          <div className="va-hint">{detail.eligibility.message}</div>
+                          <div>
+                            <Link href={`/workspace?view=task&task=${encodeURIComponent(detail.task.id)}`} className="va-btn va-btn-sm">
+                              Open task
+                            </Link>
+                          </div>
+                        </div>
                       ) : (
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                           <div>
-                            <div style={{ fontWeight: 500, fontSize: 13.5 }}>Ready to compete</div>
-                            <div className="va-hint">Reserving locks one slot against this committed manifest hash.</div>
+                            <div style={{ fontWeight: 500, fontSize: 13.5 }}>{detail.eligibility.canReserve ? "Ready to compete" : "Reservation unavailable"}</div>
+                            <div className="va-hint">
+                              {detail.eligibility.canReserve
+                                ? "Reserving locks one slot against this committed manifest hash."
+                                : detail.eligibility.message}
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            className="va-btn va-btn-primary"
-                            disabled={actionBusy || detail.task.availableSlots <= 0}
-                            onClick={() => void handleReserve()}
-                          >
-                            {actionBusy ? "Reserving…" : "Reserve slot"}
-                          </button>
+                          {detail.eligibility.canReserve && (
+                            <button type="button" className="va-btn va-btn-primary" disabled={actionBusy} onClick={() => void handleReserve()}>
+                              {actionBusy ? "Reserving…" : "Reserve slot"}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

@@ -105,6 +105,19 @@ export interface DiscoveryTask {
   policies: CommittedPolicies | null;
   sponsorName?: string;
   inputs?: InputDescriptor[];
+  /** The caller's relation to the task, derived by the server. */
+  role?: TaskRole;
+}
+
+export type TaskRole = "sponsor" | "reviewer" | "participant";
+
+/** Whether the caller may reserve now, computed by the server with the rules the reserve endpoint enforces. */
+export interface ReservationEligibility {
+  role: TaskRole;
+  canReserve: boolean;
+  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "wallet-required" | "full" | "reservation-limit" | "reservation-cooldown" | null;
+  message: string | null;
+  retryAfter?: number;
 }
 
 export interface ReservationRecord {

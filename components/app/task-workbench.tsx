@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatChainLabel, isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import {
   buildReplayCommand,
@@ -11,6 +11,7 @@ import {
   truncateHash,
 } from "@/lib/app-data/selectors";
 import type { ReviewView, SettlementView, SubmissionEvidenceView, VerificationCorrection } from "@/lib/app-data/types";
+import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
 import {
   CopyTextButton,
@@ -22,10 +23,31 @@ import {
 
 type WorkbenchTab = "evidence" | "review" | "settlement";
 
+const STAGE_LABELS: Record<ReviewView["stage"], string> = {
+  submission: "Open for submissions",
+  "sponsor-review": "Sponsor review",
+  challenge: "Challenge window",
+  primary: "Primary reviewer",
+  backup: "Backup reviewer",
+  unresolved: "Reviewer windows ended",
+};
+
+/** The review stage is time-based; once the escrow has a terminal receipt the settlement outcome is what matters. */
+function stageDisplay(review: ReviewView, settlement: SettlementView) {
+  if (settlement.status === "paid") return "Paid";
+  if (settlement.status === "refunded") return "Refunded";
+  if (settlement.status === "timeout-refunded") return "Refunded after reviewer timeout";
+  if (settlement.status === "awaiting-reconciliation") return "Settled on chain, awaiting reconciliation";
+  if (settlement.status === "unrecognized-chain-record") return "Chain record needs attention";
+  return STAGE_LABELS[review.stage] ?? review.stage;
+}
+
 export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () => void }) {
+  const router = useRouter();
   const { notify, reportChainId } = useVectorApp();
 
   const [tab, setTab] = useState<WorkbenchTab>("evidence");
+  const tabChosen = useRef(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
   const [review, setReview] = useState<ReviewView | null>(null);
@@ -59,6 +81,14 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
     setLoadError(null);
     try {
       const res = await vectorApi.getReviewHistory(taskId);
+      // On first load, open the tab holding the caller's pending action instead of always starting on evidence.
+      if (!tabChosen.current) {
+        tabChosen.current = true;
+        const a = res.review.actions;
+        const terminal = ["paid", "refunded", "timeout-refunded"].includes(res.settlement.status);
+        if (a.sign || (!terminal && (res.settlement.authorization || res.settlement.fallback.available))) setTab("settlement");
+        else if (a.finalize || a.nominate || a.rule || a.counter || a.challenge || a.assess || a.assessIndependently) setTab("review");
+      }
       setReview(res.review);
       setSettlement(res.settlement);
       reportChainId(res.settlement.chainId);
@@ -72,6 +102,24 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
       const firstHuman = res.review.criteria.find(c => c.method === "sponsor-review@1");
       if (firstHuman && !assessCriterion) setAssessCriterion(firstHuman.id);
     } catch (err) {
+      // A deep link (notification, shared URL) may point at a task that has no review record yet: send the sponsor to
+      // the agreement builder or funding step, and an appointed reviewer to the appointment they still have to accept.
+      const status = (err as { status?: number }).status;
+      if (status === 404 || status === 409) {
+        const [sponsored, appointments] = await Promise.all([
+          vectorApi.getSponsoredTask(taskId).catch(() => null),
+          vectorApi.listAppointments().catch(() => null),
+        ]);
+        const phase = sponsored?.task.lifecycle.phase;
+        if (sponsored && (sponsored.task.state !== "committed" || phase === "awaiting-funding" || phase === "funding-unconfirmed" || phase === "funding-lapsed")) {
+          router.replace(`/workspace?view=compose&task=${encodeURIComponent(taskId)}`);
+          return;
+        }
+        if (appointments?.appointments.some(item => item.id === taskId && !item.accepted)) {
+          router.replace(`/workspace?view=profile&appointment=${encodeURIComponent(taskId)}`);
+          return;
+        }
+      }
       setLoadError({
         message: err instanceof Error ? err.message : "Unable to load task workbench.",
         unavailable: isServiceUnavailableError(err),
@@ -79,7 +127,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
     } finally {
       setLoading(false);
     }
-  }, [assessCriterion, reportChainId, taskId]);
+  }, [assessCriterion, reportChainId, router, taskId]);
 
   useEffect(() => {
     void loadHistory();
@@ -192,7 +240,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
           <h1 className="va-page-title">{review.title}</h1>
           <div className="va-row-meta" style={{ marginTop: 4 }}>
             <span>Your role: <strong style={{ color: "var(--va-ink)" }}>{review.role}</strong></span>
-            <span>Stage: <strong style={{ color: "var(--va-ink)" }}>{review.stage}</strong></span>
+            <span>Stage: <strong style={{ color: "var(--va-ink)" }}>{stageDisplay(review, settlement)}</strong></span>
             <span>{formatChainLabel(settlement.chainId)}</span>
             <HashDigest hash={review.manifestHash} leading={8} trailing={6} />
           </div>
