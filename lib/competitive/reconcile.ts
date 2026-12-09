@@ -16,6 +16,7 @@ import { PilotError } from "../platform/errors.ts";
 import { poolFor } from "../platform/database.ts";
 import { competitionAbi, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainView, inspectTasks, observationTicket, settleObservations, type Observation } from "./observation.ts";
+import { settlementProfile } from "./validation.ts";
 
 export type Receipt = { txHash: Hex; blockHash: Hex; blockNumber: string; logIndex: number; event: "funded" | "paid" | "refunded" | "unresolved"; content: object };
 type Cursor = { next_block: string; anchor_hash: string | null; complete: boolean };
@@ -78,6 +79,7 @@ export async function reconcileChain(database: string | Pool, options: { taskIds
     FROM ${marketTables} LEFT JOIN vector_competitive_chain_cursors c ON c.task_id = t.id
     WHERE f.task_id IS NOT NULL AND (${filter}) ORDER BY c.updated_at NULLS FIRST, t.id LIMIT $${options.taskIds ? 2 : 1}`,
   options.taskIds ? [options.taskIds, options.limit ?? 25] : [options.limit ?? 25]);
+  await recordChainClock(pool);
   const tasks = rows.filter(task => fundingRecord(task));
   if (!tasks.length) return [];
 
@@ -142,4 +144,21 @@ export async function reconcileChain(database: string | Pool, options: { taskIds
     } finally { client?.release(); }
   }
   return results;
+}
+
+/**
+ * Records the deployment chain's head (number and timestamp) for list views (migration 015). It goes through the same
+ * validated view as every chain read, so nothing is recorded for a wrong network or an unrecognised escrow. Failures
+ * leave the previous record, which lists stop using after 10 minutes.
+ */
+export async function recordChainClock(pool: Pool) {
+  let profile: ReturnType<typeof settlementProfile>;
+  try { profile = settlementProfile(); } catch { return; }
+  if (!profile || !process.env.VECTOR_COMPETITIVE_RPC_URL) return;
+  try {
+    const view = await chainView(profile, performance.now());
+    await pool.query(`INSERT INTO vector_competitive_chain_clock (chain_id, head_number, head_timestamp, observed_at) VALUES ($1, $2, $3, clock_timestamp())
+      ON CONFLICT (chain_id) DO UPDATE SET head_number = EXCLUDED.head_number, head_timestamp = EXCLUDED.head_timestamp, observed_at = EXCLUDED.observed_at`,
+    [profile.chainId, view.latest.number.toString(), view.latest.timestamp.toString()]);
+  } catch { /* The chain is unavailable: lists fall back to the server clock once the record is stale. */ }
 }

@@ -177,7 +177,7 @@ export async function requireOpen<P>(client: PoolClient, task: MarketTask, chain
  */
 export async function discover(token: string) {
   const admission = await chainAdmission(token);
-  authorize(admission.lookup, "tasks:read");
+  const actor = authorize(admission.lookup, "tasks:read");
   let rows: MarketTask[];
   try {
     rows = (await database().query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.state = 'committed'
@@ -195,7 +195,7 @@ export async function discover(token: string) {
     }
     const conflicts = await settleObservations(client, admission.ticket, entries.map(({ task, observation }) => ({ taskId: task.id, observation })), false);
     const tasks = [];
-    for (const { task, observation } of entries) if (!conflicts.has(task.id) && open(task, observation)) tasks.push(await projection(client, task));
+    for (const { task, observation } of entries) if (!conflicts.has(task.id) && open(task, observation)) tasks.push({ ...(await projection(client, task)), role: taskRole(task, actor.id) });
     return { tasks };
   }, "tasks:read");
 }
@@ -204,8 +204,41 @@ export function discoverTask(id: string, token: string) {
   return chainTransaction(token, { scope: "tasks:read", taskId: id, readOnly: true }, async (client, actor, _accounts, chain) => {
     const task = await marketSnapshot(client, id);
     if (!open(task, await chain.observe(client, task))) throw notFound();
-    return { task: await projection(client, task), reservation: await activeReservation(client, id, actor.id) };
+    const reservation = await activeReservation(client, id, actor.id);
+    const projected = await projection(client, task);
+    return { task: projected, reservation, eligibility: await reservationEligibility(client, task, actor.id, reservation, projected.availableSlots) };
   });
+}
+
+/** The caller's relation to a task: the sponsor, an appointed reviewer, or a potential participant. */
+export function taskRole(task: MarketTask, id: string): "sponsor" | "reviewer" | "participant" {
+  if (task.ownerId === id) return "sponsor";
+  return [task.draft.primaryReviewerId, task.draft.backupReviewerId].includes(id) ? "reviewer" : "participant";
+}
+
+/**
+ * Whether the caller may reserve now, and if not why, computed with the same rules `reserveSlot` enforces so that a
+ * client never offers an action the server will refuse. Advisory: `reserveSlot` re-checks everything under its locks.
+ */
+export async function reservationEligibility(client: PoolClient, task: MarketTask, actorId: string, reservation: Reservation | null, availableSlots: number) {
+  const role = taskRole(task, actorId);
+  const refuse = (reason: string, message: string, retryAfter?: number) => ({ role, canReserve: false, reason, message, ...(retryAfter ? { retryAfter } : {}) });
+  if (role === "sponsor") return refuse("sponsor", "You sponsor this task, so you cannot enter it.");
+  if (role === "reviewer") return refuse("reviewer", "You are an appointed reviewer of this task, so you cannot enter it.");
+  if (reservation?.state === "consumed") return refuse("submitted", "You have already submitted to this task.");
+  if (reservation) return { role, canReserve: false, reason: "reserved", message: "You hold an active reservation." };
+  if (!(await linkedWallet(client, actorId))) return refuse("wallet-required", "Link a payout wallet in your profile before reserving.");
+  if (availableSlots <= 0) return refuse("full", "Every submission slot is taken.");
+  const limits = participationLimits(task.policies);
+  if (limits.maxReservationsPerAccount !== null || limits.cooldownSeconds) {
+    const { rows: [history] } = await client.query<{ count: number; last: Date | null; now: Date }>(`SELECT count(*)::int AS count,
+      max(CASE WHEN state IN ('active', 'expired') THEN expires_at ELSE closed_at END) AS last, clock_timestamp() AS now
+      FROM vector_competitive_reservations WHERE task_id = $1 AND operator_id = $2`, [task.id, actorId]);
+    const refusal = reservationRefusal(history, limits);
+    // reservationRefusal always names its code (reservation-limit or reservation-cooldown).
+    if (refusal) return refuse(refusal.code as string, refusal.message, refusal.retryAfter);
+  }
+  return { role, canReserve: true, reason: null, message: "You can reserve a slot." };
 }
 
 export async function activeReservation(client: PoolClient, id: string, operator: string) {

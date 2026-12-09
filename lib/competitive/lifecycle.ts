@@ -74,7 +74,7 @@ export interface LifecycleInput {
   fundingPlanned: boolean;
   resolution: "pay" | "refund" | null;
   now: bigint;
-  clock: "chain" | "server";
+  clock: "chain" | "observed-chain" | "server";
 }
 
 export function deriveLifecycle(input: LifecycleInput) {

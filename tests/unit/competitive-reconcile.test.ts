@@ -84,6 +84,32 @@ describe.skipIf(!testDatabaseUrl)("bounded chain reconciliation and read-only vi
     expect(chain.ranges.filter(([from]) => from >= BigInt(100))).toEqual([]);
   });
 
+  it("records the deployment chain head and projects list lifecycles from it instead of the server clock", async () => {
+    const { reconcileChain } = await import("../../lib/competitive/reconcile");
+    const { listTasks } = await import("../../lib/competitive/service");
+    const { profileSetting } = await import("../../lib/competitive/funding");
+    const task = await fundedTask();
+    const phase = async () => (await listTasks(sponsor.session)).tasks.find(item => item.id === task.id)!.lifecycle;
+    // Without a recorded head the list falls back to the server clock, before the far-future deadline: open.
+    await pool.query("DELETE FROM vector_competitive_chain_clock");
+    expect(await phase()).toMatchObject({ clock: "server", phase: "open" });
+    // The chain is past the challenge window: lists follow the recorded head once the reconciler has seen it.
+    vi.stubEnv("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", profileSetting(profile, stubContract, stubToken));
+    chain.at(task.record.challengeEnd + BigInt(60));
+    await reconcileChain(database, { taskIds: [task.id] });
+    const { rows: [clock] } = await pool.query("SELECT chain_id, head_timestamp::text FROM vector_competitive_chain_clock");
+    expect(clock).toEqual({ chain_id: 31337, head_timestamp: (task.record.challengeEnd + BigInt(61)).toString() });
+    expect(await phase()).toMatchObject({ clock: "observed-chain", phase: "primary-review" });
+    // A record older than 10 minutes is not used.
+    await pool.query("UPDATE vector_competitive_chain_clock SET observed_at = clock_timestamp() - interval '11 minutes'");
+    expect(await phase()).toMatchObject({ clock: "server", phase: "open" });
+    // An unavailable chain records nothing new.
+    chain.failing = true;
+    await reconcileChain(database, { taskIds: [task.id] });
+    expect((await pool.query("SELECT count(*)::int AS n FROM vector_competitive_chain_clock WHERE observed_at > clock_timestamp() - interval '1 minute'")).rows[0].n).toBe(0);
+    vi.stubEnv("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", "");
+  });
+
   it("refuses to advance past a reorganization below its cursor", async () => {
     const { reconcileChain } = await import("../../lib/competitive/reconcile");
     const task = await fundedTask();

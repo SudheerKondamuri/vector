@@ -119,6 +119,7 @@ describe.skipIf(!testDatabaseUrl)("competitive submissions and evidence on Postg
       expect(await releaseSlot(task.id, a.session)).toEqual({ released: false });
       expect((await reserveSlot(task.id, a.session, task.manifestHash)).reservation).toMatchObject({ id: reservation.id, state: "consumed" });
       expect((await discoverTask(task.id, a.session)).task.availableSlots).toBe(task.draft.capacity - 1);
+      expect((await discoverTask(task.id, a.session)).eligibility).toMatchObject({ canReserve: false, reason: "submitted" });
       await expect(pool.query("UPDATE vector_competitive_submissions SET bundle_hash = $2 WHERE id = $1", [id, "0".repeat(64)])).rejects.toThrow();
       await expect(pool.query("UPDATE vector_competitive_artifacts SET content = 'x' WHERE submission_id = $1", [id])).rejects.toThrow();
       await expect(pool.query("DELETE FROM vector_competitive_submissions WHERE id = $1", [id])).rejects.toThrow();

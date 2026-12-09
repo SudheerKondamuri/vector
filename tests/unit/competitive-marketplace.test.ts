@@ -126,6 +126,12 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       await expect(reserveSlot(task.id, a.credential, task.manifestHash)).rejects.toMatchObject({ status: 403 });
       await expect(reserveSlot(randomUUID(), a.session, task.manifestHash)).rejects.toMatchObject({ status: 404 });
       expect(await reservations(task.id)).toEqual([]);
+      // The discovery view tells each caller in advance what reserveSlot would decide, so clients never offer a refused action.
+      const eligibility = async (who: { session: string }) => (await discoverTask(task.id, who.session)).eligibility;
+      expect(await eligibility(sponsor)).toMatchObject({ role: "sponsor", canReserve: false, reason: "sponsor" });
+      for (const who of [primary, backup]) expect(await eligibility(who)).toMatchObject({ role: "reviewer", canReserve: false, reason: "reviewer" });
+      expect(await eligibility(walletless)).toMatchObject({ role: "participant", canReserve: false, reason: "wallet-required" });
+      expect(await eligibility(a)).toMatchObject({ role: "participant", canReserve: true, reason: null });
 
       const before = Date.now();
       const { reservation } = await reserveSlot(task.id, a.session, task.manifestHash);
@@ -141,6 +147,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       const view = await discoverTask(task.id, a.session);
       expect(view.task.availableSlots).toBe(1);
       expect(view.reservation).toMatchObject({ id: reservation.id, state: "active" });
+      expect(view.eligibility).toMatchObject({ canReserve: false, reason: "reserved" });
     });
 
     it("never oversells the last slots to concurrent operators", async () => {
@@ -154,6 +161,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       for (const item of refused) expect(item.reason).toMatchObject({ status: 409, message: "There are no open submission slots." });
       expect((await reservations(task.id)).filter(row => row.state === "active")).toHaveLength(2);
       expect((await discoverTask(task.id, outsider.session)).task.availableSlots).toBe(0);
+      expect((await discoverTask(task.id, outsider.session)).eligibility).toMatchObject({ canReserve: false });
       // Releasing a slot reopens it.
       const holder = contenders[results.findIndex(item => item.status === "fulfilled")];
       expect(await releaseSlot(task.id, holder.session)).toEqual({ released: true });
@@ -212,6 +220,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       await releaseSlot(capped.id, agent.credential);
       await expect(reserveSlot(capped.id, agent.session, capped.manifestHash)).rejects.toMatchObject({ status: 409, code: "reservation-limit" });
       await expect(reserveSlot(capped.id, agent.credential, capped.manifestHash)).rejects.toMatchObject({ status: 409, code: "reservation-limit" });
+      expect((await discoverTask(capped.id, agent.session)).eligibility).toMatchObject({ canReserve: false, reason: "reservation-limit" });
       // Another account's allowance is separate.
       await expect(reserveSlot(capped.id, b.session, capped.manifestHash)).resolves.toBeDefined();
       vi.stubEnv("VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK", undefined);
@@ -223,6 +232,9 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       expect(refusal).toMatchObject({ status: 429, code: "reservation-cooldown" });
       expect(refusal.retryAfter).toBeGreaterThan(590);
       expect(refusal.retryAfter).toBeLessThanOrEqual(600);
+      const cooling = (await discoverTask(cooled.id, a.session)).eligibility;
+      expect(cooling).toMatchObject({ canReserve: false, reason: "reservation-cooldown" });
+      expect(cooling.retryAfter).toBeGreaterThan(590);
 
       // No limits were committed: release and reserve again freely. The same holds for agreements without policies.
       for (const open of [await listed(), await listed({ policies: null })]) {
