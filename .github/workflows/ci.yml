@@ -23,8 +23,12 @@ jobs:
         run: npm ci
       - name: Check, test, and measure coverage
         run: npm run check && npm run test:coverage
+      - name: Check the registered escrow code matches the contract source
+        run: node scripts/escrow-code.mjs --check
       - name: Build production bundle
         run: npm run build
+      - name: Build the installable CLI package
+        run: npm run cli:pack
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run browser journeys
