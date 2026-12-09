@@ -11,6 +11,7 @@ import { competitionAbi, testPolicy, type MarketTask } from "../../lib/competiti
 import { inspectTasks, observationTicket, settleObservations, type Observation } from "../../lib/competitive/observation";
 import { admit } from "../../lib/competitive/admission";
 import { PilotError } from "../../lib/pilot-server/errors";
+import { registeredRuntime } from "../support/stub-chain";
 import { getPilotStore, poolFor, sha256 } from "../../lib/pilot-server/store";
 
 const contract = `0x${"c1".repeat(20)}` as const;
@@ -61,7 +62,12 @@ class StubChain {
       sha3Uncles: this.hash(number), size: "0x1", totalDifficulty: "0x0", transactions: [], uncles: [], baseFeePerGas: "0x1", mixHash: this.hash(number) };
   }
 
+  /** Identity reads (code and VERSION) are counted apart from the observation reads the tests assert on. */
+  identityCalls: string[] = [];
+  code: Hex | null = null;
+
   private answer(method: string, params: unknown[]) {
+    if (method === "eth_getCode") { this.identityCalls.push("code"); return this.code ?? registeredRuntime(token); }
     if (method === "eth_chainId") { this.calls.push("chainId"); return toHex(this.chainId); }
     if (method === "eth_getBlockByNumber") {
       const tag = params[0] as string;
@@ -73,6 +79,7 @@ class StubChain {
     if (method === "eth_call") {
       const { data } = params[0] as { data: Hex };
       const call = decodeFunctionData({ abi: competitionAbi, data });
+      if (call.functionName === "VERSION") { this.identityCalls.push("VERSION"); return encodeFunctionResult({ abi: competitionAbi, functionName: "VERSION", result: "vector-competition-escrow/2" }); }
       this.calls.push(call.functionName);
       if (call.functionName === "token") return encodeFunctionResult({ abi: competitionAbi, functionName: "token", result: token });
       if (call.functionName === "getEscrow") {
@@ -87,7 +94,7 @@ class StubChain {
     throw new Error(`Unexpected RPC ${method}`);
   }
 
-  reset() { this.calls = []; this.delayMs = 0; this.flipOnConfirm = false; this.blockReads = 0; this.chainId = 31337; }
+  reset() { this.calls = []; this.identityCalls = []; this.code = null; this.delayMs = 0; this.flipOnConfirm = false; this.blockReads = 0; this.chainId = 31337; }
 }
 
 function funded(id = randomUUID()): MarketTask {
@@ -157,6 +164,25 @@ describe("competitive chain observation", () => {
     expect(((await inspectTasks([task], performance.now())).get(task.id) as Observation)).toMatchObject({ status: 0, recorded: true });
     chain.chainId = 1;
     expect(((await inspectTasks([task], performance.now())).get(task.id) as PilotError).status).toBe(503);
+  });
+
+  it("refuses an escrow whose deployed code is not the registered contract, and verifies identity once per deployment", async () => {
+    // A second escrow address is a separate deployment, so its identity has not been checked by the tests above.
+    const task = { ...funded(), profile: { ...profile, contractAddress: `0x${"c2".repeat(20)}` } };
+    chain.escrows.set(task.escrowKey!, { status: 1, reward: BigInt(1000) });
+    const registered = registeredRuntime(token);
+    chain.code = `${registered.slice(0, 40)}${registered[40] === "0" ? "1" : "0"}${registered.slice(41)}` as Hex;
+    const refused = (await inspectTasks([task], performance.now())).get(task.id);
+    expect(refused).toBeInstanceOf(PilotError);
+    expect(refused).toMatchObject({ status: 503, code: "escrow-mismatch" });
+    chain.code = "0x";
+    expect((await inspectTasks([task], performance.now())).get(task.id)).toMatchObject({ code: "escrow-mismatch" });
+    // A mismatch is never cached: once the address holds the registered code it is accepted, then checked only once.
+    chain.code = null;
+    chain.identityCalls = [];
+    expect(((await inspectTasks([task], performance.now())).get(task.id) as Observation).status).toBe(1);
+    await inspectTasks([task], performance.now());
+    expect(chain.identityCalls).toEqual(["code", "VERSION"]);
   });
 });
 

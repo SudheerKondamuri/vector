@@ -13,7 +13,8 @@ import { reconcileChain } from "./reconcile.ts";
 import { notify } from "./notifications.ts";
 import { appointedReviewer } from "./submissions.ts";
 import { chainTimes } from "./lifecycle.ts";
-import { confirmationDepth, FALLBACK_POLICY, SETTLEMENT_POLICY } from "./policies.ts";
+import { confirmationDepth, SETTLEMENT_POLICY } from "./policies.ts";
+import { contractGeneration, fallbackTransaction } from "./contracts.ts";
 
 const zero = `0x${"0".repeat(64)}` as Hex;
 const unavailable = () => new PilotError(409, "A final resolution and fresh chain confirmation are required.");
@@ -88,7 +89,12 @@ async function settlementView(client: PoolClient, task: MarketTask, observation:
     "SELECT next_block::text, complete, last_error, updated_at FROM vector_competitive_chain_cursors WHERE task_id = $1", [task.id]);
   const funded = history.find(item => item.event === "funded");
   const terminal = history.find(item => item.event !== "funded");
-  const events = [funded, terminal].filter((item): item is NonNullable<typeof item> => Boolean(item)).map(({ observedAt: _observedAt, ...item }) => item);
+  // Receipts store the contract's status-4 event as "unresolved". It is shown by its meaning: for generation 2 the
+  // reviewer-timeout refund, for generation 1 the 30-day unadjudicated recovery. Both return the reward to the sponsor.
+  const generation = contractGeneration(task.profile);
+  const shown = (event: string) => event === "unresolved" && generation.generation === 2 ? "timeout-refunded" : event;
+  const present = <T extends { event: string; observedAt: Date }>({ observedAt: _observedAt, ...item }: T) => ({ ...item, event: shown(item.event) });
+  const events = [funded, terminal].filter((item): item is NonNullable<typeof item> => Boolean(item)).map(present);
   const expected = resolution && resolutionTypedData(task.profile, resolution.document, resolution.digest).message;
   const evidence = terminal?.content;
   const matched = expected && evidence && evidence.resolutionHash === expected.resolutionHash.slice(2)
@@ -105,20 +111,20 @@ async function settlementView(client: PoolClient, task: MarketTask, observation:
      FROM vector_competitive_settlement_authorizations WHERE task_id = $1 ORDER BY created_at`, [task.id]);
   const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
   const live = open && resolution ? authorizations.find(item => item.resolutionDigest === resolution.digest && observation && observation.headTimestamp < BigInt(item.validUntil)) : undefined;
-  const fallbackAt = chainTimes(task.draft).challengeEnd + day * BigInt(2);
+  const fallbackAt = chainTimes(task.draft).challengeEnd + generation.fallbackDelay;
   const fallbackOpen = open && observation!.headTimestamp >= fallbackAt;
-  return { status, events, history, resolutionHash: resolution?.digest ?? null, confirmations: confirmationDepth(task.profile), chainId: task.profile.chainId,
+  return { status, events, history: history.map(item => ({ ...item, event: shown(item.event) })), resolutionHash: resolution?.digest ?? null, confirmations: confirmationDepth(task.profile), chainId: task.profile.chainId,
     policy: SETTLEMENT_POLICY, // every settleable (v2) profile uses the reviewer-signature contract
     authorization: live ? { stage: live.stage, reviewerId: live.reviewerId, signer: live.signer, validUntil: iso(BigInt(live.validUntil)),
       transaction: executionCall(task.profile, resolutionTypedData(task.profile, resolution!.document, resolution!.digest), live.signature) } : null,
     authorizations: authorizations.map(({ signature: _signature, validUntil, createdAt, ...item }) => ({ ...item, validUntil: iso(BigInt(validUntil)), recordedAt: createdAt.toISOString() })),
-    fallback: { policy: FALLBACK_POLICY, availableAt: iso(fallbackAt), available: fallbackOpen,
+    fallback: { policy: generation.fallbackPolicy, availableAt: iso(fallbackAt), available: fallbackOpen,
       ...(fallbackOpen ? { transaction: fallbackCall(task) } : {}) },
     reconciliation: cursor ? { scannedThrough: (BigInt(cursor.next_block) - BigInt(1)).toString(), complete: cursor.complete, lastError: cursor.last_error, updatedAt: cursor.updated_at.toISOString() } : null };
 }
 
 function fallbackCall(task: MarketTask) {
-  return { to: task.profile.contractAddress, data: encodeFunctionData({ abi: competitionAbi, functionName: "refundAfterReviewerTimeout", args: [task.escrowKey as Hex] }) };
+  return fallbackTransaction(task.profile, task.escrowKey as Hex);
 }
 
 /**
@@ -132,12 +138,16 @@ export function fallbackPlan(taskId: string, token: string, human: boolean) {
     const observation = await chain.observe(client, task);
     if (!observation || observation.status === 0) throw new PilotError(409, "The task has no confirmed funded escrow.");
     if (observation.status !== 1) throw new PilotError(409, "The escrow is already settled.", undefined, undefined, "already-settled");
-    const availableAt = chainTimes(task.draft).challengeEnd + day * BigInt(2);
+    const generation = contractGeneration(task.profile);
+    const availableAt = chainTimes(task.draft).challengeEnd + generation.fallbackDelay;
     if (observation.headTimestamp < availableAt) {
-      throw new PilotError(409, `The reviewer-timeout refund opens at ${new Date(Number(availableAt) * 1000).toISOString()}, when the backup reviewer's window ends.`,
-        undefined, undefined, "fallback-not-available");
+      const when = new Date(Number(availableAt) * 1000).toISOString();
+      throw new PilotError(409, generation.generation === 2
+        ? `The reviewer-timeout refund opens at ${when}, when the backup reviewer's window ends.`
+        : `This agreement was committed under escrow generation 1. Its unadjudicated recovery opens at ${when}, 30 days after the backup reviewer's window.`,
+      undefined, undefined, "fallback-not-available");
     }
-    return { policy: FALLBACK_POLICY, availableAt: new Date(Number(availableAt) * 1000).toISOString(), recipient: task.sponsor, transaction: fallbackCall(task) };
+    return { policy: generation.fallbackPolicy, availableAt: new Date(Number(availableAt) * 1000).toISOString(), recipient: task.sponsor, transaction: fallbackCall(task) };
   });
 }
 

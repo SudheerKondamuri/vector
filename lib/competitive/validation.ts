@@ -5,7 +5,7 @@ import { ARTIFACT_FORMATS, CRITERION_METHODS, SELECTION_METHODS, type AgreementD
 import { automatedCriterion } from "./evaluation.ts";
 import { adapter } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
-import { registeredProfile } from "./policies.ts";
+import { deployableProfile } from "./policies.ts";
 
 const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection", "participation"];
 export const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -170,7 +170,7 @@ export function settlementProfile(source = process.env.VECTOR_COMPETITIVE_SETTLE
     const chainId = raw.chainId;
     if (chainId !== 31337 && chainId !== 84532) throw new Error();
     if (process.env.NODE_ENV === "production" && chainId === 31337 && process.env.VECTOR_E2E_MODE !== "true") throw new Error();
-    const registered = registeredProfile({ id: text(raw.id, "settlement profile ID", 80, identifier), version: integer(raw.version, "settlement profile version", 1, 1000), chainId });
+    const registered = deployableProfile({ id: text(raw.id, "settlement profile ID", 80, identifier), version: integer(raw.version, "settlement profile version", 1, 1000), chainId });
     if (!registered) throw new Error();
     const contractAddress = text(raw.contractAddress, "contract address", 42, address).toLowerCase();
     const tokenAddress = text(raw.tokenAddress, "token address", 42, address).toLowerCase();

@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
-import { decodeFunctionData, parseSignature, type Hex } from "viem";
+import { decodeFunctionData, parseAbi, parseSignature, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { chainTimes, competitionAbi } from "../../lib/competitive/funding";
 import { DAY } from "../../lib/competitive/lifecycle";
@@ -16,7 +16,8 @@ import { runCompetitiveJob } from "../../lib/competitive/jobs";
 import { evaluatePure } from "../../lib/verification/engine";
 import { poolFor } from "../../lib/platform/database";
 import { appoint, disposableSchema, person, seedPeople, seedSubmission, seedTask, testDatabaseUrl } from "../support/pg-fixture";
-import { mirrorEscrow, StubChain, stubContract, stubProfile } from "../support/stub-chain";
+import { mirrorEscrow, registeredRuntime, StubChain, stubContract, stubProfile, stubToken } from "../support/stub-chain";
+import { LEGACY_SETTLEMENT_PROFILES } from "../../lib/competitive/policies";
 
 const deliverables = [{ name: "answer.json", format: "json" }];
 const criteria = [{ id: "shape", method: "artifact-format@1", deliverable: "answer.json" }];
@@ -180,6 +181,53 @@ describe.skipIf(!testDatabaseUrl)("competitive settlement on PostgreSQL", () => 
     await expect(fallback(entrant.credential, false)).rejects.toMatchObject({ status: 409, code: "already-settled" });
     expect(await reconcileSettlement(task.id, entrant.credential, false)).toMatchObject({ status: "timeout-refunded", fallback: { available: false } });
     await expect(settlementPlan(task.id, backup.session, {})).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/confirmed funded/) });
+  });
+
+  it("keeps an agreement committed under escrow generation 1 settleable, with its own 30-day recovery and labels", async () => {
+    const { label: _label, confirmations: _confirmations, ...rules } = LEGACY_SETTLEMENT_PROFILES[0];
+    const legacy = { ...rules, contractAddress: stubContract, tokenAddress: stubToken };
+    const task = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, profile: legacy, deliverables, criteria,
+      wallets: { sponsor: keys.sponsor.address, primary: keys.primary.address, backup: keys.backup.address } });
+    await appoint(pool, task.id, primary.id);
+    await appoint(pool, task.id, backup.id);
+    const { escrow, record } = await mirrorEscrow(chain, pool, task);
+    const { challengeEnd } = chainTimes(task.draft);
+    chain.code = registeredRuntime(stubToken, 1);
+    await enter(task.id);
+    await resolve({ id: task.id, challengeEnd });
+    // The reviewer-signature path is the same in both generations.
+    const plan = await settlementPlan(task.id, primary.session, {});
+    expect(plan.from.toLowerCase()).toBe(keys.primary.address.toLowerCase());
+    // Generation 1 has no reviewer-timeout refund: its recovery opens 30 days after the backup window, via recoverUnresolved.
+    const opens = challengeEnd + DAY * BigInt(32);
+    chain.at(challengeEnd + DAY * BigInt(3));
+    await expect(attempt(() => fallbackPlan(task.id, entrant.credential, false))).rejects.toMatchObject({ status: 409, code: "fallback-not-available",
+      message: expect.stringContaining("escrow generation 1") });
+    expect((await settlementStatus(task.id, sponsor.session, true)).fallback).toEqual({ policy: "legacy-unresolved-recovery@1",
+      availableAt: new Date(Number(opens) * 1000).toISOString(), available: false });
+    chain.at(opens - BigInt(1));
+    const recovery = await attempt(() => fallbackPlan(task.id, entrant.credential, false));
+    const call = decodeFunctionData({ abi: parseAbi(["function recoverUnresolved(bytes32 id)"]), data: recovery.transaction.data as Hex });
+    expect([recovery.policy, call.functionName, call.args]).toEqual(["legacy-unresolved-recovery@1", "recoverUnresolved", [escrow]]);
+    record.status = 4;
+    chain.settled(escrow, 4, BigInt(80), { recipient: keys.sponsor.address });
+    const settled = await reconcileSettlement(task.id, entrant.credential, false);
+    // The stub records no Funded log for a mirrored escrow, so the terminal receipt is the only event.
+    expect(settled.events.map(item => item.event)).toEqual(["unresolved"]);
+    expect(settled.fallback.policy).toBe("legacy-unresolved-recovery@1");
+  });
+
+  it("labels the generation-2 status-4 receipt as the reviewer-timeout refund in the event history", async () => {
+    const task = await competition();
+    await enter(task.id);
+    await resolve(task);
+    chain.at(task.challengeEnd + DAY * BigInt(2));
+    task.record!.status = 4;
+    chain.settled(task.escrow!, 4, BigInt(80), { recipient: keys.sponsor.address });
+    const view = await reconcileSettlement(task.id, entrant.credential, false);
+    expect(view.status).toBe("timeout-refunded");
+    expect(view.events.map(item => item.event)).toEqual(["timeout-refunded"]);
+    expect(view.history.map(item => item.event)).toEqual(["timeout-refunded"]);
   });
 
   it("refuses the refund when the escrow is not confirmed as funded", async () => {

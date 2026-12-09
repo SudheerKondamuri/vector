@@ -34,9 +34,28 @@ export const SETTLEMENT_PROFILES = [
   { id: "local-competitive", version: 2, chainId: 31337, label: "Local Anvil (disposable)", confirmations: 2, ...RULES_V2 },
   { id: "base-sepolia-competitive", version: 2, chainId: 84532, label: "Base Sepolia testnet", confirmations: 10, ...RULES_V2 },
 ] as const;
-export type RegisteredProfile = typeof SETTLEMENT_PROFILES[number];
+export type RegisteredProfile = typeof SETTLEMENT_PROFILES[number] | typeof LEGACY_SETTLEMENT_PROFILES[number];
 
-export function registeredProfile(profile: { id: string; version: number; chainId: number }) {
+/**
+ * Settle-only profiles. Agreements committed under them keep their committed rules and contract (generation 1 has the
+ * 30-day `recoverUnresolved` instead of the reviewer-timeout refund); a deployment cannot select one for new commits.
+ * The rule texts are exactly those disclosed in the manifests committed under the profile.
+ */
+export const LEGACY_SETTLEMENT_PROFILES = [
+  { id: "local-competitive-v1", version: 1, chainId: 31337, label: "Local Anvil (disposable), escrow generation 1", confirmations: 2,
+    payoutRule: "The active independent reviewer signs the final winner and committed payout wallet after challenges close.",
+    refundRule: "The active independent reviewer signs a refund only after a final no-eligible-submission resolution.",
+    escalationRule: "Primary signs for 24 hours, then backup for 24 hours. After 30 further days anyone may return unadjudicated fixture funds to the sponsor as Unresolved." },
+] as const;
+
+/** A profile this build can settle: current or legacy. */
+export function registeredProfile(profile: { id: string; version: number; chainId: number }): RegisteredProfile | null {
+  return [...SETTLEMENT_PROFILES, ...LEGACY_SETTLEMENT_PROFILES]
+    .find(item => item.id === profile.id && item.version === profile.version && item.chainId === profile.chainId) ?? null;
+}
+
+/** A profile a deployment may run for new commitments (never a legacy, settle-only profile). */
+export function deployableProfile(profile: { id: string; version: number; chainId: number }) {
   return SETTLEMENT_PROFILES.find(item => item.id === profile.id && item.version === profile.version && item.chainId === profile.chainId) ?? null;
 }
 

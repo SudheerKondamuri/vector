@@ -1,7 +1,8 @@
 /**
  * A loopback JSON-RPC endpoint that answers exactly the calls Vector's competitive chain code makes: chain ID, head and
  * block reads, the escrow's `token()` and `getEscrow()`, ERC-20 `allowance` / `balanceOf`, and `eth_getLogs` for the
- * escrow's Funded and Settled events. Block timestamps follow `clock + number`, so tests move the chain clock by
+ * escrow's Funded and Settled events, and the escrow's identity: `eth_getCode` serves the registered generation-2 runtime
+ * constructed with `token` (or `code` when a test sets it) and `VERSION()` answers `version`. Block timestamps follow `clock + number`, so tests move the chain clock by
  * setting `clock`; `branch` changes every block hash, as a reorganization would; `failing` answers every call with a
  * JSON-RPC error, as an unavailable node would.
  */
@@ -9,6 +10,16 @@ import { createServer, type Server } from "node:http";
 import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionResult, erc20Abi, keccak256, toHex, type Hex } from "viem";
 import type pg from "pg";
 import { chainTimes, competitionAbi, testPolicy } from "../../lib/competitive/funding";
+import escrowCode from "../../lib/competitive/escrow-code.json";
+
+/** A registered escrow generation's runtime as deployed with `token` (immutable slots filled; no metadata trailer). */
+export function registeredRuntime(token: Hex, generationNumber: 1 | 2 = 2): Hex {
+  const generation = escrowCode.generations.find(item => item.generation === generationNumber)!;
+  let code = generation.runtime;
+  const slot = token.slice(2).toLowerCase().padStart(64, "0");
+  for (const { start, length } of generation.immutables) code = code.slice(0, start * 2) + slot + code.slice((start + length) * 2);
+  return `0x${code}`;
+}
 
 export const stubContract = `0x${"c1".repeat(20)}` as const;
 export const stubToken = `0x${"7e".repeat(20)}` as const;
@@ -28,6 +39,9 @@ export class StubChain {
   chainId = 31337;
   token: Hex = stubToken;
   failing = false;
+  /** Deployed escrow code override; null serves the registered runtime for `token`. */
+  code: Hex | null = null;
+  version = "vector-competition-escrow/2";
   escrows = new Map<string, StubEscrow>();
   /** ERC-20 allowances keyed by `owner:spender` (lower case). */
   allowances = new Map<string, bigint>();
@@ -72,6 +86,7 @@ export class StubChain {
 
   reset() {
     this.head = BigInt(100); this.branch = 0; this.clock = BigInt(1_800_000_000); this.chainId = 31337; this.token = stubToken; this.failing = false;
+    this.code = null; this.version = "vector-competition-escrow/2";
     this.ranges = []; this.calls = [];
   }
 
@@ -79,11 +94,13 @@ export class StubChain {
     this.calls.push(method);
     if (method === "eth_chainId") return toHex(this.chainId);
     if (method === "eth_blockNumber") return toHex(this.head);
+    if (method === "eth_getCode") return (params[0] as string).toLowerCase() === stubContract ? (this.code ?? registeredRuntime(this.token)) : "0x";
     if (method === "eth_getBlockByNumber") return this.block(params[0] === "latest" ? this.head : BigInt(params[0] as string));
     if (method === "eth_call") {
       const { data } = params[0] as { data: Hex };
       let competition: ReturnType<typeof decodeFunctionData<typeof competitionAbi>> | null = null;
       try { competition = decodeFunctionData({ abi: competitionAbi, data }); } catch { competition = null; }
+      if (competition?.functionName === "VERSION") return encodeFunctionResult({ abi: competitionAbi, functionName: "VERSION", result: this.version });
       if (competition?.functionName === "token") return encodeFunctionResult({ abi: competitionAbi, functionName: "token", result: this.token });
       if (competition?.functionName === "getEscrow") {
         const escrow = this.escrows.get((competition.args![0] as string).toLowerCase());

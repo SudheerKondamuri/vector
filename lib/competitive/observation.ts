@@ -3,6 +3,7 @@ import type { Address, Hex } from "viem";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import { confirmationDepth } from "./policies.ts";
+import { contractGeneration, escrowCodeMatches } from "./contracts.ts";
 import { chainTimes, competitionAbi, competitionRpc, fundingRecord, type FundingRecord, type MarketTask, type Profile } from "./funding.ts";
 
 /**
@@ -64,8 +65,37 @@ export function chainView(profile: Profile, notBefore: number): Promise<ChainVie
     const block = latest.number >= depth ? await rpc.getBlock({ blockNumber: latest.number - depth }) : await rpc.getBlock({ blockNumber: BigInt(0) });
     const asset = await rpc.readContract({ address: profile.contractAddress as Address, abi: competitionAbi, functionName: "token", blockNumber: block.number });
     if (asset.toLowerCase() !== profile.tokenAddress) throw new Error("Wrong escrow token");
+    await escrowIdentity(rpc, profile, block.number);
     return { rpc, profile, latest: { number: latest.number, timestamp: latest.timestamp }, block: { number: block.number, hash: block.hash, timestamp: block.timestamp } };
   });
+}
+
+/**
+ * The configured escrow must be the registered contract of the agreement's generation: runtime code equal to the
+ * compiled source (metadata and token slots aside) and, for generation 2, VERSION() equal to the registered version.
+ * A mismatch is a deployment error, not an outage, so it is reported as such and never retried silently.
+ * The result is cached per deployment and block-independent, since deployed code cannot change at an address.
+ */
+const identities = new Map<string, Promise<void>>();
+export const escrowMismatch = () => new PilotError(503, "The configured escrow contract is not the registered contract for this settlement profile.", undefined, undefined, "escrow-mismatch");
+function escrowIdentity(rpc: ReturnType<typeof competitionRpc>, profile: Profile, blockNumber: bigint) {
+  const key = `${deployment(profile)}|${profile.version}`;
+  const cached = identities.get(key);
+  if (cached) return cached;
+  const check = (async () => {
+    const generation = contractGeneration(profile);
+    const code = await rpc.getCode({ address: profile.contractAddress as Address, blockNumber });
+    if (!code || code === "0x") throw escrowMismatch();
+    if (!escrowCodeMatches(generation.generation, code, profile.tokenAddress)) throw escrowMismatch();
+    if (generation.version !== null) {
+      const version = await rpc.readContract({ address: profile.contractAddress as Address, abi: competitionAbi, functionName: "VERSION", blockNumber });
+      if (version !== generation.version) throw escrowMismatch();
+    }
+  })();
+  identities.set(key, check);
+  // Only a verified identity is cached; an RPC failure or a mismatch is checked again on the next read.
+  check.catch(() => { if (identities.get(key) === check) identities.delete(key); });
+  return check;
 }
 
 /** Reads one escrow at the view's block. `at` is when the read completed, identical for every caller sharing it. */
