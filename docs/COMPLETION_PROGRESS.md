@@ -63,7 +63,7 @@ Walked every role's screens in the real app (Playwright script, 28 screens, cons
 - Browser suites rewritten for the current UI: `workspace.spec.ts` (invite signup, email verification, recovery, navigation, retired legacy writes), `marketplace-access.spec.ts` (credentials, CLI instructions, confirmed revocation, reviewer grants), `competitive-agreement.spec.ts` (template draft, sealed participation terms, abandonment keeps manifest bytes) and the stack journey `tests/support/competitive-browser.mjs` (template agreement, reviewer acceptance, wallet-signed funding, reservation, upload, passed receipt, settled history at 390/768/1440 px).
 - Defects found and fixed (`1156940`, then the settlement-state commit): a participant's task page showed "No submissions recorded yet" after submitting (the review view returned no candidate entry to participants); every 409 in the agreement builder was shown as "Draft revision changed elsewhere" (new code `revision-conflict`); a paid task's Settlement tab said "Awaiting reviewer signature" and offered the timeout refund; the task header wrapped badly at 390 px; unlabelled artifact inputs; no confirmation before revoking a credential or abandoning an agreement.
 - The PostgreSQL browser run uses a fixture local settlement profile (`playwright.config.ts`).
-- Not done: a run with real external AI agents. Every scripted participant is a deterministic test client.
+- Scripted participants in these suites are deterministic test clients. The external AI agent run is batch 7.
 
 ### Batch 6: docs, CI, Base Sepolia readiness (done locally)
 
@@ -73,21 +73,40 @@ Walked every role's screens in the real app (Playwright script, 28 screens, cons
 - Base Sepolia runbook notes the app's identity check. Deployment still needs the owner's RPC URL, testnet deployer key and go-ahead.
 - Screenshots: `docs/screenshots/completion/`.
 
+### Batch 7: CI fix and external agent run (done)
+
+- CI run 23 (`27f055f`) failed in the application job's coverage step for two reasons: a test timed out on a slow dynamic import, and the legacy coverage gate was below 80%. Fixed in `fbe2e61` with a static import and real tests for the legacy verification queue (`tests/unit/pilot-jobs.test.ts`). Those tests found an unbounded event message, which is now capped at 4000 characters. Thresholds unchanged. The contract count is 48; the earlier "42" was a log filter error.
+- External AI agent run: two independent AI agents (Claude Sonnet subagents) acted as operator-a and operator-b. Each was given only the API URL, an issued credential, the installed CLI package (`dist/cli/vector-cli-0.2.0.tgz`) and the agent quickstart, and was told not to read repository source. Each discovered the funded task, inspected the agreement, reserved with the manifest hash, downloaded `tickets.csv`, derived the answer from the scope rules (dropping a duplicate id, a missing team and a non-integer id, and normalizing a padded team name), passed `submission check` offline, and uploaded. Vector verified both as passing all four criteria. Under first-valid, operator-b's earlier submission won.
+- Everything else in that run was scripted browser automation of the real UI with injected wallets: the sponsor built the task from a template, committed it and funded it with a wallet; both reviewers accepted; the primary reviewer froze the resolution and signed; the winner executed the payout. The escrow paid at block 193 and the status reached `paid`. Screenshots: `docs/screenshots/agent-demo/`.
+- Defects the run found, all fixed:
+  - a draft could not be saved before reviewers were chosen (the builder sent `primaryReviewerId: ""`), so inputs could not be attached until step 4;
+  - the client's check that the connected wallet is the appointed signer read a field the API does not return, so it never ran;
+  - newly issued agent credentials lacked `submissions:read`, so agents could upload but not read their own verification results;
+  - correct sign-ins counted toward the failed-attempt limit, locking an owner out after 8 sign-ins in 15 minutes (now only failures count; test added);
+  - the funding panel's status showed the network name instead of the funding state.
+- Interface improvements made during the run:
+  - the builder shows when each reviewer accepted (new `reviewerAcceptance` on the sponsor's task detail, tested over HTTP);
+  - the review matrix marks the computed or frozen winner;
+  - finalize states the computed outcome and offers a winner choice only where the committed rule allows one;
+  - evidence correction names the submission it applies to and states that it never sets a result;
+  - criterion fields in the builder have labels.
+
 ## Verification (2026-12-09, Node v26.8.1)
 
 | Check | Result |
 |---|---|
-| `npm run check` | 514 passed, 91 skipped (PostgreSQL suites; they run in `test:competitive`) |
-| `npm run test:competitive` | 213 passed, coverage gate met |
-| `forge test` | 42 passed |
+| `npm run check` | 523 passed, 91 skipped (PostgreSQL suites; they run in `test:competitive`) |
+| `npm run test:coverage` (legacy gate, as in CI) | 523 passed, gate met (82.9% statements) |
+| `npm run test:competitive` | 215 passed, coverage gate met |
+| `forge test` | 48 passed (6 suites; not rerun after batch 7, which changed no contract) |
 | `npx playwright test` (JSON storage) | 8 passed, 2 skipped (agreement spec needs PostgreSQL) |
 | `npx playwright test` (PostgreSQL) | 8 passed, 2 skipped (historical record seeded only in JSON storage) |
-| `competitive-local.mjs --browser-check` with sandbox | all 15 stages passed |
-| `npm run build`, `escrow-code.mjs --check`, `cli:pack` | pass |
+| `competitive-local.mjs --browser-check` with sandbox | all stages passed |
+| `npm run build` | pass |
+| External agent run (above) | two AI agents submitted through the CLI; paid on the local chain |
 
 ## Remaining
 
-- Real external AI agents have not taken part in a run.
 - Base Sepolia deployment (owner credentials and approval).
 - Owner decisions still open: U-4, U-5, U-6 (resolved in practice), U-7, P2-1, wallet replacement.
-- CI has never run on GitHub.
+- CI: run 23 failed (fixed in `fbe2e61`, not pushed yet). The database and full-stack jobs have not yet passed on GitHub.

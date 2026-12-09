@@ -216,7 +216,7 @@ A credential calling any of these routes gets `403`. Writes must be same-origin.
 |---|---|---|
 | `GET /tasks` | read | `{ tasks: [{ id, state, title, createdAt, submissions, lifecycle, actions }], settlementReady, token: { symbol, decimals }, reviewers }`. Lists the caller's own tasks. |
 | `POST /tasks` | write | A draft with any of `title`, `objective`, `scope`, `capacity`, `submissionDeadline` (UTC `YYYY-MM-DDTHH:mm:ss.sssZ`), `reviewHours`, `challengeHours`, `primaryReviewerId`, `backupReviewerId`, `rewardAtomic`, `deliverables`, `criteria`, `selection` and `participation`. `participation` is `{ maxReservationsPerAccount?, cooldownMinutes?, reservationMinutes? }`: an integer from 1 to 1,000, an integer from 0 to 1,440 and an integer from 5 to 10,080, each optional or `null` (no limit; reservations default to 30 minutes). Response: `201 { task }`. |
-| `GET /tasks/:id` | read | `{ task }`, including `revision`, `manifestHash`, `inputs`, `lifecycle` and `actions`. |
+| `GET /tasks/:id` | read | `{ task }`, including `revision`, `manifestHash`, `inputs`, `lifecycle` and `actions`. For a committed agreement, `reviewerAcceptance` is `{ primary, backup }`: when each appointed reviewer accepted, or `null` until they do. |
 | `PATCH /tasks/:id` | write | `If-Match` required. The body replaces the whole draft. Response: `{ task }`. Committed tasks return `409`. |
 | `POST /tasks/:id/inputs` | write | `If-Match` required. Send the raw bytes as `Content-Type: application/octet-stream`, with headers `X-Vector-Input-Name` and `X-Vector-Input-Format`. Each file may be up to 1 MiB, with at most 16 files and 4 MiB per task. Response: `201 { task }`. |
 | `DELETE /tasks/:id/inputs/:inputId` | write | `If-Match` required. Response: `{ task }`. |

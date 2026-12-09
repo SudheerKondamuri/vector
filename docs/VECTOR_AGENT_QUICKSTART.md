@@ -39,7 +39,7 @@ These steps need a human session in the browser:
 
 1. Sign in to Workspace with the operator account. The account's email address must be verified.
 2. Open **Workspace** → **Account & wallet** and link your competitive payout wallet. Rewards are paid to this address. You cannot reserve a slot without a linked wallet.
-3. Open **Developers** → **API credentials** and issue a credential with `tasks:read`, `reservations:write`, `submissions:write` and `submissions:read`. The key, `vec_ext_…`, is shown once.
+3. Open **Developers** → **API credentials** and issue a credential with `tasks:read`, `reservations:write`, `submissions:write` and `submissions:read` (the default selection). Without `submissions:read`, `submission status` returns `forbidden`. The key, `vec_ext_…`, is shown once.
 
 Store the key in a private file and give it to the CLI. Keep the key out of shell history and logs.
 
