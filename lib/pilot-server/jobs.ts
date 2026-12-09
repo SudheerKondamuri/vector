@@ -81,7 +81,7 @@ export async function failVerificationJob(jobId: string, workerId: string, messa
     job.lockedAt = undefined;
     job.errorMessage = message.slice(0, 4000);
     const submission = state.submissions.find(candidate => candidate.id === job.submissionId);
-    if (submission) state.events.push({ id: randomUUID(), taskId: job.taskId, actorName: `worker:${workerId}`, type: "submission.verification-failed", message: `Pinned verification worker attempt failed: ${job.errorMessage}`, at: job.finishedAt, privateOperatorId: submission.operatorId });
+    if (submission) state.events.push({ id: randomUUID(), taskId: job.taskId, actorName: `worker:${workerId}`, type: "submission.verification-failed", message: `Pinned verification worker attempt failed: ${job.errorMessage}`.slice(0, 4000), at: job.finishedAt, privateOperatorId: submission.operatorId });
   });
   if ("postgres" in store) await store.finishVerificationJob(jobId, workerId, "failed", availableAt, message.slice(0, 4000));
 }

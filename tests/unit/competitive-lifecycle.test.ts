@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { deriveLifecycle, formatAmount, formatInstant, parseAmount, stageSchedule } from "../../lib/competitive/lifecycle";
 import { sponsorActions, tokenDisplay } from "../../lib/competitive/status";
+// Static: the module graph behind config (reconciler, chain views) is slow to load under coverage instrumentation, and a
+// dynamic import inside a test counted that load against the 5 s test timeout (CI run 23).
+import { configurationReport } from "../../lib/competitive/config";
 
 const draft = { submissionDeadline: "2030-01-01T00:00:00.000Z", reviewHours: 2, challengeHours: 3 };
 const end = BigInt(Date.parse(draft.submissionDeadline) / 1000);
@@ -71,7 +74,6 @@ describe("token amounts", () => {
 
 describe("competitive configuration report", () => {
   it("names every invalid setting without echoing its value and passes a minimal local setup", async () => {
-    const { configurationReport } = await import("../../lib/competitive/config");
     const secret = "postgresql://user:hunter2@db.internal/vector";
     const bad = configurationReport({ DATABASE_URL: secret, VECTOR_COMPETITIVE_RPC_URL: "http://rpc.example.com", VECTOR_COMPETITIVE_TOKEN_DISPLAY: "{}",
       VECTOR_VERIFICATION_SANDBOX: "docker", VECTOR_SANDBOX_IMAGE: "node:latest", VECTOR_COMPETITIVE_SCAN_RANGE: "0" });
@@ -84,7 +86,6 @@ describe("competitive configuration report", () => {
   });
 
   it("checks the RPC against the registered profile's chain and refuses retired deployment-wide reservation limits", async () => {
-    const { configurationReport } = await import("../../lib/competitive/config");
     const profile = (id: string, chainId: number) => JSON.stringify({ id, version: 2, chainId, contractAddress: `0x${"1".repeat(40)}`, tokenAddress: `0x${"2".repeat(40)}` });
     const base = { DATABASE_URL: "postgresql://localhost/vector" };
     const sepolia = { ...base, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("base-sepolia-competitive", 84532), VECTOR_COMPETITIVE_RPC_URL: "https://sepolia.base.example/key-abc" };
