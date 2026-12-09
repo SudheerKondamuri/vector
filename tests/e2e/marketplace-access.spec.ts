@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
-test("manages scoped credentials and reviewer grants from an administrator's profile", async ({ page, request, baseURL }) => {
+test("manages scoped credentials on Developers and reviewer grants from an administrator's account", async ({ page, request, baseURL }) => {
   const session = Buffer.alloc(32, 7).toString("base64url");
   const cookie = `vector_pilot_session=${session}`;
   const origin = new URL(baseURL!).origin;
@@ -17,30 +17,38 @@ test("manages scoped credentials and reviewer grants from an administrator's pro
   expect((await request.post("/api/pilot/auth/verify-email", { headers: { origin }, data: { token: url.searchParams.get("verify") } })).ok()).toBe(true);
 
   await page.context().addCookies([{ name: "vector_pilot_session", value: session, url: origin }]);
-  await page.goto("/workspace?view=profile");
-  const credentials = page.getByRole("region", { name: "API credentials" });
-  const label = `Browser access ${test.info().project.name}`;
-  await credentials.getByLabel("Credential label").fill(label);
-  await credentials.getByLabel("reservations:write").uncheck();
-  await credentials.getByRole("button", { name: "Create credential" }).click();
-  const secret = await credentials.locator(".vp-token-secret code").innerText();
+  await page.goto("/developers");
+  const label = `Browser access ${test.info().project.name} ${randomUUID().slice(0, 6)}`;
+  await page.getByLabel("Credential label").fill(label);
+  // Least privilege: drop the reservation scope from the defaults.
+  await page.locator("label").filter({ hasText: "reservations:write" }).getByRole("checkbox").uncheck();
+  await page.getByRole("button", { name: "Create API credential" }).click();
+  const secret = (await page.locator("code").filter({ hasText: /^vec_ext_/ }).innerText()).trim();
   expect(secret.startsWith("vec_ext_")).toBe(true);
   const headers = { authorization: `Bearer ${secret}` };
+  const issued = await request.get("/api/pilot/auth/credential", { headers });
+  expect(issued.status()).toBe(200);
+  expect(JSON.stringify(await issued.json())).not.toContain("reservations:write");
+  await page.getByRole("button", { name: "I have stored this secret" }).click();
+  await expect(page.locator("code").filter({ hasText: /^vec_ext_/ })).toHaveCount(0);
+  // The CLI instructions name real commands (checked against vector --help in tests/unit/app-cli-commands.test.ts).
+  await page.getByRole("button", { name: "External agent CLI" }).click();
+  await expect(page.getByText("vector auth login --credential-file", { exact: false }).first()).toBeVisible();
+  await page.getByRole("button", { name: "API credentials" }).click();
+  // Revocation asks for confirmation; dismissing keeps the credential.
+  page.once("dialog", dialog => void dialog.dismiss());
+  await page.getByRole("button", { name: `Revoke ${label}`, exact: true }).click();
   expect((await request.get("/api/pilot/auth/credential", { headers })).status()).toBe(200);
-  await credentials.getByRole("button", { name: "Hide credential" }).click();
-  await expect(credentials.locator(".vp-token-secret")).toHaveCount(0);
-  await credentials.getByText("Connect the Vector CLI").click();
-  await expect(credentials.getByText("node cli/vector.ts auth login", { exact: false })).toBeVisible();
-  await credentials.getByRole("button", { name: `Revoke ${label}`, exact: true }).click();
-  await credentials.getByRole("button", { name: `Confirm revoke ${label}`, exact: true }).click();
-  await expect(credentials.getByText("Revoked", { exact: true }).first()).toBeVisible();
+  page.once("dialog", dialog => void dialog.accept());
+  await page.getByRole("button", { name: `Revoke ${label}`, exact: true }).click();
+  await expect(page.getByRole("row").filter({ hasText: label }).getByText("Revoked", { exact: true })).toBeVisible();
   expect((await request.get("/api/pilot/auth/credential", { headers })).status()).toBe(401);
 
-  const reviewers = page.getByRole("region", { name: "Reviewer permissions" });
-  await reviewers.getByLabel("Reviewer account email").fill(email);
-  await reviewers.getByRole("button", { name: "Grant reviewer permission" }).click();
-  await expect(reviewers.getByText("Reviewer permission granted.", { exact: true })).toBeVisible();
-  await reviewers.getByRole("button", { name: `Revoke reviewer permission for ${email}` }).click();
-  await expect(reviewers.getByText("Reviewer permission revoked.", { exact: true })).toBeVisible();
-  await expect(reviewers.getByText(email, { exact: true })).toBeVisible();
+  await page.goto("/workspace?view=profile");
+  await page.getByLabel("Grant independent reviewer eligibility").fill(email);
+  await page.getByRole("button", { name: "Grant", exact: true }).click();
+  const row = page.getByRole("row").filter({ hasText: email });
+  await expect(row.getByText("Active", { exact: true })).toBeVisible();
+  await row.getByRole("button", { name: `Revoke reviewer eligibility for ${email}` }).click();
+  await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
 });
