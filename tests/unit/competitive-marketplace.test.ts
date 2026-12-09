@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { decodeFunctionData, erc20Abi, type Hex } from "viem";
 import { chainTimes, competitionAbi, fundingKey } from "../../lib/competitive/funding";
-import { discover, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "../../lib/competitive/marketplace";
+import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "../../lib/competitive/marketplace";
 import { poolFor } from "../../lib/platform/database";
 import { appoint, disposableSchema, fixtureProfile, fixtureWallet, person, seedPeople, seedTask, testDatabaseUrl, type SeedOptions } from "../support/pg-fixture";
 import { mirrorEscrow, StubChain, stubContract, stubProfile, stubToken } from "../support/stub-chain";
@@ -65,6 +65,41 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
   });
 
   describe("discovery", () => {
+    it("searches, filters, sorts and pages discovery in SQL, and refuses unknown or malformed parameters", async () => {
+      const tag = `tag${randomUUID().slice(0, 8)}`;
+      const small = await listed({ title: `${tag} small 50% done`, rewardAtomic: "1000000", deadline: "2031-01-01T00:00:00.000Z" });
+      const large = await listed({ title: `${tag} large`, rewardAtomic: "9000000", deadline: "2032-01-01T00:00:00.000Z" });
+      const reviewed = await listed({ title: `${tag} reviewed`, rewardAtomic: "5000000", criteria: human, capacity: 1, deadline: "2030-06-01T00:00:00.000Z" });
+      await listed({ title: `${tag} unfunded` }, false);
+      const search = async (params: Record<string, string>) => discover(a.session, discoveryQuery(new URLSearchParams({ q: tag, ...params })));
+      const ids = (page: { tasks: { id: string }[] }) => page.tasks.map(task => task.id);
+
+      expect(ids(await search({ sort: "reward" }))).toEqual([large.id, reviewed.id, small.id]);
+      expect(ids(await search({ sort: "deadline" }))).toEqual([reviewed.id, small.id, large.id]);
+      expect(ids(await search({}))).toEqual([reviewed.id, large.id, small.id]);
+      expect(ids(await search({ mode: "sponsor-reviewed" }))).toEqual([reviewed.id]);
+      expect(ids(await search({ mode: "automatic", sort: "reward" }))).toEqual([large.id, small.id]);
+      expect(ids(await search({ mode: "hybrid" }))).toEqual([]);
+      // LIKE wildcards in the search are literal: "50%" matches only the task whose title contains it.
+      expect(ids(await discover(a.session, discoveryQuery(new URLSearchParams({ q: `${tag} small 50%` }))))).toEqual([small.id]);
+      expect(ids(await discover(a.session, discoveryQuery(new URLSearchParams({ q: `${tag}_` }))))).toEqual([]);
+      // A full task drops out of the open-slots filter.
+      await reserveSlot(reviewed.id, b.session, reviewed.manifestHash);
+      expect(ids(await search({ open: "true", sort: "reward" }))).toEqual([large.id, small.id]);
+
+      const first = await search({ sort: "reward", limit: "2" });
+      expect(ids(first)).toEqual([large.id, reviewed.id]);
+      expect(first.nextCursor).toBe("o2");
+      const second = await search({ sort: "reward", limit: "2", cursor: first.nextCursor! });
+      expect([ids(second), second.nextCursor]).toEqual([[small.id], null]);
+
+      for (const [params, field] of [[{ sort: "cheapest" }, "sort"], [{ limit: "0" }, "limit"], [{ limit: "51" }, "limit"], [{ cursor: "2" }, "cursor"],
+        [{ mode: "manual" }, "mode"], [{ page: "1" }, "page"], [{ q: "x".repeat(201) }, "q"]] as const) {
+        expect(() => discoveryQuery(new URLSearchParams(params))).toThrow(expect.objectContaining({ status: 400, fields: expect.objectContaining({ [field]: expect.any(String) }) }));
+      }
+      expect(() => discoveryQuery(new URLSearchParams("sort=reward&sort=newest"))).toThrow(expect.objectContaining({ status: 400 }));
+    });
+
     it("lists only open tasks whose exact escrow is confirmed, with the reward, mode and schedule projected from the manifest", async () => {
       const automaticTask = await listed({ capacity: 3, rewardAtomic: "1500000" });
       const reviewed = await listed({ criteria: human });
@@ -148,6 +183,19 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       expect(view.task.availableSlots).toBe(1);
       expect(view.reservation).toMatchObject({ id: reservation.id, state: "active" });
       expect(view.eligibility).toMatchObject({ canReserve: false, reason: "reserved" });
+    });
+
+    it("holds a reservation for the duration committed in the agreement, still capped at the submission deadline", async () => {
+      const long = await listed({ participation: { reservationMinutes: 240 } });
+      const before = Date.now();
+      const { reservation } = await reserveSlot(long.id, a.session, long.manifestHash);
+      const lifetime = new Date(reservation.expiresAt).getTime() - before;
+      expect(lifetime).toBeGreaterThan(239 * 60_000);
+      expect(lifetime).toBeLessThanOrEqual(240 * 60_000 + 5_000);
+      chain.at(nowSeconds());
+      const capped = await listed({ participation: { reservationMinutes: 240 }, deadline: isoIn(10 * 60_000) });
+      const { reservation: short } = await reserveSlot(capped.id, a.session, capped.manifestHash);
+      expect(new Date(short.expiresAt).toISOString()).toBe(capped.draft.submissionDeadline);
     });
 
     it("never oversells the last slots to concurrent operators", async () => {

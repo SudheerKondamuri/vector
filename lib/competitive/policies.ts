@@ -13,11 +13,20 @@ import { PilotError } from "../platform/errors.ts";
 import { stageBoundaries } from "./lifecycle.ts";
 import type { AgreementDraft } from "./types.ts";
 
-export const POLICY_SET = "vector-mvp-provisional@1";
+/** The policy set sealed into new commitments. */
+export const POLICY_SET = "vector-mvp-provisional@2";
+/**
+ * Policy sets this build honours. `@1` (committed 2026-12-05 to 2026-12-09) differs from `@2` only in participation:
+ * `per-task-reservation-limits@1` has a fixed 30-minute reservation, `per-task-reservation-terms@2` commits the duration.
+ */
+export const POLICY_SETS = ["vector-mvp-provisional@1", POLICY_SET] as const;
 export const SETTLEMENT_POLICY = "reviewer-signature@1";
 export const FALLBACK_POLICY = "sponsor-refund-after-reviewer-timeout@1";
 export const CORRECTION_POLICY = "reviewer-evidence-correction@1";
-export const PARTICIPATION_POLICY = "per-task-reservation-limits@1";
+export const PARTICIPATION_POLICY = "per-task-reservation-terms@2";
+export const LEGACY_PARTICIPATION_POLICY = "per-task-reservation-limits@1";
+/** Reservation length when the sponsor sets none, and the fixed length under `per-task-reservation-limits@1`. */
+export const DEFAULT_RESERVATION_MINUTES = 30;
 export const MAX_CORRECTIONS_PER_SUBMISSION = 2;
 export const CORRECTION_BASES = ["replay-mismatch", "environment-defect", "adapter-defect", "infrastructure-defect"] as const;
 export type CorrectionBasis = typeof CORRECTION_BASES[number];
@@ -72,14 +81,15 @@ export function confirmationDepth(profile: { id: string; version: number; chainI
   return value;
 }
 
-export interface Participation { maxReservationsPerAccount: number | null; cooldownSeconds: number }
+export interface Participation { maxReservationsPerAccount: number | null; cooldownSeconds: number; reservationSeconds: number }
 export interface Policies {
   set: string;
   provisional: true;
   settlement: { id: typeof SETTLEMENT_POLICY; summary: string };
   fallback: { id: typeof FALLBACK_POLICY; availableAt: string; summary: string; limitations: string[] };
   correction: { id: typeof CORRECTION_POLICY; maxCorrectionsPerSubmission: number; bases: readonly string[]; summary: string };
-  participation: { id: typeof PARTICIPATION_POLICY; summary: string } & Participation;
+  /** `reservationSeconds` is absent under the legacy policy, whose reservations last DEFAULT_RESERVATION_MINUTES. */
+  participation: { id: typeof PARTICIPATION_POLICY | typeof LEGACY_PARTICIPATION_POLICY; summary: string } & Omit<Participation, "reservationSeconds"> & { reservationSeconds?: number };
 }
 
 /** The policy terms written into a manifest at commitment. */
@@ -88,6 +98,9 @@ export function agreementPolicies(draft: AgreementDraft): Policies {
   const availableAt = new Date(Number(backupEnd) * 1000).toISOString();
   const max = draft.participation?.maxReservationsPerAccount ?? null;
   const cooldownSeconds = (draft.participation?.cooldownMinutes ?? 0) * 60;
+  const reservationMinutes = draft.participation?.reservationMinutes ?? DEFAULT_RESERVATION_MINUTES;
+  const limits = max === null && !cooldownSeconds ? "No reservation limits. An account may release and reserve again while slots are open."
+    : `Each account${max === null ? "" : ` may reserve at most ${max} time${max === 1 ? "" : "s"}`}${max !== null && cooldownSeconds ? " and" : ""}${cooldownSeconds ? ` must wait ${cooldownSeconds / 60} minute${cooldownSeconds === 60 ? "" : "s"} after a released or lapsed reservation before reserving again` : ""}. Limits count every credential of the account together.`;
   return {
     set: POLICY_SET,
     provisional: true,
@@ -106,9 +119,8 @@ export function agreementPolicies(draft: AgreementDraft): Policies {
       summary: "During their window, the active independent reviewer may invalidate demonstrably incorrect automated evidence, which re-runs verification on the same submission bytes, or declare verification unrecoverable, which leaves it unresolved. Reviewers cannot set or override a deterministic result. Every receipt and correction is kept.",
     },
     participation: {
-      id: PARTICIPATION_POLICY, maxReservationsPerAccount: max, cooldownSeconds,
-      summary: max === null && !cooldownSeconds ? "No reservation limits. An account may release and reserve again while slots are open."
-        : `Each account${max === null ? "" : ` may reserve at most ${max} time${max === 1 ? "" : "s"}`}${max !== null && cooldownSeconds ? " and" : ""}${cooldownSeconds ? ` must wait ${cooldownSeconds / 60} minute${cooldownSeconds === 60 ? "" : "s"} after a released or lapsed reservation before reserving again` : ""}. Limits count every credential of the account together.`,
+      id: PARTICIPATION_POLICY, maxReservationsPerAccount: max, cooldownSeconds, reservationSeconds: reservationMinutes * 60,
+      summary: `A reservation holds a slot for ${reservationMinutes} minute${reservationMinutes === 1 ? "" : "s"} or until the submission deadline, whichever is earlier. ${limits}`,
     },
   };
 }
@@ -117,14 +129,18 @@ export function agreementPolicies(draft: AgreementDraft): Policies {
 export function policiesOf(value: unknown): Policies | null {
   if (!value || typeof value !== "object") return null;
   const policies = value as Policies;
-  if (policies.set !== POLICY_SET) throw new PilotError(409, "This agreement uses a policy set this build does not support.");
+  if (!(POLICY_SETS as readonly string[]).includes(policies.set)) throw new PilotError(409, "This agreement uses a policy set this build does not support.");
   return policies;
 }
 
+/** The committed participation terms; agreements without policies, or under the legacy policy, reserve for 30 minutes. */
 export function participationLimits(value: Policies | null): Participation {
   const policies = policiesOf(value);
-  return policies ? { maxReservationsPerAccount: policies.participation.maxReservationsPerAccount, cooldownSeconds: policies.participation.cooldownSeconds }
-    : { maxReservationsPerAccount: null, cooldownSeconds: 0 };
+  const fixed = DEFAULT_RESERVATION_MINUTES * 60;
+  if (!policies) return { maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: fixed };
+  const { maxReservationsPerAccount, cooldownSeconds, reservationSeconds } = policies.participation;
+  return { maxReservationsPerAccount, cooldownSeconds,
+    reservationSeconds: policies.participation.id === PARTICIPATION_POLICY && reservationSeconds ? reservationSeconds : fixed };
 }
 
 export function correctionsEnabled(policies: Policies | null) { return policiesOf(policies)?.correction.id === CORRECTION_POLICY; }

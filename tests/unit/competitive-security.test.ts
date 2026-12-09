@@ -11,18 +11,18 @@ import { reservationRefusal } from "../../lib/competitive/marketplace";
 import { agreementPolicies, confirmationDepth, correctionsEnabled, participationLimits } from "../../lib/competitive/policies";
 import { draftInput } from "../../lib/competitive/validation";
 
-const draft = (participation: { maxReservationsPerAccount?: number; cooldownMinutes?: number }) =>
+const draft = (participation: { maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number }) =>
   ({ submissionDeadline: "2030-01-01T00:00:00.000Z", reviewHours: 1, challengeHours: 1, participation });
 import { errorCode, PilotError } from "../../lib/platform/errors";
 import { listNotifications, markNotificationsRead, notify } from "../../lib/competitive/notifications";
 import { disposableSchema, person, seedPeople, seedTask, testDatabaseUrl } from "../support/pg-fixture";
 
-describe("per-task reservation limits (provisional policy per-task-reservation-limits@1)", () => {
+describe("per-task reservation terms (provisional policies per-task-reservation-limits@1 and per-task-reservation-terms@2)", () => {
   const now = new Date("2026-12-04T12:00:00Z");
   it("applies no limit unless the committed agreement sets one, and none for agreements without policies", () => {
-    expect(participationLimits(null)).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0 });
+    expect(participationLimits(null)).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800 });
     const open = participationLimits(agreementPolicies(draft({})));
-    expect(open).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0 });
+    expect(open).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800 });
     expect(reservationRefusal({ count: 50, last: new Date(now.getTime() - 1), now }, open)).toBeNull();
   });
   it("enforces a committed per-account cap", () => {
@@ -38,6 +38,24 @@ describe("per-task reservation limits (provisional policy per-task-reservation-l
     expect(refusal).toMatchObject({ status: 429, retryAfter: 840, code: "reservation-cooldown" });
     expect(reservationRefusal({ count: 1, last: new Date(now.getTime() - 900_001), now }, limits)).toBeNull();
   });
+  it("commits the reservation duration under per-task-reservation-terms@2 and keeps 30 minutes for agreements committed under set @1", () => {
+    const committed = agreementPolicies(draft({ reservationMinutes: 240 }));
+    expect(committed.participation).toMatchObject({ id: "per-task-reservation-terms@2", reservationSeconds: 14_400 });
+    expect(committed.participation.summary).toMatch(/240 minutes or until the submission deadline/);
+    expect(participationLimits(committed).reservationSeconds).toBe(14_400);
+    // A manifest sealed under set @1 has no duration field and keeps its committed fixed 30 minutes; a duration smuggled
+    // into a legacy participation record is ignored rather than honoured.
+    const legacy = { ...committed, set: "vector-mvp-provisional@1",
+      participation: { id: "per-task-reservation-limits@1", maxReservationsPerAccount: 2, cooldownSeconds: 60, summary: "legacy" } } as unknown as ReturnType<typeof agreementPolicies>;
+    expect(participationLimits(legacy)).toEqual({ maxReservationsPerAccount: 2, cooldownSeconds: 60, reservationSeconds: 1800 });
+    expect(participationLimits({ ...legacy, participation: { ...legacy.participation, reservationSeconds: 99_999 } }).reservationSeconds).toBe(1800);
+    expect(correctionsEnabled(legacy)).toBe(true);
+  });
+  it("bounds the committed reservation duration from 5 minutes to 7 days", () => {
+    const base = { title: "T", objective: "O", scope: "S" };
+    for (const minutes of [5, 10_080]) expect(draftInput({ ...base, participation: { reservationMinutes: minutes } }).participation).toEqual({ reservationMinutes: minutes });
+    for (const minutes of [4, 10_081, 2.5, "60"]) expect(() => draftInput({ ...base, participation: { reservationMinutes: minutes } })).toThrow(PilotError);
+  });
   it("fails closed on a policy set this build does not know", () => {
     const unknown = { ...agreementPolicies(draft({})), set: "vector-mvp-provisional@9" } as ReturnType<typeof agreementPolicies>;
     expect(() => participationLimits(unknown)).toThrow(/policy set this build does not support/);
@@ -47,7 +65,7 @@ describe("per-task reservation limits (provisional policy per-task-reservation-l
   });
   it("discloses the committed fallback time and its limitations in the agreement", () => {
     const policies = agreementPolicies(draft({}));
-    expect(policies).toMatchObject({ set: "vector-mvp-provisional@1", provisional: true, fallback: { id: "sponsor-refund-after-reviewer-timeout@1", availableAt: "2030-01-03T02:00:00.000Z" } });
+    expect(policies).toMatchObject({ set: "vector-mvp-provisional@2", provisional: true, fallback: { id: "sponsor-refund-after-reviewer-timeout@1", availableAt: "2030-01-03T02:00:00.000Z" } });
     expect(policies.fallback.limitations.length).toBeGreaterThanOrEqual(3);
   });
   it("reads the confirmation depth from the profile, or a bounded override", () => {

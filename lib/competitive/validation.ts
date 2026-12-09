@@ -95,12 +95,15 @@ export function draftInput(value: unknown): AgreementDraft {
   }
   if (raw.participation !== undefined) {
     const limits = object(raw.participation);
-    onlyKeys(limits, ["maxReservationsPerAccount", "cooldownMinutes"]);
+    onlyKeys(limits, ["maxReservationsPerAccount", "cooldownMinutes", "reservationMinutes"]);
     const participation: NonNullable<AgreementDraft["participation"]> = {};
     if (limits.maxReservationsPerAccount !== undefined && limits.maxReservationsPerAccount !== null) {
       participation.maxReservationsPerAccount = integer(limits.maxReservationsPerAccount, "reservations per account", 1, 1000);
     }
     if (limits.cooldownMinutes !== undefined && limits.cooldownMinutes !== null) participation.cooldownMinutes = integer(limits.cooldownMinutes, "re-reservation cool-down in minutes", 0, 1440);
+    if (limits.reservationMinutes !== undefined && limits.reservationMinutes !== null) {
+      participation.reservationMinutes = integer(limits.reservationMinutes, "reservation duration in minutes", 5, 10080);
+    }
     draft.participation = participation;
   }
   return draft;

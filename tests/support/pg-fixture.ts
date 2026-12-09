@@ -52,16 +52,18 @@ export interface SeedOptions {
   /** Stop after the manifest seal: no funding intent and no observation (a committed, unfunded task). */
   unfunded?: boolean;
   rewardAtomic?: string;
+  /** Agreement title (default: "Fixture" and the id prefix). */
+  title?: string;
   /** Committed policies (default: the current provisional set). `null` seals a manifest committed before policies existed. */
   policies?: null;
-  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number };
+  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number };
 }
 
 /** Creates a committed, funded task whose latest confirmed observation is "funded" (or only committed with `unfunded`). */
 export async function seedTask(pool: pg.Pool, options: SeedOptions) {
   const id = randomUUID();
   const owner = options.owner ?? "sponsor";
-  const draft = { title: `Fixture ${id.slice(0, 8)}`, objective: "Fixture objective.", scope: "Fixture scope.", capacity: options.capacity ?? 5,
+  const draft = { title: options.title ?? `Fixture ${id.slice(0, 8)}`, objective: "Fixture objective.", scope: "Fixture scope.", capacity: options.capacity ?? 5,
     submissionDeadline: options.deadline ?? "2030-01-01T00:00:00.000Z", reviewHours: options.reviewHours ?? 1, challengeHours: options.challengeHours ?? 1,
     primaryReviewerId: options.primary ?? "reviewer-primary", backupReviewerId: options.backup ?? "reviewer-backup", rewardAtomic: options.rewardAtomic ?? "1000000",
     deliverables: options.deliverables, criteria: options.criteria.map(item => ({ description: `Criterion ${item.id}.`, ...item })),
