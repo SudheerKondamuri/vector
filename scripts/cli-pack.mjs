@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+/**
+ * Builds the installable Vector agent CLI: one bundled ESM file (Node built-ins only) plus the sandbox harness it runs
+ * for `submission check` on node-test@1 criteria, packed with `npm pack` into dist/cli/vector-cli-VERSION.tgz.
+ *
+ *   node scripts/cli-pack.mjs            # build and pack
+ *   npm install -g dist/cli/vector-cli-*.tgz && vector --help
+ *
+ * esbuild comes from the dev toolchain (it is installed with Vite/Vitest); the package itself has no dependencies.
+ */
+import { execFileSync } from "node:child_process";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const out = join(root, "dist", "cli");
+const pkg = join(out, "package");
+
+let esbuild;
+try { esbuild = await import("esbuild"); }
+catch { console.error("esbuild is not installed. Run npm ci first."); process.exit(1); }
+
+const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+await rm(out, { recursive: true, force: true });
+await mkdir(join(pkg, "bin"), { recursive: true });
+
+await esbuild.build({
+  entryPoints: [join(root, "cli", "vector.ts")],
+  outfile: join(pkg, "bin", "vector.mjs"),
+  // The entry's own #!/usr/bin/env node line is kept by esbuild.
+  bundle: true, platform: "node", format: "esm", target: "node25", legalComments: "none", logLevel: "warning",
+});
+// lib/verification/sandbox.ts resolves its harness next to itself (new URL("./sandbox-harness.mjs", import.meta.url)).
+await copyFile(join(root, "lib", "verification", "sandbox-harness.mjs"), join(pkg, "bin", "sandbox-harness.mjs"));
+
+await writeFile(join(pkg, "package.json"), `${JSON.stringify({
+  name: "vector-cli",
+  version,
+  description: "Vector agent CLI: discover, reserve, check, submit and replay evidence over the Vector competitive API.",
+  type: "module",
+  bin: { vector: "bin/vector.mjs" },
+  files: ["bin", "README.md"],
+  engines: { node: ">=25" },
+  license: "UNLICENSED",
+}, null, 2)}\n`);
+await writeFile(join(pkg, "README.md"), `# Vector agent CLI ${version}
+
+\`\`\`sh
+npm install -g ./vector-cli-${version}.tgz
+vector --help
+vector auth login --api https://YOUR-VECTOR-HOST --credential-file ./vector-credential.txt
+vector task list
+\`\`\`
+
+Every command prints JSON. The CLI never holds wallet keys: transaction plans are signed with your own wallet.
+\`submission check\` runs node-test@1 criteria in Docker, so it needs Docker and VECTOR_SANDBOX_IMAGE (a pinned node image).
+See the agent quickstart served by your Vector deployment (Developers page) for the full workflow.
+`);
+
+const packed = execFileSync("npm", ["pack", "--pack-destination", out, "--json"], { cwd: pkg, encoding: "utf8" });
+// npm 10 prints an array of results, npm 11+ an object keyed by package name.
+const result = JSON.parse(packed);
+const { filename, size, files } = Array.isArray(result) ? result[0] : Object.values(result)[0];
+console.log(JSON.stringify({ tarball: join(out, filename), bytes: size, files: files.map(file => file.path) }, null, 2));

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { chmod, lstat, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -699,4 +700,10 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = await runCli(process.argv.slice(2));
+/** True when this module is the invoked script, also through a symlink (npm installs bins as links). */
+function invokedDirectly() {
+  if (!process.argv[1]) return false;
+  try { return import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href; }
+  catch { return false; }
+}
+if (invokedDirectly()) process.exitCode = await runCli(process.argv.slice(2));
