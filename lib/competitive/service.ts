@@ -151,9 +151,15 @@ export function listTasks(token?: string) {
     let settlementReady = false;
     try { settlementReady = Boolean(settlementProfile()); }
     catch (error) { if (!(error instanceof PilotError)) throw error; }
+    // Reviewer grant holders a sponsor can appoint. walletLinked tells the sponsor whether the reviewer can accept now
+    // (acceptance needs a linked wallet, which becomes the reviewer's signing address in the escrow).
+    const candidates = [...accounts].filter(([id]) => id !== actor.id);
+    const { rows: linked } = await client.query<{ user_id: string }>("SELECT user_id FROM vector_competitive_wallets WHERE user_id = ANY($1::text[])",
+      [candidates.map(([id]) => id)]);
+    const withWallet = new Set(linked.map(row => row.user_id));
     return {
       tasks: items.rows, settlementReady, token: tokenDisplay(),
-      reviewers: [...accounts].filter(([id]) => id !== actor.id).map(([id, name]) => ({ id, name })),
+      reviewers: candidates.map(([id, name]) => ({ id, name, walletLinked: withWallet.has(id) })),
     };
   });
 }

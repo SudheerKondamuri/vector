@@ -9,6 +9,7 @@ import type { ParticipationEntry, ReviewerAppointment, SponsoredTaskSummary } fr
 import { useVectorApp } from "./app-provider";
 import { AccountPanel } from "./account-panel";
 import { TaskComposer } from "./task-composer";
+import { GettingStarted } from "./getting-started";
 import { TaskWorkbench } from "./task-workbench";
 import { phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
@@ -18,7 +19,7 @@ type FilterBucket = "all" | "action" | "sponsor" | "participant" | "reviewer" | 
 export function WorkspaceView() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { notifications, unreadCount, refreshNotifications, markNotificationsRead, reportTokenConfig, notify } = useVectorApp();
+  const { notifications, unreadCount, refreshNotifications, markNotificationsRead, reportTokenConfig, notify, user, walletAddress } = useVectorApp();
 
   const viewParam = searchParams.get("view");
   const createParam = searchParams.get("create");
@@ -269,6 +270,10 @@ export function WorkspaceView() {
             </div>
           )}
         </div>
+      )}
+
+      {activeView === "tasks" && !loading && !loadError && (
+        <GettingStarted emailVerified={user?.emailVerified !== false} walletLinked={Boolean(walletAddress)} hasTasks={unified.length > 0} />
       )}
 
       {activeView === "tasks" && (

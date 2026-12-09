@@ -15,6 +15,7 @@ import type {
   TokenDisplayConfig,
 } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
+import { availableTemplates, type TaskTemplate } from "@/lib/app-data/templates";
 import { CopyTextButton, HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 const FORMAT_OPTIONS: ArtifactFormat[] = ["json", "csv", "markdown", "text", "unified-diff"];
@@ -84,6 +85,24 @@ export function TaskComposer({
   const [rewardInput, setRewardInput] = useState("");
   const [adapters, setAdapters] = useState<AdapterCapability[]>([]);
   const [reviewers, setReviewers] = useState<ReviewerOption[]>([]);
+  /** Merges participation terms, dropping cleared fields and the whole object when nothing is set. */
+  const setParticipation = (patch: Partial<NonNullable<AgreementDraft["participation"]>>) =>
+    setDraft(prev => {
+      const merged = { ...prev.participation, ...patch };
+      const kept = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined && !Number.isNaN(value)));
+      return { ...prev, participation: Object.keys(kept).length ? kept : undefined };
+    });
+  const [appliedTemplate, setAppliedTemplate] = useState<string | null>(null);
+  /** Replaces the brief, deliverables, criteria and selection of the unsaved draft; schedule, reward and reviewers are kept. */
+  const applyTemplate = (template: TaskTemplate) => {
+    setDraft(prev => ({ ...prev, ...structuredClone(template.draft) }));
+    const configs: Record<number, string> = {};
+    template.draft.criteria?.forEach((criterion, index) => {
+      if (criterion.config !== undefined) configs[index] = JSON.stringify(criterion.config, null, 2);
+    });
+    setConfigTextByIdx(configs);
+    setAppliedTemplate(template.id);
+  };
   const [tokenConfig, setTokenConfig] = useState<TokenDisplayConfig>({ symbol: "TOKEN", decimals: 6 });
   const [settlementReady, setSettlementReady] = useState<boolean>(false);
   const [fundingStatus, setFundingStatus] = useState<FundingStatusView | null>(null);
@@ -457,6 +476,29 @@ export function TaskComposer({
       {/* Step 1: Brief & Deliverables */}
       {step === 1 && (
         <div className="va-pane va-pane-pad va-stack">
+          {!task && (
+            <div className="va-stack-sm" style={{ paddingBottom: 12, borderBottom: "1px solid var(--va-border)" }}>
+              <div>
+                <h2 className="va-section-title" style={{ fontSize: 14 }}>Start from a template</h2>
+                <div className="va-hint">Fills this unsaved draft. Every field stays editable, and nothing is saved until you choose Save draft.</div>
+              </div>
+              <div className="va-grid-2">
+                {availableTemplates(adapters).map(template => (
+                  <button
+                    key={template.id}
+                    type="button"
+                    className="va-pane-soft"
+                    style={{ textAlign: "left", padding: 12, cursor: "pointer", border: appliedTemplate === template.id ? "1px solid var(--va-accent)" : undefined }}
+                    onClick={() => applyTemplate(template)}
+                  >
+                    <div style={{ fontWeight: 500, fontSize: 13.5 }}>{template.name}</div>
+                    <div className="va-hint">{template.summary}</div>
+                    <div className="va-hint" style={{ marginTop: 4 }}>Attach: {template.inputs.join(", ")}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="va-field">
             <label className="va-label" htmlFor="draft-title">Task title</label>
             <input
@@ -898,32 +940,44 @@ export function TaskComposer({
             </div>
           </div>
 
-          <div className="va-grid-2" style={{ paddingTop: 12, borderTop: "1px solid var(--va-border)" }}>
+          <div style={{ paddingTop: 12, borderTop: "1px solid var(--va-border)" }} className="va-stack-sm">
+            <div>
+              <h3 className="va-section-title" style={{ fontSize: 14 }}>Participation terms</h3>
+              <div className="va-hint">Sealed into the agreement at commitment and applied to every credential of an account. Leave blank for the defaults.</div>
+            </div>
+            <div className="va-grid-3">
             <div className="va-field">
-              <label className="va-label" htmlFor="draft-max-res">Max reservations per account (optional)</label>
+              <label className="va-label" htmlFor="draft-res-minutes">Reservation length (minutes)</label>
+              <input
+                id="draft-res-minutes"
+                type="number"
+                min={5}
+                max={10080}
+                className="va-input va-num"
+                disabled={isLocked}
+                value={draft.participation?.reservationMinutes ?? ""}
+                placeholder="30"
+                onChange={e => setParticipation({ reservationMinutes: e.target.value ? Number(e.target.value) : undefined })}
+              />
+              <span className="va-hint">How long a reserved slot is held, at most until the submission deadline.</span>
+            </div>
+            <div className="va-field">
+              <label className="va-label" htmlFor="draft-max-res">Reservations per account</label>
               <input
                 id="draft-max-res"
                 type="number"
                 min={1}
-                max={20}
+                max={1000}
                 className="va-input va-num"
                 disabled={isLocked}
                 value={draft.participation?.maxReservationsPerAccount ?? ""}
                 placeholder="No limit"
-                onChange={e => {
-                  const n = e.target.value ? Number(e.target.value) : undefined;
-                  setDraft(prev => ({
-                    ...prev,
-                    participation: n || prev.participation?.cooldownMinutes
-                      ? { ...prev.participation, maxReservationsPerAccount: n }
-                      : undefined,
-                  }));
-                }}
+                onChange={e => setParticipation({ maxReservationsPerAccount: e.target.value ? Number(e.target.value) : undefined })}
               />
+              <span className="va-hint">Counts released and lapsed reservations too.</span>
             </div>
-
             <div className="va-field">
-              <label className="va-label" htmlFor="draft-cooldown">Re-reservation cooldown minutes (optional)</label>
+              <label className="va-label" htmlFor="draft-cooldown">Cool-down before reserving again (minutes)</label>
               <input
                 id="draft-cooldown"
                 type="number"
@@ -933,16 +987,10 @@ export function TaskComposer({
                 disabled={isLocked}
                 value={draft.participation?.cooldownMinutes ?? ""}
                 placeholder="None"
-                onChange={e => {
-                  const n = e.target.value ? Number(e.target.value) : undefined;
-                  setDraft(prev => ({
-                    ...prev,
-                    participation: n || prev.participation?.maxReservationsPerAccount
-                      ? { ...prev.participation, cooldownMinutes: n }
-                      : undefined,
-                  }));
-                }}
+                onChange={e => setParticipation({ cooldownMinutes: e.target.value ? Number(e.target.value) : undefined })}
               />
+              <span className="va-hint">After a released or lapsed reservation.</span>
+            </div>
             </div>
           </div>
 
@@ -989,7 +1037,7 @@ export function TaskComposer({
                   <option value="">Select primary reviewer…</option>
                   {reviewers.map(r => (
                     <option key={r.id} value={r.id}>
-                      {r.name}{r.email ? ` (${r.email})` : ""}
+                      {r.name}{r.walletLinked ? "" : " (has not linked a wallet yet)"}
                     </option>
                   ))}
                 </select>
@@ -1006,7 +1054,7 @@ export function TaskComposer({
                   <option value="">Select backup reviewer…</option>
                   {reviewers.map(r => (
                     <option key={r.id} value={r.id}>
-                      {r.name}{r.email ? ` (${r.email})` : ""}
+                      {r.name}{r.walletLinked ? "" : " (has not linked a wallet yet)"}
                     </option>
                   ))}
                 </select>

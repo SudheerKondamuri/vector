@@ -44,6 +44,8 @@ export interface CommittedPolicies {
     id: string;
     maxReservationsPerAccount: number | null;
     cooldownSeconds: number;
+    /** Committed reservation length (per-task-reservation-terms@2); absent for agreements under the legacy policy (30 minutes). */
+    reservationSeconds?: number;
     summary: string;
   };
 }
@@ -77,12 +79,22 @@ export interface DiscoveryCriterion {
   config?: unknown;
 }
 
+/** Discovery search parameters, validated by the server (unknown values are refused with 400). */
+export interface DiscoveryQuery {
+  q?: string;
+  mode?: "automatic" | "sponsor-reviewed" | "hybrid";
+  selection?: "sponsor-choice" | "first-valid" | "best-measured";
+  open?: boolean;
+  sort?: "newest" | "reward" | "deadline";
+  limit?: number;
+  cursor?: string;
+}
+
 export interface DiscoveryTask {
   id: string;
   title: string;
   objective: string;
   scope: string;
-  domain: string;
   deliverables: { name: string; format: ArtifactFormat }[];
   criteria: DiscoveryCriterion[];
   selection: {
@@ -176,8 +188,8 @@ export interface SponsoredTaskDetail {
 export interface ReviewerOption {
   id: string;
   name: string;
-  email?: string;
-  walletAddress?: string | null;
+  /** Whether the reviewer has linked a wallet; acceptance of an appointment requires one. */
+  walletLinked: boolean;
 }
 
 export interface ReviewerAppointment {
