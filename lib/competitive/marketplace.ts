@@ -396,7 +396,7 @@ export function participationInput(taskId: string, token: string, inputId?: stri
     await requireOpen(client, task, chain);
     if (inputId) {
       const { rows: [file] } = await client.query<{ name: string; content: Buffer; digest: string }>(`SELECT name, content, digest
-        FROM vector_competitive_inputs WHERE task_id = $1 AND id = $2`, [taskId, inputId]);
+        FROM vector_competitive_inputs WHERE task_id = $1 AND id = $2 AND visibility = 'public'`, [taskId, inputId]);
       if (!file) throw notFound();
       return { file };
     }

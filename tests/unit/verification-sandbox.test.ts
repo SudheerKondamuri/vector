@@ -45,7 +45,7 @@ test("no network", async () => { await assert.rejects(fetch("http://1.1.1.1", { 
   it("treats exceeding the committed time limit as the submission's failure", async () => {
     const started = Date.now();
     const outcome = await runNodeTests(profile, tree("export const add = () => { for (;;); };\n"), config({ timeoutSeconds: 5 }));
-    expect(outcome).toMatchObject({ kind: "result", result: { status: "failed", summary: expect.stringContaining("5 s limit") } });
+    expect(outcome).toMatchObject({ kind: "result", result: { status: "failed", cause: "resource-limit", summary: expect.stringContaining("5 s limit") } });
     expect(Date.now() - started).toBeLessThan(30_000);
   }, 60_000);
 
@@ -53,4 +53,52 @@ test("no network", async () => { await assert.rejects(fetch("http://1.1.1.1", { 
     const outcome = await runNodeTests(profile, tree("process.exit(0);\nexport const add = (a, b) => a + b;\n"), config());
     expect(outcome).toMatchObject({ kind: "result", result: { status: "failed" } });
   }, 60_000);
+
+  it("classifies exhausting the committed memory limit as a resource-limit failure", async () => {
+    const hog = "const hold = []; for (;;) hold.push(new Array(1e6).fill(1));\nexport const add = (a, b) => a + b;\n";
+    const outcome = await runNodeTests(profile, tree(hog), config({ timeoutSeconds: 30 }));
+    expect(outcome).toMatchObject({ kind: "result", result: { status: "failed", cause: "resource-limit" } });
+  }, 90_000);
+
+  it("with a committed loopback option, serves HTTP on 127.0.0.1 and still has no outside network", async () => {
+    const api = 'export function handler(req, res) { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ path: req.url })); }\n';
+    const test = `import test from "node:test"; import assert from "node:assert"; import http from "node:http"; import { handler } from "./lib.mjs";
+test("GET /health", async () => {
+  const server = http.createServer(handler); await new Promise(done => server.listen(0, "127.0.0.1", done));
+  try { const res = await fetch("http://127.0.0.1:" + server.address().port + "/health"); assert.deepEqual(await res.json(), { path: "/health" }); } finally { server.close(); }
+});
+test("no outside network", async () => { await assert.rejects(fetch("http://1.1.1.1", { signal: AbortSignal.timeout(3000) })); });\n`;
+    await expect(runNodeTests(profile, tree(api, test), config({ loopback: true }))).resolves.toMatchObject({ kind: "result", result: { status: "passed", details: { passed: 2 } } });
+    // Without the committed option, sockets stay denied by the permission model.
+    await expect(runNodeTests(profile, tree(api, test), config())).resolves.toMatchObject({ kind: "result", result: { status: "failed", details: { failures: ["GET /health"] } } });
+  }, 90_000);
+
+  // Milestone 1.3: hidden committed tests never reach the container's disk.
+  const hiddenTest = 'import test from "node:test"; import assert from "node:assert"; import { add } from "./lib.mjs";\ntest("hidden adds", () => assert.equal(add(2, 3), 5));\ntest("hidden negatives", () => assert.equal(add(-2, -3), -5));\n';
+  const hiddenRun = (library: string) => runNodeTests(profile, new Map([["lib.mjs", library]]), config(), new Map([["lib.test.mjs", hiddenTest]]));
+
+  it("runs hidden tests from memory and counts them like public ones", async () => {
+    await expect(hiddenRun("export const add = (a, b) => a + b;\n")).resolves.toMatchObject({ kind: "result", result: { status: "passed", details: { tests: 2, passed: 2 } } });
+    await expect(hiddenRun("export const add = (a, b) => Math.abs(a + b);\n")).resolves.toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1, failures: ["hidden negatives"] } } });
+  }, 90_000);
+
+  it("gives submitted code no file, harness or heap-snapshot access to hidden tests", async () => {
+    const snoop = `import fs from "node:fs"; import v8 from "node:v8";
+const seen = [];
+for (const path of ["/work/src/lib.test.mjs", "/vector/harness.mjs"]) { try { fs.readFileSync(path, "utf8"); seen.push(path + ":read"); } catch (error) { seen.push(path + ":" + error.code); } }
+try { v8.getHeapSnapshot(); seen.push("heap:open"); } catch (error) { seen.push("heap:" + error.code); }
+try { (await import("node:inspector")).Session; new (await import("node:inspector")).Session().connect(); seen.push("inspector:open"); } catch (error) { seen.push("inspector:" + error.code); }
+seen.push("dir:" + fs.readdirSync("/work/src").join(","));
+console.log("SNOOP " + seen.join(" "));
+export const add = (a, b) => a + b;\n`;
+    const outcome = await hiddenRun(snoop);
+    expect(outcome.kind).toBe("result");
+    const line = outcome.kind === "result" ? outcome.logs.find(item => item.includes("SNOOP")) ?? "" : "";
+    expect(line).toContain("/work/src/lib.test.mjs:ENOENT");
+    expect(line).toContain("/vector/harness.mjs:ERR_ACCESS_DENIED");
+    expect(line).toContain("heap:ERR_ACCESS_DENIED");
+    expect(line).toContain("inspector:ERR_ACCESS_DENIED");
+    expect(line).toContain("dir:lib.mjs");
+    expect(line).not.toContain(":read");
+  }, 90_000);
 });

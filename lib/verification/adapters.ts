@@ -25,6 +25,8 @@ export interface AdapterResult {
   metric?: number;
   /** Bounded, deterministic observations (violations, counts). Never wall-clock timing. */
   details?: Record<string, unknown>;
+  /** For a failed result: the submission broke the rules (default) or exceeded a committed resource limit. */
+  cause?: "participant-invalid" | "resource-limit";
 }
 
 export interface Capabilities {
@@ -50,6 +52,13 @@ export interface AdapterDefinition<C = unknown> {
   config(raw: unknown): C;
   /** Committed input file names the configuration depends on. */
   inputNames?(config: C): string[];
+  /**
+   * The subset of inputNames that is evaluation material (tests, expected outputs) rather than working material the
+   * participant builds on. Only evaluation material may be committed as hidden.
+   */
+  evaluationInputs?(config: C): string[];
+  /** Checks committed evaluation material when the agreement is committed. Throws an Error with a sponsor-facing message. */
+  checkMaterial?(config: C, inputs: Map<string, string>): void;
   evaluate?(context: EvaluationContext<C>): AdapterResult;
 }
 
@@ -370,29 +379,169 @@ const patchApplies: AdapterDefinition<PatchConfig> = {
   },
 };
 
-export type NodeTestConfig = { files: string[]; tests: string[]; timeoutSeconds: number };
+/** `loopback` (committed, default off) lets tests open sockets on the container's loopback interface; the container still has no network. */
+export type NodeTestConfig = { files: string[]; tests: string[]; timeoutSeconds: number; loopback?: true };
 export const nodeTest: AdapterDefinition<NodeTestConfig> = {
   id: "node-test@1", title: "Reproducible Node.js test run",
   description: "Applies the patch to committed files and runs the committed node:test files in a network-isolated, read-only, resource-limited container. Tests cannot be modified by the patch.",
   capabilities: { category: "software", formats: ["unified-diff"], verdict: true, metric: "passed-tests", usesInputs: true, executesSubmission: true, deterministic: true },
   limits: { maxArtifactBytes: MiB, timeoutMs: 120_000 },
-  configHelp: '{"files": ["slugify.mjs", "slugify.test.mjs"], "tests": ["slugify.test.mjs"], "timeoutSeconds": 30}',
+  configHelp: '{"files": ["slugify.mjs", "slugify.test.mjs"], "tests": ["slugify.test.mjs"], "timeoutSeconds": 30} — add "loopback": true for tests that start an HTTP server on 127.0.0.1 (the container still has no network).',
   config(raw) {
     if (!isObject(raw)) throw new Error("Provide a test configuration object.");
-    keys(raw, ["files", "tests", "timeoutSeconds"]);
+    keys(raw, ["files", "tests", "timeoutSeconds", "loopback"]);
+    if (raw.loopback !== undefined && typeof raw.loopback !== "boolean") throw new Error("loopback must be true or false.");
     const files = fileList(raw.files, "files", 32);
     const tests = fileList(raw.tests, "tests", 16);
     if (tests.some(name => !files.includes(name) || !/\.(?:mjs|cjs|js)$/.test(name))) throw new Error("tests must be JavaScript files listed in files.");
     const timeoutSeconds = natural(raw.timeoutSeconds ?? 30, "timeoutSeconds", 120)!;
     if (timeoutSeconds < 5) throw new Error("timeoutSeconds must be at least 5.");
-    return { files, tests, timeoutSeconds };
+    return { files, tests, timeoutSeconds, ...(raw.loopback === true ? { loopback: true as const } : {}) };
   },
   inputNames: config => config.files,
+  evaluationInputs: config => config.tests,
+};
+
+/**
+ * Raised when committed evaluation material cannot be used (for example an expected-output file that does not parse).
+ * The submission is not at fault: the engine records the criterion as an execution error with cause
+ * evaluator-config-defect, never as a failure.
+ */
+export class EvaluatorMaterialError extends Error {}
+
+export type OutputMatchConfig = { expected: string; ignoreOrder: boolean; absoluteTolerance: number; relativeTolerance: number; trimWhitespace: boolean };
+const MAX_COMPARED = 50_000;
+const MAX_UNORDERED = 5_000;
+
+function withinTolerance(actual: number, expected: number, config: OutputMatchConfig) {
+  if (actual === expected) return true;
+  return Math.abs(actual - expected) <= Math.max(config.absoluteTolerance, config.relativeTolerance * Math.abs(expected));
+}
+
+/** Compares two values; records mismatch paths (never expected values, which may be hidden material). */
+function compareValues(actual: unknown, expected: unknown, config: OutputMatchConfig, path: string, out: { compared: number; mismatches: { path: string; reason: string }[] }): boolean {
+  out.compared++;
+  if (out.compared > MAX_COMPARED) throw new Error(`The comparison exceeds ${MAX_COMPARED} values.`);
+  const miss = (reason: string) => { if (out.mismatches.length < 10) out.mismatches.push({ path: path || "$", reason }); return false; };
+  if (typeof expected === "number" && typeof actual === "number") return withinTolerance(actual, expected, config) || miss("number outside the committed tolerance");
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual)) return miss("expected an array");
+    if (actual.length !== expected.length) return miss(`expected ${expected.length} item(s), found ${actual.length}`);
+    if (config.ignoreOrder) return unorderedMatch(actual, expected, config, path, out);
+    let ok = true;
+    expected.forEach((item, index) => { if (!compareValues(actual[index], item, config, `${path}[${index}]`, out)) ok = false; });
+    return ok;
+  }
+  if (isObject(expected)) {
+    if (!isObject(actual)) return miss("expected an object");
+    const expectedKeys = Object.keys(expected).sort();
+    const actualKeys = Object.keys(actual).sort();
+    const missing = expectedKeys.filter(key => !Object.hasOwn(actual, key));
+    const extra = actualKeys.filter(key => !Object.hasOwn(expected, key));
+    let ok = true;
+    if (missing.length) { miss(`missing field(s): ${missing.slice(0, 5).join(", ")}`); ok = false; }
+    if (extra.length) { miss(`unexpected field(s): ${extra.slice(0, 5).join(", ")}`); ok = false; }
+    for (const key of expectedKeys) if (Object.hasOwn(actual, key) && !compareValues(actual[key], expected[key], config, `${path}.${key}`, out)) ok = false;
+    return ok;
+  }
+  return Object.is(actual, expected) || miss("value differs");
+}
+
+/** Multiset match: each expected item pairs with one distinct equal actual item (greedy, bounded). */
+function unorderedMatch(actual: unknown[], expected: unknown[], config: OutputMatchConfig, path: string, out: { compared: number; mismatches: { path: string; reason: string }[] }) {
+  if (expected.length > MAX_UNORDERED) throw new Error(`ignoreOrder supports at most ${MAX_UNORDERED} items per array.`);
+  const used = new Set<number>();
+  let unmatched = 0;
+  for (const item of expected) {
+    const found = actual.findIndex((candidate, index) => !used.has(index) && compareValues(candidate, item, config, path, { compared: 0, mismatches: [] }));
+    out.compared += actual.length;
+    if (out.compared > MAX_COMPARED) throw new Error(`The comparison exceeds ${MAX_COMPARED} values.`);
+    if (found === -1) unmatched++; else used.add(found);
+  }
+  if (!unmatched) return true;
+  if (out.mismatches.length < 10) out.mismatches.push({ path: path || "$", reason: `${unmatched} expected item(s) have no matching item` });
+  return false;
+}
+
+function csvCells(text: string) {
+  return parseCsv(text).map(row => row.map(cell => {
+    const number = cell.trim() !== "" && /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(cell.trim()) ? Number(cell) : null;
+    return number !== null && Number.isFinite(number) ? number : cell;
+  }));
+}
+
+function textLines(text: string, trim: boolean) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n").map(line => trim ? line.trim() : line);
+  while (lines.length && lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+/** Parses committed expected output. A file that does not parse is the sponsor's material defect, not the participant's. */
+function parseExpected(format: ArtifactFormat, text: string | undefined, config: OutputMatchConfig): unknown {
+  if (text === undefined) throw new EvaluatorMaterialError(`The committed expected output ${config.expected} is missing.`);
+  try {
+    if (format === "json") return parseStrictJson(text);
+    if (format === "csv") { const rows = csvCells(text); if (!rows.length) throw new Error("no rows"); return rows; }
+    return textLines(text, config.trimWhitespace);
+  } catch (error) {
+    throw new EvaluatorMaterialError(`The committed expected output ${config.expected} is not valid ${format}: ${(error as Error).message.slice(0, 120)}`);
+  }
+}
+
+const outputMatch: AdapterDefinition<OutputMatchConfig> = {
+  id: "output-match@1", title: "Output comparison",
+  description: "Compares the artifact with a committed expected-output file of the same format (JSON values, CSV cells or text lines). Numbers may differ within committed absolute or relative tolerances; JSON arrays and CSV data rows may be compared ignoring order. The expected file may be hidden from participants. Nothing is executed.",
+  capabilities: { category: "structured-data", formats: ["json", "csv", "text"], verdict: true, metric: "mismatches", usesInputs: true, executesSubmission: false, deterministic: true },
+  limits: { maxArtifactBytes: MiB, timeoutMs: 5000 },
+  configHelp: '{"expected": "expected.json", "ignoreOrder": false, "absoluteTolerance": 0, "relativeTolerance": 0, "trimWhitespace": true}',
+  config(raw) {
+    if (!isObject(raw)) throw new Error('Provide {"expected": "<committed input file>"}.');
+    keys(raw, ["expected", "ignoreOrder", "absoluteTolerance", "relativeTolerance", "trimWhitespace"]);
+    const [expected] = fileList([raw.expected], "expected", 1);
+    const tolerance = (value: unknown, field: string) => {
+      const number = finite(value ?? 0, field)!;
+      if (number < 0 || number > 1e12) throw new Error(`${field} must be from 0 to 1e12.`);
+      return number;
+    };
+    for (const field of ["ignoreOrder", "trimWhitespace"]) {
+      if (raw[field] !== undefined && typeof raw[field] !== "boolean") throw new Error(`${field} must be true or false.`);
+    }
+    return { expected, ignoreOrder: raw.ignoreOrder === true, absoluteTolerance: tolerance(raw.absoluteTolerance, "absoluteTolerance"),
+      relativeTolerance: tolerance(raw.relativeTolerance, "relativeTolerance"), trimWhitespace: raw.trimWhitespace !== false };
+  },
+  inputNames: config => [config.expected],
+  evaluationInputs: config => [config.expected],
+  checkMaterial(config, inputs) {
+    for (const format of ["json", "csv", "text"] as const) {
+      try { parseExpected(format, inputs.get(config.expected), config); return; } catch { /* try the next format */ }
+    }
+    throw new Error(`The expected output ${config.expected} is not valid JSON, CSV or text.`);
+  },
+  evaluate({ text, format, config, inputs }) {
+    const expected = parseExpected(format, inputs.get(config.expected), config);
+    let actual: unknown;
+    try { actual = format === "json" ? parseStrictJson(text) : format === "csv" ? csvCells(text) : textLines(text, config.trimWhitespace); }
+    catch (error) { return fail(`The artifact is not valid ${format}: ${(error as Error).message.slice(0, 200)}`, { metric: 1 }); }
+    const out = { compared: 0, mismatches: [] as { path: string; reason: string }[] };
+    let ok: boolean;
+    if (format === "csv" && config.ignoreOrder) {
+      // Header row compared in place; data rows as a multiset.
+      const [expectedHead, ...expectedRows] = expected as unknown[][];
+      const [actualHead, ...actualRows] = actual as unknown[][];
+      ok = compareValues(actualHead, expectedHead, { ...config, ignoreOrder: false }, "row 1", out);
+      ok = compareValues(actualRows, expectedRows, config, "rows", out) && ok;
+    } else ok = compareValues(actual, expected, config, "", out);
+    const mismatches = out.mismatches.length;
+    if (ok) return pass(`The artifact matches the committed expected output (${out.compared} value(s) compared).`, { metric: 0, details: { compared: out.compared, mismatches: 0 } });
+    return fail(`The artifact differs from the committed expected output at ${mismatches}${mismatches === 10 ? "+" : ""} location(s).`,
+      { metric: mismatches, details: { compared: out.compared, mismatches, locations: out.mismatches } });
+  },
 };
 
 export const ADAPTERS: Record<AdapterId, AdapterDefinition<any>> = {
   "sponsor-review@1": humanReview, "artifact-format@1": artifactFormat, "json-array-length@1": arrayLength, "json-schema@1": jsonSchema,
   "csv-schema@1": csvSchema, "numeric-metric@1": numericMetric, "document-structure@1": documentStructure, "patch-applies@1": patchApplies, "node-test@1": nodeTest,
+  "output-match@1": outputMatch,
 };
 
 export function adapter(id: string) {
@@ -416,7 +565,11 @@ export function runPureAdapter(id: string, format: ArtifactFormat, content: Buff
   let text: string;
   try { text = artifactText(content); } catch { return fail(`The bytes do not satisfy the declared ${format} structure.`); }
   try { return definition.evaluate({ content, text, format, config: definition.config(config), inputs }); }
-  catch (error) { return fail(`The artifact could not be evaluated: ${(error as Error).message.slice(0, 300)}`); }
+  catch (error) {
+    // Material defects and programming errors are not the participant's failure; the engine records them as unresolved.
+    if (error instanceof EvaluatorMaterialError || error instanceof TypeError || error instanceof ReferenceError) throw error;
+    return fail(`The artifact could not be evaluated: ${(error as Error).message.slice(0, 300)}`);
+  }
 }
 
 /** The public capability list. `available` reflects what this deployment can actually run. */

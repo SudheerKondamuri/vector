@@ -1,6 +1,9 @@
 /** Deployment profile of the execution sandbox. Read from the environment only; no I/O, safe to import in the web process. */
 export interface SandboxProfile { runtime: "docker"; image: string }
 
+/** Resource limits every sandboxed run uses (see ISOLATION_FLAGS in sandbox.ts). Manifest schema 3 commits them, so exceeding one is the submission's own result. */
+export const SANDBOX_LIMITS = { memoryMiB: 384, heapMiB: 192, cpus: 1, pids: 64, openFiles: 128, workMiB: 32, outputKiB: 64 } as const;
+
 const PINNED_IMAGE = /^[a-z0-9][a-z0-9._\/-]{0,200}@sha256:[a-f0-9]{64}$/;
 
 /**

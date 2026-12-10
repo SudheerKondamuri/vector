@@ -31,6 +31,8 @@ export interface InputDescriptor {
   format: ArtifactFormat;
   sizeBytes: number;
   sha256: string;
+  /** Hidden inputs (manifest schema 3) are evaluation material participants can never download. Absent means public. */
+  visibility?: "public" | "hidden";
 }
 
 export interface CompetitiveTask {

@@ -220,7 +220,7 @@ async function route(request: Request, token: string, external: boolean, path: s
       if (!inputId && method === "POST") {
         const match = revision(request);
         if (request.headers.get("content-type") !== "application/octet-stream") throw new PilotError(415, "Send attachment bytes as application/octet-stream.");
-        const metadata = inputMetadata(request.headers.get("x-vector-input-name"), request.headers.get("x-vector-input-format"));
+        const metadata = inputMetadata(request.headers.get("x-vector-input-name"), request.headers.get("x-vector-input-format"), request.headers.get("x-vector-input-visibility"));
         await getTask(id, token);
         const content = await bytes(request, MAX_INPUT_BYTES);
         validateInputContent(content, metadata.format);

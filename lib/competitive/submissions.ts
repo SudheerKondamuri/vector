@@ -113,10 +113,19 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
     const evidence = await evidenceData(client, id);
     const { rows: [manifest] } = await client.query<{ content: Buffer; digest: string }>("SELECT content, digest FROM vector_competitive_manifests WHERE task_id = $1", [submission.taskId]);
     const committed = JSON.parse(manifest.content.toString("utf8"));
+    // The participant never receives hidden evaluation material or the restricted diagnostics of criteria that used it;
+    // the sponsor and appointed reviewers receive both.
+    const privileged = submission.operatorId !== actor.id;
+    const hiddenNames = new Set<string>((committed.inputs as { name: string; visibility?: string }[]).filter(item => item.visibility === "hidden").map(item => item.name));
     // Replay bundles carry the committed inputs that the criteria depend on, so evidence is reproducible offline.
-    const inputs = replay ? (await client.query(`SELECT name, format, digest AS sha256, replace(encode(content, 'base64'), E'\\n', '') AS base64
-      FROM vector_competitive_inputs WHERE task_id = $1 AND name = ANY($2) ORDER BY name COLLATE "C"`, [submission.taskId, inputsFor(committed.criteria)])).rows : undefined;
-    return { submission, artifacts, ...evidence, manifestHash: manifest.digest, ...(replay ? { manifest: committed, inputs } : {}) };
+    const inputs = replay ? (await client.query<{ name: string }>(`SELECT name, format, digest AS sha256, replace(encode(content, 'base64'), E'\\n', '') AS base64
+      FROM vector_competitive_inputs WHERE task_id = $1 AND name = ANY($2) ORDER BY name COLLATE "C"`, [submission.taskId, inputsFor(committed.criteria)])).rows
+      .filter(row => privileged || !hiddenNames.has(row.name)) : undefined;
+    const restricted = privileged ? (await client.query<{ attempt: number; content: Buffer; digest: string }>(`SELECT attempt, content, digest
+      FROM vector_competitive_restricted_evidence WHERE submission_id = $1 ORDER BY attempt DESC`, [id])).rows
+      .map(row => ({ attempt: row.attempt, digest: row.digest, ...JSON.parse(row.content.toString("utf8")) })) : [];
+    return { submission, artifacts, ...evidence, manifestHash: manifest.digest, ...(privileged && restricted.length ? { restricted } : {}),
+      ...(replay ? { manifest: committed, inputs, ...(!privileged && hiddenNames.size ? { withheldInputs: [...hiddenNames].sort() } : {}) } : {}) };
   }, "submissions:read");
 }
 
