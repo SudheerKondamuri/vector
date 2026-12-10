@@ -130,7 +130,9 @@ async function candidates(client: PoolClient, task: MarketTask, rulings: boolean
     });
     const eligibility = outcomes.some(item => item.status === "failed") ? "ineligible"
       : outcomes.every(item => item.status === "passed") ? "eligible" : "pending";
-    const metric = outcomes.find(item => item.criterion === task.draft.selection?.metric)?.metric;
+    // Only a passed metric criterion yields a trustworthy metric (an eligible entry always has one).
+    const measured = outcomes.find(item => item.criterion === task.draft.selection?.metric);
+    const metric = measured?.status === "passed" ? measured.metric : undefined;
     return { id: submission.id, at: submission.createdAt.toISOString(), eligibility, outcomes, ...(metric === undefined ? {} : { metric }),
       bundleHash: submission.bundleHash, payoutAddress: submission.payoutAddress, evidenceHash: usable ? submission.evidenceHash : null };
   });
