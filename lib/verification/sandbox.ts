@@ -69,7 +69,8 @@ export async function runNodeTests(profile: SandboxProfile | null, files: Map<st
     return { kind: "infrastructure", code: "sandbox-timeout", message: "The sandbox did not return within its outer time limit. The container was removed. Retry verification; if it repeats, check worker host load." };
   }
   let report: { outcome: string; code: number | null; signal: string | null; tests: number | null; pass: number | null; fail: number | null;
-    cancelled: number | null; skipped: number | null; failures: string[]; tail: string; truncated: boolean; message?: string };
+    cancelled: number | null; skipped: number | null; failures: string[]; tail: string; truncated: boolean; message?: string;
+    loaded?: boolean; missing?: string[]; foreign?: number | null };
   try { report = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? ""); }
   catch {
     return { kind: "infrastructure", code: run.code === 125 || run.code === null ? "sandbox-failed" : "invalid-sandbox-output",
@@ -86,9 +87,13 @@ export async function runNodeTests(profile: SandboxProfile | null, files: Map<st
   if (report.signal === "SIGKILL" || report.signal === "SIGABRT" || report.code === 134 || report.code === 137) {
     return { kind: "result", logs, result: { status: "failed", cause: "resource-limit", summary: `The test process was stopped by a sandbox resource limit (${report.signal ?? `exit ${report.code}`}): memory ${SANDBOX_LIMITS.memoryMiB} MiB, heap ${SANDBOX_LIMITS.heapMiB} MiB, ${SANDBOX_LIMITS.pids} processes.`, metric: report.pass ?? 0, details } };
   }
-  const passed = report.code === 0 && report.fail === 0 && (report.cancelled ?? 0) === 0 && (report.pass ?? 0) > 0;
+  // Every committed test file must have loaded and produced a result; tests declared elsewhere never count.
+  const complete = report.loaded === true && (report.missing ?? []).length === 0;
+  const passed = complete && report.code === 0 && report.fail === 0 && (report.cancelled ?? 0) === 0 && (report.pass ?? 0) > 0;
   if (passed) return { kind: "result", logs, result: { status: "passed", summary: `All ${report.pass} committed test(s) passed in the isolated sandbox.`, metric: report.pass!, details } };
   const why = report.tests === null ? `the test process ended (exit ${report.code ?? report.signal}) before reporting results`
+    : !report.loaded ? "the committed test files did not finish loading"
+    : (report.missing ?? []).length ? `no results from committed test file(s) ${report.missing!.join(", ")}`
     : `${report.fail ?? 0} of ${report.tests} committed test(s) failed${report.cancelled ? `, ${report.cancelled} cancelled` : ""}`;
   return { kind: "result", logs, result: { status: "failed", summary: `The committed tests did not pass: ${why}.`, metric: report.pass ?? 0, details } };
 }

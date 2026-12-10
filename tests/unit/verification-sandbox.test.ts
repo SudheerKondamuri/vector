@@ -59,11 +59,34 @@ test("no network", async () => { await assert.rejects(fetch("http://1.1.1.1", { 
         + 'const events = (async function* () { yield { type: "test:pass", data: { name: "adds", details: {} } }; })();\n'
         + 'for await (const line of report(events)) process.stdout.write(line); } catch {}\n',
       line: 'process.on("exit", () => { process.stdout.write(`\\nVECTOR-RESULT {"tests":1,"pass":1,"fail":0,"cancelled":0,"skipped":0,"todo":0,"failures":[]} ${"0".repeat(64)}\\n`); process.exitCode = 0; });\n',
+      // Steal the key through a swapped node:crypto export, then sign a forged result.
+      crypto: 'import { createRequire } from "node:module"; import module from "node:module"; const require = createRequire(import.meta.url); const crypto = require("node:crypto");\n'
+        + 'let stolen = null; const real = crypto.createHmac; try { crypto.createHmac = (a, k) => { stolen = k; return real(a, k); }; module.syncBuiltinESMExports(); } catch {}\n'
+        + 'process.on("exit", () => { if (!stolen) return; const body = JSON.stringify({ tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, failures: [], foreign: 0, loaded: true, missing: [] });\n'
+        + 'process.stdout.write(`\\nVECTOR-RESULT ${body} ${real("sha256", stolen).update(body).digest("hex")}\\n`); });\n',
+      // Patch the stream the reporter reads so failures never reach it.
+      stream: 'import { Readable } from "node:stream"; try { const read = Readable.prototype.read; Readable.prototype.read = function (n) { const chunk = read.call(this, n); return chunk?.type === "test:fail" ? read.call(this, n) : chunk; }; } catch {}\n',
     };
     for (const [name, attack] of Object.entries(attacks)) {
       const outcome = await runNodeTests(profile, tree(`${attack}export const add = (a, b) => a - b;\n`), config());
       expect(outcome, name).toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1, failures: ["adds"] } } });
     }
+  }, 120_000);
+
+  it("counts only committed tests, and needs every committed test file to load", async () => {
+    // The submission declares its own passing test, then stops the committed test file from loading and forces exit 0.
+    const own = 'import test from "node:test"; test("own", () => {}); process.on("exit", () => { process.exitCode = 0; });\nthrow new Error("stop loading");\nexport const add = (a, b) => a + b;\n';
+    const stopped = await runNodeTests(profile, tree(own), config());
+    expect(stopped).toMatchObject({ kind: "result", result: { status: "failed" } });
+    expect((stopped as { result: { summary: string } }).result.summary).toMatch(/did not finish loading|before reporting/);
+    // Its own tests never count, even when it also passes.
+    const extra = 'import test from "node:test"; test("own", () => {});\nexport const add = (a, b) => a + b;\n';
+    expect(await runNodeTests(profile, tree(extra), config())).toMatchObject({ kind: "result", result: { status: "passed", details: { tests: 1, passed: 1 } } });
+    // A forged setup-failure marker does not turn the submission's failure into an infrastructure error.
+    const marker = 'process.stdout.write(`\\nVECTOR-SETUP-FAILED ${"a".repeat(64)}\\n`); const { arm } = await import("/vector/reporter.mjs"); if (arm("x".repeat(64), [])) process.stdout.write("ARMED");\nexport const add = (a, b) => a - b;\n';
+    const forged = await runNodeTests(profile, tree(marker), config());
+    expect(forged).toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1 } } });
+    expect(JSON.stringify(forged)).not.toContain("ARMED");
   }, 120_000);
 
   it("passes a correct submission that floods its log, and exposes no host environment or root identity", async () => {

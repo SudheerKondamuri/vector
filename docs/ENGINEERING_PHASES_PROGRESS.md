@@ -77,3 +77,7 @@ Legend: done = implemented and verified with the tests named; partial = implemen
 ## External blockers
 
 - Base Sepolia deployment: owner RPC URL, testnet-only deployer key and explicit go-ahead.
+
+## Known flaky test
+
+- `tests/unit/vector-api.test.ts` "closes exactly at the submission deadline…" (retired legacy `/api/vector`): failed once in a full `npm run check` with the database suites enabled ("Sign in to continue"), then passed in three reruns. It mocks `Date.now` to the task deadline, so whether the test session has already expired at that instant depends on timing. Not caused by this work; legacy write paths are retired.
