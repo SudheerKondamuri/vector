@@ -8,6 +8,15 @@ A provisional MVP policy is a deliberately simple mechanism approved so that Vec
 
 Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1 to U-8), [Phase 2 progress](PHASE2_PROGRESS.md) (P2-1 to P2-8), `contracts/src/VectorCompetitionEscrow.sol`, `lib/competitive/policies.ts`.
 
+## Policy set @3 (2026-12-10, owner-approved settlement direction)
+
+New agreements commit to `vector-mvp-provisional@3` on escrow generation 3. Agreements committed under @1 or @2 keep their original semantics and contracts.
+
+- **U-2 revised as `reviewer-authorization-lanes@1`.** Objective lane (deterministic selection, no sponsor judgment): the resolution is derived mechanically and frozen, and either appointed reviewer may authorize it. Judgment lane: primary then backup, one reviewer at a time. Still no platform key.
+- **U-1 revised as `sponsor-refund-after-authorization-timeout@1`.** A 72-hour recovery period follows the 48-hour authorization period; the sponsor refund opens at challenge end + 120 hours.
+- **P2-1 partly addressed by `outcome-impact@1`.** An unresolved entry blocks selection only if it could change the outcome. If every entry that could is declared unrecoverable, the reviewers authorize an unresolved-verification refund (escrow status 5), recorded separately from a no-winner refund and from the timeout refund.
+- **Limitation (disclosed in the agreement).** If both reviewers stay unavailable until the terminal deadline, a valid entrant is not paid. In the objective lane the contract cannot stop either reviewer from signing a different outcome outside the app; it only limits signing to the two appointed keys.
+
 ## Summary
 
 | # | Decision | Today | Blocks | Recommendation |

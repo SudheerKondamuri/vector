@@ -34,11 +34,11 @@ Legend: done = implemented and verified with the tests named; partial = implemen
 
 | Milestone | Status | Notes |
 |---|---|---|
-| 2.1 Contract audit | todo | |
-| 2.2 Resolution vs authorization | todo | |
-| 2.3 Reviewer authorization and recovery | todo | |
-| 2.4 Escrow generation 3 | todo | |
-| 2.5 Chain reliability | todo | |
+| 2.1 Contract audit | done | Guarantees and off-chain-only restrictions written up in the architecture doc ("What the contract enforces"). |
+| 2.2 Resolution vs authorization | done | `finalizeResolution` (objective v2 document, judgment v1), `authorizingRole`, `settlementPlan`, reconcile. |
+| 2.3 Reviewer authorization and recovery | done | Lanes and recovery turns in `lifecycle.ts`/`review.ts`/`settlement.ts`; boundary tests in `competitive-generation3.test.ts`. |
+| 2.4 Escrow generation 3 | done | `contracts/src/VectorCompetitionEscrow.sol` (v2 moved to `contracts/legacy/`), migration 017, `escrow-code.json` with 3 generations. |
+| 2.5 Chain reliability | done | Foundry invariant (conservation, one terminal outcome), domain version separation, lane binding check, legacy v1/v2 compatibility tests. |
 | 2.6 Sandbox hardening | todo | |
 | 2.7 gVisor evaluation | todo | |
 
@@ -69,6 +69,9 @@ Legend: done = implemented and verified with the tests named; partial = implemen
 - D2 (1.3): hidden criteria are sealed in the receipt itself rather than redacted per viewer, so the receipt a participant holds is the exact hashed receipt and stays replayable.
 - D3 (1.4): `loopback` added as an optional `node-test@1` field. No existing agreement can carry it, because unknown fields were rejected, so their behaviour is unchanged.
 - D4 (1.6): adapter `TypeError`/`ReferenceError` are adapter defects, but `RangeError` stays a participant failure, because deeply nested artifacts can trigger it. Otherwise a participant could make itself unresolved and block a first-valid outcome.
+- D6 (2.4): the lane is bound on chain at funding rather than inferred, so the contract itself enforces which authority schedule applies; an escrow funded with the wrong lane is not recognized by the app.
+- D7 (2.3): judgment-lane recovery alternates primary 36 h then backup 36 h, so there is never more than one discretionary authority, and a late first-turn signature is executable again in its signer's recovery turn.
+- D8 (2.2): the objective resolution document omits reviewer and reason, so either reviewer freezes the identical digest.
 - D5 (1.7): sponsor-choice under `outcome-impact@1` lets the sponsor pick among conclusively eligible entries while others are unresolved; a pending entry can never be selected.
 
 ## External blockers

@@ -28,7 +28,7 @@ Pilot plans, the settlement ADR, `docs/validation/` and root `new.md` are histor
 - `lib/verification/*`: verification adapters (`adapters.ts`), engine, and the Docker sandbox for `node-test@1`.
 - `lib/platform/*`: shared database pool, request helpers, `PilotError` with machine-readable `code`, canonical JSON, and legacy write gating (`legacy.ts`).
 - `worker/competitive.ts` and `worker/competitive-evaluate.ts`: verifier worker and its bounded child process.
-- `contracts/src/VectorCompetitionEscrow.sol`: competition escrow `vector-competition-escrow/2` (chains 31337 and 84532 only; reviewer-timeout refund).
+- `contracts/src/VectorCompetitionEscrow.sol`: competition escrow `vector-competition-escrow/3` (chains 31337 and 84532 only; objective and judgment lanes, 48 h authorization + 72 h recovery, then authorization-timeout refund). Generation 2 lives in `contracts/legacy/` for agreements funded on it; `lib/competitive/escrow-code.json` registers all generations.
 - `db/migrations/003`–`014`: competitive schema, immutability triggers, request budgets, verification lifecycle, challenge targets (013: one challenge per participant per contested decision), relational identity tables (011: `vector_accounts`, sessions, credentials), chain reconciliation cursors (012) and settlement authorizations and verification corrections (014).
 - `components/pilot/*`: the mounted `/workspace` UI, including the competitive screens.
 - `cli/vector.ts`: agent CLI over the v2 REST API `submission check` runs the committed criteria offline before upload.
