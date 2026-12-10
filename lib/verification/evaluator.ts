@@ -15,7 +15,7 @@ import { canonicalJson } from "../platform/canonical.ts";
 import committed from "./evaluator-package.json" with { type: "json" };
 
 export const EVALUATOR_ID = "vector-evaluators";
-export const EVALUATOR_VERSION = "1.0.0";
+export const EVALUATOR_VERSION = "1.1.0";
 /** Repository-relative files of the evaluator package, in a fixed order. */
 export const EVALUATOR_FILES = [
   "lib/platform/canonical.ts",
@@ -26,6 +26,7 @@ export const EVALUATOR_FILES = [
   "lib/verification/methods.ts",
   "lib/verification/patch.ts",
   "lib/verification/sandbox-harness.mjs",
+  "lib/verification/sandbox-reporter.mjs",
   "lib/verification/sandbox-runner.mjs",
   "lib/verification/sandbox.ts",
   "worker/competitive-evaluate.ts",

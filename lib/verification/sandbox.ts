@@ -24,6 +24,7 @@ export const ISOLATION_FLAGS = ["--pull=never", "--network=none", "--cap-drop=AL
 
 const harness = fileURLToPath(new URL("./sandbox-harness.mjs", import.meta.url));
 const runner = fileURLToPath(new URL("./sandbox-runner.mjs", import.meta.url));
+const reporter = fileURLToPath(new URL("./sandbox-reporter.mjs", import.meta.url));
 const dockerEnv = () => ({ NODE_ENV: "production", ...Object.fromEntries(["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR"]
   .filter(key => process.env[key]).map(key => [key, process.env[key]!])) }) as NodeJS.ProcessEnv;
 
@@ -60,6 +61,7 @@ export async function runNodeTests(profile: SandboxProfile | null, files: Map<st
     ...(hidden?.size ? { hidden: Object.fromEntries(hidden) } : {}) });
   const args = ["run", "--rm", "-i", `--name=${name}`, ...ISOLATION_FLAGS, "--env=TZ=UTC", "--workdir=/work", "--entrypoint=node",
     `--mount=type=bind,source=${harness},target=/vector/harness.mjs,readonly`, `--mount=type=bind,source=${runner},target=/vector/runner.mjs,readonly`,
+    `--mount=type=bind,source=${reporter},target=/vector/reporter.mjs,readonly`,
     profile.image, "/vector/harness.mjs"];
   const run = await docker(args, payload, config.timeoutSeconds * 1000 + 30_000);
   if (run.timedOut) {

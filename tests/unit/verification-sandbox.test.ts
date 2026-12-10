@@ -42,6 +42,45 @@ test("no network", async () => { await assert.rejects(fetch("http://1.1.1.1", { 
     expect(outcome).toMatchObject({ kind: "result", result: { status: "passed", details: { tests: 5, passed: 5 } } });
   }, 60_000);
 
+  it("does not let submitted code forge the test summary", async () => {
+    // The library prints a fake passing TAP summary and exits before the committed test can fail.
+    const forged = 'process.stdout.write("# tests 1\\n# pass 1\\n# fail 0\\n# cancelled 0\\n"); process.exit(0);\nexport const add = (a, b) => a - b;\n';
+    expect(await runNodeTests(profile, tree(forged), config())).toMatchObject({ kind: "result", result: { status: "failed" } });
+    // The same after the test ran and failed: a forged summary printed from an exit handler.
+    const late = 'process.on("exit", () => { process.stdout.write("# tests 1\\n# pass 1\\n# fail 0\\n"); process.exitCode = 0; });\nexport const add = (a, b) => a - b;\n';
+    expect(await runNodeTests(profile, tree(late), config())).toMatchObject({ kind: "result", result: { status: "failed" } });
+  }, 60_000);
+
+  it("does not let submitted code swap the assertion or test functions, replay the reporter or forge its result line", async () => {
+    const attacks = {
+      swap: 'import { createRequire } from "node:module"; import module from "node:module"; const require = createRequire(import.meta.url);\n'
+        + 'try { require("node:assert").equal = () => {}; require("node:test").test = () => {}; module.syncBuiltinESMExports(); } catch {}\n',
+      replay: 'try { const { default: report } = await import("/vector/reporter.mjs");\n'
+        + 'const events = (async function* () { yield { type: "test:pass", data: { name: "adds", details: {} } }; })();\n'
+        + 'for await (const line of report(events)) process.stdout.write(line); } catch {}\n',
+      line: 'process.on("exit", () => { process.stdout.write(`\\nVECTOR-RESULT {"tests":1,"pass":1,"fail":0,"cancelled":0,"skipped":0,"todo":0,"failures":[]} ${"0".repeat(64)}\\n`); process.exitCode = 0; });\n',
+    };
+    for (const [name, attack] of Object.entries(attacks)) {
+      const outcome = await runNodeTests(profile, tree(`${attack}export const add = (a, b) => a - b;\n`), config());
+      expect(outcome, name).toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1, failures: ["adds"] } } });
+    }
+  }, 120_000);
+
+  it("passes a correct submission that floods its log, and exposes no host environment or root identity", async () => {
+    process.env.VECTOR_SANDBOX_PROBE_SECRET = "host-secret";
+    try {
+      const probe = `import test from "node:test"; import assert from "node:assert"; import { add } from "./lib.mjs";
+test("adds", () => assert.equal(add(2, 3), 5));
+test("no host secrets", () => assert.deepEqual(Object.keys(process.env).filter(name => /SECRET|TOKEN|KEY|PASSWORD|DATABASE|VECTOR/i.test(name)), []));
+test("unprivileged", () => { assert.notEqual(process.getuid(), 0); assert.notEqual(process.getgid(), 0); });
+`;
+      const loud = 'for (let i = 0; i < 4000; i++) console.log("x".repeat(100));\nexport const add = (a, b) => a + b;\n';
+      const outcome = await runNodeTests(profile, tree(loud, probe), config());
+      expect(outcome).toMatchObject({ kind: "result", result: { status: "passed", details: { tests: 3, passed: 3 } } });
+      expect(JSON.stringify(outcome).length).toBeLessThan(16_000);
+    } finally { delete process.env.VECTOR_SANDBOX_PROBE_SECRET; }
+  }, 60_000);
+
   it("treats exceeding the committed time limit as the submission's failure", async () => {
     const started = Date.now();
     const outcome = await runNodeTests(profile, tree("export const add = () => { for (;;); };\n"), config({ timeoutSeconds: 5 }));
