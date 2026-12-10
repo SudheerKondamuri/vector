@@ -262,7 +262,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
       settlement,
       verification,
       // Provisional MVP policies, fixed with the agreement. See lib/competitive/policies.ts.
-      policies: agreementPolicies(terms),
+      policies: agreementPolicies(terms, settlement),
     });
     await client.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest, "utf8")]);
     return detail(client, await taskFor(client, id, actor.id));

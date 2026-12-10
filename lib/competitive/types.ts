@@ -23,6 +23,11 @@ export interface AgreementDraft {
   selection?: { method: typeof SELECTION_METHODS[number]; rules?: string; metric?: string; direction?: "min" | "max" };
   /** U-8 (provisional): optional per-task reservation limits, fixed at commitment. Absent means no limits. */
   participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number };
+  /**
+   * The recovery period of the committed settlement profile (escrow generation 3). Never sponsor input: read queries merge
+   * it from the manifest (`committedDraft` in funding.ts). Absent for agreements without a recovery period.
+   */
+  recoveryHours?: number;
 }
 
 export interface InputDescriptor {

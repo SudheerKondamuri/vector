@@ -3,8 +3,9 @@ import { encodeFunctionData, erc20Abi, type Address } from "viem";
 import type { PoolClient } from "pg";
 import { authorize, hasReviewerGrant } from "./identity.ts";
 import { PilotError } from "../platform/errors.ts";
-import { participationLimits, registeredProfile, type Participation } from "./policies.ts";
-import { chainTimes, competitionAbi, competitionRpc, fundingKey, fundingRecord, marketColumns, settlementEnabled, marketTables, type MarketTask } from "./funding.ts";
+import { laneOf, participationLimits, registeredProfile, type Participation } from "./policies.ts";
+import { chainTimes, competitionAbi, competitionAbiV3, competitionRpc, fundingKey, fundingRecord, LANE_CODES, marketColumns, settlementEnabled, marketTables, type MarketTask } from "./funding.ts";
+import { contractGeneration } from "./contracts.ts";
 import { chainTransaction, transaction, type TaskChain } from "./service.ts";
 import { chainAdmission, database } from "./admission.ts";
 import { inspectTasks, settleObservations, type ChainView, type Observation } from "./observation.ts";
@@ -121,14 +122,20 @@ export function planFunding(id: string, token: string) {
     }
     return { escrowKey, chainId: task.profile.chainId, from: sponsor,
       approval: allowance >= amount ? null : { to: asset, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [contract, amount] }) },
-      funding: { to: contract, data: encodeFunctionData({ abi: competitionAbi, functionName: "fund", args: [
-        `0x${task.digest}`, amount, primaryWallet, backupWallet, submissionEnd, reviewSeconds, challengeSeconds,
-      ] }) },
+      funding: { to: contract, data: fundingCall(task, [`0x${task.digest}`, amount, primaryWallet as Address, backupWallet as Address, submissionEnd, reviewSeconds, challengeSeconds]) },
     };
   });
 }
 
-const chainLabels = ["awaiting-confirmation", "confirmed", "paid", "refunded", "timeout-refunded"] as const;
+/** The escrow `fund` call of the agreement's generation; generation 3 also binds the committed lane. */
+function fundingCall(task: MarketTask, args: readonly [`0x${string}`, bigint, Address, Address, bigint, bigint, bigint]) {
+  if (contractGeneration(task.profile).generation !== 3) return encodeFunctionData({ abi: competitionAbi, functionName: "fund", args });
+  const lane = laneOf(task.policies);
+  if (!lane) throw new PilotError(409, "This agreement has no committed settlement lane for escrow generation 3.");
+  return encodeFunctionData({ abi: competitionAbiV3, functionName: "fund", args: [...args, LANE_CODES[lane]] });
+}
+
+const chainLabels = ["awaiting-confirmation", "confirmed", "paid", "refunded", "timeout-refunded", "unresolved-refunded"] as const;
 
 export function fundingStatus(id: string, token: string) {
   return chainTransaction(token, { taskId: id, readOnly: true }, async (client, actor, _accounts, chain) => {

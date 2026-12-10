@@ -86,7 +86,8 @@ export async function seedTask(pool: pg.Pool, options: SeedOptions) {
     selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
     review: { reviewHours, challengeHours, primaryReviewerId, backupReviewerId }, settlement: options.profile ?? fixtureProfile,
     ...(verification ? { verification } : {}),
-    ...(options.policies === null ? {} : { policies: agreementPolicies(draft as Parameters<typeof agreementPolicies>[0]) }) });
+    // Policies follow the profile's generation: @3 for a version 3 profile, the historical @2 otherwise.
+    ...(options.policies === null ? {} : { policies: agreementPolicies(draft as Parameters<typeof agreementPolicies>[0], (options.profile ?? fixtureProfile) as { version: number }) }) });
   await pool.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest)]);
   if (options.unfunded) return { id, draft, manifestHash: sha256(manifest) };
   const wallets = options.wallets ?? { sponsor: wallet(`${id}:sponsor`), primary: wallet(`${id}:primary`), backup: wallet(`${id}:backup`) };

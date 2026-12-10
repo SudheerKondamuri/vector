@@ -12,7 +12,7 @@ import type { CompetitiveTask } from "../../lib/competitive/types";
 
 const url = process.env.VECTOR_M2_TEST_DATABASE_URL;
 const origin = "http://127.0.0.1:3000";
-const profile = JSON.stringify({ id: "local-competitive", version: 2, chainId: 31337, contractAddress: `0x${"a".repeat(40)}`, tokenAddress: `0x${"b".repeat(40)}` });
+const profile = JSON.stringify({ id: "local-competitive", version: 3, chainId: 31337, contractAddress: `0x${"a".repeat(40)}`, tokenAddress: `0x${"b".repeat(40)}` });
 const ids = ["sponsor-fixture", "independent-primary", "independent-backup", "admin-fixture"];
 const accounts = ids.map(id => ({ id, token: randomBytes(32).toString("base64url") }));
 const sponsor = accounts[0];

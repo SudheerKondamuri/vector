@@ -8,7 +8,7 @@ import type { Hex } from "viem";
 import { chainTimes, testPolicy } from "../../lib/competitive/funding";
 import { poolFor } from "../../lib/platform/database";
 import { disposableSchema, person, seedPeople, seedTask, testDatabaseUrl } from "../support/pg-fixture";
-import { StubChain, stubContract, stubToken, type StubEscrow } from "../support/stub-chain";
+import { StubChain, stubContract, stubContractV3, stubToken, type StubEscrow } from "../support/stub-chain";
 
 const profile = { ...testPolicy, contractAddress: stubContract, tokenAddress: stubToken };
 type Escrow = StubEscrow;
@@ -94,7 +94,9 @@ describe.skipIf(!testDatabaseUrl)("bounded chain reconciliation and read-only vi
     await pool.query("DELETE FROM vector_competitive_chain_clock");
     expect(await phase()).toMatchObject({ clock: "server", phase: "open" });
     // The chain is past the challenge window: lists follow the recorded head once the reconciler has seen it.
-    vi.stubEnv("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", profileSetting(profile, stubContract, stubToken));
+    // The deployment's current profile is generation 3 at a new address on the same chain; the task keeps its committed
+    // generation 2 profile and contract.
+    vi.stubEnv("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", profileSetting({ ...profile, version: 3 }, stubContractV3, stubToken));
     chain.at(task.record.challengeEnd + BigInt(60));
     await reconcileChain(database, { taskIds: [task.id] });
     const { rows: [clock] } = await pool.query("SELECT chain_id, head_timestamp::text FROM vector_competitive_chain_clock");

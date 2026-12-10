@@ -64,9 +64,17 @@ describe("per-task reservation terms (provisional policies per-task-reservation-
     expect(correctionsEnabled(agreementPolicies(draft({})))).toBe(true);
   });
   it("discloses the committed fallback time and its limitations in the agreement", () => {
+    // Policy set @3 (escrow generation 3): the timeout refund opens after the 48-hour authorization and 72-hour recovery periods.
     const policies = agreementPolicies(draft({}));
-    expect(policies).toMatchObject({ set: "vector-mvp-provisional@2", provisional: true, fallback: { id: "sponsor-refund-after-reviewer-timeout@1", availableAt: "2030-01-03T02:00:00.000Z" } });
+    expect(policies).toMatchObject({ set: "vector-mvp-provisional@3", provisional: true, fallback: { id: "sponsor-refund-after-authorization-timeout@1", availableAt: "2030-01-06T02:00:00.000Z" },
+      settlement: { id: "reviewer-authorization-lanes@1", recoveryHours: 72 }, selection: { id: "outcome-impact@1", unresolvedRefund: true } });
     expect(policies.fallback.limitations.length).toBeGreaterThanOrEqual(3);
+    // The historical @2 terms are unchanged for agreements on escrow generation 2.
+    const legacy = agreementPolicies(draft({}), { version: 2 });
+    expect(legacy).toMatchObject({ set: "vector-mvp-provisional@2", provisional: true, fallback: { id: "sponsor-refund-after-reviewer-timeout@1", availableAt: "2030-01-03T02:00:00.000Z" } });
+    expect(legacy).not.toHaveProperty("selection");
+    expect(legacy.settlement).toEqual({ id: "reviewer-signature@1", summary: expect.any(String) });
+    expect(legacy.fallback.limitations.length).toBeGreaterThanOrEqual(3);
   });
   it("reads the confirmation depth from the profile, or a bounded override", () => {
     expect(confirmationDepth({ id: "local-competitive", version: 2, chainId: 31337 }, {})).toBe(2);

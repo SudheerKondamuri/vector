@@ -184,7 +184,7 @@ describe.skipIf(!testDatabaseUrl)("competitive settlement on PostgreSQL", () => 
   });
 
   it("keeps an agreement committed under escrow generation 1 settleable, with its own 30-day recovery and labels", async () => {
-    const { label: _label, confirmations: _confirmations, ...rules } = LEGACY_SETTLEMENT_PROFILES[0];
+    const { label: _label, confirmations: _confirmations, ...rules } = LEGACY_SETTLEMENT_PROFILES.find(item => item.version === 1)!;
     const legacy = { ...rules, contractAddress: stubContract, tokenAddress: stubToken };
     const task = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, profile: legacy, deliverables, criteria,
       wallets: { sponsor: keys.sponsor.address, primary: keys.primary.address, backup: keys.backup.address } });

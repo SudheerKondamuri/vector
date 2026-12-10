@@ -30,21 +30,29 @@ import type { Directory } from "./identity.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import { canonicalJson } from "../platform/canonical.ts";
 import { chainTimes, type MarketTask } from "./funding.ts";
-import { DAY, stageAt, stageSchedule, type ReviewStage } from "./lifecycle.ts";
+import { authorityOf, DAY, stageAt, stageSchedule, type Decision, type ReviewStage } from "./lifecycle.ts";
 import { marketSnapshot, marketTask } from "./marketplace.ts";
 import { notify } from "./notifications.ts";
-import { selectWinner, type Candidate } from "./selection.ts";
+import { analyzeSelection, selectWinner, type Candidate } from "./selection.ts";
 import { chainTransaction, type TaskChain } from "./service.ts";
 import { appointedReviewer, evidenceData, submissionById, submissionColumns, submissionTables, type Submission } from "./submissions.ts";
-import { CORRECTION_BASES, correctionsEnabled, type CorrectionBasis } from "./policies.ts";
+import { CORRECTION_BASES, correctionsEnabled, laneOf, selectionRuleOf, type CorrectionBasis } from "./policies.ts";
 import { MAX_ROUND_ATTEMPTS } from "./jobs.ts";
 
 export const day = DAY;
 type Source = "automated" | "sponsor" | "reviewer" | null;
 type CriterionOutcome = { criterion: string; status: string; metric?: number; source?: Source; supersedes?: { source: "sponsor"; outcome: string }; escalated?: boolean };
 type JudgedSubmission = Candidate & { bundleHash: string; payoutAddress: string; outcomes: CriterionOutcome[]; evidenceHash: string | null };
-type OutcomeDocument = { version: number; taskId: string; manifestHash: string; candidates: JudgedSubmission[]; winner: string | null; status: "pending" | "winner" | "no-eligible" };
-export type ResolutionDocument = OutcomeDocument & { reviewerId: string; reason: string; escrowKey: string; decision: "pay" | "refund"; recipient: string; artifactHash: string | null };
+type OutcomeDocument = { version: number; taskId: string; manifestHash: string; candidates: JudgedSubmission[]; winner: string | null;
+  status: "pending" | "winner" | "no-eligible" | "unresolved" };
+/**
+ * A frozen resolution. Judgment lane and agreements before @3: version 1, with the reviewer who froze it and the reason.
+ * Objective lane (@3): version 2, `lane: "objective"`, with no reviewer or reason, so it is the same canonical document
+ * (and digest) whichever appointed reviewer freezes it. `unresolved-refund` (@3) returns the reward to the sponsor because
+ * verification that could change the outcome was declared unrecoverable; `blocking` names those submissions.
+ */
+export type ResolutionDocument = OutcomeDocument & { reviewerId?: string; reason?: string; lane?: "objective"; selectionPolicy?: string; blocking?: string[];
+  escrowKey: string; decision: Decision; recipient: string; artifactHash: string | null };
 type StoredDocument<T> = { content: Buffer; digest: string; createdAt: Date; document: T };
 type Dispute = { id: string; kind: "rejection" | "eligibility" | "selection"; submissionId: string; actorId: string; criterion: string | null;
   targetSubmissionId: string | null; targetCriterion: string | null; reason: string; at: Date; counterargument: string | null; counteredAt: Date | null;
@@ -75,11 +83,29 @@ export async function reviewClock<P>(client: PoolClient, task: MarketTask, chain
   return { now, stage: stageAt(task.draft, now), challengeEnd, chainStatus: observation.status, headTimestamp: observation.headTimestamp };
 }
 
-export async function requireActiveReviewer(client: PoolClient, task: MarketTask, accounts: Directory, actor: string, stage: string) {
-  const appointed = stage === "primary" ? task.draft.primaryReviewerId : stage === "backup" ? task.draft.backupReviewerId : null;
+/** The reviewer holding discretionary authority in this stage (dispute rulings, corrections, judgment-lane settlement). */
+export async function requireActiveReviewer(client: PoolClient, task: MarketTask, accounts: Directory, actor: string, stage: ReviewStage) {
+  const authority = authorityOf(stage);
+  const appointed = authority === "primary" ? task.draft.primaryReviewerId : authority === "backup" ? task.draft.backupReviewerId : null;
   if (appointed !== actor || !(await appointedReviewer(client, task, accounts, actor))) {
     throw new PilotError(403, "Only the currently appointed independent reviewer can act in this window.");
   }
+}
+
+/**
+ * The reviewer role that may freeze and authorize settlement now. Objective lane (@3): either appointed reviewer, in any
+ * reviewer stage. Judgment lane and agreements before @3: only the reviewer holding authority in the stage.
+ */
+export async function authorizingRole(client: PoolClient, task: MarketTask, accounts: Directory, actor: string, stage: ReviewStage): Promise<"primary" | "backup"> {
+  if (laneOf(task.policies) !== "objective") {
+    await requireActiveReviewer(client, task, accounts, actor, stage);
+    return authorityOf(stage)!;
+  }
+  const role = task.draft.primaryReviewerId === actor ? "primary" : task.draft.backupReviewerId === actor ? "backup" : null;
+  if (!role || authorityOf(stage) === null || !(await appointedReviewer(client, task, accounts, actor))) {
+    throw new PilotError(403, "Only an appointed independent reviewer can authorize settlement, and only after the challenge window and before the terminal deadline.");
+  }
+  return role;
 }
 
 export async function readResolution(client: PoolClient, taskId: string) {
@@ -145,7 +171,7 @@ async function nomination(client: PoolClient, taskId: string) {
 }
 
 function outcome(task: MarketTask, entries: JudgedSubmission[], selected?: string): OutcomeDocument {
-  const winner = selectWinner(task.draft.selection!, entries, selected);
+  const winner = selectWinner(task.draft.selection!, entries, selected, selectionRuleOf(task.policies));
   return { version: 1, taskId: task.id, manifestHash: task.digest, candidates: entries, winner: winner ?? null,
     status: winner === undefined ? "pending" : winner === null ? "no-eligible" : "winner" };
 }
@@ -222,7 +248,12 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const relevant = (value: OutcomeDocument | null | undefined) => !value ? null : full ? value : {
       status: disclosed ? value.status : "pending", winner: disclosed ? value.winner : null,
       candidates: value.candidates.filter(item => item.id === entry?.id) };
-    const activeReviewer = full && !sponsor && ((stage === "primary" && task.draft.primaryReviewerId === actor.id) || (stage === "backup" && task.draft.backupReviewerId === actor.id));
+    const authority = authorityOf(stage);
+    const activeReviewer = full && !sponsor && ((authority === "primary" && task.draft.primaryReviewerId === actor.id) || (authority === "backup" && task.draft.backupReviewerId === actor.id));
+    const lane = laneOf(task.policies);
+    // Objective lane: either appointed reviewer may freeze and authorize the mechanically determined resolution.
+    const authorizer = lane === "objective" ? full && !sponsor && authority !== null : activeReviewer;
+    const freezable = !record && (current?.status !== "pending" || unresolvedRefund(task, entries, reopened ? undefined : selected?.id).length > 0);
     const open = cases.filter(item => !item.outcome);
     const pendingHuman = entries.some(item => item.outcomes.some(outcome => outcome.status === "pending-human-review"));
     const actions = {
@@ -232,9 +263,9 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
       challenge: !full && Boolean(entry) && stage === "challenge",
       rule: activeReviewer && !record && open.length > 0,
       assessIndependently: activeReviewer && !record && pendingHuman,
-      finalize: activeReviewer && !record && !open.length && current?.status !== "pending",
+      finalize: authorizer && freezable && !open.length,
       correct: activeReviewer && !record && correctionsEnabled(task.policies) && task.draft.criteria!.some(item => item.method !== "sponsor-review@1") && entries.length > 0,
-      sign: activeReviewer && Boolean(record) && chainStatus === 1,
+      sign: authorizer && Boolean(record) && chainStatus === 1,
     };
     const audit = includeAudit ? await auditHistory(client, taskId, full ? undefined : actor.id) : null;
     const { rows: corrections } = await client.query(`SELECT id, submission_id AS "submissionId", sequence, evidence_digest AS "invalidatedEvidence", disposition, basis,
@@ -248,7 +279,9 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
       current: relevant(current), resolution: relevant(record?.document), resolutionHash: record?.digest ?? null,
       // A participant sees its own entry (its outcomes and eligibility only) so the task page can show its evidence.
       candidates: full ? entries : entries.filter(item => item.id === entry?.id), disputes: full ? cases : cases.filter(item => item.actorId === actor.id), corrections,
-      policies: task.policies ? { correction: task.policies.correction, fallback: task.policies.fallback } : null,
+      lane, recovery: stage === "recovery-primary" || stage === "recovery-backup",
+      policies: task.policies ? { correction: task.policies.correction, fallback: task.policies.fallback, settlement: task.policies.settlement,
+        ...(task.policies.selection ? { selection: task.policies.selection } : {}) } : null,
       ...(audit ? { audit } : {}) };
   });
 }
@@ -510,14 +543,37 @@ export function ruleOnDispute(taskId: string, token: string, value: unknown) {
   });
 }
 
+/**
+ * Under @3, the submissions whose unrecoverable verification keeps the outcome open: non-empty only when every entry that
+ * could change the outcome was declared unrecoverable, which justifies an unresolved-verification refund.
+ */
+function unresolvedRefund(task: MarketTask, entries: JudgedSubmission[], nominated?: string) {
+  if (!task.policies?.selection?.unresolvedRefund) return [];
+  const { winner, blocking } = analyzeSelection(task.draft.selection!, entries, nominated, selectionRuleOf(task.policies));
+  const unrecoverable = (id: string) => entries.find(item => item.id === id)!.outcomes.some(item => item.status === "unresolved");
+  return winner === undefined && blocking.length && blocking.every(unrecoverable) ? blocking : [];
+}
+
+/**
+ * Freezes the final resolution. Judgment lane and agreements before @3: by the reviewer holding authority, with a reason;
+ * under sponsor-choice it may select among eligible entries when no valid nomination stands. Objective lane: by either
+ * appointed reviewer, mechanically: no selection, and the reason is not part of the canonical document.
+ */
 export function finalizeResolution(taskId: string, token: string, value: unknown) {
   const input = object(value);
   onlyKeys(input, ["reason", "selection"]);
-  const reason = reasoning(input.reason);
   const selection = input.selection === undefined ? undefined : requiredId(input.selection);
   return chainTransaction(token, { taskId }, async (client, actor, accounts, chain) => {
     const task = await marketTask(client, taskId);
-    await canReview(client, task, accounts, actor.id, chain);
+    const objective = laneOf(task.policies) === "objective";
+    const reason = objective && input.reason === undefined ? null : reasoning(input.reason);
+    if (objective) {
+      const { stage } = await reviewClock(client, task, chain);
+      await authorizingRole(client, task, accounts, actor.id, stage);
+      if (await readResolution(client, task.id)) throw conflict("The final resolution is already frozen.");
+      if (selection) throw conflict("An objective-lane resolution follows the committed selection rule and cannot select a submission.");
+      await baseline(client, task, true, stage);
+    } else await canReview(client, task, accounts, actor.id, chain);
     const cases = await disputes(client, taskId);
     if (cases.some(item => !item.outcome)) throw conflict("Resolve every open dispute before finalizing.");
     const entries = await candidates(client, task, true);
@@ -526,18 +582,26 @@ export function finalizeResolution(taskId: string, token: string, value: unknown
     const fallbackAllowed = task.draft.selection?.method === "sponsor-choice" && (!preferred || superseded);
     if (selection && !fallbackAllowed) throw conflict("The committed selection cannot be overridden in this case.");
     if (selection && !entries.some(item => item.id === selection && item.eligibility === "eligible")) throw conflict("Select an eligible submission.");
-    if (fallbackAllowed && !selection && entries.some(item => item.eligibility === "eligible") && !entries.some(item => item.eligibility === "pending")) {
+    // Under outcome-impact@1 a reviewer may choose among conclusively eligible entries while others stay unresolved.
+    const othersMayWait = selectionRuleOf(task.policies) === "outcome-impact@1" || !entries.some(item => item.eligibility === "pending");
+    if (fallbackAllowed && !selection && entries.some(item => item.eligibility === "eligible") && othersMayWait) {
       throw conflict("No valid sponsor nomination stands. Select an eligible submission and explain the choice against the declared selection rules.");
     }
-    const decided = outcome(task, entries, selection ?? (superseded ? undefined : preferred));
-    if (decided.status === "pending") throw conflict("Eligibility or selection is still unresolved. A pending criterion cannot justify a refund.");
+    const nominated = selection ?? (superseded ? undefined : preferred);
+    const decided = outcome(task, entries, nominated);
+    const blocking = decided.status === "pending" ? unresolvedRefund(task, entries, nominated) : [];
+    if (decided.status === "pending" && !blocking.length) throw conflict("Eligibility or selection is still unresolved. A pending criterion cannot justify a refund.");
     const winner = entries.find(item => item.id === decided.winner);
-    const record: ResolutionDocument = { ...decided, reviewerId: actor.id, reason, escrowKey: task.escrowKey!, decision: winner ? "pay" : "refund",
+    const settlement = { escrowKey: task.escrowKey!, decision: (winner ? "pay" : blocking.length ? "unresolved-refund" : "refund") as Decision,
       recipient: winner?.payoutAddress ?? task.sponsor!, artifactHash: winner?.bundleHash ?? null };
+    const status = blocking.length ? "unresolved" as const : decided.status;
+    const record: ResolutionDocument = objective
+      ? { ...decided, version: 2, lane: "objective", selectionPolicy: selectionRuleOf(task.policies), status, ...(blocking.length ? { blocking } : {}), ...settlement }
+      : { ...decided, status, reviewerId: actor.id, reason: reason!, ...(blocking.length ? { blocking } : {}), ...settlement };
     await client.query("INSERT INTO vector_competitive_resolutions (task_id,content) VALUES ($1,$2)", [taskId, Buffer.from(canonicalJson(record))]);
     const { rows: operators } = await client.query<{ operator_id: string }>("SELECT operator_id FROM vector_competitive_submissions WHERE task_id = $1", [taskId]);
     await notify(client, { taskId, kind: "resolution-finalized", subject: "final", recipients: [task.ownerId, ...reviewers(task), ...operators.map(item => item.operator_id)],
-      detail: { decision: record.decision } });
+      detail: { decision: record.decision, frozenBy: actor.id, ...(objective && reason ? { note: reason } : {}) } });
     return { resolution: record, resolutionHash: (await readResolution(client, taskId))!.digest };
   });
 }
