@@ -183,6 +183,14 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       expect(view.task.availableSlots).toBe(1);
       expect(view.reservation).toMatchObject({ id: reservation.id, state: "active" });
       expect(view.eligibility).toMatchObject({ canReserve: false, reason: "reserved" });
+      // The same view derives the caller's next actions with stable reason codes and deadlines.
+      expect(view.actions).toEqual({
+        reserve: { allowed: false, reason: "reserved", deadline: task.draft.submissionDeadline },
+        submit: { allowed: true, reason: null, deadline: new Date(reservation.expiresAt).toISOString() },
+        release: { allowed: true, reason: null, deadline: new Date(reservation.expiresAt).toISOString() },
+      });
+      expect((await discoverTask(task.id, sponsor.session)).actions).toMatchObject({ reserve: { allowed: false, reason: "sponsor" }, submit: { allowed: false, reason: "sponsor" } });
+      expect((await discoverTask(task.id, outsider.session)).actions).toMatchObject({ submit: { allowed: false, reason: "no-reservation" }, release: { allowed: false, reason: "no-reservation" } });
     });
 
     it("holds a reservation for the duration committed in the agreement, still capped at the submission deadline", async () => {
