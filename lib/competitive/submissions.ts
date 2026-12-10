@@ -80,13 +80,18 @@ export async function appointedReviewer(client: PoolClient, task: MarketTask, ac
   return Boolean(grant.rowCount);
 }
 
-async function authorize(client: PoolClient, id: string, actor: string, accounts: Directory, human: boolean) {
+/** The submission, and whether access was granted as its sponsor or an appointed reviewer (privileged) rather than its participant. */
+async function access(client: PoolClient, id: string, actor: string, accounts: Directory, human: boolean) {
   const submission = await submissionById(client, id);
-  if (submission.operatorId === actor) return submission;
+  if (submission.operatorId === actor) return { submission, privileged: false };
   if (!human) throw missing();
   const task = await marketSnapshot(client, submission.taskId);
-  if (task.ownerId === actor || await appointedReviewer(client, task, accounts, actor)) return submission;
+  if (task.ownerId === actor || await appointedReviewer(client, task, accounts, actor)) return { submission, privileged: true };
   throw missing();
+}
+
+async function authorize(client: PoolClient, id: string, actor: string, accounts: Directory, human: boolean) {
+  return (await access(client, id, actor, accounts, human)).submission;
 }
 
 export async function evidenceData(client: PoolClient, id: string) {
@@ -106,7 +111,8 @@ export async function evidenceData(client: PoolClient, id: string) {
 
 export function inspectSubmission(id: string, token: string, human: boolean, replay = false) {
   return transaction(token, async (client, actor, accounts) => {
-    const submission = await authorize(client, id, actor.id, accounts, human);
+    // Privilege is granted only by positive membership (sponsor or appointed reviewer), never by exclusion.
+    const { submission, privileged } = await access(client, id, actor.id, accounts, human);
     const { rows: artifacts } = await client.query(`SELECT name, format, digest AS sha256, octet_length(content) AS "sizeBytes"
       ${replay ? ", replace(encode(content, 'base64'), E'\\n', '') AS base64" : ""}
       FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [id]);
@@ -115,7 +121,6 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
     const committed = JSON.parse(manifest.content.toString("utf8"));
     // The participant never receives hidden evaluation material or the restricted diagnostics of criteria that used it;
     // the sponsor and appointed reviewers receive both.
-    const privileged = submission.operatorId !== actor.id;
     const hiddenNames = new Set<string>((committed.inputs as { name: string; visibility?: string }[]).filter(item => item.visibility === "hidden").map(item => item.name));
     // Replay bundles carry the committed inputs that the criteria depend on, so evidence is reproducible offline.
     const inputs = replay ? (await client.query<{ name: string }>(`SELECT name, format, digest AS sha256, replace(encode(content, 'base64'), E'\\n', '') AS base64
