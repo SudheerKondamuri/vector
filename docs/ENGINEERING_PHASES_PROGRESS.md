@@ -1,0 +1,76 @@
+# Engineering phases 1–4: progress record
+
+Resume point for the autonomous completion mandate of 2026-12-10. Keep this file current; it is the checklist.
+
+## Baseline
+
+- Branch `main`, HEAD `81ede1d` (clean). CI run #24 on `81ede1d`: success (all jobs). Run #23 (`27f055f`) failed; fixed in `fbe2e61`.
+- Node v26.8.1. Last full local verification (2026-12-09): `npm run check` 523 passed / 91 skipped, `test:coverage` gate met, `test:competitive` 215 passed with gate met, `forge test` 48 passed, Playwright 8+2 skipped in JSON and PostgreSQL modes, `competitive-local.mjs --browser-check` all stages, build passes.
+- Existing capabilities found before Phase 1 (do not rebuild):
+  - Adapters `lib/verification/adapters.ts`: `sponsor-review@1`, `artifact-format@1`, `json-array-length@1`, `json-schema@1`, `csv-schema@1`, `numeric-metric@1`, `document-structure@1`, `patch-applies@1`, `node-test@1` (Docker sandbox, `sandbox.ts`).
+  - Manifest `schemaVersion: 2` (`service.ts commitDraft`), policy set `vector-mvp-provisional@2` (`policies.ts`).
+  - Receipt version 2 (`jobs.ts`): manifest, bundle, input digests, results, bounded logs, environment (runtime, adapters, sandbox image).
+  - Replay: `replayCompetitiveEvidence` (`evaluation.ts`), CLI `evidence replay-competitive`.
+  - Selection `selection.ts`: first-valid already ignores later pending entries; best-measured and sponsor-choice block on any pending entry.
+  - Corrections (P2-7), reviewer windows (U-2), timeout refund (U-1), participation terms (U-8) under escrow generation 2.
+
+## Status
+
+Legend: done = implemented and verified with the tests named; partial = implemented, verification incomplete; blocked; todo.
+
+### Phase 1: verification, agreements, correctness
+
+| Milestone | Status | Notes |
+|---|---|---|
+| 1.1 Stabilize | done | Baseline green (CI #24, local suites above). Defects found by the 2026-12-09 agent run were fixed in `bed5e2d`. |
+| 1.2 Verification commitments | done | Manifest schema 3 `verification` block (`lib/competitive/commitment.ts`): evaluator id, version and digest (`lib/verification/evaluator.ts`, `evaluator-package.json`, `scripts/evaluator-digest.mjs`), sandbox image and limits, config digests, dependency policy, hidden material. Worker refuses mismatches as `environment-defect` / `evaluator-config-defect` (unresolved). Commit refuses executing criteria without a pinned sandbox. Tests: `verification-commitment.test.ts`, `competitive-commitments.test.ts`. |
+| 1.3 Hidden evaluation | done | Migration 016 (`visibility`, restricted evidence table). Hidden only for evaluation material; participants never receive bytes (download 404, export omits, CLI skips). Hidden tests served from memory by `sandbox-runner.mjs`; heap snapshots disabled. Receipt v3 seals hidden criteria to counts; full record restricted to sponsor/reviewers. Real-container tests in `verification-sandbox.test.ts`. Residual exposure in `docs/HIDDEN_EVALUATION.md`. |
+| 1.4 Adapter capabilities | done | New `output-match@1` (JSON/CSV/text vs committed expected output, tolerances, unordered, may be hidden). `node-test@1` gains committed `loopback` for HTTP/API tests (container still `--network=none`). Human rubric = one `sponsor-review@1` criterion per rubric item (no new adapter). Benchmark adapter not added: wall-clock results are not deterministic. |
+| 1.5 Evidence and replay | done | Receipt v3 binds evaluator, environment, config digests, hidden commitments, causes, restricted digest; v2 kept byte-compatible for old agreements. Replay checks evaluator identity, withholds hidden criteria, verifies restricted record, reports `ReplayMismatch` per criterion (CLI exit 7). |
+| 1.6 Failure causes | done | `FAILURE_CAUSES` and `causeOfCode` in `engine.ts`. Failed carries only participant causes (`participant-invalid`, `resource-limit`); material and adapter defects become `execution-error`. Committed time or memory limits give `resource-limit`; outer timeouts give `resource-exhaustion`. |
+| 1.7 Selection-impact analysis | done (inactive) | `analyzeSelection` with rules `unresolved-blocks@1` (historical, verified equal on 972 combinations) and `outcome-impact@1`. Activation only through policy set @3 in Phase 2. Tests: `competitive-selection-impact.test.ts`. |
+
+### Phase 2: settlement and execution security
+
+| Milestone | Status | Notes |
+|---|---|---|
+| 2.1 Contract audit | todo | |
+| 2.2 Resolution vs authorization | todo | |
+| 2.3 Reviewer authorization and recovery | todo | |
+| 2.4 Escrow generation 3 | todo | |
+| 2.5 Chain reliability | todo | |
+| 2.6 Sandbox hardening | todo | |
+| 2.7 gVisor evaluation | todo | |
+
+### Phase 3: agent integration and product
+
+| Milestone | Status | Notes |
+|---|---|---|
+| 3.1 Server-authoritative actions | todo | |
+| 3.2 REST and CLI | todo | |
+| 3.3 MCP adapter | todo | |
+| 3.4 Product experience | todo | |
+
+### Phase 4: validation and completion
+
+| Milestone | Status | Notes |
+|---|---|---|
+| 4.1 Regression | todo | |
+| 4.2 End-to-end agents | todo | |
+| 4.3 Base Sepolia readiness | todo | Deployment needs owner RPC, testnet key, go-ahead. |
+| 4.4 Security review | todo | |
+| 4.5 Documentation | todo | |
+
+## Decisions
+
+(Recorded as made; each names the files it affects.)
+
+- D1 (1.2): one evaluator package digest covers all adapters, the engine, the sandbox harness and runner (`EVALUATOR_FILES`). Per-adapter digests were rejected as extra machinery without a separate trust boundary.
+- D2 (1.3): hidden criteria are sealed in the receipt itself rather than redacted per viewer, so the receipt a participant holds is the exact hashed receipt and stays replayable.
+- D3 (1.4): `loopback` added as an optional `node-test@1` field. No existing agreement can carry it, because unknown fields were rejected, so their behaviour is unchanged.
+- D4 (1.6): adapter `TypeError`/`ReferenceError` are adapter defects, but `RangeError` stays a participant failure, because deeply nested artifacts can trigger it. Otherwise a participant could make itself unresolved and block a first-valid outcome.
+- D5 (1.7): sponsor-choice under `outcome-impact@1` lets the sponsor pick among conclusively eligible entries while others are unresolved; a pending entry can never be selected.
+
+## External blockers
+
+- Base Sepolia deployment: owner RPC URL, testnet-only deployer key and explicit go-ahead.
