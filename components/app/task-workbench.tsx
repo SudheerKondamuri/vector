@@ -39,7 +39,7 @@ function stageDisplay(review: ReviewView, settlement: SettlementView) {
   if (settlement.status === "paid") return "Paid";
   if (settlement.status === "refunded") return "Refunded: no eligible submission";
   if (settlement.status === "unresolved-refunded") return "Refunded: verification unresolved";
-  if (settlement.status === "timeout-refunded") return "Refunded after reviewer timeout";
+  if (settlement.status === "timeout-refunded") return "Refunded after the settlement timeout";
   if (settlement.status === "awaiting-reconciliation") return "Settled on chain, awaiting reconciliation";
   if (settlement.status === "unrecognized-chain-record") return "Chain record needs attention";
   return STAGE_LABELS[review.stage] ?? review.stage;
@@ -1110,11 +1110,11 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
             </section>
           </div>
 
-          {/* Reviewer-timeout fallback refund */}
+          {/* Timeout fallback refund (reviewer timeout, or authorization timeout on policy set @3) */}
           <section className="va-pane-soft va-pane-pad va-stack-sm">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
               <div>
-                <h3 className="va-section-title">Reviewer-timeout fallback refund</h3>
+                <h3 className="va-section-title">Timeout fallback refund</h3>
                 <div className="va-hint">
                   Policy <span className="va-mono">{settlement.fallback.policy}</span> ·{" "}
                   {escrowSettled ? (
@@ -1134,7 +1134,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 onClick={() =>
                   void runAction(
                     () => vectorApi.executeTimeoutFallback(taskId, settlement.chainId).then(() => undefined),
-                    "Reviewer-timeout fallback refund executed.",
+                    "Timeout fallback refund executed.",
                   )
                 }
               >

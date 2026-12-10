@@ -71,7 +71,7 @@ const FUNDING_LABELS: Record<FundingStatusView["status"], string> = {
   confirmed: "Funded and confirmed",
   paid: "Paid to winner",
   refunded: "Refunded to sponsor: no eligible submission",
-  "timeout-refunded": "Refunded after reviewer timeout",
+  "timeout-refunded": "Refunded after the settlement timeout",
   "unresolved-refunded": "Refunded to sponsor: verification unresolved",
 };
 
