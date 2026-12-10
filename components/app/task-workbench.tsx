@@ -824,7 +824,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 </div>
                 {review.lane === "objective" && (
                   <div className="va-hint">
-                    Objective lane: the outcome follows mechanically from the evidence, so either appointed reviewer may freeze it and sign. The frozen document is the same whoever freezes it.
+                    Objective lane: the outcome follows mechanically from the evidence. You freeze it as the reviewer holding authority now; afterwards either appointed reviewer may sign it, until the terminal deadline.
                   </div>
                 )}
                 {review.selection.method === "sponsor-choice" && (!review.nomination || review.nomination.superseded) && (

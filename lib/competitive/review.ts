@@ -48,7 +48,7 @@ type OutcomeDocument = { version: number; taskId: string; manifestHash: string; 
 /**
  * A frozen resolution. Judgment lane and agreements before @3: version 1, with the reviewer who froze it and the reason.
  * Objective lane (@3): version 2, `lane: "objective"`, with no reviewer or reason, so it is the same canonical document
- * (and digest) whichever appointed reviewer freezes it. `unresolved-refund` (@3) returns the reward to the sponsor because
+ * (and digest) whichever reviewer holds authority when it is frozen. `unresolved-refund` (@3) returns the reward to the sponsor because
  * verification that could change the outcome was declared unrecoverable; `blocking` names those submissions.
  */
 export type ResolutionDocument = OutcomeDocument & { reviewerId?: string; reason?: string; lane?: "objective"; selectionPolicy?: string; blocking?: string[];
@@ -93,8 +93,9 @@ export async function requireActiveReviewer(client: PoolClient, task: MarketTask
 }
 
 /**
- * The reviewer role that may freeze and authorize settlement now. Objective lane (@3): either appointed reviewer, in any
- * reviewer stage. Judgment lane and agreements before @3: only the reviewer holding authority in the stage.
+ * The reviewer role that may authorize (sign) settlement now. Objective lane (@3): either appointed reviewer, in any
+ * reviewer stage. Judgment lane and agreements before @3: only the reviewer holding authority in the stage. Freezing
+ * the resolution always requires stage authority (`finalizeResolution`).
  */
 export async function authorizingRole(client: PoolClient, task: MarketTask, accounts: Directory, actor: string, stage: ReviewStage): Promise<"primary" | "backup"> {
   if (laneOf(task.policies) !== "objective") {
@@ -251,7 +252,8 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const authority = authorityOf(stage);
     const activeReviewer = full && !sponsor && ((authority === "primary" && task.draft.primaryReviewerId === actor.id) || (authority === "backup" && task.draft.backupReviewerId === actor.id));
     const lane = laneOf(task.policies);
-    // Objective lane: either appointed reviewer may freeze and authorize the mechanically determined resolution.
+    // Objective lane: either appointed reviewer may sign the frozen, mechanically determined resolution; freezing, like
+    // corrections and rulings, stays with the reviewer holding authority in the stage.
     const authorizer = lane === "objective" ? full && !sponsor && authority !== null : activeReviewer;
     const freezable = !record && (current?.status !== "pending" || unresolvedRefund(task, entries, reopened ? undefined : selected?.id).length > 0);
     const open = cases.filter(item => !item.outcome);
@@ -263,7 +265,7 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
       challenge: !full && Boolean(entry) && stage === "challenge",
       rule: activeReviewer && !record && open.length > 0,
       assessIndependently: activeReviewer && !record && pendingHuman,
-      finalize: authorizer && freezable && !open.length,
+      finalize: activeReviewer && freezable && !open.length,
       correct: activeReviewer && !record && correctionsEnabled(task.policies) && task.draft.criteria!.some(item => item.method !== "sponsor-review@1") && entries.length > 0,
       sign: authorizer && Boolean(record) && chainStatus === 1,
     };
@@ -556,8 +558,8 @@ function unresolvedRefund(task: MarketTask, entries: JudgedSubmission[], nominat
 
 /**
  * Freezes the final resolution. Judgment lane and agreements before @3: by the reviewer holding authority, with a reason;
- * under sponsor-choice it may select among eligible entries when no valid nomination stands. Objective lane: by either
- * appointed reviewer, mechanically: no selection, and the reason is not part of the canonical document.
+ * under sponsor-choice it may select among eligible entries when no valid nomination stands. Objective lane: also by the
+ * reviewer holding authority, but mechanically: no selection, and the reason is not part of the canonical document.
  */
 export function finalizeResolution(taskId: string, token: string, value: unknown) {
   const input = object(value);
@@ -568,8 +570,10 @@ export function finalizeResolution(taskId: string, token: string, value: unknown
     const objective = laneOf(task.policies) === "objective";
     const reason = objective && input.reason === undefined ? null : reasoning(input.reason);
     if (objective) {
+      // Freezing ends the evidence-correction stage, so it stays with the reviewer holding stage authority (the same
+      // rule as corrections and rulings); either reviewer may then sign the frozen resolution.
       const { stage } = await reviewClock(client, task, chain);
-      await authorizingRole(client, task, accounts, actor.id, stage);
+      await requireActiveReviewer(client, task, accounts, actor.id, stage);
       if (await readResolution(client, task.id)) throw conflict("The final resolution is already frozen.");
       if (selection) throw conflict("An objective-lane resolution follows the committed selection rule and cannot select a submission.");
       await baseline(client, task, true, stage);

@@ -67,20 +67,23 @@ describe.skipIf(!testDatabaseUrl)("policy set @3 on escrow generation 3", () => 
   afterAll(async () => { vi.unstubAllEnvs(); await chain.stop(); if (database) await poolFor(database).end(); });
   beforeEach(() => { chain.reset(); chain.useGeneration3(); });
 
-  it("objective lane: either reviewer freezes the same canonical resolution and may authorize it until the terminal deadline", async () => {
+  it("objective lane: the active reviewer freezes a reviewer-free resolution that either reviewer may authorize until the terminal deadline", async () => {
     const task = await competition();
     const submission = await enter(task.id, early);
     chain.at(task.challengeEnd + BigInt(10));
     const view = await reviewView(task.id, backup.session, true);
-    expect(view).toMatchObject({ lane: "objective", stage: "primary", activeReviewer: false, actions: { finalize: true, rule: false } });
-    // The backup freezes while the primary holds discretionary authority; no reason is needed and none enters the document.
-    await expect(attempt(() => finalizeResolution(task.id, backup.session, { selection: submission.id }))).rejects.toMatchObject({ status: 409 });
-    const { resolution, resolutionHash } = await finalizeResolution(task.id, backup.session, {});
+    expect(view).toMatchObject({ lane: "objective", stage: "primary", activeReviewer: false, actions: { finalize: false, correct: false, rule: false } });
+    // Freezing ends the correction stage, so the backup cannot freeze while the primary holds authority.
+    await expect(attempt(() => finalizeResolution(task.id, backup.session, {}))).rejects.toMatchObject({ status: 403 });
+    await expect(attempt(() => finalizeResolution(task.id, primary.session, { selection: submission.id }))).rejects.toMatchObject({ status: 409 });
+    // No reason is needed and none enters the document.
+    const { resolution, resolutionHash } = await finalizeResolution(task.id, primary.session, {});
     expect(resolution).toMatchObject({ version: 2, lane: "objective", selectionPolicy: "outcome-impact@1", decision: "pay", winner: submission.id,
       recipient: submission.payoutAddress, artifactHash: submission.bundleHash });
     expect(resolution).not.toHaveProperty("reviewerId");
     expect(resolution).not.toHaveProperty("reason");
     await expect(attempt(() => finalizeResolution(task.id, primary.session, {}))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/already frozen/) });
+    expect(await reviewView(task.id, backup.session, true)).toMatchObject({ actions: { finalize: false, sign: true } });
 
     // Both reviewers get the same typed data (domain version 3), valid until the terminal deadline.
     const byPrimary = await plan(task.id, primary.session);
@@ -153,7 +156,11 @@ describe.skipIf(!testDatabaseUrl)("policy set @3 on escrow generation 3", () => 
     const view = await reviewView(task.id, primary.session, true);
     expect(view.current).toMatchObject({ status: "pending" });
     expect(view.actions.finalize).toBe(true);
+    // In the backup stage the backup holds authority and freezes; the document is the same shape as the primary's.
+    chain.at(task.schedule.primaryEnd + BigInt(10));
+    await expect(attempt(() => finalizeResolution(task.id, primary.session, {}))).rejects.toMatchObject({ status: 403 });
     const { resolution } = await finalizeResolution(task.id, backup.session, {});
+    expect(resolution).not.toHaveProperty("reviewerId");
     expect(resolution).toMatchObject({ decision: "unresolved-refund", status: "unresolved", blocking: [first.id], winner: null, recipient: keys.sponsor.address.toLowerCase(), artifactHash: null });
     expect(resolution.candidates.find(item => item.id === second.id)).toMatchObject({ eligibility: "eligible" });
     const unsigned = await plan(task.id, primary.session);
