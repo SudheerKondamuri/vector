@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {VectorCompetitionEscrow} from "../src/VectorCompetitionEscrow.sol";
-import {CompetitionTestToken} from "./VectorCompetitionEscrow.t.sol";
+import {VectorCompetitionEscrow} from "../legacy/VectorCompetitionEscrowV2.sol";
+import {CompetitionTestToken} from "./VectorCompetitionEscrowV2.t.sol";
 
 interface VmLifecycle {
     function addr(uint256 key) external returns (address);
