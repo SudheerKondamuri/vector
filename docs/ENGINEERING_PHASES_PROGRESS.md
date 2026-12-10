@@ -46,9 +46,9 @@ Legend: done = implemented and verified with the tests named; partial = implemen
 
 | Milestone | Status | Notes |
 |---|---|---|
-| 3.1 Server-authoritative actions | todo | |
-| 3.2 REST and CLI | todo | |
-| 3.3 MCP adapter | todo | |
+| 3.1 Server-authoritative actions | done | Participant `actions` (reserve/submit/release with reason codes and deadlines) on `GET /discovery/:id`, alongside existing sponsor actions, review actions and settlement fallback availability. |
+| 3.2 REST and CLI | partial | CLI package now ships the sandbox runner/reporter (packaged `submission check` was missing the runner) and `vector-mcp`. Existing structured errors with `code`/`retryAfter` reused. |
+| 3.3 MCP adapter | done | `cli/mcp.ts`, unit tests (`tests/unit/mcp-adapter.test.ts`) and an end-to-end stdio stage in the local stack check. |
 | 3.4 Product experience | todo | |
 
 ### Phase 4: validation and completion

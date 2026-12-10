@@ -156,6 +156,8 @@ try {
     await verifyConcurrency({ ...context, proxies });
     await verifyPhase2({ ...context, tokenAddress });
     await verifyPolicies({ ...context, tokenAddress });
+    const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
+    await verifyMcp({ ...context, tokenAddress });
     if (mode === "--browser-check") {
       const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
       await verifyBrowser({ ...context, ...verified, password });

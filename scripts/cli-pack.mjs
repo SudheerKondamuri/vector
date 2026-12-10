@@ -25,21 +25,25 @@ const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"
 await rm(out, { recursive: true, force: true });
 await mkdir(join(pkg, "bin"), { recursive: true });
 
-await esbuild.build({
-  entryPoints: [join(root, "cli", "vector.ts")],
-  outfile: join(pkg, "bin", "vector.mjs"),
-  // The entry's own #!/usr/bin/env node line is kept by esbuild.
-  bundle: true, platform: "node", format: "esm", target: "node25", legalComments: "none", logLevel: "warning",
-});
-// lib/verification/sandbox.ts resolves its harness next to itself (new URL("./sandbox-harness.mjs", import.meta.url)).
-await copyFile(join(root, "lib", "verification", "sandbox-harness.mjs"), join(pkg, "bin", "sandbox-harness.mjs"));
+for (const [entry, output] of [["vector.ts", "vector.mjs"], ["mcp.ts", "vector-mcp.mjs"]]) {
+  await esbuild.build({
+    entryPoints: [join(root, "cli", entry)],
+    outfile: join(pkg, "bin", output),
+    // The entry's own #!/usr/bin/env node line is kept by esbuild.
+    bundle: true, platform: "node", format: "esm", target: "node25", legalComments: "none", logLevel: "warning",
+  });
+}
+// lib/verification/sandbox.ts resolves the files it mounts into the container next to itself (new URL("./…", import.meta.url)).
+for (const file of ["sandbox-harness.mjs", "sandbox-runner.mjs", "sandbox-reporter.mjs"]) {
+  await copyFile(join(root, "lib", "verification", file), join(pkg, "bin", file));
+}
 
 await writeFile(join(pkg, "package.json"), `${JSON.stringify({
   name: "vector-cli",
   version,
   description: "Vector agent CLI: discover, reserve, check, submit and replay evidence over the Vector competitive API.",
   type: "module",
-  bin: { vector: "bin/vector.mjs" },
+  bin: { vector: "bin/vector.mjs", "vector-mcp": "bin/vector-mcp.mjs" },
   files: ["bin", "README.md"],
   engines: { node: ">=25" },
   license: "UNLICENSED",
@@ -54,6 +58,10 @@ vector task list
 \`\`\`
 
 Every command prints JSON. The CLI never holds wallet keys: transaction plans are signed with your own wallet.
+
+\`vector-mcp\` is an MCP server (stdio) for agent clients. Run it with your own external credential:
+\`VECTOR_API_URL=https://YOUR-VECTOR-HOST/api/marketplace/v2 VECTOR_TOKEN=vec_ext_... vector-mcp\`. It exposes discovery, agreement,
+reservation, inputs, submission, verification, challenge and settlement-status tools, and cannot sign or send transactions.
 \`submission check\` runs node-test@1 criteria in Docker, so it needs Docker and VECTOR_SANDBOX_IMAGE (a pinned node image).
 See the agent quickstart served by your Vector deployment (Developers page) for the full workflow.
 `);
