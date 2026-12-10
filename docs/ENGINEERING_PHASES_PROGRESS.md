@@ -39,8 +39,8 @@ Legend: done = implemented and verified with the tests named; partial = implemen
 | 2.3 Reviewer authorization and recovery | done | Lanes and recovery turns in `lifecycle.ts`/`review.ts`/`settlement.ts`; boundary tests in `competitive-generation3.test.ts`. |
 | 2.4 Escrow generation 3 | done | `contracts/src/VectorCompetitionEscrow.sol` (v2 moved to `contracts/legacy/`), migration 017, `escrow-code.json` with 3 generations. |
 | 2.5 Chain reliability | done | Foundry invariant (conservation, one terminal outcome), domain version separation, lane binding check, legacy v1/v2 compatibility tests. |
-| 2.6 Sandbox hardening | todo | |
-| 2.7 gVisor evaluation | todo | |
+| 2.6 Sandbox hardening | done | Found and fixed a forgeable test summary (authenticated reporter, frozen test/assert exports, evaluator 1.1.0); adversarial container tests. See docs/HIDDEN_EVALUATION.md. |
+| 2.7 gVisor evaluation | blocked | `runsc` not installed; needs root and a Docker daemon change on the owner's host. No results fabricated. |
 
 ### Phase 3: agent integration and product
 

@@ -53,6 +53,26 @@ Sponsors upload an input with `X-Vector-Input-Visibility: hidden`. Only evaluati
 - **Integrity, not correctness.** A digest proves the material did not change. It does not prove the hidden tests are correct or fair.
 - **Container isolation.** It is not a hardware boundary (see `docs/SANDBOX_HARDENING.md` once Milestone 2.6 lands).
 
+## Result integrity (node-test@1, evaluator 1.1.0)
+
+Submitted code runs in the same Node process as the committed tests, so anything that process prints can be forged. Until evaluator 1.0.0 the harness read the counts from the TAP summary on stdout, and a failing submission could print `# pass 1` / `# fail 0` and exit with code 0 to be reported as passed. Since 1.1.0:
+
+- The counts come only from a trusted reporter (`lib/verification/sandbox-reporter.mjs`) that counts the test runner's own `test:pass`/`test:fail` events and ends with `VECTOR-RESULT <json> <hmac>`. The harness creates a 32-byte key per run, passes it to the runner on stdin and accepts only a line whose HMAC verifies. A forged line, a replayed one from another run, or a rewritten one is ignored; no verified line means the submission failed.
+- The runner arms the reporter and waits until node:test has invoked it before loading any test file, so submitted code cannot become the reporter's first (signing) invocation. Later invocations sign nothing.
+- The `node:test`, `node:assert` and `node:assert/strict` exports are frozen before tests load, so submitted code cannot replace `assert.equal` or `it` (including through `module.syncBuiltinESMExports`).
+- If the reporter never starts, the runner prints a signed setup-failure marker before any submitted code runs, and the result is an infrastructure error, not a participant failure.
+- Public and hidden tests both use this path.
+
+Tested against the real container in `tests/unit/verification-sandbox.test.ts`: forged summary with early exit and from an exit handler, assertion/test export swap, reporter replay with a fake event source, a forged result line, and a correct submission that floods its log.
+
+Not eliminated: code in the test process shares the tests' JavaScript realm. A submission can still return values crafted to satisfy weak assertions (for example `==` comparisons), observe the test inputs, or interfere with test-specific globals the committed tests rely on. Sponsors who need stronger guarantees should commit strict assertions or use an output-comparison criterion. Older schema 3 agreements committed to evaluator 1.0.0 no longer match this build's evaluator digest and become unresolved (infrastructure) rather than being evaluated by different code; none exist outside disposable local stacks.
+
+## Sandbox controls
+
+Every node-test@1 run uses `docker run` with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--user=65534:65534`, `--pids-limit=64`, `--memory=384m` (no swap), `--cpus=1`, `--ulimit=nofile=128:128`, size-limited `nosuid,nodev` tmpfs work and `noexec` tmp directories, `--pull=never` with an image pinned by digest, only `TZ` in the environment, and `--rm` (an outer timeout force-removes the container). Inside, the test process runs under the Node permission model (reads only `/work/src/*` and the two trusted entry files, no writes, child processes, workers, addons or inspector), a 192 MiB heap, a committed wall-clock limit and a 64 KiB output cap. Host output is capped at 256 KiB. Adversarial tests cover network, writes, outside reads, child processes, time and memory exhaustion, heap snapshots, hidden-test access, environment secrets and non-root identity.
+
+**gVisor (milestone 2.7): not evaluated.** `runsc` is not installed on the development host, and installing it requires root and a Docker daemon configuration change, which is outside what this work may do on the owner's machine. No benchmark was run and none is reported. The runner keeps one boundary (`ISOLATION_FLAGS` plus `--runtime` is the only change needed), so an operator can evaluate it with `docker run --runtime=runsc` once installed.
+
 ## Replay
 
 `vector evidence replay-competitive` checks the receipt's evaluator against its own build (`evaluator-package.json`). It refuses a different evaluator unless `--allow-evaluator-difference` is given, and the result then reports `evaluator.matches: false`.
