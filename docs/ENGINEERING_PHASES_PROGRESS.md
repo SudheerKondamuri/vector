@@ -49,17 +49,32 @@ Legend: done = implemented and verified with the tests named; partial = implemen
 | 3.1 Server-authoritative actions | done | Participant `actions` (reserve/submit/release with reason codes and deadlines) on `GET /discovery/:id`, alongside existing sponsor actions, review actions and settlement fallback availability. |
 | 3.2 REST and CLI | partial | CLI package now ships the sandbox runner/reporter (packaged `submission check` was missing the runner) and `vector-mcp`. Existing structured errors with `code`/`retryAfter` reused. |
 | 3.3 MCP adapter | done | `cli/mcp.ts`, unit tests (`tests/unit/mcp-adapter.test.ts`) and an end-to-end stdio stage in the local stack check. |
-| 3.4 Product experience | todo | |
+| 3.4 Product experience | partial | Functional states only: recovery stages, unresolved-verification refund, objective-lane freeze/sign wording, generation-neutral timeout labels. Visual redesign is out of scope (the owner is designing the UI separately). |
 
 ### Phase 4: validation and completion
 
 | Milestone | Status | Notes |
 |---|---|---|
-| 4.1 Regression | todo | |
-| 4.2 End-to-end agents | todo | |
-| 4.3 Base Sepolia readiness | todo | Deployment needs owner RPC, testnet key, go-ahead. |
-| 4.4 Security review | todo | |
-| 4.5 Documentation | todo | |
+| 4.1 Regression | done | Results below (2026-12-10, Node v26.8.1). |
+| 4.2 End-to-end agents | partial | Deterministic clients only: the local stack check (16 stages, real app/worker/PostgreSQL/Anvil/sandbox, MCP over stdio, Chromium). No real AI agent was run in this phase (cost); the last real-agent run is recorded in docs/MVP_DEMONSTRATION.md and predates policy set @3. |
+| 4.3 Base Sepolia readiness | partial | Generation 3 deploy + `--check` verified on a local Anvil simulating chain 84532 with a 6-decimal test token (VERSION, token, runtime code). Not deployed: needs owner RPC, testnet-only key and go-ahead. |
+| 4.4 Security review | done | Self-review plus automated commit reviews; fixed: objective-lane freeze authority, forgeable node-test@1 summary, reporter key theft, foreign tests, setup-marker forgery, prototype pollution of the signed body. Residual risks in docs/HIDDEN_EVALUATION.md. |
+| 4.5 Documentation | done | Architecture (generation 3, trust limits), runbook, decision memo (@3), policies progress, API (actions), agent quickstart (MCP), hidden evaluation (result integrity, sandbox controls, gVisor). |
+
+## Phase 4 results (2026-12-10, Node v26.8.1)
+
+| Command | Result |
+|---|---|
+| `npm run check` (with the PostgreSQL test databases) | 668 passed, 0 skipped |
+| `npm run test:competitive` | 264 passed, coverage gate met (all files 91.05% statements) |
+| `forge test --root contracts` | 62 passed (8 suites, incl. generation 3 invariant); cache file restored |
+| `npx playwright test` (JSON storage) | 8 passed, 2 skipped (the PostgreSQL-only spec) |
+| `npx playwright test` (PostgreSQL, documented procedure) | 8 passed, 2 skipped (the JSON-only spec) |
+| `node scripts/competitive-local.mjs --browser-check` | all 16 stages verified, including MCP and the browser journey at 390/768/1440 px |
+| `npm run build`, `escrow-code --check`, `evaluator-digest --check`, `npm run cli:pack` | pass |
+| Generation 3 deploy + `--check` on local 84532 simulation | pass |
+
+Screenshots: `docs/screenshots/engineering-phases/` (taken before the timeout-label wording fix, so `review.png` still says "Reviewer-timeout fallback refund").
 
 ## Decisions
 
