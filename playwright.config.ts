@@ -59,7 +59,7 @@ export default defineConfig({
     url: baseURL,
     env: { VECTOR_DATA_DIR: dataDirectory, VECTOR_STORAGE: m2Database ? "postgres" : "json", ...(m2Database ? { DATABASE_URL: m2Database,
       // A fixture local profile so agreements can be committed; this suite never funds, so no chain is contacted.
-      VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ id: "local-competitive", version: 2, chainId: 31337,
+      VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ id: "local-competitive", version: 3, chainId: 31337,
         contractAddress: "0x00000000000000000000000000000000000c0de1", tokenAddress: "0x00000000000000000000000000000000000c0de2" }) } : {}), VECTOR_ALLOW_JSON_TEST_STORAGE: "true", VECTOR_E2E_MODE: "true",
       // Explicit, so a developer's .env.local (which `next start` loads) cannot change the origin the tests send.
       VECTOR_APP_ORIGIN: baseURL, SESSION_SECRET: "e2e-only-session-secret-please-do-not-use" },
