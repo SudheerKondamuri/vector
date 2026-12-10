@@ -86,7 +86,7 @@ describe("competitive configuration report", () => {
   });
 
   it("checks the RPC against the registered profile's chain and refuses retired deployment-wide reservation limits", async () => {
-    const profile = (id: string, chainId: number) => JSON.stringify({ id, version: 2, chainId, contractAddress: `0x${"1".repeat(40)}`, tokenAddress: `0x${"2".repeat(40)}` });
+    const profile = (id: string, chainId: number) => JSON.stringify({ id, version: 3, chainId, contractAddress: `0x${"1".repeat(40)}`, tokenAddress: `0x${"2".repeat(40)}` });
     const base = { DATABASE_URL: "postgresql://localhost/vector" };
     const sepolia = { ...base, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("base-sepolia-competitive", 84532), VECTOR_COMPETITIVE_RPC_URL: "https://sepolia.base.example/key-abc" };
     expect(configurationReport(sepolia)).toMatchObject({ ok: true });

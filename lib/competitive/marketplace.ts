@@ -3,8 +3,9 @@ import { encodeFunctionData, erc20Abi, type Address } from "viem";
 import type { PoolClient } from "pg";
 import { authorize, hasReviewerGrant } from "./identity.ts";
 import { PilotError } from "../platform/errors.ts";
-import { participationLimits, registeredProfile, type Participation } from "./policies.ts";
-import { chainTimes, competitionAbi, competitionRpc, fundingKey, fundingRecord, marketColumns, settlementEnabled, marketTables, type MarketTask } from "./funding.ts";
+import { laneOf, participationLimits, registeredProfile, type Participation } from "./policies.ts";
+import { chainTimes, competitionAbi, competitionAbiV3, competitionRpc, fundingKey, fundingRecord, LANE_CODES, marketColumns, settlementEnabled, marketTables, type MarketTask } from "./funding.ts";
+import { contractGeneration } from "./contracts.ts";
 import { chainTransaction, transaction, type TaskChain } from "./service.ts";
 import { chainAdmission, database } from "./admission.ts";
 import { inspectTasks, settleObservations, type ChainView, type Observation } from "./observation.ts";
@@ -121,14 +122,20 @@ export function planFunding(id: string, token: string) {
     }
     return { escrowKey, chainId: task.profile.chainId, from: sponsor,
       approval: allowance >= amount ? null : { to: asset, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [contract, amount] }) },
-      funding: { to: contract, data: encodeFunctionData({ abi: competitionAbi, functionName: "fund", args: [
-        `0x${task.digest}`, amount, primaryWallet, backupWallet, submissionEnd, reviewSeconds, challengeSeconds,
-      ] }) },
+      funding: { to: contract, data: fundingCall(task, [`0x${task.digest}`, amount, primaryWallet as Address, backupWallet as Address, submissionEnd, reviewSeconds, challengeSeconds]) },
     };
   });
 }
 
-const chainLabels = ["awaiting-confirmation", "confirmed", "paid", "refunded", "timeout-refunded"] as const;
+/** The escrow `fund` call of the agreement's generation; generation 3 also binds the committed lane. */
+function fundingCall(task: MarketTask, args: readonly [`0x${string}`, bigint, Address, Address, bigint, bigint, bigint]) {
+  if (contractGeneration(task.profile).generation !== 3) return encodeFunctionData({ abi: competitionAbi, functionName: "fund", args });
+  const lane = laneOf(task.policies);
+  if (!lane) throw new PilotError(409, "This agreement has no committed settlement lane for escrow generation 3.");
+  return encodeFunctionData({ abi: competitionAbiV3, functionName: "fund", args: [...args, LANE_CODES[lane]] });
+}
+
+const chainLabels = ["awaiting-confirmation", "confirmed", "paid", "refunded", "timeout-refunded", "unresolved-refunded"] as const;
 
 export function fundingStatus(id: string, token: string) {
   return chainTransaction(token, { taskId: id, readOnly: true }, async (client, actor, _accounts, chain) => {
@@ -269,8 +276,28 @@ export function discoverTask(id: string, token: string) {
     if (!open(task, await chain.observe(client, task))) throw notFound();
     const reservation = await activeReservation(client, id, actor.id);
     const projected = await projection(client, task);
-    return { task: projected, reservation, eligibility: await reservationEligibility(client, task, actor.id, reservation, projected.availableSlots) };
+    const eligibility = await reservationEligibility(client, task, actor.id, reservation, projected.availableSlots);
+    return { task: projected, reservation, eligibility, actions: participantActions(task, reservation, eligibility) };
   });
+}
+
+/** A server decision on one action: whether it is allowed now, a stable reason code when not, and its deadline. */
+export type ActionDecision = { allowed: boolean; reason: string | null; deadline?: string; retryAfter?: number };
+
+/**
+ * The caller's next participant actions on an open task, from the same state the mutations check. Advisory only:
+ * `reserveSlot`, `releaseReservation` and submission upload re-check everything under their locks.
+ */
+export function participantActions(task: MarketTask, reservation: Reservation | null, eligibility: ReservationEligibility) {
+  const deadline = task.draft.submissionDeadline!;
+  const active = reservation?.state === "active";
+  const holdsUntil = active ? new Date(Math.min(reservation!.expiresAt.getTime(), Date.parse(deadline))).toISOString() : undefined;
+  const blocked = eligibility.role !== "participant" ? eligibility.reason : reservation?.state === "consumed" ? "submitted" : "no-reservation";
+  return {
+    reserve: { allowed: eligibility.canReserve, reason: eligibility.reason, deadline, ...(eligibility.retryAfter ? { retryAfter: eligibility.retryAfter } : {}) } satisfies ActionDecision,
+    submit: (active ? { allowed: true, reason: null, deadline: holdsUntil } : { allowed: false, reason: blocked }) satisfies ActionDecision,
+    release: (active ? { allowed: true, reason: null, deadline: holdsUntil } : { allowed: false, reason: blocked }) satisfies ActionDecision,
+  };
 }
 
 /** The caller's relation to a task: the sponsor, an appointed reviewer, or a potential participant. */
@@ -396,7 +423,7 @@ export function participationInput(taskId: string, token: string, inputId?: stri
     await requireOpen(client, task, chain);
     if (inputId) {
       const { rows: [file] } = await client.query<{ name: string; content: Buffer; digest: string }>(`SELECT name, content, digest
-        FROM vector_competitive_inputs WHERE task_id = $1 AND id = $2`, [taskId, inputId]);
+        FROM vector_competitive_inputs WHERE task_id = $1 AND id = $2 AND visibility = 'public'`, [taskId, inputId]);
       if (!file) throw notFound();
       return { file };
     }

@@ -59,7 +59,23 @@ The worker runs `reconcileChain` each pass, and any party to a task can request 
 
 ## Settlement: authorization, execution and fallback
 
-The escrow (`contracts/src/VectorCompetitionEscrow.sol`, `VERSION` `vector-competition-escrow/2`) can be deployed only on chains 31337 and 84532. The constructor reverts elsewhere. Its timeline after the challenge window closes (`challengeEnd`) has no overlap and no gap:
+The current escrow (`contracts/src/VectorCompetitionEscrow.sol`, `VERSION` `vector-competition-escrow/3`, policy set `vector-mvp-provisional@3`) can be deployed only on chains 31337 and 84532. The constructor reverts elsewhere. Generation 2 (`contracts/legacy/VectorCompetitionEscrowV2.sol`) and generation 1 stay registered so agreements funded on them settle under their original rules (table below the generation 3 one).
+
+**Generation 3.** `fund` binds a settlement lane next to the reviewers: `1` objective (selection is not sponsor-choice and no criterion is `sponsor-review@1`) or `2` judgment. The app derives the lane from the committed manifest (`settlementLane`) and does not recognize an escrow funded with a different lane. After `challengeEnd` (cE), with no overlap and no gap:
+
+| Chain time | Objective lane may sign | Judgment lane may sign |
+|---|---|---|
+| cE to cE+24h | either reviewer (freezing: primary) | primary |
+| cE+24h to cE+48h | either reviewer | backup |
+| cE+48h to cE+84h (recovery) | either reviewer | primary |
+| cE+84h to cE+120h (recovery) | either reviewer | backup |
+| from cE+120h | `refundAfterAuthorizationTimeout(id)` only, by anyone, paying only the sponsor (status 4) | same |
+
+`settle` outcomes: `1` pay (recipient is the winner's committed payout wallet), `2` no-winner refund (status 3), `3` unresolved-verification refund (status 5 `UnresolvedRefunded`). For 2 and 3 the recipient must be the sponsor and the artifact hash zero. The EIP-712 domain version is `"3"`, so a generation 2 signature cannot be replayed here. Paid and every refund status are final: one terminal outcome per escrow, enforced by the contract and checked by a Foundry invariant (conservation of the deposited reward, no second terminal transition).
+
+**What the contract enforces, and what it does not.** On chain: who may sign at each moment, the exact token, amount, recipient rules, task and manifest binding, signature expiry, replay protection and the terminal deadline. Off chain only: which outcome is correct. In the app, freezing the resolution (which ends evidence corrections) always stays with the reviewer holding stage authority, so the other reviewer cannot pre-empt a correction; only signing the frozen resolution is open to both. On chain, in the objective lane both reviewers can sign any outcome during the whole period; the app offers each of them only the mechanically frozen resolution (a version 2 resolution document with no reviewer or reason, so its digest is the same whoever freezes it), but a reviewer who builds a different signature outside the app is limited only by being one of the two appointed keys. In the judgment lane exactly one reviewer holds authority at a time, so two conflicting discretionary signatures cannot both be live. A signature made late in one turn becomes executable again in its signer's recovery turn. If neither reviewer signs by cE+120h, the sponsor is refunded and a valid entrant is not paid: the policy improves liveness but cannot guarantee payment when every trusted authority is unavailable. This is disclosed in the agreement's fallback `limitations`.
+
+**Generation 2 (historical).** After `challengeEnd`:
 
 | Chain time | Accepted |
 |---|---|
@@ -77,8 +93,9 @@ The owner approved U-1, U-2, U-8 and P2-7 on 2026-12-05 as provisional MVP polic
 
 | Decision | Policy ID |
 |---|---|
-| U-2 settlement authority | `reviewer-signature@1` |
-| U-1 terminal fallback | `sponsor-refund-after-reviewer-timeout@1` |
+| U-2 settlement authority | `reviewer-signature@1` (sets @1, @2); `reviewer-authorization-lanes@1` (set @3) |
+| U-1 terminal fallback | `sponsor-refund-after-reviewer-timeout@1` (sets @1, @2); `sponsor-refund-after-authorization-timeout@1` (set @3) |
+| Selection with unresolved entries | `unresolved-blocks@1` (implicit, sets @1, @2); `outcome-impact@1` (set @3) |
 | P2-7 verification correction | `reviewer-evidence-correction@1` |
 | U-8 participation | `per-task-reservation-limits@1` |
 
@@ -86,7 +103,7 @@ The owner approved U-1, U-2, U-8 and P2-7 on 2026-12-05 as provisional MVP polic
 
 **Adding a future policy version.** Add a new versioned ID and a new set ID next to the existing ones, and make `policiesOf` and its callers recognise both. This was done once: `vector-mvp-provisional@2` replaced `per-task-reservation-limits@1` with `per-task-reservation-terms@2` (adds `reservationSeconds`); `POLICY_SETS` lists both, and `participationLimits` gives `@1` agreements their original 30 minutes. Do not edit an existing ID. Agreements committed under `@1` keep `@1` behaviour, because their manifest bytes are sealed and their hash is bound on chain. A change to the contract's rules, such as decentralized authorization or automation that calls `settle`, also needs a new contract `VERSION` and a new settlement profile version. Neither is implemented.
 
-**Settlement profile registry.** `SETTLEMENT_PROFILES` lists the profiles this build can settle: `local-competitive` v2 (chain 31337, 2 confirmations) and `base-sepolia-competitive` v2 (84532, 10 confirmations). Both carry the contract-version-2 rule texts. `VECTOR_COMPETITIVE_SETTLEMENT_PROFILE` supplies only the deployment `{id, version, chainId, contractAddress, tokenAddress}` and must name a registered profile. The disclosed rule texts come from the registry, not the environment. A committed profile whose rule texts differ from the registry's, including every profile v1 manifest committed before this change, is not settleable by this build and fails closed. The RPC must be `https`, or `http` on loopback. Chain 31337 requires loopback. Funding status and the funding plan return the task's `chainId`, and the workspace checks the wallet's chain against it before signing.
+**Settlement profile registry.** `SETTLEMENT_PROFILES` lists the profiles new agreements commit to: `local-competitive` v3 (chain 31337, 2 confirmations) and `base-sepolia-competitive` v3 (84532, 10 confirmations), both on escrow generation 3. `LEGACY_SETTLEMENT_PROFILES` keeps v2 (generation 2) and local v1 (generation 1) settleable for agreements committed to them; they are never offered for new commitments. `VECTOR_COMPETITIVE_SETTLEMENT_PROFILE` supplies only the deployment `{id, version, chainId, contractAddress, tokenAddress}` and must name a registered profile. The disclosed rule texts come from the registry, not the environment. A committed profile whose rule texts differ from the registry's, including every profile v1 manifest committed before this change, is not settleable by this build and fails closed. The RPC must be `https`, or `http` on loopback. Chain 31337 requires loopback. Funding status and the funding plan return the task's `chainId`, and the workspace checks the wallet's chain against it before signing.
 
 ## Legacy surfaces
 

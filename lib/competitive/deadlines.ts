@@ -11,7 +11,8 @@ import type { PoolClient } from "pg";
 import { poolFor } from "../platform/database.ts";
 import type { AgreementDraft } from "./types.ts";
 import { notify } from "./notifications.ts";
-import { stageAt } from "./lifecycle.ts";
+import { authorityOf, stageAt } from "./lifecycle.ts";
+import { committedDraft } from "./funding.ts";
 
 type Row = { id: string; ownerId: string; draft: AgreementDraft; now: string; operators: string[]; pendingSponsor: number; disputes: number };
 
@@ -22,7 +23,7 @@ export async function sweepDeadlines(database = process.env.DATABASE_URL, atSeco
   let emitted = 0;
   try {
     await client.query("BEGIN");
-    const { rows } = await client.query<Row>(`SELECT t.id, t.owner_id AS "ownerId", t.draft, coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint)::text AS now,
+    const { rows } = await client.query<Row>(`SELECT t.id, t.owner_id AS "ownerId", ${committedDraft()} AS draft, coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint)::text AS now,
         coalesce((SELECT array_agg(s.operator_id) FROM vector_competitive_submissions s WHERE s.task_id = t.id), '{}') AS operators,
         (SELECT count(*)::int FROM vector_competitive_submissions s CROSS JOIN LATERAL jsonb_array_elements(t.draft->'criteria') c
           WHERE s.task_id = t.id AND c->>'method' = 'sponsor-review@1'
@@ -49,12 +50,20 @@ async function sweepTask(client: PoolClient, task: Row) {
   if (stage !== "submission" && task.operators.length) {
     events.push({ ...base, kind: "sponsor-review-open", subject: "sponsor-review", recipients: [task.ownerId], detail: { submissions: task.operators.length } });
   }
-  if (["challenge", "primary", "backup", "unresolved"].includes(stage)) {
+  const reviewing = authorityOf(stage) !== null || stage === "unresolved";
+  if (stage === "challenge" || reviewing) {
     if (task.pendingSponsor > 0) events.push({ ...base, kind: "sponsor-review-overdue", subject: "sponsor-review", recipients: [task.ownerId, primary], detail: { pendingAssessments: task.pendingSponsor } });
     events.push({ ...base, kind: "challenge-window-open", subject: "challenge", recipients: task.operators });
   }
-  if (["primary", "backup", "unresolved"].includes(stage)) events.push({ ...base, kind: "review-window-open", subject: "primary", recipients: [primary], detail: { disputes: task.disputes } });
-  if (["backup", "unresolved"].includes(stage)) events.push({ ...base, kind: "review-escalated-backup", subject: "backup", recipients: [backup, task.ownerId] });
+  if (reviewing) events.push({ ...base, kind: "review-window-open", subject: "primary", recipients: [primary], detail: { disputes: task.disputes } });
+  if (reviewing && stage !== "primary") events.push({ ...base, kind: "review-escalated-backup", subject: "backup", recipients: [backup, task.ownerId] });
+  // Recovery period (escrow generation 3): both reviewers and the sponsor learn that the authorization period ended unsettled.
+  if (stage === "recovery-primary" || stage === "recovery-backup" || (stage === "unresolved" && task.draft.recoveryHours)) {
+    events.push({ ...base, kind: "review-window-open", subject: "recovery-primary", recipients: [primary, backup, task.ownerId], detail: { recovery: true } });
+  }
+  if (stage === "recovery-backup" || (stage === "unresolved" && task.draft.recoveryHours)) {
+    events.push({ ...base, kind: "review-escalated-backup", subject: "recovery-backup", recipients: [backup, task.ownerId], detail: { recovery: true } });
+  }
   if (stage === "unresolved") events.push({ ...base, kind: "resolution-overdue", subject: "unresolved", recipients: [task.ownerId, primary, backup, ...task.operators] });
   for (const event of events) await notify(client, event);
   return events.length;

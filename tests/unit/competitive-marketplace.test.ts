@@ -7,11 +7,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { decodeFunctionData, erc20Abi, type Hex } from "viem";
-import { chainTimes, competitionAbi, fundingKey } from "../../lib/competitive/funding";
+import { chainTimes, competitionAbi, competitionAbiV3, fundingKey } from "../../lib/competitive/funding";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "../../lib/competitive/marketplace";
 import { poolFor } from "../../lib/platform/database";
 import { appoint, disposableSchema, fixtureProfile, fixtureWallet, person, seedPeople, seedTask, testDatabaseUrl, type SeedOptions } from "../support/pg-fixture";
-import { mirrorEscrow, StubChain, stubContract, stubProfile, stubToken } from "../support/stub-chain";
+import { mirrorEscrow, StubChain, stubContract, stubProfile, stubProfileV3, stubToken } from "../support/stub-chain";
 
 const deliverables = [{ name: "answer.json", format: "json" }];
 const automatic = [{ id: "shape", method: "artifact-format@1", deliverable: "answer.json" }];
@@ -183,6 +183,14 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       expect(view.task.availableSlots).toBe(1);
       expect(view.reservation).toMatchObject({ id: reservation.id, state: "active" });
       expect(view.eligibility).toMatchObject({ canReserve: false, reason: "reserved" });
+      // The same view derives the caller's next actions with stable reason codes and deadlines.
+      expect(view.actions).toEqual({
+        reserve: { allowed: false, reason: "reserved", deadline: task.draft.submissionDeadline },
+        submit: { allowed: true, reason: null, deadline: new Date(reservation.expiresAt).toISOString() },
+        release: { allowed: true, reason: null, deadline: new Date(reservation.expiresAt).toISOString() },
+      });
+      expect((await discoverTask(task.id, sponsor.session)).actions).toMatchObject({ reserve: { allowed: false, reason: "sponsor" }, submit: { allowed: false, reason: "sponsor" } });
+      expect((await discoverTask(task.id, outsider.session)).actions).toMatchObject({ submit: { allowed: false, reason: "no-reservation" }, release: { allowed: false, reason: "no-reservation" } });
     });
 
     it("holds a reservation for the duration committed in the agreement, still capped at the submission deadline", async () => {
@@ -362,7 +370,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
     it("plans the exact approval and funding transactions only for the sponsor, once both reviewers accepted", async () => {
       vi.stubEnv("VECTOR_COMPETITIVE_SCAN_LOOKBACK", "40");
       const task = await unfunded();
-      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: true, chainId: 31337, label: "Local Anvil (disposable)" });
+      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: true, chainId: 31337, label: "Local Anvil (disposable), escrow generation 2" });
       for (const who of [outsider, primary, a]) {
         await expect(fundingStatus(task.id, who.session)).rejects.toMatchObject({ status: 404 });
         await expect(planFunding(task.id, who.session)).rejects.toMatchObject({ status: 404 });
@@ -401,10 +409,30 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       expect((await pool.query("SELECT count(*)::int AS n FROM vector_competitive_funding WHERE task_id = $1", [task.id])).rows[0].n).toBe(1);
       await expect(pool.query("UPDATE vector_competitive_funding SET sponsor = $2 WHERE task_id = $1", [task.id, fixtureWallet(outsider.id)])).rejects.toThrow();
 
-      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "awaiting-confirmation", escrowKey: plan.escrowKey, enabled: true, chainId: 31337, label: "Local Anvil (disposable)" });
+      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "awaiting-confirmation", escrowKey: plan.escrowKey, enabled: true, chainId: 31337, label: "Local Anvil (disposable), escrow generation 2" });
       await mirrorEscrow(chain, pool, task);
-      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "confirmed", escrowKey: plan.escrowKey, enabled: true, chainId: 31337, label: "Local Anvil (disposable)" });
+      expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "confirmed", escrowKey: plan.escrowKey, enabled: true, chainId: 31337, label: "Local Anvil (disposable), escrow generation 2" });
       await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/already recorded/) });
+    });
+
+    it("binds the committed lane in the generation 3 funding call, and refuses a generation 3 agreement without one", async () => {
+      chain.useGeneration3();
+      await link(funder.id);
+      const fund = async (options: Partial<SeedOptions>) => {
+        const task = await unfunded({ profile: stubProfileV3, ...options });
+        await appoint(pool, task.id, primary.id);
+        await appoint(pool, task.id, backup.id);
+        return task;
+      };
+      for (const [selection, lane] of [[{ method: "first-valid" }, 1], [{ method: "sponsor-choice", rules: "Clearest answer." }, 2]] as const) {
+        const task = await fund({ selection });
+        expect(await fundingStatus(task.id, funder.session)).toMatchObject({ status: "awaiting-funding", label: "Local Anvil (disposable)" });
+        const call = decodeFunctionData({ abi: competitionAbiV3, data: (await planFunding(task.id, funder.session)).funding.data });
+        expect(call.functionName).toBe("fund");
+        expect((call.args as readonly unknown[])[7]).toBe(lane);
+      }
+      const unpoliced = await fund({ policies: null });
+      await expect(planFunding(unpoliced.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no committed settlement lane/) });
     });
 
     it("refuses funding without reviewer grants, after the deadline, without an enabled deployment or when the chain is unavailable", async () => {
@@ -432,7 +460,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
 
       vi.stubEnv("VECTOR_COMPETITIVE_RPC_URL", undefined);
       try {
-        expect(await fundingStatus(late.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: false, chainId: 31337, label: "Local Anvil (disposable)" });
+        expect(await fundingStatus(late.id, funder.session)).toEqual({ status: "awaiting-funding", enabled: false, chainId: 31337, label: "Local Anvil (disposable), escrow generation 2" });
         await expect(planFunding(late.id, funder.session)).rejects.toMatchObject({ status: 503 });
       } finally { vi.stubEnv("VECTOR_COMPETITIVE_RPC_URL", chain.url); }
     });

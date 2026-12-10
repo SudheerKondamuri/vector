@@ -25,8 +25,8 @@ import { configurationReport } from "../lib/competitive/config.ts";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SOURCE = "src/VectorCompetitionEscrow.sol";
 const ARTIFACT = "contracts/out/VectorCompetitionEscrow.sol/VectorCompetitionEscrow.json";
-const CONTRACT_VERSION = "vector-competition-escrow/2";
-const PROFILE_VERSION = 2;
+const CONTRACT_VERSION = "vector-competition-escrow/3";
+const PROFILE_VERSION = 3;
 /** Circle's USDC on Base Sepolia (https://developers.circle.com/stablecoins/usdc-contract-addresses). */
 const BASE_SEPOLIA_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
 const ALLOWED_CHAINS = new Set([31337, 84532]);

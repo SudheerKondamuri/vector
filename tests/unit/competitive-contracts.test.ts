@@ -28,10 +28,12 @@ function deployedRuntime(source: string, token: string) {
 }
 
 describe("escrow contract identity", () => {
-  const v2 = deployedRuntime("src/VectorCompetitionEscrow.sol", TOKEN);
+  const v3 = deployedRuntime("src/VectorCompetitionEscrow.sol", TOKEN);
+  const v2 = deployedRuntime("legacy/VectorCompetitionEscrowV2.sol", TOKEN);
   const v1 = deployedRuntime("legacy/VectorCompetitionEscrowV1.sol", TOKEN);
 
   it("accepts each generation's compiled runtime constructed with the configured token", () => {
+    expect(escrowCodeMatches(3, v3, TOKEN)).toBe(true);
     expect(escrowCodeMatches(2, v2, TOKEN)).toBe(true);
     expect(escrowCodeMatches(1, v1, TOKEN)).toBe(true);
     expect(escrowCodeMatches(2, v2, TOKEN.toLowerCase())).toBe(true);
@@ -40,6 +42,9 @@ describe("escrow contract identity", () => {
   it("refuses another generation, another token, altered code and non-code", () => {
     expect(escrowCodeMatches(1, v2, TOKEN)).toBe(false);
     expect(escrowCodeMatches(2, v1, TOKEN)).toBe(false);
+    expect(escrowCodeMatches(3, v2, TOKEN)).toBe(false);
+    expect(escrowCodeMatches(2, v3, TOKEN)).toBe(false);
+    expect(escrowCodeMatches(3, v3, OTHER)).toBe(false);
     expect(escrowCodeMatches(2, v2, OTHER)).toBe(false);
     const body = stripMetadata(v2);
     const flipped = body.slice(0, 200) + (body[200] === "0" ? "1" : "0") + body.slice(201);
@@ -50,9 +55,9 @@ describe("escrow contract identity", () => {
   });
 
   it("ignores only the metadata trailer, so a build with other source paths still matches", () => {
-    const body = stripMetadata(v2);
     const metadata = "a2646970667358221220" + "11".repeat(32) + "64736f6c634300081e0033";
-    expect(escrowCodeMatches(2, `0x${body}${metadata}`, TOKEN)).toBe(true);
+    expect(escrowCodeMatches(2, `0x${stripMetadata(v2)}${metadata}`, TOKEN)).toBe(true);
+    expect(escrowCodeMatches(3, `0x${stripMetadata(v3)}${metadata}`, TOKEN)).toBe(true);
   });
 
   it("keeps lib/competitive/escrow-code.json in step with the contract sources", () => {
@@ -66,38 +71,51 @@ describe("escrow contract identity", () => {
     for (const { start, length } of Object.values(artifact.deployedBytecode.immutableReferences ?? {}).flat() as { start: number; length: number }[]) {
       code = code.slice(0, start * 2) + slot + code.slice((start + length) * 2);
     }
-    expect(escrowCodeMatches(2, `0x${code}`, TOKEN)).toBe(true);
+    expect(escrowCodeMatches(3, `0x${code}`, TOKEN)).toBe(true);
   });
 });
 
 describe("agreement compatibility across contract generations", () => {
   const key = `0x${"ab".repeat(32)}` as const;
-  const recovery = parseAbi(["function recoverUnresolved(bytes32 id)", "function refundAfterReviewerTimeout(bytes32 id)"]);
+  const recovery = parseAbi(["function recoverUnresolved(bytes32 id)", "function refundAfterReviewerTimeout(bytes32 id)", "function refundAfterAuthorizationTimeout(bytes32 id)"]);
 
-  it("keeps generation-1 agreements settleable with their committed rules", () => {
-    const legacy = LEGACY_SETTLEMENT_PROFILES[0];
-    expect(registeredProfile(legacy)).toEqual(legacy);
-    expect(settlementEnabled(legacy)).toBe(true);
-    expect(settlementEnabled({ ...legacy, escalationRule: "edited" })).toBe(false);
-    expect(contractGeneration(legacy)).toBe(CONTRACT_GENERATIONS[1]);
+  it("keeps generation-1 and generation-2 agreements settleable with their committed rules", () => {
+    for (const [version, generation] of [[1, CONTRACT_GENERATIONS[1]], [2, CONTRACT_GENERATIONS[2]]] as const) {
+      const legacy = LEGACY_SETTLEMENT_PROFILES.find(item => item.version === version)!;
+      expect(registeredProfile(legacy)).toEqual(legacy);
+      expect(settlementEnabled(legacy)).toBe(true);
+      expect(settlementEnabled({ ...legacy, escalationRule: "edited" })).toBe(false);
+      // A legacy profile never gains a recovery period.
+      expect(settlementEnabled({ ...legacy, recoveryHours: 72 })).toBe(false);
+      expect(contractGeneration(legacy)).toBe(generation);
+    }
+    const current = SETTLEMENT_PROFILES[0];
+    expect(settlementEnabled(current)).toBe(true);
+    expect(settlementEnabled({ ...current, recoveryHours: 1 })).toBe(false);
+    expect(contractGeneration(current)).toBe(CONTRACT_GENERATIONS[3]);
   });
 
   it("uses each agreement's own terminal recovery and timing", () => {
     const v1 = fallbackTransaction({ version: 1, contractAddress: TOKEN }, key);
     const v2 = fallbackTransaction({ version: 2, contractAddress: TOKEN }, key);
+    const v3 = fallbackTransaction({ version: 3, contractAddress: TOKEN }, key);
     expect(decodeFunctionData({ abi: recovery, data: v1.data as `0x${string}` }).functionName).toBe("recoverUnresolved");
     expect(decodeFunctionData({ abi: recovery, data: v2.data as `0x${string}` }).functionName).toBe("refundAfterReviewerTimeout");
+    expect(decodeFunctionData({ abi: recovery, data: v3.data as `0x${string}` }).functionName).toBe("refundAfterAuthorizationTimeout");
     expect(CONTRACT_GENERATIONS[1].fallbackDelay).toBe(BigInt(32 * 86_400));
     expect(CONTRACT_GENERATIONS[2].fallbackDelay).toBe(BigInt(2 * 86_400));
-    expect(() => contractGeneration({ version: 3 })).toThrow();
+    expect(CONTRACT_GENERATIONS[3].fallbackDelay).toBe(BigInt(5 * 86_400));
+    expect([1, 2, 3].map(version => contractGeneration({ version }).domainVersion)).toEqual(["1", "1", "3"]);
+    expect(() => contractGeneration({ version: 4 })).toThrow();
   });
 
   it("never lets a deployment commit new agreements against a legacy profile", () => {
-    const legacy = LEGACY_SETTLEMENT_PROFILES[0];
-    expect(deployableProfile(legacy)).toBeNull();
-    expect(deployableProfile(SETTLEMENT_PROFILES[0])).not.toBeNull();
     const setting = (profile: { id: string; version: number; chainId: number }) => JSON.stringify({ ...profile, contractAddress: OTHER, tokenAddress: TOKEN });
-    expect(() => settlementProfile(setting({ id: legacy.id, version: legacy.version, chainId: legacy.chainId }))).toThrow(/invalid/);
-    expect(settlementProfile(setting({ id: "local-competitive", version: 2, chainId: 31337 }))?.id).toBe("local-competitive");
+    for (const legacy of LEGACY_SETTLEMENT_PROFILES) {
+      expect(deployableProfile(legacy)).toBeNull();
+      expect(() => settlementProfile(setting({ id: legacy.id, version: legacy.version, chainId: legacy.chainId }))).toThrow(/invalid/);
+    }
+    expect(deployableProfile(SETTLEMENT_PROFILES[0])).not.toBeNull();
+    expect(settlementProfile(setting({ id: "local-competitive", version: 3, chainId: 31337 }))).toMatchObject({ id: "local-competitive", version: 3, recoveryHours: 72 });
   });
 });

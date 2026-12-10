@@ -1,10 +1,10 @@
 import { createPublicClient, encodeAbiParameters, http, keccak256, parseAbi, type Address, type Hex } from "viem";
 import { baseSepolia, foundry } from "viem/chains";
 import { PilotError } from "../platform/errors.ts";
-import { settlementProfile } from "./validation.ts";
-import { registeredProfile, SETTLEMENT_PROFILES, type Policies } from "./policies.ts";
+import { LEGACY_SETTLEMENT_PROFILES, registeredProfile, SETTLEMENT_PROFILES, type Policies } from "./policies.ts";
 import type { AgreementDraft } from "./types.ts";
 
+/** Generations 1 and 2. Events and `settle` are shared with generation 3; `fund`, `getEscrow` and the fallback differ. */
 export const competitionAbi = parseAbi([
   "struct Escrow { address sponsor; bytes32 manifest; uint128 reward; address primary; address backup; uint64 submissionEnd; uint64 challengeEnd; uint8 status; }",
   "struct Resolution { bytes32 escrowId; bytes32 resolutionHash; bytes32 artifactHash; address recipient; uint8 outcome; }",
@@ -18,15 +18,35 @@ export const competitionAbi = parseAbi([
   "event Settled(bytes32 indexed escrowId, uint8 status, address recipient, bytes32 resolutionHash, bytes32 artifactHash)",
 ]);
 
-/** The disclosed fields of the local profile (tests and the local launcher add the contract and token addresses). */
-const { label: _label, confirmations: _confirmations, ...localRules } = SETTLEMENT_PROFILES[0];
-export const testPolicy = localRules;
+/** Generation 3: the lane (1 objective, 2 judgment) is bound at funding and returned by getEscrow. */
+export const competitionAbiV3 = parseAbi([
+  "struct Escrow { address sponsor; bytes32 manifest; uint128 reward; address primary; address backup; uint64 submissionEnd; uint64 challengeEnd; uint8 lane; uint8 status; }",
+  "struct Resolution { bytes32 escrowId; bytes32 resolutionHash; bytes32 artifactHash; address recipient; uint8 outcome; }",
+  "function token() view returns (address)",
+  "function fund(bytes32 manifest, uint128 reward, address primary, address backup, uint64 submissionEnd, uint64 reviewSeconds, uint64 challengeSeconds, uint8 lane) returns (bytes32)",
+  "function getEscrow(bytes32 id) view returns (Escrow)",
+  "function settle(Resolution decision, uint8 v, bytes32 r, bytes32 s)",
+  "function refundAfterAuthorizationTimeout(bytes32 id)",
+  "function VERSION() view returns (string)",
+  "event Funded(bytes32 indexed escrowId, address indexed sponsor, bytes32 indexed manifest, uint128 reward)",
+  "event Settled(bytes32 indexed escrowId, uint8 status, address recipient, bytes32 resolutionHash, bytes32 artifactHash)",
+]);
 
-/** Whether this build can settle under a committed profile: registered, with exactly the disclosed rule texts. */
-export function settlementEnabled(profile: { id: string; version: number; chainId: number; payoutRule?: string; refundRule?: string; escalationRule?: string }) {
+/** The on-chain lane code of a committed lane. */
+export const LANE_CODES = { objective: 1, judgment: 2 } as const;
+
+/** The disclosed fields of the local generation 2 profile (tests and the local launcher add the contract and token addresses). */
+const { label: _label, confirmations: _confirmations, ...localRules } = LEGACY_SETTLEMENT_PROFILES.find(item => item.id === "local-competitive" && item.version === 2)!;
+export const testPolicy = localRules;
+/** The disclosed fields of the current local profile (escrow generation 3). */
+const { label: _labelV3, confirmations: _confirmationsV3, ...localRulesV3 } = SETTLEMENT_PROFILES[0];
+export const testPolicyV3 = localRulesV3;
+
+/** Whether this build can settle under a committed profile: registered, with exactly the disclosed rule texts and schedule. */
+export function settlementEnabled(profile: { id: string; version: number; chainId: number; payoutRule?: string; refundRule?: string; escalationRule?: string; recoveryHours?: number }) {
   const registered = registeredProfile(profile);
   return Boolean(registered && registered.payoutRule === profile.payoutRule && registered.refundRule === profile.refundRule
-    && registered.escalationRule === profile.escalationRule);
+    && registered.escalationRule === profile.escalationRule && ("recoveryHours" in registered ? registered.recoveryHours : undefined) === profile.recoveryHours);
 }
 
 /** The deployment setting (VECTOR_COMPETITIVE_SETTLEMENT_PROFILE) for a registered profile at the given addresses. */
@@ -38,7 +58,9 @@ export function fundingKey(wallet: Address, digest: string): Hex {
   return keccak256(encodeAbiParameters([{ type: "address" }, { type: "bytes32" }], [wallet, `0x${digest}`]));
 }
 
-export type Profile = NonNullable<ReturnType<typeof settlementProfile>>;
+/** A settlement profile as committed in a manifest: current (generation 3) or legacy. */
+export interface Profile { id: string; version: number; chainId: number; label?: string; contractAddress: string; tokenAddress: string;
+  payoutRule: string; refundRule: string; escalationRule: string; recoveryHours?: number }
 export interface FundingRecord {
   sponsor: Address;
   primary: Address;
@@ -61,7 +83,14 @@ export interface MarketTask {
   escrowKey: Hex | null;
 }
 
-export const marketColumns = `t.id, t.owner_id AS "ownerId", t.draft, m.digest, t.state,
+/**
+ * A committed task's schedule terms as one draft object: the stored draft plus `recoveryHours` from the committed settlement
+ * profile, when it has one. `t` is the task alias; the manifest is looked up by task ID.
+ */
+export const committedDraft = (t = "t") => `(${t}.draft || coalesce((SELECT jsonb_build_object('recoveryHours', convert_from(mx.content, 'UTF8')::jsonb->'settlement'->'recoveryHours')
+  FROM vector_competitive_manifests mx WHERE mx.task_id = ${t}.id AND convert_from(mx.content, 'UTF8')::jsonb->'settlement' ? 'recoveryHours'), '{}'::jsonb))`;
+
+export const marketColumns = `t.id, t.owner_id AS "ownerId", ${committedDraft()} AS draft, m.digest, t.state,
   convert_from(m.content, 'UTF8')::jsonb->'settlement' AS profile, convert_from(m.content, 'UTF8')::jsonb->'policies' AS policies,
   f.sponsor, f.primary_wallet AS "primary", f.backup_wallet AS backup, f.escrow_key AS "escrowKey"`;
 export const marketTables = `vector_competitive_tasks t JOIN vector_competitive_manifests m ON m.task_id = t.id

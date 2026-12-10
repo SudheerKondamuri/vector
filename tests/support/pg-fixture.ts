@@ -9,6 +9,8 @@ import { join } from "node:path";
 import pg from "pg";
 import { keccak256, toHex } from "viem";
 import { agreementPolicies } from "../../lib/competitive/policies";
+import { buildCommitment } from "../../lib/competitive/commitment";
+import { sandboxProfile } from "../../lib/verification/profile";
 import { canonicalJson, sha256 } from "../../lib/vector/canonical";
 import { poolFor } from "../../lib/pilot-server/store";
 
@@ -43,7 +45,9 @@ export interface SeedOptions {
   deliverables: { name: string; format: string }[];
   criteria: { id: string; method: string; deliverable: string; description?: string; config?: unknown }[];
   selection?: Record<string, unknown>;
-  inputs?: { name: string; format: string; content: string }[];
+  inputs?: { name: string; format: string; content: string; visibility?: "public" | "hidden" }[];
+  /** Seal manifest schema 3 with the verification commitment (lib/competitive/commitment.ts) instead of schema 2. */
+  schema?: 2 | 3;
   deadline?: string; reviewHours?: number; challengeHours?: number; capacity?: number;
   /** Settlement profile sealed into the manifest (defaults to an inert fixture profile with no enabled deployment). */
   profile?: Record<string, unknown>;
@@ -70,14 +74,20 @@ export async function seedTask(pool: pg.Pool, options: SeedOptions) {
     selection: options.selection ?? { method: "first-valid" }, ...(options.participation ? { participation: options.participation } : {}) };
   await pool.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3)", [id, owner, JSON.stringify(draft)]);
   for (const input of options.inputs ?? []) {
-    await pool.query("INSERT INTO vector_competitive_inputs (id, task_id, name, format, content) VALUES ($1,$2,$3,$4,$5)", [randomUUID(), id, input.name, input.format, Buffer.from(input.content)]);
+    await pool.query("INSERT INTO vector_competitive_inputs (id, task_id, name, format, content, visibility) VALUES ($1,$2,$3,$4,$5,$6)",
+      [randomUUID(), id, input.name, input.format, Buffer.from(input.content), input.visibility ?? "public"]);
   }
-  const { rows: inputs } = await pool.query(`SELECT id, name, format, size_bytes AS "sizeBytes", digest AS sha256 FROM vector_competitive_inputs WHERE task_id = $1 ORDER BY name COLLATE "C"`, [id]);
+  const schema3 = options.schema === 3;
+  const { rows: inputs } = await pool.query(`SELECT id, name, format, size_bytes AS "sizeBytes", digest AS sha256${schema3 ? ", visibility" : ""} FROM vector_competitive_inputs WHERE task_id = $1 ORDER BY name COLLATE "C"`, [id]);
   const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = draft as typeof draft & { participation?: unknown };
-  const manifest = canonicalJson({ schemaVersion: 2, taskId: id, sponsorId: owner, ...agreement, inputs,
+  const verification = schema3 ? buildCommitment(draft.criteria as Parameters<typeof buildCommitment>[0], inputs, sandboxProfile(),
+    name => options.inputs?.find(item => item.name === name)?.content) : undefined;
+  const manifest = canonicalJson({ schemaVersion: schema3 ? 3 : 2, taskId: id, sponsorId: owner, ...agreement, inputs,
     selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
     review: { reviewHours, challengeHours, primaryReviewerId, backupReviewerId }, settlement: options.profile ?? fixtureProfile,
-    ...(options.policies === null ? {} : { policies: agreementPolicies(draft as Parameters<typeof agreementPolicies>[0]) }) });
+    ...(verification ? { verification } : {}),
+    // Policies follow the profile's generation: @3 for a version 3 profile, the historical @2 otherwise.
+    ...(options.policies === null ? {} : { policies: agreementPolicies(draft as Parameters<typeof agreementPolicies>[0], (options.profile ?? fixtureProfile) as { version: number }) }) });
   await pool.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest)]);
   if (options.unfunded) return { id, draft, manifestHash: sha256(manifest) };
   const wallets = options.wallets ?? { sponsor: wallet(`${id}:sponsor`), primary: wallet(`${id}:primary`), backup: wallet(`${id}:backup`) };

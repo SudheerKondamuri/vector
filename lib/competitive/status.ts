@@ -5,7 +5,7 @@
  * recorded (`clock: "server"`); chain-checked views pass the confirmed chain timestamp (`clock: "chain"`).
  */
 import { PilotError } from "../platform/errors.ts";
-import { deriveLifecycle, formatAmount, type LifecycleInput } from "./lifecycle.ts";
+import { deriveLifecycle, formatAmount, type Decision, type LifecycleInput } from "./lifecycle.ts";
 import type { AgreementDraft } from "./types.ts";
 
 export function tokenDisplay(source = process.env.VECTOR_COMPETITIVE_TOKEN_DISPLAY) {
@@ -22,19 +22,24 @@ export function tokenDisplay(source = process.env.VECTOR_COMPETITIVE_TOKEN_DISPL
 export const lifecycleColumns = `(SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) AS "escrowStatus",
   EXISTS (SELECT FROM vector_competitive_funding fx WHERE fx.task_id = t.id) AS "fundingPlanned",
   (SELECT convert_from(r.content, 'UTF8')::jsonb->>'decision' FROM vector_competitive_resolutions r WHERE r.task_id = t.id) AS "resolutionDecision",
+  (SELECT (convert_from(mr.content, 'UTF8')::jsonb->'settlement'->>'recoveryHours')::integer FROM vector_competitive_manifests mr WHERE mr.task_id = t.id) AS "recoveryHours",
   extract(epoch FROM statement_timestamp())::bigint::text AS "serverNow",
   (SELECT (c.head_timestamp + floor(extract(epoch FROM statement_timestamp() - c.observed_at)))::bigint::text FROM vector_competitive_chain_clock c
     WHERE c.observed_at > statement_timestamp() - interval '10 minutes' AND c.chain_id = (SELECT (convert_from(mc.content, 'UTF8')::jsonb->'settlement'->>'chainId')::integer
       FROM vector_competitive_manifests mc WHERE mc.task_id = t.id)) AS "observedChainNow"`;
 
 export type LifecycleRow = { state: LifecycleInput["state"]; draft: AgreementDraft; escrowStatus: number | null; fundingPlanned: boolean; resolutionDecision: string | null; serverNow: string;
+  /** The committed settlement profile's recovery period (escrow generation 3); null otherwise. */
+  recoveryHours?: number | null;
   /** The task chain's last recorded head time projected to now; null when none was recorded in the last 10 minutes. */
   observedChainNow?: string | null };
 
 export function lifecycleOf(row: LifecycleRow, chainNow?: bigint) {
   const { symbol, decimals } = tokenDisplay();
-  const lifecycle = deriveLifecycle({ state: row.state, draft: row.draft, escrowStatus: row.escrowStatus, fundingPlanned: row.fundingPlanned,
-    resolution: row.resolutionDecision === "pay" || row.resolutionDecision === "refund" ? row.resolutionDecision : null,
+  const draft = row.recoveryHours ? { ...row.draft, recoveryHours: row.recoveryHours } : row.draft;
+  const decisions: Decision[] = ["pay", "refund", "unresolved-refund"];
+  const lifecycle = deriveLifecycle({ state: row.state, draft, escrowStatus: row.escrowStatus, fundingPlanned: row.fundingPlanned,
+    resolution: decisions.includes(row.resolutionDecision as Decision) ? row.resolutionDecision as Decision : null,
     now: chainNow ?? BigInt(row.observedChainNow ?? row.serverNow),
     clock: chainNow !== undefined ? "chain" : row.observedChainNow ? "observed-chain" : "server" });
   const reward = row.draft.rewardAtomic ? { atomic: row.draft.rewardAtomic, display: formatAmount(row.draft.rewardAtomic, decimals, symbol), symbol, decimals } : null;
@@ -47,7 +52,7 @@ export function sponsorActions(phase: string) {
     edit: phase === "draft", commit: phase === "draft",
     fund: phase === "awaiting-funding" || phase === "funding-unconfirmed",
     abandon: phase === "awaiting-funding" || phase === "funding-lapsed",
-    review: ["sponsor-review", "challenge", "primary-review", "backup-review", "resolution-overdue", "resolved", "paid", "refunded", "timeout-refunded"].includes(phase),
+    review: ["sponsor-review", "challenge", "primary-review", "backup-review", "recovery-review", "resolution-overdue", "resolved", "paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(phase),
     submissions: !["draft", "awaiting-funding", "funding-unconfirmed", "funding-lapsed", "abandoned"].includes(phase),
   };
 }

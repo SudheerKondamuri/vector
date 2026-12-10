@@ -1,0 +1,55 @@
+{
+  "id": "vector-evaluators",
+  "version": "1.1.0",
+  "digest": "047e1a0dab69db9b26e22da0cdbda993146dc7c9e6063afcca9195424b986be0",
+  "files": [
+    {
+      "path": "lib/platform/canonical.ts",
+      "sha256": "60cace71e33850d30593d8f2b2aedfe0fe8ec89edcc3faed0491cb7f5b300f86"
+    },
+    {
+      "path": "lib/verification/adapters.ts",
+      "sha256": "ba16034c091772fd76ccaaf2fe65e868315bb08ee40d3de84e438cfb92c32e1d"
+    },
+    {
+      "path": "lib/verification/csv.ts",
+      "sha256": "50fc048d68969b2ac88cb18ba971ad7aa863579f3c53640f3d940ca094a67546"
+    },
+    {
+      "path": "lib/verification/engine.ts",
+      "sha256": "0ddedae7e3944c32357eb4c02799abb5ce6b1546cfc07a06291d364f149da0e8"
+    },
+    {
+      "path": "lib/verification/json-schema.ts",
+      "sha256": "2b670d165ae005af6db88ccf66d257666485320b1e52b824e53cc278cde6d4b2"
+    },
+    {
+      "path": "lib/verification/methods.ts",
+      "sha256": "67459050a8b92baa1d02d8fdcaf875da97d7f86665741e9a7dccfe2a3ad07aca"
+    },
+    {
+      "path": "lib/verification/patch.ts",
+      "sha256": "89216a69b0c3432514d90a43c1f3e27a264d71dc627a81e7e005e34d043504aa"
+    },
+    {
+      "path": "lib/verification/sandbox-harness.mjs",
+      "sha256": "6ea74605d4a730c1654ca379825cfeb338a85caf07b229567bbd620613728ae6"
+    },
+    {
+      "path": "lib/verification/sandbox-reporter.mjs",
+      "sha256": "a5e1ec83fee62435b1829c3ad607cac2a32422b54369ebb19dbe805b5c0f42d4"
+    },
+    {
+      "path": "lib/verification/sandbox-runner.mjs",
+      "sha256": "163c7ef90131bd17cf2037ad23bef04ab813ea15b90306bc64e658326adb2fae"
+    },
+    {
+      "path": "lib/verification/sandbox.ts",
+      "sha256": "85667ac2fe668fb18fd36bdb764fed1619b821ce2afef71bf64f598a04671cc1"
+    },
+    {
+      "path": "worker/competitive-evaluate.ts",
+      "sha256": "706e20c772d79909ff0bf03d62b0e9def63e20149a53a57780de8ae0baf5190c"
+    }
+  ]
+}

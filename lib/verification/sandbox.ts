@@ -12,7 +12,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { AdapterResult, NodeTestConfig } from "./adapters.ts";
-import type { SandboxProfile } from "./profile.ts";
+import { SANDBOX_LIMITS, type SandboxProfile } from "./profile.ts";
 
 export type SandboxOutcome =
   | { kind: "result"; result: AdapterResult; logs: string[] }
@@ -23,6 +23,8 @@ export const ISOLATION_FLAGS = ["--pull=never", "--network=none", "--cap-drop=AL
   "--tmpfs=/work:rw,nosuid,nodev,size=32m,mode=1777", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=8m"] as const;
 
 const harness = fileURLToPath(new URL("./sandbox-harness.mjs", import.meta.url));
+const runner = fileURLToPath(new URL("./sandbox-runner.mjs", import.meta.url));
+const reporter = fileURLToPath(new URL("./sandbox-reporter.mjs", import.meta.url));
 const dockerEnv = () => ({ NODE_ENV: "production", ...Object.fromEntries(["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR"]
   .filter(key => process.env[key]).map(key => [key, process.env[key]!])) }) as NodeJS.ProcessEnv;
 
@@ -50,21 +52,25 @@ export async function sandboxPreflight(profile: SandboxProfile) {
 
 const clean = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ");
 
-export async function runNodeTests(profile: SandboxProfile | null, files: Map<string, string>, config: NodeTestConfig): Promise<SandboxOutcome> {
+export async function runNodeTests(profile: SandboxProfile | null, files: Map<string, string>, config: NodeTestConfig, hidden?: Map<string, string>): Promise<SandboxOutcome> {
   if (!profile) return { kind: "infrastructure", code: "sandbox-unavailable", message: "This deployment has no execution sandbox configured. An operator must configure VECTOR_VERIFICATION_SANDBOX and VECTOR_SANDBOX_IMAGE, then retry verification." };
   const preflight = await sandboxPreflight(profile);
   if (preflight) return { kind: "infrastructure", code: "sandbox-unavailable", message: `${preflight} An operator must load ${profile.image.split("@")[0]} at the pinned digest, then retry verification.` };
   const name = `vector-verify-${randomUUID()}`;
-  const payload = JSON.stringify({ files: Object.fromEntries(files), tests: config.tests, timeoutMs: config.timeoutSeconds * 1000 });
+  const payload = JSON.stringify({ files: Object.fromEntries(files), tests: config.tests, timeoutMs: config.timeoutSeconds * 1000, ...(config.loopback ? { loopback: true } : {}),
+    ...(hidden?.size ? { hidden: Object.fromEntries(hidden) } : {}) });
   const args = ["run", "--rm", "-i", `--name=${name}`, ...ISOLATION_FLAGS, "--env=TZ=UTC", "--workdir=/work", "--entrypoint=node",
-    `--mount=type=bind,source=${harness},target=/vector/harness.mjs,readonly`, profile.image, "/vector/harness.mjs"];
+    `--mount=type=bind,source=${harness},target=/vector/harness.mjs,readonly`, `--mount=type=bind,source=${runner},target=/vector/runner.mjs,readonly`,
+    `--mount=type=bind,source=${reporter},target=/vector/reporter.mjs,readonly`,
+    profile.image, "/vector/harness.mjs"];
   const run = await docker(args, payload, config.timeoutSeconds * 1000 + 30_000);
   if (run.timedOut) {
     await docker(["rm", "-f", name], null, 15_000);
     return { kind: "infrastructure", code: "sandbox-timeout", message: "The sandbox did not return within its outer time limit. The container was removed. Retry verification; if it repeats, check worker host load." };
   }
   let report: { outcome: string; code: number | null; signal: string | null; tests: number | null; pass: number | null; fail: number | null;
-    cancelled: number | null; skipped: number | null; failures: string[]; tail: string; truncated: boolean; message?: string };
+    cancelled: number | null; skipped: number | null; failures: string[]; tail: string; truncated: boolean; message?: string;
+    loaded?: boolean; missing?: string[]; foreign?: number | null };
   try { report = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? ""); }
   catch {
     return { kind: "infrastructure", code: run.code === 125 || run.code === null ? "sandbox-failed" : "invalid-sandbox-output",
@@ -75,11 +81,19 @@ export async function runNodeTests(profile: SandboxProfile | null, files: Map<st
     ...clean(report.tail).split("\n").slice(-40)];
   const details = { tests: report.tests, passed: report.pass, failed: report.fail, cancelled: report.cancelled, skipped: report.skipped, failures: report.failures };
   if (report.outcome === "time-limit") {
-    return { kind: "result", logs, result: { status: "failed", summary: `The committed tests did not finish within the committed ${config.timeoutSeconds} s limit.`, metric: report.pass ?? 0, details } };
+    return { kind: "result", logs, result: { status: "failed", cause: "resource-limit", summary: `The committed tests did not finish within the committed ${config.timeoutSeconds} s limit.`, metric: report.pass ?? 0, details } };
   }
-  const passed = report.code === 0 && report.fail === 0 && (report.cancelled ?? 0) === 0 && (report.pass ?? 0) > 0;
+  // Killed by the memory limit (V8 heap abort or the container's OOM kill): the submission exceeded a sandbox limit.
+  if (report.signal === "SIGKILL" || report.signal === "SIGABRT" || report.code === 134 || report.code === 137) {
+    return { kind: "result", logs, result: { status: "failed", cause: "resource-limit", summary: `The test process was stopped by a sandbox resource limit (${report.signal ?? `exit ${report.code}`}): memory ${SANDBOX_LIMITS.memoryMiB} MiB, heap ${SANDBOX_LIMITS.heapMiB} MiB, ${SANDBOX_LIMITS.pids} processes.`, metric: report.pass ?? 0, details } };
+  }
+  // Every committed test file must have loaded and produced a result; tests declared elsewhere never count.
+  const complete = report.loaded === true && (report.missing ?? []).length === 0;
+  const passed = complete && report.code === 0 && report.fail === 0 && (report.cancelled ?? 0) === 0 && (report.pass ?? 0) > 0;
   if (passed) return { kind: "result", logs, result: { status: "passed", summary: `All ${report.pass} committed test(s) passed in the isolated sandbox.`, metric: report.pass!, details } };
   const why = report.tests === null ? `the test process ended (exit ${report.code ?? report.signal}) before reporting results`
+    : !report.loaded ? "the committed test files did not finish loading"
+    : (report.missing ?? []).length ? `no results from committed test file(s) ${report.missing!.join(", ")}`
     : `${report.fail ?? 0} of ${report.tests} committed test(s) failed${report.cancelled ? `, ${report.cancelled} cancelled` : ""}`;
   return { kind: "result", logs, result: { status: "failed", summary: `The committed tests did not pass: ${why}.`, metric: report.pass ?? 0, details } };
 }

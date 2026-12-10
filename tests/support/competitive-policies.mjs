@@ -97,7 +97,8 @@ export async function verifyPolicies(context) {
     process.stdout.write("Policies P2-7 and U-2 verified: re-execution with the original receipt kept, unrecoverable verification left unresolved, reviewer signature recorded and executed by the winner.\n");
   }
 
-  // U-1: nobody settles. A stale authorization is refused on chain; the timeout refund opens exactly at the backup end.
+  // U-1 (policy set @3, escrow generation 3): nobody executes. The objective-lane authorization stays live through the
+  // 72-hour recovery period; after the terminal deadline it is refused on chain and only the timeout refund remains.
   {
     const { task, accept, end } = await fundedTask(terms("Reviewer nonresponse"));
     const entry = await enter(task, accept, a, [["answer.json", "[3]"]]);
@@ -108,9 +109,11 @@ export async function verifyPolicies(context) {
     const endpoint = `/settlements/${task.id}`;
     const { typedData } = await request(`${endpoint}/plan`, primary, {});
     const { transaction: stale } = await request(`${endpoint}/plan`, primary, { signature: await primary.key.signTypedData(typedData) });
-    await advance(challengeEnd + 2 * DAY - 5);
-    assert.equal((await request(`${endpoint}/fallback`, a, {}, 409)).code, "fallback-not-available");
     await advance(challengeEnd + 2 * DAY + 1);
+    assert.equal((await request(endpoint, sponsor)).authorization?.stage, "primary", "the authorization remains executable in the recovery period");
+    await advance(challengeEnd + 5 * DAY - 5);
+    assert.equal((await request(`${endpoint}/fallback`, a, {}, 409)).code, "fallback-not-available");
+    await advance(challengeEnd + 5 * DAY + 1);
     await assert.rejects(a.client.sendTransaction(stale), "an authorization past its stage is refused by the contract");
     const status = await request(endpoint, sponsor);
     assert.equal(status.authorization, null);
@@ -124,6 +127,6 @@ export async function verifyPolicies(context) {
     assert.equal((await request(`${endpoint}/reconcile`, a, {})).status, "timeout-refunded");
     assert.equal((await request(`${endpoint}/fallback`, a, {}, 409)).code, "already-settled");
     await assert.rejects(b.client.sendTransaction(plan.transaction), "a second refund is refused by the contract");
-    process.stdout.write("Policies U-1 verified: early refund refused, stale authorization refused on chain, timeout refund broadcast by an unrelated account and paid only to the sponsor, duplicate refused.\n");
+    process.stdout.write("Policies U-1 verified: authorization live through recovery, early refund refused, expired authorization refused on chain, timeout refund broadcast by an unrelated account and paid only to the sponsor, duplicate refused.\n");
   }
 }

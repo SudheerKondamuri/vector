@@ -4,16 +4,39 @@
  * independent replay from an evidence bundle.
  */
 import { createHash } from "node:crypto";
-import { adapter, ARTIFACT_FORMATS, artifactText, runPureAdapter, type ArtifactFormat, type CriterionStatus, type NodeTestConfig } from "./adapters.ts";
+import { adapter, ARTIFACT_FORMATS, artifactText, EvaluatorMaterialError, runPureAdapter, type ArtifactFormat, type CriterionStatus, type NodeTestConfig } from "./adapters.ts";
 import { applyPatch, parsePatch } from "./patch.ts";
 import type { SandboxProfile } from "./profile.ts";
 
 export interface CommittedCriterion { id: string; method: string; deliverable: string; config?: unknown }
-export interface EncodedFile { name: string; format: ArtifactFormat; sha256: string; base64: string }
+export interface EncodedFile { name: string; format: ArtifactFormat; sha256: string; base64: string; visibility?: "public" | "hidden" }
+
+/**
+ * Why a criterion did not pass. PASS, FAIL and UNRESOLVED stay distinct: a `failed` status carries only the
+ * participant's own causes (`participant-invalid`, `resource-limit` for a committed limit), while every other cause
+ * comes with `execution-error` (unresolved) and is never counted against the submission.
+ */
+export const FAILURE_CAUSES = ["participant-invalid", "resource-limit", "missing-artifact", "infrastructure", "resource-exhaustion",
+  "environment-defect", "adapter-defect", "evaluator-config-defect", "replay-mismatch", "nondeterminism", "unknown"] as const;
+export type FailureCause = typeof FAILURE_CAUSES[number];
+/** Causes that may accompany a `failed` status. Any other cause leaves the criterion unresolved. */
+export const PARTICIPANT_CAUSES: readonly FailureCause[] = ["participant-invalid", "resource-limit", "missing-artifact"];
+
+/** Cause of an infrastructure code reported by the worker, the sandbox or the bounded evaluator process. */
+export function causeOfCode(code: string | null | undefined): FailureCause {
+  switch (code) {
+    case "sandbox-unavailable": case "sandbox-failed": case "invalid-sandbox-output": case "verifier-crashed": case "invalid-verifier-output": case "input-integrity": case "worker-crashed": return "infrastructure";
+    case "sandbox-timeout": case "verifier-timeout": return "resource-exhaustion";
+    case "sandbox-misconfigured": case "evaluator-mismatch": case "environment-mismatch": return "environment-defect";
+    case "adapter-defect": return "adapter-defect";
+    case "evaluator-material": return "evaluator-config-defect";
+    default: return "unknown";
+  }
+}
 export interface EvaluationInput { criteria: CommittedCriterion[]; artifacts: EncodedFile[]; inputs?: EncodedFile[] }
 export interface CriterionResult {
   criterion: string; method: string; artifactHash?: string; status: CriterionStatus; summary?: string;
-  metric?: number; details?: Record<string, unknown>; code?: string;
+  metric?: number; details?: Record<string, unknown>; code?: string; cause?: FailureCause;
 }
 
 const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
@@ -63,12 +86,21 @@ export function evaluatePure({ criteria, artifacts, inputs }: EvaluationInput): 
     const base = { criterion: criterion.id, method: criterion.method, artifactHash: file.sha256 };
     if (criterion.method === "sponsor-review@1") return { ...base, status: "pending-human-review", summary: "This criterion requires an accountable human assessment." };
     if (needsSandbox(criterion.method)) return { ...base, status: "not-evaluated" };
-    return { ...base, ...runPureAdapter(criterion.method, file.format, file.bytes, criterion.config, criterionInputs(criterion, committed)) };
+    try {
+      const result: CriterionResult = { ...base, ...runPureAdapter(criterion.method, file.format, file.bytes, criterion.config, criterionInputs(criterion, committed)) };
+      if (result.status === "failed") result.cause = "participant-invalid";
+      return result;
+    } catch (error) {
+      // Defective committed material or a programming error in the adapter: unresolved, never the participant's failure.
+      const code = error instanceof EvaluatorMaterialError ? "evaluator-material" : "adapter-defect";
+      return { ...base, status: "execution-error", code, cause: causeOfCode(code), summary: (error as Error).message.slice(0, 300) };
+    }
   });
 }
 
-export type SandboxRunner = (profile: SandboxProfile | null, files: Map<string, string>, config: NodeTestConfig) =>
-  Promise<{ kind: "result"; result: { status: "passed" | "failed" | "inconclusive"; summary: string; metric?: number; details?: Record<string, unknown> }; logs: string[] }
+/** `hidden` holds committed test files that must never be written where submitted code can read them. */
+export type SandboxRunner = (profile: SandboxProfile | null, files: Map<string, string>, config: NodeTestConfig, hidden?: Map<string, string>) =>
+  Promise<{ kind: "result"; result: { status: "passed" | "failed" | "inconclusive"; summary: string; metric?: number; details?: Record<string, unknown>; cause?: FailureCause }; logs: string[] }
     | { kind: "infrastructure"; code: string; message: string }>;
 
 /** Prepares the patched tree for an execution criterion. A patch problem is the submission's own deterministic failure. */
@@ -95,15 +127,18 @@ export async function evaluateSubmission(input: EvaluationInput, pure: Criterion
     try {
       tree = preparePatchedTree(artifactText(file.bytes), config, criterionInputs(criterion, committed));
     } catch (error) {
-      results.push({ ...base, status: "failed", summary: `The patch could not be prepared for testing: ${(error as Error).message.slice(0, 300)}` });
+      results.push({ ...base, status: "failed", cause: "participant-invalid", summary: `The patch could not be prepared for testing: ${(error as Error).message.slice(0, 300)}` });
       continue;
     }
-    const outcome = await runner(profile, tree, config);
+    // Hidden committed tests travel separately and never reach the sandbox's disk (see sandbox-harness.mjs).
+    const hidden = new Map<string, string>();
+    for (const name of config.tests) if (committed.get(name)?.visibility === "hidden") { hidden.set(name, tree.get(name)!); tree.delete(name); }
+    const outcome = await runner(profile, tree, config, hidden.size ? hidden : undefined);
     if (outcome.kind === "infrastructure") {
-      results.push({ ...base, status: "execution-error", code: outcome.code, summary: outcome.message });
+      results.push({ ...base, status: "execution-error", code: outcome.code, cause: causeOfCode(outcome.code), summary: outcome.message });
       logs.push(`${criterion.id}: ${outcome.code}: ${outcome.message}`);
     } else {
-      results.push({ ...base, ...outcome.result });
+      results.push({ ...base, ...(outcome.result.status === "failed" ? { cause: "participant-invalid" as const } : {}), ...outcome.result });
       logs.push(...outcome.logs.map(line => `${criterion.id}: ${line}`));
     }
   }

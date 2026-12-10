@@ -13,15 +13,24 @@ import { PilotError } from "../platform/errors.ts";
 import { stageBoundaries } from "./lifecycle.ts";
 import type { AgreementDraft } from "./types.ts";
 
-/** The policy set sealed into new commitments. */
-export const POLICY_SET = "vector-mvp-provisional@2";
+/** The policy set sealed into new commitments (with settlement profiles of version 3, escrow generation 3). */
+export const POLICY_SET = "vector-mvp-provisional@3";
+/** The policy set of agreements on escrow generation 2 (committed 2026-12-09 to 2026-12-10). */
+export const LEGACY_POLICY_SET = "vector-mvp-provisional@2";
 /**
  * Policy sets this build honours. `@1` (committed 2026-12-05 to 2026-12-09) differs from `@2` only in participation:
  * `per-task-reservation-limits@1` has a fixed 30-minute reservation, `per-task-reservation-terms@2` commits the duration.
+ * `@3` replaces settlement, fallback and selection (see agreementPolicies); correction and participation are unchanged.
  */
-export const POLICY_SETS = ["vector-mvp-provisional@1", POLICY_SET] as const;
+export const POLICY_SETS = ["vector-mvp-provisional@1", LEGACY_POLICY_SET, POLICY_SET] as const;
 export const SETTLEMENT_POLICY = "reviewer-signature@1";
 export const FALLBACK_POLICY = "sponsor-refund-after-reviewer-timeout@1";
+/** @3: objective lane (either reviewer) or judgment lane (primary, then backup), each with a 72-hour recovery period. */
+export const LANE_SETTLEMENT_POLICY = "reviewer-authorization-lanes@1";
+export const TIMEOUT_POLICY = "sponsor-refund-after-authorization-timeout@1";
+/** @3: unresolved verification blocks selection only when it could change the outcome (lib/competitive/selection.ts). */
+export const SELECTION_POLICY = "outcome-impact@1";
+export const RECOVERY_HOURS = 72;
 export const CORRECTION_POLICY = "reviewer-evidence-correction@1";
 export const PARTICIPATION_POLICY = "per-task-reservation-terms@2";
 export const LEGACY_PARTICIPATION_POLICY = "per-task-reservation-limits@1";
@@ -38,19 +47,30 @@ const RULES_V2 = {
   escalationRule: "The primary reviewer can authorize settlement for 24 hours after the challenge window closes, then the backup reviewer for 24 hours. When both windows end without an executed settlement, anyone can return the reward to the sponsor as a reviewer-timeout refund, which makes no ruling on eligibility.",
 } as const;
 
-/** Settlement profiles this build can settle. The deployment supplies the contract and token addresses. */
+/** Settlement rule texts of contract version 3 (`VectorCompetitionEscrow` generation 3: lanes and recovery period). */
+const RULES_V3 = {
+  payoutRule: "An appointed independent reviewer authorizes payment by signing the frozen resolution that names the winner and the committed payout wallet. In the objective lane either reviewer may sign; in the judgment lane only the reviewer whose turn it is. Any party may submit the signed authorization to the escrow. Vector holds no settlement key.",
+  refundRule: "A reviewer can authorize a refund to the sponsor only for a frozen resolution that found no eligible submission, or that found verification unresolved in a way that could change the outcome. The two refunds are recorded separately.",
+  escalationRule: "After the challenge window closes there are 48 hours to authorize settlement, then a 72-hour recovery period. Objective lane: either reviewer, throughout. Judgment lane: primary 24 hours, backup 24 hours, then primary 36 hours and backup 36 hours. When none of this ends in an executed settlement, anyone can return the reward to the sponsor as an authorization-timeout refund, which makes no ruling on eligibility.",
+  recoveryHours: RECOVERY_HOURS,
+} as const;
+
+/** Settlement profiles a deployment can select for new commitments. The deployment supplies the contract and token addresses. */
 export const SETTLEMENT_PROFILES = [
-  { id: "local-competitive", version: 2, chainId: 31337, label: "Local Anvil (disposable)", confirmations: 2, ...RULES_V2 },
-  { id: "base-sepolia-competitive", version: 2, chainId: 84532, label: "Base Sepolia testnet", confirmations: 10, ...RULES_V2 },
+  { id: "local-competitive", version: 3, chainId: 31337, label: "Local Anvil (disposable)", confirmations: 2, ...RULES_V3 },
+  { id: "base-sepolia-competitive", version: 3, chainId: 84532, label: "Base Sepolia testnet", confirmations: 10, ...RULES_V3 },
 ] as const;
 export type RegisteredProfile = typeof SETTLEMENT_PROFILES[number] | typeof LEGACY_SETTLEMENT_PROFILES[number];
 
 /**
  * Settle-only profiles. Agreements committed under them keep their committed rules and contract (generation 1 has the
- * 30-day `recoverUnresolved` instead of the reviewer-timeout refund); a deployment cannot select one for new commits.
- * The rule texts are exactly those disclosed in the manifests committed under the profile.
+ * 30-day `recoverUnresolved` instead of the reviewer-timeout refund; generation 2 has no lanes and no recovery period);
+ * a deployment cannot select one for new commits. The rule texts are exactly those disclosed in the manifests committed
+ * under the profile.
  */
 export const LEGACY_SETTLEMENT_PROFILES = [
+  { id: "local-competitive", version: 2, chainId: 31337, label: "Local Anvil (disposable), escrow generation 2", confirmations: 2, ...RULES_V2 },
+  { id: "base-sepolia-competitive", version: 2, chainId: 84532, label: "Base Sepolia testnet, escrow generation 2", confirmations: 10, ...RULES_V2 },
   { id: "local-competitive-v1", version: 1, chainId: 31337, label: "Local Anvil (disposable), escrow generation 1", confirmations: 2,
     payoutRule: "The active independent reviewer signs the final winner and committed payout wallet after challenges close.",
     refundRule: "The active independent reviewer signs a refund only after a final no-eligible-submission resolution.",
@@ -82,27 +102,80 @@ export function confirmationDepth(profile: { id: string; version: number; chainI
 }
 
 export interface Participation { maxReservationsPerAccount: number | null; cooldownSeconds: number; reservationSeconds: number }
+export type Lane = "objective" | "judgment";
 export interface Policies {
   set: string;
   provisional: true;
-  settlement: { id: typeof SETTLEMENT_POLICY; summary: string };
-  fallback: { id: typeof FALLBACK_POLICY; availableAt: string; summary: string; limitations: string[] };
+  /** `lane` and `recoveryHours` are present from policy set @3. */
+  settlement: { id: typeof SETTLEMENT_POLICY | typeof LANE_SETTLEMENT_POLICY; summary: string; lane?: Lane; recoveryHours?: number };
+  fallback: { id: typeof FALLBACK_POLICY | typeof TIMEOUT_POLICY; availableAt: string; summary: string; limitations: string[] };
+  /** Present from policy set @3. Absent means `unresolved-blocks@1` (every unresolved entry blocks, except later ones under first-valid). */
+  selection?: { id: typeof SELECTION_POLICY; unresolvedRefund: true; summary: string };
   correction: { id: typeof CORRECTION_POLICY; maxCorrectionsPerSubmission: number; bases: readonly string[]; summary: string };
   /** `reservationSeconds` is absent under the legacy policy, whose reservations last DEFAULT_RESERVATION_MINUTES. */
   participation: { id: typeof PARTICIPATION_POLICY | typeof LEGACY_PARTICIPATION_POLICY; summary: string } & Omit<Participation, "reservationSeconds"> & { reservationSeconds?: number };
 }
 
-/** The policy terms written into a manifest at commitment. */
-export function agreementPolicies(draft: AgreementDraft): Policies {
-  const { backupEnd } = stageBoundaries(draft);
-  const availableAt = new Date(Number(backupEnd) * 1000).toISOString();
+/**
+ * The lane of an agreement under @3, fixed at commitment and bound on-chain at funding. Objective: the winner or a justified
+ * refund follows mechanically from automated evidence (first-valid or best-measured, no human criterion). Judgment: any
+ * human criterion or sponsor-choice selection.
+ */
+export function settlementLane(draft: Pick<AgreementDraft, "criteria" | "selection">): Lane {
+  return draft.selection?.method !== "sponsor-choice" && !(draft.criteria ?? []).some(item => item.method === "sponsor-review@1") ? "objective" : "judgment";
+}
+
+/** The committed lane; null for agreements before @3 (sequential primary then backup, no recovery period). */
+export function laneOf(policies: Policies | null): Lane | null { return policiesOf(policies)?.settlement.lane ?? null; }
+
+/** The committed rule for unresolved entries (lib/competitive/selection.ts). */
+export function selectionRuleOf(policies: Policies | null) { return policiesOf(policies)?.selection ? "outcome-impact@1" as const : "unresolved-blocks@1" as const; }
+
+/**
+ * The policy terms written into a manifest at commitment. A profile of version 3 seals @3; the generation 2 terms (@2) are
+ * reproduced only for agreements on a generation 2 profile, which this build no longer commits (test fixtures use them).
+ */
+export function agreementPolicies(draft: AgreementDraft, profile: { version: number } = { version: 3 }): Policies {
+  const current = profile.version >= 3;
+  const { backupEnd, terminalEnd } = stageBoundaries({ ...draft, recoveryHours: current ? RECOVERY_HOURS : undefined });
+  const availableAt = new Date(Number(current ? terminalEnd : backupEnd) * 1000).toISOString();
+  const lane = settlementLane(draft);
   const max = draft.participation?.maxReservationsPerAccount ?? null;
   const cooldownSeconds = (draft.participation?.cooldownMinutes ?? 0) * 60;
   const reservationMinutes = draft.participation?.reservationMinutes ?? DEFAULT_RESERVATION_MINUTES;
   const limits = max === null && !cooldownSeconds ? "No reservation limits. An account may release and reserve again while slots are open."
     : `Each account${max === null ? "" : ` may reserve at most ${max} time${max === 1 ? "" : "s"}`}${max !== null && cooldownSeconds ? " and" : ""}${cooldownSeconds ? ` must wait ${cooldownSeconds / 60} minute${cooldownSeconds === 60 ? "" : "s"} after a released or lapsed reservation before reserving again` : ""}. Limits count every credential of the account together.`;
-  return {
+  const shared = {
+    correction: {
+      id: CORRECTION_POLICY, maxCorrectionsPerSubmission: MAX_CORRECTIONS_PER_SUBMISSION, bases: CORRECTION_BASES,
+      summary: "During their window, the active independent reviewer may invalidate demonstrably incorrect automated evidence, which re-runs verification on the same submission bytes, or declare verification unrecoverable, which leaves it unresolved. Reviewers cannot set or override a deterministic result. Every receipt and correction is kept.",
+    } as const,
+    participation: {
+      id: PARTICIPATION_POLICY, maxReservationsPerAccount: max, cooldownSeconds, reservationSeconds: reservationMinutes * 60,
+      summary: `A reservation holds a slot for ${reservationMinutes} minute${reservationMinutes === 1 ? "" : "s"} or until the submission deadline, whichever is earlier. ${limits}`,
+    } as const,
+  };
+  if (current) return {
     set: POLICY_SET,
+    provisional: true,
+    settlement: { id: LANE_SETTLEMENT_POLICY, lane, recoveryHours: RECOVERY_HOURS, summary: lane === "objective"
+      ? "Objective lane: the outcome follows mechanically from the automated evidence and the committed selection rule. Once the challenge window has closed, no dispute is open and no unresolved result can change the outcome, the resolution is frozen and either appointed reviewer may authorize it by signature, for 48 hours and then a 72-hour recovery period. Disputes are still ruled by the primary, then the backup reviewer. Any party may execute the signed authorization. Vector holds no settlement key."
+      : "Judgment lane: the outcome needs human judgment (a human criterion or sponsor choice). The primary reviewer holds authority for 24 hours, then the backup for 24 hours; in the 72-hour recovery period the primary holds it for 36 hours, then the backup for 36 hours. Exactly one reviewer holds authority at any time. Any party may execute a signed authorization. Vector holds no settlement key." },
+    fallback: {
+      id: TIMEOUT_POLICY, availableAt,
+      summary: `If no settlement has been executed by the end of the recovery period (${availableAt}), anyone may return the full reward to the sponsor as an authorization-timeout refund. Payment to a winner is impossible from that moment.`,
+      limitations: [
+        "The refund makes no ruling on eligibility: a valid winning submission can go unpaid if both reviewers fail to act for five days after the challenge window.",
+        "The escrow cannot check that a signed outcome is the one Vector computed: it trusts the appointed reviewers. In the objective lane it accepts either reviewer's signature, so a dishonest reviewer could sign a different outcome; the first executed authorization is final.",
+        "A frozen resolution that names a winner is not paid unless a signed authorization is executed before the recovery period ends. Any party, including the winner, can execute it.",
+      ],
+    },
+    selection: { id: SELECTION_POLICY, unresolvedRefund: true,
+      summary: "An unresolved verification result blocks selection only when it could change the outcome under the committed rule and tie-break. When results that could change the outcome are declared unrecoverable, a reviewer may authorize an unresolved-verification refund to the sponsor, recorded separately from a no-winner refund." },
+    ...shared,
+  };
+  return {
+    set: LEGACY_POLICY_SET,
     provisional: true,
     settlement: { id: SETTLEMENT_POLICY, summary: "The appointed independent reviewer active in the current window authorizes settlement by signing the frozen resolution. Any party may execute the signed authorization on-chain. Vector holds no settlement key." },
     fallback: {
@@ -114,14 +187,7 @@ export function agreementPolicies(draft: AgreementDraft): Policies {
         "A sponsor and absent reviewers could leave the outcome to this refund. Check the reviewers before you participate.",
       ],
     },
-    correction: {
-      id: CORRECTION_POLICY, maxCorrectionsPerSubmission: MAX_CORRECTIONS_PER_SUBMISSION, bases: CORRECTION_BASES,
-      summary: "During their window, the active independent reviewer may invalidate demonstrably incorrect automated evidence, which re-runs verification on the same submission bytes, or declare verification unrecoverable, which leaves it unresolved. Reviewers cannot set or override a deterministic result. Every receipt and correction is kept.",
-    },
-    participation: {
-      id: PARTICIPATION_POLICY, maxReservationsPerAccount: max, cooldownSeconds, reservationSeconds: reservationMinutes * 60,
-      summary: `A reservation holds a slot for ${reservationMinutes} minute${reservationMinutes === 1 ? "" : "s"} or until the submission deadline, whichever is earlier. ${limits}`,
-    },
+    ...shared,
   };
 }
 

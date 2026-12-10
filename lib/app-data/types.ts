@@ -32,8 +32,11 @@ export interface RewardDisplay {
 export interface CommittedPolicies {
   set: string;
   provisional: boolean;
-  settlement: { id: string; summary: string };
+  /** `lane` and `recoveryHours` from policy set @3. */
+  settlement: { id: string; summary: string; lane?: "objective" | "judgment"; recoveryHours?: number };
   fallback: { id: string; availableAt: string; summary: string; limitations: string[] };
+  /** From policy set @3: unresolved results block only when they could change the outcome. */
+  selection?: { id: string; unresolvedRefund: boolean; summary: string };
   correction: {
     id: string;
     maxCorrectionsPerSubmission: number;
@@ -214,7 +217,7 @@ export interface FundingPlanResponse {
 }
 
 export interface FundingStatusView {
-  status: "awaiting-funding" | "awaiting-confirmation" | "confirmed" | "paid" | "refunded" | "timeout-refunded";
+  status: "awaiting-funding" | "awaiting-confirmation" | "confirmed" | "paid" | "refunded" | "timeout-refunded" | "unresolved-refunded";
   escrowKey?: string;
   enabled: boolean;
   chainId: number;
@@ -305,6 +308,10 @@ export interface ReviewView {
   role: "participant" | "sponsor" | "reviewer";
   manifestHash: string;
   activeReviewer: boolean;
+  /** Committed lane (@3); null for earlier agreements, which settle like the judgment lane without a recovery period. */
+  lane?: "objective" | "judgment" | null;
+  /** True during the recovery period (escrow generation 3). */
+  recovery?: boolean;
   ownSubmission: string | null;
   candidates: CandidateView[];
   actions: {
@@ -417,6 +424,7 @@ export interface SettlementView {
     | "awaiting-reconciliation"
     | "paid"
     | "refunded"
+    | "unresolved-refunded"
     | "timeout-refunded"
     | "unrecognized-chain-record";
   resolutionHash: string | null;
@@ -424,6 +432,7 @@ export interface SettlementView {
   confirmations: number;
   chainId: number;
   policy: string;
+  lane?: "objective" | "judgment" | null;
   authorization: {
     stage: "primary" | "backup";
     reviewerId: string;

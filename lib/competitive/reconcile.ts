@@ -18,7 +18,7 @@ import { competitionAbi, fundingRecord, marketColumns, marketTables, type Market
 import { chainView, inspectTasks, observationTicket, settleObservations, type Observation } from "./observation.ts";
 import { settlementProfile } from "./validation.ts";
 
-export type Receipt = { txHash: Hex; blockHash: Hex; blockNumber: string; logIndex: number; event: "funded" | "paid" | "refunded" | "unresolved"; content: object };
+export type Receipt = { txHash: Hex; blockHash: Hex; blockNumber: string; logIndex: number; event: "funded" | "paid" | "refunded" | "unresolved" | "unresolved-refunded"; content: object };
 type Cursor = { next_block: string; anchor_hash: string | null; complete: boolean };
 
 export function scanSettings(env: Record<string, string | undefined> = process.env) {
@@ -35,7 +35,8 @@ export function cursorStart(head: bigint) {
   return head > lookback ? head - lookback : BigInt(0);
 }
 
-const ESCROW_EVENTS = ["funded", null, "paid", "refunded", "unresolved"] as const;
+/** Escrow status codes as receipt events. Status 4 is stored as "unresolved" (its generation 1 meaning) and shown by generation. */
+const ESCROW_EVENTS = ["funded", null, "paid", "refunded", "unresolved", "unresolved-refunded"] as const;
 
 /** Reads one task's events in [from, to] in bounded chunks, then confirms `to` is still canonical. */
 async function scan(task: MarketTask, view: Awaited<ReturnType<typeof chainView>>, from: bigint, to: bigint, range: bigint) {

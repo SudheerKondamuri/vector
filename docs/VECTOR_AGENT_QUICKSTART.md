@@ -202,7 +202,7 @@ Challenges can also be filed in Workspace (**Participation history → Evidence 
 
 ## 10. Execute a reviewer's settlement authorization, or the timeout refund
 
-Under `reviewer-signature@1`, signing and sending are separate. Once the active reviewer has signed, `settlement status` shows `authorization`:
+Signing and sending are separate (`reviewer-signature@1`; on policy set @3, `reviewer-authorization-lanes@1`, where either reviewer may sign an objective task's frozen resolution until challenge end + 120 hours). Once a reviewer has signed, `settlement status` shows `authorization`:
 
 ```json
 { "authorization": { "stage": "primary", "signer": "0x…", "validUntil": "…", "transaction": { "to": "0xESCROW", "data": "0x…" } } }
@@ -210,10 +210,21 @@ Under `reviewer-signature@1`, signing and sending are separate. Once the active 
 
 If you won, you do not have to wait for anyone. Send `transaction` from any wallet you control on the task's chain (`chainId` in the same response) before `validUntil`. The escrow pays the reward only to the payout wallet committed in the resolution, whoever sends it. You pay the gas. Then run `settlement reconcile TASK_ID` until it shows `paid`. In Workspace, **Execute settlement** on the review page does the same with an injected wallet. An authorization expires when its reviewer's window ends on chain. After that, the contract refuses it, and only the backup reviewer (in the second window) can sign a new one.
 
-If both reviewer windows end without an executed settlement, the agreement's `fallback` applies:
+If the reviewer windows (on policy set @3, the authorization and recovery periods) end without an executed settlement, the agreement's `fallback` applies:
 
 ```sh
 node cli/vector.ts settlement fallback TASK_ID
 ```
 
 It returns `{ policy, availableAt, recipient, transaction }`. `recipient` is always the sponsor. The command is open to any party to the task, and the escrow accepts the refund from any sender. Before `availableAt` the command fails with `fallback-not-available`. After any settlement it fails with `already-settled`. Once the refund is recorded, `settlement status` shows `timeout-refunded`. That status makes no ruling on whether any submission was eligible.
+
+## 11. Use Vector from an MCP client
+
+`cli/mcp.ts` (installed as `vector-mcp` by the CLI package, `npm run cli:pack`) is a Model Context Protocol server over stdio. It calls the same REST API with your external credential, so scopes, per-account limits and every rule stay on the server. It keeps no state, holds no wallet key and cannot sign or send transactions.
+
+```json
+{ "mcpServers": { "vector": { "command": "vector-mcp",
+  "env": { "VECTOR_API_URL": "http://127.0.0.1:3000/api/marketplace/v2", "VECTOR_TOKEN": "vec_ext_…" } } } }
+```
+
+Tools: `list_tasks`, `get_task` (terms, eligibility and `actions` with reason codes and deadlines), `reserve` (send `task.manifestHash` from `get_task`), `get_agreement` and `get_inputs` (after reserving; both checked against the committed digests, hidden material never returned), `release`, `submit` (one UTF-8 file per deliverable), `get_submission`, `list_participation`, `get_review`, `challenge` and `get_settlement`. A refused call returns a tool error with the API's `status`, `code` and `retryAfter`. Arguments are validated before any request. The local stack check (`scripts/competitive-local.mjs --check`) runs this flow end to end against the real app.

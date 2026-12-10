@@ -17,8 +17,10 @@ import { resolve } from "node:path";
 import type { Pool, PoolClient } from "pg";
 import { poolFor } from "../platform/database.ts";
 import { canonicalJson, sha256 } from "../platform/canonical.ts";
-import { evaluateSubmission, inputsFor, needsSandbox, type CriterionResult, type EvaluationInput, type SandboxRunner } from "../verification/engine.ts";
+import { causeOfCode, evaluateSubmission, inputsFor, needsSandbox, type CriterionResult, type EvaluationInput, type SandboxRunner } from "../verification/engine.ts";
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
+import { liveEvaluator, type EvaluatorIdentity } from "../verification/evaluator.ts";
+import { checkCommitment, commitmentOf, restrictedCriteria, sealedResult, type VerificationCommitment } from "./commitment.ts";
 import { notify } from "./notifications.ts";
 
 export const MAX_ROUND_ATTEMPTS = 3;
@@ -41,7 +43,8 @@ export const backoffMs = (failed: number) => setting("VECTOR_VERIFICATION_RETRY_
 
 type Job = { submission_id: string; status: string; attempt: number; round: number; round_attempts: number; worker_id: string | null; started_at: Date | null };
 export type Claim = { submissionId: string; attempt: number; round: number; roundAttempts: number; leaseId: string; workerId: string; startedAt: Date };
-type Context = { taskId: string; ownerId: string; operatorId: string; reviewers: string[]; manifestHash: string; bundleHash: string; input: EvaluationInput; inputDigests: { name: string; sha256: string }[] };
+type Context = { taskId: string; ownerId: string; operatorId: string; reviewers: string[]; manifestHash: string; bundleHash: string; input: EvaluationInput;
+  inputDigests: { name: string; sha256: string }[]; commitment?: VerificationCommitment | null };
 
 export function workerIdentity() { return `${hostname().slice(0, 60)}:${process.pid}:${randomUUID().slice(0, 8)}`; }
 
@@ -117,7 +120,8 @@ export async function loadContext(pool: Pool, submissionId: string): Promise<Con
     const people = await parties(client, submissionId);
     const { rows: [row] } = await client.query<{ manifest: Buffer; manifestHash: string; bundleHash: string }>(`SELECT m.content AS manifest, m.digest AS "manifestHash",
       s.bundle_hash AS "bundleHash" FROM vector_competitive_submissions s JOIN vector_competitive_manifests m ON m.task_id = s.task_id WHERE s.id = $1`, [submissionId]);
-    const manifest = JSON.parse(row.manifest.toString("utf8")) as { criteria: EvaluationInput["criteria"]; inputs: { name: string; sha256: string }[] };
+    const manifest = JSON.parse(row.manifest.toString("utf8")) as { criteria: EvaluationInput["criteria"]; inputs: { name: string; sha256: string; visibility?: "public" | "hidden" }[];
+      schemaVersion?: number; verification?: VerificationCommitment };
     const { rows: artifacts } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
       replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [submissionId]);
     const names = inputsFor(manifest.criteria);
@@ -127,9 +131,12 @@ export async function loadContext(pool: Pool, submissionId: string): Promise<Con
       const committed = manifest.inputs.find(item => item.name === name);
       const stored = inputs.find(item => item.name === name);
       if (!committed || stored?.sha256 !== committed.sha256) throw Object.assign(new Error(`Committed input ${name} is missing or does not match the manifest.`), { code: "input-integrity" });
+      // Visibility comes from the committed manifest, never from mutable state.
+      if (committed.visibility === "hidden") stored.visibility = "hidden";
       return { name, sha256: committed.sha256 };
     });
-    return { ...people, manifestHash: row.manifestHash, bundleHash: row.bundleHash, input: { criteria: manifest.criteria, artifacts, inputs }, inputDigests };
+    return { ...people, manifestHash: row.manifestHash, bundleHash: row.bundleHash, input: { criteria: manifest.criteria, artifacts, inputs }, inputDigests,
+      commitment: commitmentOf(manifest) };
   } finally { client.release(); }
 }
 
@@ -151,10 +158,13 @@ function pureInChild(input: EvaluationInput) {
   });
 }
 
-export interface Engine { pure: (input: EvaluationInput) => Promise<CriterionResult[]>; sandbox: SandboxRunner; profile: () => SandboxProfile | null }
+export interface Engine { pure: (input: EvaluationInput) => Promise<CriterionResult[]>; sandbox: SandboxRunner; profile: () => SandboxProfile | null; evaluator?: () => EvaluatorIdentity }
+let evaluatorOnDisk: EvaluatorIdentity | null = null;
+const diskEvaluator = () => (evaluatorOnDisk ??= liveEvaluator());
 export const defaultEngine = async (): Promise<Engine> => {
   const { runNodeTests } = await import("../verification/sandbox.ts");
-  return { pure: pureInChild, sandbox: runNodeTests, profile: () => sandboxProfile() };
+  // Computed once per worker process from the files it actually runs.
+  return { pure: pureInChild, sandbox: runNodeTests, profile: () => sandboxProfile(), evaluator: diskEvaluator };
 };
 
 function limitations(criteria: EvaluationInput["criteria"]) {
@@ -177,9 +187,20 @@ export async function evaluateAttempt(context: Context, engine: Engine): Promise
     boundary: "bounded child Node process (pure adapters)", sandbox: null as null | { image: string; runtime: string } };
   const failAll = (code: string, message: string): AttemptOutcome => ({ status: "execution-error", code, diagnostic: message, logs: [message], environment,
     results: input.criteria.map(item => item.method === "sponsor-review@1" ? { criterion: item.id, method: item.method, status: "pending-human-review" as const }
-      : { criterion: item.id, method: item.method, status: "execution-error" as const, code, summary: message }) });
+      : { criterion: item.id, method: item.method, status: "execution-error" as const, code, cause: causeOfCode(code), summary: message }) });
   try { if (sandboxNeeded) profile = engine.profile(); }
   catch (error) { return failAll("sandbox-misconfigured", `The sandbox configuration is invalid: ${(error as Error).message}`); }
+  const commitment = context.commitment ?? null;
+  if (commitment) {
+    let live: EvaluatorIdentity;
+    try { live = (engine.evaluator ?? diskEvaluator)(); }
+    catch (error) { return failAll("evaluator-mismatch", `The worker could not identify its evaluator code: ${(error as Error).message}`); }
+    const problem = checkCommitment(commitment, input.criteria, live, profile);
+    if (problem) return failAll(problem.code, problem.message);
+    // The committed image is the environment; the deployment setting only enables the runtime.
+    if (profile && commitment.environment.sandbox) profile = { runtime: profile.runtime, image: commitment.environment.sandbox.image };
+    Object.assign(environment, { evaluator: live, committed: commitment.environment });
+  }
   if (profile) {
     environment.sandbox = { image: profile.image, runtime: profile.runtime };
     environment.boundary = `bounded child Node process (pure adapters); ${profile.runtime} sandbox (criteria that run submitted code)`;
@@ -197,16 +218,46 @@ export async function evaluateAttempt(context: Context, engine: Engine): Promise
  * Records an attempt. Returns false without writing anything if the lease was lost. Transitions: evaluated →
  * complete; execution-error → queued with backoff, or unresolved when the round is exhausted.
  */
+/**
+ * Builds the receipt bytes. Agreements of manifest schema 3 get receipt version 3: it binds the evaluator, the
+ * committed environment and configuration digests, hidden-material commitments and failure causes, and reduces
+ * criteria that used hidden material to counts, moving their full results and logs to a restricted record whose
+ * digest it carries. Older agreements keep receipt version 2 exactly as before (without causes) so recorded
+ * receipts and their replays stay comparable.
+ */
+export function receiptFor(claim: Pick<Claim, "submissionId" | "attempt" | "round">, context: Context, outcome: AttemptOutcome) {
+  const logs = outcome.logs.slice(0, 200).map(line => line.slice(0, 500));
+  const common = { submissionId: claim.submissionId, attempt: claim.attempt, round: claim.round, status: outcome.status,
+    bundleHash: context.bundleHash, manifestHash: context.manifestHash, inputs: context.inputDigests };
+  const replay = "vector evidence replay-competitive BUNDLE.json --expected-root SHA256 [--sandbox]";
+  const commitment = context.commitment ?? null;
+  if (!commitment) {
+    const results = outcome.results.map(({ cause: _cause, ...result }) => result);
+    return { receipt: Buffer.from(canonicalJson({ version: 2, ...common, results, logs, limitations: limitations(context.input.criteria), environment: outcome.environment,
+      replay: "node cli/vector.ts evidence replay-competitive BUNDLE.json --expected-root SHA256 [--sandbox]" })), restricted: null };
+  }
+  const sealed = restrictedCriteria(commitment);
+  const isSealed = (line: string) => [...sealed].some(id => line.startsWith(`${id}: `));
+  const restrictedResults = outcome.results.filter(result => sealed.has(result.criterion));
+  const restricted = restrictedResults.length ? Buffer.from(canonicalJson({ version: 1, submissionId: claim.submissionId, attempt: claim.attempt,
+    results: restrictedResults, logs: logs.filter(isSealed) })) : null;
+  const results = outcome.results.map(result => sealed.has(result.criterion) ? sealedResult(result) : result);
+  return { restricted, receipt: Buffer.from(canonicalJson({ version: 3, ...common,
+    evaluator: commitment.evaluator, environment: outcome.environment, dependencyPolicy: commitment.dependencyPolicy.id,
+    criteria: commitment.criteria.map(({ id, configDigest, hidden }) => ({ id, configDigest, hidden })), hiddenMaterials: commitment.hiddenMaterials,
+    results, logs: logs.filter(line => !isSealed(line)), restricted: restricted ? { digest: sha256(restricted), criteria: [...sealed].sort() } : null,
+    limitations: [...limitations(context.input.criteria), ...(sealed.size ? ["Criteria that used hidden evaluation material show counts only; their full diagnostics are in the restricted record bound by digest, readable by the sponsor and appointed reviewers."] : [])],
+    replay })) };
+}
+
 export async function recordAttempt(pool: Pool, claim: Claim, context: Context, outcome: AttemptOutcome) {
-  const receipt = Buffer.from(canonicalJson({ version: 2, submissionId: claim.submissionId, attempt: claim.attempt, round: claim.round, status: outcome.status,
-    bundleHash: context.bundleHash, manifestHash: context.manifestHash, inputs: context.inputDigests, results: outcome.results,
-    logs: outcome.logs.slice(0, 200).map(line => line.slice(0, 500)), limitations: limitations(context.input.criteria), environment: outcome.environment,
-    replay: "node cli/vector.ts evidence replay-competitive BUNDLE.json --expected-root SHA256 [--sandbox]" }));
+  const { receipt, restricted } = receiptFor(claim, context, outcome);
   return inTransaction(pool, async client => {
     const { rows: [job] } = await client.query<{ round_attempts: number }>(`SELECT round_attempts FROM vector_competitive_jobs
       WHERE submission_id = $1 AND lease_id = $2 AND status = 'running' FOR UPDATE`, [claim.submissionId, claim.leaseId]);
     if (!job) return false;
     await client.query("INSERT INTO vector_competitive_evidence (submission_id, attempt, content) VALUES ($1,$2,$3)", [claim.submissionId, claim.attempt, receipt]);
+    if (restricted) await client.query("INSERT INTO vector_competitive_restricted_evidence (submission_id, attempt, content) VALUES ($1,$2,$3)", [claim.submissionId, claim.attempt, restricted]);
     await client.query(`INSERT INTO vector_competitive_verification_attempts (submission_id, attempt, round, worker_id, started_at, outcome, error_code, diagnostic, evidence_digest)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [claim.submissionId, claim.attempt, claim.round, claim.workerId, claim.startedAt, outcome.status,
       outcome.code, outcome.diagnostic?.slice(0, 2000) ?? null, sha256(receipt)]);

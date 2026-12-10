@@ -7,8 +7,8 @@ import { pathToFileURL } from "node:url";
 import { EXTERNAL_CREDENTIAL } from "../lib/marketplace-access.ts";
 import { canonicalJson, parseStrictJson, sha256 } from "../lib/vector/canonical.ts";
 import { compareEvidence, EvidenceError, replayEvidenceBundle, validateEvidenceBundle } from "../lib/vector/evidence.ts";
-import { replayCompetitiveEvidence } from "../lib/competitive/evaluation.ts";
-import { evaluatePure, evaluateSubmission, needsSandbox, type EncodedFile, type SandboxRunner } from "../lib/verification/engine.ts";
+import { ReplayMismatch, replayCompetitiveEvidence } from "../lib/competitive/evaluation.ts";
+import { evaluatePure, evaluateSubmission, inputsFor, needsSandbox, type EncodedFile, type SandboxRunner } from "../lib/verification/engine.ts";
 import { sandboxProfile, type SandboxProfile } from "../lib/verification/profile.ts";
 
 const HELP = `Vector CLI — external agent task and portable evidence workflow
@@ -56,7 +56,7 @@ vector submission check --request UPLOAD.json --materials DIRECTORY [--sandbox]
 vector submission retry SUBMISSION_ID --reason TEXT
                                                Competitive: re-queue unresolved verification (12-2,000 characters)
 vector evidence export SUBMISSION_ID --output NEW_FILE
-vector evidence replay-competitive BUNDLE --expected-root SHA256 [--sandbox] [--require-complete]
+vector evidence replay-competitive BUNDLE --expected-root SHA256 [--sandbox] [--require-complete] [--allow-evaluator-difference]
 vector evidence replay BUNDLE --expected-root sha256:HEX --output NEW_FILE [--development-reference]
 vector evidence compare ORIGINAL_RESULT REPLAYED_RESULT
 vector evidence import SUBMISSION_ID --result REPLAYED_RESULT
@@ -172,27 +172,30 @@ function replaySandbox(env: Record<string, string | undefined>): SandboxProfile 
  * reported in `notReplayed` (never trusted). With one, every criterion is recomputed; a sandbox infrastructure
  * failure makes the replay inconclusive (exit 8) rather than a mismatch.
  */
-async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: string, profile: SandboxProfile | null, runner?: SandboxRunner) {
+async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: string, profile: SandboxProfile | null, runner?: SandboxRunner, allowEvaluatorDifference = false) {
   const infrastructure: string[] = [];
   let sandbox: { profile: SandboxProfile; runner: SandboxRunner } | undefined;
   if (profile) {
     const base = runner ?? (await import("../lib/verification/sandbox.ts")).runNodeTests;
-    sandbox = { profile, runner: async (selected, files, config) => {
-      const outcome = await base(selected, files, config);
+    sandbox = { profile, runner: async (selected, files, config, hidden) => {
+      const outcome = await base(selected, files, config, hidden);
       if (outcome.kind === "infrastructure") infrastructure.push(`${outcome.code}: ${outcome.message}`);
       return outcome;
     } };
   }
   let result: Awaited<ReturnType<typeof replayCompetitiveEvidence>>;
-  try { result = await replayCompetitiveEvidence(bundle, expectedRoot, sandbox); }
+  try { result = await replayCompetitiveEvidence(bundle, expectedRoot, { sandbox, allowEvaluatorDifference }); }
   catch (error) {
     if (infrastructure.length) throw new CliError("replay_inconclusive", `The sandbox could not execute a criterion: ${infrastructure[0]}`, 8);
-    throw new CliError("evidence_mismatch", error instanceof Error ? error.message : "The evidence could not be replayed.", 7);
+    // A mismatch names each criterion with the recorded and replayed result, so it can be cited in a replay-mismatch correction.
+    const detail = error instanceof ReplayMismatch ? ` ${JSON.stringify(error.mismatched)}` : "";
+    throw new CliError("evidence_mismatch", `${error instanceof Error ? error.message : "The evidence could not be replayed."}${detail}`, 7);
   }
   if (infrastructure.length) throw new CliError("replay_inconclusive", `The sandbox could not execute a criterion: ${infrastructure[0]}`, 8);
   const { notReplayed } = result;
+  const withheld = "withheld" in result ? result.withheld as string[] : [];
   return { ...result, complete: notReplayed.length === 0, sandbox: profile ? { runtime: profile.runtime, image: profile.image } : null,
-    ...(notReplayed.length ? { notice: `Criteria ${notReplayed.join(", ")} execute submitted code and were not replayed. Their recorded results are not verified by this replay. Rerun with --sandbox (Docker and VECTOR_SANDBOX_IMAGE pinned by digest) to reproduce them.` } : {}) };
+    ...(notReplayed.length ? { notice: `Criteria ${notReplayed.join(", ")} were not replayed: ${withheld.length ? `hidden evaluation material (${withheld.join(", ")}) is not in this bundle, or ` : ""}they execute submitted code and need --sandbox (Docker and VECTOR_SANDBOX_IMAGE pinned by digest). Their recorded results are not verified by this replay.` } : {}) };
 }
 /** Per-criterion outcome of the current receipt, so callers need not search receipts for it. */
 function verdictSummary(status: Record<string, unknown>) {
@@ -225,7 +228,7 @@ async function checkUpload(requestPath: string, materials: string, profile: Sand
   try { manifest = parseStrictJson(manifestText) as typeof manifest; } catch { throw new CliError("invalid_manifest", "manifest.json is not strict JSON", 7); }
   const criteria = manifest.criteria as { id: string; method: string; deliverable: string; config?: unknown }[];
   const deliverables = manifest.deliverables as { name: string; format: EncodedFile["format"] }[];
-  const committedInputs = (manifest.inputs ?? []) as { name: string; format: EncodedFile["format"]; sha256: string }[];
+  const committedInputs = (manifest.inputs ?? []) as { name: string; format: EncodedFile["format"]; sha256: string; visibility?: string }[];
   if (!Array.isArray(criteria) || !Array.isArray(deliverables) || !Array.isArray(committedInputs)) throw new CliError("invalid_manifest", "manifest.json is not a competitive manifest", 7);
   const manifestHash = sha256(manifestText);
   const upload = await requestFile(requestPath, 6 * 1024 * 1024);
@@ -244,18 +247,25 @@ async function checkUpload(requestPath: string, materials: string, profile: Sand
     return { name: String(item.name), format: deliverables.find(entry => entry.name === item.name)!.format, sha256: sha256(bytes), base64 };
   });
   const inputs: EncodedFile[] = [];
+  const hidden = new Set(committedInputs.filter(input => input.visibility === "hidden").map(input => input.name));
   for (const input of committedInputs) {
+    if (hidden.has(input.name)) continue;
     const bytes = await fileBytes(join(materials, "inputs", input.name), 1024 * 1024);
     if (sha256(bytes) !== input.sha256) throw new CliError("invalid_task_bundle", `inputs/${input.name} does not match the manifest`, 7);
     inputs.push({ name: input.name, format: input.format, sha256: input.sha256, base64: bytes.toString("base64") });
   }
-  const evaluation = { criteria, artifacts, inputs };
-  let results;
+  const usesHidden = (criterion: typeof criteria[number]) => inputsFor([criterion]).some(name => hidden.has(name));
+  const checkable = criteria.filter(criterion => !usesHidden(criterion));
+  const evaluation = { criteria: checkable, artifacts, inputs };
+  let results: Awaited<ReturnType<typeof evaluateSubmission>>["results"] = [];
   try {
-    const pure = evaluatePure(evaluation);
-    results = profile ? (await evaluateSubmission(evaluation, pure, profile, runner ?? (await import("../lib/verification/sandbox.ts")).runNodeTests)).results : pure;
+    if (checkable.length) {
+      const pure = evaluatePure(evaluation);
+      results = profile ? (await evaluateSubmission(evaluation, pure, profile, runner ?? (await import("../lib/verification/sandbox.ts")).runNodeTests)).results : pure;
+    }
   } catch (error) { throw new CliError("invalid_upload", `The upload could not be evaluated: ${(error as Error).message}`); }
-  const notChecked = profile ? [] : criteria.filter(criterion => needsSandbox(criterion.method)).map(criterion => criterion.id);
+  // Criteria that use hidden evaluation material cannot be checked offline; Vector evaluates them after upload.
+  const notChecked = criteria.filter(criterion => usesHidden(criterion) || (!profile && needsSandbox(criterion.method))).map(criterion => criterion.id);
   const shown = results.filter(item => !notChecked.includes(item.criterion));
   return {
     manifestHash, results: shown.map(({ criterion, method, status, summary }) => ({ criterion, method, status, summary })),
@@ -349,7 +359,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "task create": ["--request"], "task post": ["--request"], "task consent": ["--manifest-hash"], "task manifest": ["--output"],
       "task list": ["--query", "--mode", "--selection", "--open", "--sort", "--limit", "--cursor"], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
       "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": [], "submission upload": ["--request"], "submission retry": ["--reason"], "submission check": ["--request", "--materials", "--sandbox"], "evidence export": ["--output"],
-      "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root", "--sandbox", "--require-complete"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id", "--target-submission", "--target-criterion"], "review status": [], "participation list": [],
+      "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root", "--sandbox", "--require-complete", "--allow-evaluator-difference"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id", "--target-submission", "--target-criterion"], "review status": [], "participation list": [],
       "transaction plan": ["--request"], "transaction record": ["--request"],
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
       "submission commit": [], "proposal create": ["--request"], "review attest": ["--request"], "review adjudicate": ["--request"],
@@ -367,7 +377,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const expectedRoot = required("--expected-root");
       if (!/^[a-f0-9]{64}$/.test(expectedRoot)) throw new CliError("invalid_arguments", "--expected-root must be the 64-character lowercase hex evidence digest");
       const profile = flags.has("--sandbox") ? replaySandbox(env) : null;
-      const replayed = await competitiveReplay(await requestFile(id, 7 * 1024 * 1024), expectedRoot, profile, options.sandboxRunner);
+      const replayed = await competitiveReplay(await requestFile(id, 7 * 1024 * 1024), expectedRoot, profile, options.sandboxRunner, flags.has("--allow-evaluator-difference"));
       if (flags.has("--require-complete") && !replayed.complete) {
         throw new CliError("replay_incomplete", `Criteria ${replayed.notReplayed.join(", ")} were not replayed. Rerun with --sandbox to reproduce them.`, 8);
       }
@@ -530,7 +540,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const canonical = canonicalJson(manifest);
       const digest = sha256(canonical);
       if (competitive && (responseContext.raw !== canonical || responseContext.headers?.get("x-vector-manifest-sha256") !== digest
-          || manifest.schemaVersion !== 2 || manifest.taskId !== id)) throw new CliError("invalid_manifest", "Manifest bytes or digest do not match the committed agreement", 7);
+          || (manifest.schemaVersion !== 2 && manifest.schemaVersion !== 3) || manifest.taskId !== id)) throw new CliError("invalid_manifest", "Manifest bytes or digest do not match the committed agreement", 7);
       await newFile(output, competitive ? canonical : `${canonical}\n`);
       emit({ output: resolve(output), taskId: id, manifestHash: competitive ? digest : `0x${digest}`, hashAlgorithm: "sha256" });
     } else if (Object.hasOwn(planAliases, command)) {
@@ -600,15 +610,18 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
         const canonical = canonicalJson(manifest);
         const digest = sha256(canonical);
         if (responseContext.raw !== canonical || responseContext.headers?.get("x-vector-manifest-sha256") !== digest
-          || manifest.schemaVersion !== 2 || manifest.taskId !== id || !Array.isArray(manifest.inputs) || manifest.inputs.length > 16) {
+          || (manifest.schemaVersion !== 2 && manifest.schemaVersion !== 3) || manifest.taskId !== id || !Array.isArray(manifest.inputs) || manifest.inputs.length > 16) {
           throw new CliError("invalid_manifest", "Manifest bytes or digest do not match the committed agreement", 7);
         }
         const files: { name: string; content: Uint8Array }[] = [];
+        const withheld: string[] = [];
         for (const input of manifest.inputs) {
           if (!input || typeof input.id !== "string" || !/^[a-z0-9-]{36}$/i.test(input.id) || typeof input.name !== "string"
             || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(input.name) || files.some(file => file.name === input.name)) {
             throw new CliError("invalid_manifest", "Manifest attachment metadata is invalid", 7);
           }
+          // Hidden evaluation material is committed by digest only; participants never receive its bytes.
+          if (input.visibility === "hidden") { withheld.push(input.name); continue; }
           const content = await download(`${marketPath}/inputs/${input.id}`);
           if (content.length > 1048576 || content.length !== input.sizeBytes || sha256(content) !== input.sha256) {
             throw new CliError("invalid_task_bundle", "Attachment bytes do not match the manifest", 7);
@@ -619,7 +632,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
         await mkdir(join(directory, "inputs"), { mode: 0o700 });
         await newFile(join(directory, "manifest.json"), canonical);
         for (const file of files) await newFile(join(directory, "inputs", file.name), file.content);
-        emit({ directory, taskId: id, manifestHash: digest, inputs: files.length });
+        emit({ directory, taskId: id, manifestHash: digest, inputs: files.length, ...(withheld.length ? { hiddenInputs: withheld } : {}) });
         return 0;
       }
       const bundle = await request(`${taskPath}/${pilot ? "materials" : "bundle"}`);

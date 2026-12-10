@@ -151,8 +151,9 @@ export function checkCriterionInputs(criteria: NonNullable<AgreementDraft["crite
   }
 }
 
-export function inputMetadata(name: string | null, format: string | null): { name: string; format: ArtifactFormat } {
-  return { name: text(name, "attachment name", 100, safeFilename), format: choice(format, ARTIFACT_FORMATS, "attachment format") };
+export function inputMetadata(name: string | null, format: string | null, visibility: string | null = null): { name: string; format: ArtifactFormat; visibility: "public" | "hidden" } {
+  return { name: text(name, "attachment name", 100, safeFilename), format: choice(format, ARTIFACT_FORMATS, "attachment format"),
+    visibility: visibility === null || visibility === "" ? "public" : choice(visibility, ["public", "hidden"] as const, "attachment visibility") };
 }
 
 export function validateInputContent(content: Buffer, format: ArtifactFormat) {

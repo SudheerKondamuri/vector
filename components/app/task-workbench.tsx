@@ -29,14 +29,17 @@ const STAGE_LABELS: Record<ReviewView["stage"], string> = {
   challenge: "Challenge window",
   primary: "Primary reviewer",
   backup: "Backup reviewer",
+  "recovery-primary": "Recovery period: primary reviewer",
+  "recovery-backup": "Recovery period: backup reviewer",
   unresolved: "Reviewer windows ended",
 };
 
 /** The review stage is time-based; once the escrow has a terminal receipt the settlement outcome is what matters. */
 function stageDisplay(review: ReviewView, settlement: SettlementView) {
   if (settlement.status === "paid") return "Paid";
-  if (settlement.status === "refunded") return "Refunded";
-  if (settlement.status === "timeout-refunded") return "Refunded after reviewer timeout";
+  if (settlement.status === "refunded") return "Refunded: no eligible submission";
+  if (settlement.status === "unresolved-refunded") return "Refunded: verification unresolved";
+  if (settlement.status === "timeout-refunded") return "Refunded after the settlement timeout";
   if (settlement.status === "awaiting-reconciliation") return "Settled on chain, awaiting reconciliation";
   if (settlement.status === "unrecognized-chain-record") return "Chain record needs attention";
   return STAGE_LABELS[review.stage] ?? review.stage;
@@ -85,7 +88,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
       if (!tabChosen.current) {
         tabChosen.current = true;
         const a = res.review.actions;
-        const terminal = ["paid", "refunded", "timeout-refunded"].includes(res.settlement.status);
+        const terminal = ["paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(res.settlement.status);
         if (a.sign || (!terminal && (res.settlement.authorization || res.settlement.fallback.available))) setTab("settlement");
         else if (a.finalize || a.nominate || a.rule || a.counter || a.challenge || a.assess || a.assessIndependently) setTab("review");
       }
@@ -227,7 +230,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
   }
 
   // Once the escrow has left the funded state, signing and the timeout refund no longer apply.
-  const escrowSettled = ["awaiting-reconciliation", "paid", "refunded", "timeout-refunded"].includes(settlement.status);
+  const escrowSettled = ["awaiting-reconciliation", "paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(settlement.status);
 
   const humanCriteria = review.criteria.filter(c => c.method === "sponsor-review@1");
 
@@ -802,7 +805,8 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                     () =>
                       vectorApi
                         .finalizeResolution(taskId, {
-                          reason: finalizeReason,
+                          // Objective lane: the reason is an optional note, not part of the canonical resolution.
+                          reason: review.lane === "objective" && !finalizeReason.trim() ? undefined : finalizeReason,
                           selection: finalizeSelection || undefined,
                         })
                         .then(() => setFinalizeReason("")),
@@ -815,9 +819,14 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                   {review.current?.winner
                     ? <>Computed from the committed rule ({review.selection.method}): winner <span className="va-mono">{review.current.winner.slice(0, 8)}</span>. Freezing records this outcome for settlement.</>
                     : review.current?.status === "pending"
-                      ? "The outcome is still pending: some criteria are unresolved."
+                      ? "Verification that could change the outcome was declared unrecoverable. Freezing records an unresolved-verification refund to the sponsor, kept separate from a no-winner refund."
                       : "No eligible submission: the frozen resolution refunds the sponsor."}
                 </div>
+                {review.lane === "objective" && (
+                  <div className="va-hint">
+                    Objective lane: the outcome follows mechanically from the evidence. You freeze it as the reviewer holding authority now; afterwards either appointed reviewer may sign it, until the terminal deadline.
+                  </div>
+                )}
                 {review.selection.method === "sponsor-choice" && (!review.nomination || review.nomination.superseded) && (
                   <>
                     <label className="va-label" htmlFor="finalize-selection">Winner (no valid sponsor nomination stands)</label>
@@ -832,9 +841,9 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 <textarea
                   className="va-textarea"
                   rows={2}
-                  required
-                  aria-label="Resolution rationale"
-                  placeholder="Final adjudication rationale…"
+                  required={review.lane !== "objective"}
+                  aria-label={review.lane === "objective" ? "Note (optional)" : "Resolution rationale"}
+                  placeholder={review.lane === "objective" ? "Optional note for the participants (not part of the resolution)…" : "Final adjudication rationale…"}
                   value={finalizeReason}
                   onChange={e => setFinalizeReason(e.target.value)}
                 />
@@ -1000,9 +1009,12 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 {review.resolution
                   ? review.resolution.winner
                     ? `Winner ${review.resolution.winner.slice(0, 8)}`
-                    : "No eligible winner (refund)"
+                    : review.resolution.status === "unresolved"
+                      ? "Verification unresolved (sponsor refund)"
+                      : "No eligible winner (refund)"
                   : "Awaiting final resolution"}
               </h2>
+              {review.lane === "objective" && <div className="va-hint">Objective lane: either appointed reviewer may authorize this resolution until the terminal deadline.</div>}
               <div className="va-hint">
                 Resolution digest: <HashDigest hash={settlement.resolutionHash} leading={10} trailing={6} />
               </div>
@@ -1030,7 +1042,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
               ) : escrowSettled ? (
                 <>
                   <StatusIndicator label="No reviewer authorization" tone="neutral" />
-                  <div className="va-hint">The escrow settled without a recorded reviewer signature{settlement.status === "timeout-refunded" ? ": the reward was returned to the sponsor by the reviewer-timeout refund." : "."}</div>
+                  <div className="va-hint">The escrow settled without a recorded reviewer signature{settlement.status === "timeout-refunded" ? ": the reward was returned to the sponsor by the timeout refund, which makes no eligibility ruling." : "."}</div>
                 </>
               ) : (
                 <>
@@ -1062,7 +1074,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                     ? "pass"
                     : settlement.status === "unrecognized-chain-record"
                       ? "fail"
-                      : settlement.status === "refunded" || settlement.status === "timeout-refunded"
+                      : settlement.status === "refunded" || settlement.status === "unresolved-refunded" || settlement.status === "timeout-refunded"
                         ? "neutral"
                         : "warn"
                 }
@@ -1071,7 +1083,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 {formatChainLabel(settlement.chainId)} · {settlement.confirmations} required confirmation{settlement.confirmations === 1 ? "" : "s"}
               </div>
               <div className="va-actions-row" style={{ marginTop: 6 }}>
-                {settlement.authorization && !["paid", "refunded", "timeout-refunded"].includes(settlement.status) && (
+                {settlement.authorization && !["paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(settlement.status) && (
                   <button
                     type="button"
                     className="va-btn va-btn-primary va-btn-sm"
@@ -1098,11 +1110,11 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
             </section>
           </div>
 
-          {/* Reviewer-timeout fallback refund */}
+          {/* Timeout fallback refund (reviewer timeout, or authorization timeout on policy set @3) */}
           <section className="va-pane-soft va-pane-pad va-stack-sm">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
               <div>
-                <h3 className="va-section-title">Reviewer-timeout fallback refund</h3>
+                <h3 className="va-section-title">Timeout fallback refund</h3>
                 <div className="va-hint">
                   Policy <span className="va-mono">{settlement.fallback.policy}</span> ·{" "}
                   {escrowSettled ? (
@@ -1122,7 +1134,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 onClick={() =>
                   void runAction(
                     () => vectorApi.executeTimeoutFallback(taskId, settlement.chainId).then(() => undefined),
-                    "Reviewer-timeout fallback refund executed.",
+                    "Timeout fallback refund executed.",
                   )
                 }
               >

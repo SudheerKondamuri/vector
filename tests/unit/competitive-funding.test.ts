@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { handleCompetitiveRequest } from "../../lib/competitive/http";
-import { fundingKey, settlementEnabled, testPolicy } from "../../lib/competitive/funding";
+import { fundingKey, settlementEnabled, testPolicy, testPolicyV3 } from "../../lib/competitive/funding";
 import { settlementProfile } from "../../lib/competitive/validation";
 
 describe("competitive funding boundary", () => {
@@ -22,11 +22,13 @@ describe("competitive funding boundary", () => {
 
   it("builds the settlement profile from the registry, not from deployment-supplied rule text", () => {
     const addresses = { contractAddress: `0x${"aB".repeat(20)}`, tokenAddress: `0x${"Cd".repeat(20)}` };
-    const local = settlementProfile(JSON.stringify({ id: "local-competitive", version: 2, chainId: 31337, ...addresses }));
-    expect(local).toMatchObject({ ...testPolicy, contractAddress: addresses.contractAddress.toLowerCase() });
-    expect(settlementProfile(JSON.stringify({ id: "base-sepolia-competitive", version: 2, chainId: 84532, ...addresses }))?.chainId).toBe(84532);
-    for (const bad of [{ id: "local-competitive", version: 2, chainId: 84532 }, { id: "local-competitive", version: 1, chainId: 31337 },
-      { id: "base-sepolia-competitive", version: 2, chainId: 8453 }, { ...testPolicy }]) {
+    const local = settlementProfile(JSON.stringify({ id: "local-competitive", version: 3, chainId: 31337, ...addresses }));
+    expect(local).toMatchObject({ ...testPolicyV3, contractAddress: addresses.contractAddress.toLowerCase() });
+    expect(settlementProfile(JSON.stringify({ id: "base-sepolia-competitive", version: 3, chainId: 84532, ...addresses }))?.chainId).toBe(84532);
+    // Generation 2 profiles are settle-only since policy set @3; a deployment can no longer commit against them.
+    for (const bad of [{ id: "local-competitive", version: 3, chainId: 84532 }, { id: "local-competitive", version: 2, chainId: 31337 },
+      { id: "base-sepolia-competitive", version: 2, chainId: 84532 }, { id: "local-competitive", version: 1, chainId: 31337 },
+      { id: "base-sepolia-competitive", version: 3, chainId: 8453 }, { ...testPolicyV3 }]) {
       expect(() => settlementProfile(JSON.stringify({ ...bad, ...addresses }))).toThrow(/settlement profile is invalid/);
     }
   });

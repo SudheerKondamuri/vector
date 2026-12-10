@@ -70,8 +70,9 @@ const FUNDING_LABELS: Record<FundingStatusView["status"], string> = {
   "awaiting-confirmation": "Deposit sent, awaiting confirmations",
   confirmed: "Funded and confirmed",
   paid: "Paid to winner",
-  refunded: "Refunded to sponsor",
-  "timeout-refunded": "Refunded after reviewer timeout",
+  refunded: "Refunded to sponsor: no eligible submission",
+  "timeout-refunded": "Refunded after the settlement timeout",
+  "unresolved-refunded": "Refunded to sponsor: verification unresolved",
 };
 
 export function TaskComposer({

@@ -7,6 +7,8 @@ import { canonicalJson } from "../platform/canonical.ts";
 import { MAX_TASK_INPUT_BYTES, MAX_TASK_INPUTS, type AgreementDraft, type ArtifactFormat, type CompetitiveTask, type InputDescriptor } from "./types.ts";
 import { checkCriterionInputs, completeDraft, draftInput, settlementProfile } from "./validation.ts";
 import { agreementPolicies } from "./policies.ts";
+import { buildCommitment, MANIFEST_SCHEMA } from "./commitment.ts";
+import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainAdmission, database } from "./admission.ts";
@@ -15,7 +17,7 @@ import { chainChanged, chainView, inspectTasks, settleObservations, type ChainVi
 type TaskRow = Pick<CompetitiveTask, "id" | "revision" | "state" | "draft"> & { createdAt: Date };
 type AccountState = Directory;
 const taskColumns = 'id, revision, state, draft, created_at AS "createdAt"';
-const inputColumns = 'id, name, format, size_bytes AS "sizeBytes", digest AS sha256';
+const inputColumns = 'id, name, format, size_bytes AS "sizeBytes", digest AS sha256, visibility';
 
 export async function transaction<T>(
   token: string | undefined,
@@ -196,7 +198,7 @@ export function updateDraft(id: string, revision: number, draft: AgreementDraft,
   });
 }
 
-export function addInput(id: string, revision: number, info: { name: string; format: ArtifactFormat }, content: Buffer, token?: string) {
+export function addInput(id: string, revision: number, info: { name: string; format: ArtifactFormat; visibility?: "public" | "hidden" }, content: Buffer, token?: string) {
   return transaction(token, async (client, actor) => {
     editable(await taskFor(client, id, actor.id, true), revision);
     const files = await inputList(client, id);
@@ -204,7 +206,8 @@ export function addInput(id: string, revision: number, info: { name: string; for
     if (files.length >= MAX_TASK_INPUTS || files.reduce((bytes, file) => bytes + file.sizeBytes, content.length) > MAX_TASK_INPUT_BYTES) {
       throw new PilotError(413, "A task can contain up to 16 attachments and 4 MiB of input data.");
     }
-    await client.query("INSERT INTO vector_competitive_inputs (id, task_id, name, format, content) VALUES ($1, $2, $3, $4, $5)", [randomUUID(), id, info.name, info.format, content]);
+    await client.query("INSERT INTO vector_competitive_inputs (id, task_id, name, format, content, visibility) VALUES ($1, $2, $3, $4, $5, $6)",
+      [randomUUID(), id, info.name, info.format, content, info.visibility ?? "public"]);
     return detail(client, await taskFor(client, id, actor.id));
   });
 }
@@ -243,8 +246,13 @@ export function commitDraft(id: string, revision: number, token?: string) {
     const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = terms;
     const inputs = await inputList(client, id);
     checkCriterionInputs(agreement.criteria, inputs);
+    const { rows: texts } = await client.query<{ name: string; content: Buffer }>("SELECT name, content FROM vector_competitive_inputs WHERE task_id = $1", [id]);
+    let sandbox: SandboxProfile | null;
+    try { sandbox = sandboxProfile(); } catch (error) { throw new PilotError(503, (error as Error).message); }
+    // Schema 3 binds the evaluator, environment, configuration digests and hidden material (lib/competitive/commitment.ts).
+    const verification = buildCommitment(agreement.criteria, inputs, sandbox, name => texts.find(row => row.name === name)?.content.toString("utf8"));
     const manifest = canonicalJson({
-      schemaVersion: 2,
+      schemaVersion: MANIFEST_SCHEMA,
       taskId: id,
       sponsorId: actor.id,
       ...agreement,
@@ -252,8 +260,9 @@ export function commitDraft(id: string, revision: number, token?: string) {
       selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
       review: { reviewHours, challengeHours, primaryReviewerId: reviewer(primaryReviewerId), backupReviewerId: reviewer(backupReviewerId) },
       settlement,
+      verification,
       // Provisional MVP policies, fixed with the agreement. See lib/competitive/policies.ts.
-      policies: agreementPolicies(terms),
+      policies: agreementPolicies(terms, settlement),
     });
     await client.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest, "utf8")]);
     return detail(client, await taskFor(client, id, actor.id));

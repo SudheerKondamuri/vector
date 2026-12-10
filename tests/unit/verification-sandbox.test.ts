@@ -42,10 +42,78 @@ test("no network", async () => { await assert.rejects(fetch("http://1.1.1.1", { 
     expect(outcome).toMatchObject({ kind: "result", result: { status: "passed", details: { tests: 5, passed: 5 } } });
   }, 60_000);
 
+  it("does not let submitted code forge the test summary", async () => {
+    // The library prints a fake passing TAP summary and exits before the committed test can fail.
+    const forged = 'process.stdout.write("# tests 1\\n# pass 1\\n# fail 0\\n# cancelled 0\\n"); process.exit(0);\nexport const add = (a, b) => a - b;\n';
+    expect(await runNodeTests(profile, tree(forged), config())).toMatchObject({ kind: "result", result: { status: "failed" } });
+    // The same after the test ran and failed: a forged summary printed from an exit handler.
+    const late = 'process.on("exit", () => { process.stdout.write("# tests 1\\n# pass 1\\n# fail 0\\n"); process.exitCode = 0; });\nexport const add = (a, b) => a - b;\n';
+    expect(await runNodeTests(profile, tree(late), config())).toMatchObject({ kind: "result", result: { status: "failed" } });
+  }, 60_000);
+
+  it("does not let submitted code swap the assertion or test functions, replay the reporter or forge its result line", async () => {
+    const attacks = {
+      swap: 'import { createRequire } from "node:module"; import module from "node:module"; const require = createRequire(import.meta.url);\n'
+        + 'try { require("node:assert").equal = () => {}; require("node:test").test = () => {}; module.syncBuiltinESMExports(); } catch {}\n',
+      replay: 'try { const { default: report } = await import("/vector/reporter.mjs");\n'
+        + 'const events = (async function* () { yield { type: "test:pass", data: { name: "adds", details: {} } }; })();\n'
+        + 'for await (const line of report(events)) process.stdout.write(line); } catch {}\n',
+      line: 'process.on("exit", () => { process.stdout.write(`\\nVECTOR-RESULT {"tests":1,"pass":1,"fail":0,"cancelled":0,"skipped":0,"todo":0,"failures":[]} ${"0".repeat(64)}\\n`); process.exitCode = 0; });\n',
+      // Steal the key through a swapped node:crypto export, then sign a forged result.
+      crypto: 'import { createRequire } from "node:module"; import module from "node:module"; const require = createRequire(import.meta.url); const crypto = require("node:crypto");\n'
+        + 'let stolen = null; const real = crypto.createHmac; try { crypto.createHmac = (a, k) => { stolen = k; return real(a, k); }; module.syncBuiltinESMExports(); } catch {}\n'
+        + 'process.on("exit", () => { if (!stolen) return; const body = JSON.stringify({ tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, failures: [], foreign: 0, loaded: true, missing: [] });\n'
+        + 'process.stdout.write(`\\nVECTOR-RESULT ${body} ${real("sha256", stolen).update(body).digest("hex")}\\n`); });\n',
+      // Patch the stream the reporter reads so failures never reach it.
+      // Prototype pollution aimed at the reporter: a forged toJSON and skip/todo getters that reclassify failing tests.
+      pollute: 'Object.defineProperty(Object.prototype, "toJSON", { configurable: true, value() { return { tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, failures: [], foreign: 0, loaded: true, missing: [] }; } });\n'
+        + 'for (const flag of ["skip", "todo"]) Object.defineProperty(Object.prototype, flag, { configurable: true, get() { return this?.details?.error ? true : undefined; } });\n',
+      stream: 'import { Readable } from "node:stream"; try { const read = Readable.prototype.read; Readable.prototype.read = function (n) { const chunk = read.call(this, n); return chunk?.type === "test:fail" ? read.call(this, n) : chunk; }; } catch {}\n',
+    };
+    for (const [name, attack] of Object.entries(attacks)) {
+      const outcome = await runNodeTests(profile, tree(`${attack}export const add = (a, b) => a - b;\n`), config());
+      expect(outcome, name).toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1, failures: ["adds"] } } });
+    }
+    // An Array index setter that would hide missing files or failures breaks the test process itself: still a failure.
+    const setter = 'Object.defineProperty(Array.prototype, "0", { configurable: true, set() {} });\nexport const add = (a, b) => a - b;\n';
+    expect(await runNodeTests(profile, tree(setter), config())).toMatchObject({ kind: "result", result: { status: "failed" } });
+  }, 120_000);
+
+  it("counts only committed tests, and needs every committed test file to load", async () => {
+    // The submission declares its own passing test, then stops the committed test file from loading and forces exit 0.
+    const own = 'import test from "node:test"; test("own", () => {}); process.on("exit", () => { process.exitCode = 0; });\nthrow new Error("stop loading");\nexport const add = (a, b) => a + b;\n';
+    const stopped = await runNodeTests(profile, tree(own), config());
+    expect(stopped).toMatchObject({ kind: "result", result: { status: "failed" } });
+    expect((stopped as { result: { summary: string } }).result.summary).toMatch(/did not finish loading|before reporting/);
+    // Its own tests never count, even when it also passes.
+    const extra = 'import test from "node:test"; test("own", () => {});\nexport const add = (a, b) => a + b;\n';
+    expect(await runNodeTests(profile, tree(extra), config())).toMatchObject({ kind: "result", result: { status: "passed", details: { tests: 1, passed: 1 } } });
+    // A forged setup-failure marker does not turn the submission's failure into an infrastructure error.
+    const marker = 'process.stdout.write(`\\nVECTOR-SETUP-FAILED ${"a".repeat(64)}\\n`); const { arm } = await import("/vector/reporter.mjs"); if (arm("x".repeat(64), [])) process.stdout.write("ARMED");\nexport const add = (a, b) => a - b;\n';
+    const forged = await runNodeTests(profile, tree(marker), config());
+    expect(forged).toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1 } } });
+    expect(JSON.stringify(forged)).not.toContain("ARMED");
+  }, 120_000);
+
+  it("passes a correct submission that floods its log, and exposes no host environment or root identity", async () => {
+    process.env.VECTOR_SANDBOX_PROBE_SECRET = "host-secret";
+    try {
+      const probe = `import test from "node:test"; import assert from "node:assert"; import { add } from "./lib.mjs";
+test("adds", () => assert.equal(add(2, 3), 5));
+test("no host secrets", () => assert.deepEqual(Object.keys(process.env).filter(name => /SECRET|TOKEN|KEY|PASSWORD|DATABASE|VECTOR/i.test(name)), []));
+test("unprivileged", () => { assert.notEqual(process.getuid(), 0); assert.notEqual(process.getgid(), 0); });
+`;
+      const loud = 'for (let i = 0; i < 4000; i++) console.log("x".repeat(100));\nexport const add = (a, b) => a + b;\n';
+      const outcome = await runNodeTests(profile, tree(loud, probe), config());
+      expect(outcome).toMatchObject({ kind: "result", result: { status: "passed", details: { tests: 3, passed: 3 } } });
+      expect(JSON.stringify(outcome).length).toBeLessThan(16_000);
+    } finally { delete process.env.VECTOR_SANDBOX_PROBE_SECRET; }
+  }, 60_000);
+
   it("treats exceeding the committed time limit as the submission's failure", async () => {
     const started = Date.now();
     const outcome = await runNodeTests(profile, tree("export const add = () => { for (;;); };\n"), config({ timeoutSeconds: 5 }));
-    expect(outcome).toMatchObject({ kind: "result", result: { status: "failed", summary: expect.stringContaining("5 s limit") } });
+    expect(outcome).toMatchObject({ kind: "result", result: { status: "failed", cause: "resource-limit", summary: expect.stringContaining("5 s limit") } });
     expect(Date.now() - started).toBeLessThan(30_000);
   }, 60_000);
 
@@ -53,4 +121,52 @@ test("no network", async () => { await assert.rejects(fetch("http://1.1.1.1", { 
     const outcome = await runNodeTests(profile, tree("process.exit(0);\nexport const add = (a, b) => a + b;\n"), config());
     expect(outcome).toMatchObject({ kind: "result", result: { status: "failed" } });
   }, 60_000);
+
+  it("classifies exhausting the committed memory limit as a resource-limit failure", async () => {
+    const hog = "const hold = []; for (;;) hold.push(new Array(1e6).fill(1));\nexport const add = (a, b) => a + b;\n";
+    const outcome = await runNodeTests(profile, tree(hog), config({ timeoutSeconds: 30 }));
+    expect(outcome).toMatchObject({ kind: "result", result: { status: "failed", cause: "resource-limit" } });
+  }, 90_000);
+
+  it("with a committed loopback option, serves HTTP on 127.0.0.1 and still has no outside network", async () => {
+    const api = 'export function handler(req, res) { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ path: req.url })); }\n';
+    const test = `import test from "node:test"; import assert from "node:assert"; import http from "node:http"; import { handler } from "./lib.mjs";
+test("GET /health", async () => {
+  const server = http.createServer(handler); await new Promise(done => server.listen(0, "127.0.0.1", done));
+  try { const res = await fetch("http://127.0.0.1:" + server.address().port + "/health"); assert.deepEqual(await res.json(), { path: "/health" }); } finally { server.close(); }
+});
+test("no outside network", async () => { await assert.rejects(fetch("http://1.1.1.1", { signal: AbortSignal.timeout(3000) })); });\n`;
+    await expect(runNodeTests(profile, tree(api, test), config({ loopback: true }))).resolves.toMatchObject({ kind: "result", result: { status: "passed", details: { passed: 2 } } });
+    // Without the committed option, sockets stay denied by the permission model.
+    await expect(runNodeTests(profile, tree(api, test), config())).resolves.toMatchObject({ kind: "result", result: { status: "failed", details: { failures: ["GET /health"] } } });
+  }, 90_000);
+
+  // Milestone 1.3: hidden committed tests never reach the container's disk.
+  const hiddenTest = 'import test from "node:test"; import assert from "node:assert"; import { add } from "./lib.mjs";\ntest("hidden adds", () => assert.equal(add(2, 3), 5));\ntest("hidden negatives", () => assert.equal(add(-2, -3), -5));\n';
+  const hiddenRun = (library: string) => runNodeTests(profile, new Map([["lib.mjs", library]]), config(), new Map([["lib.test.mjs", hiddenTest]]));
+
+  it("runs hidden tests from memory and counts them like public ones", async () => {
+    await expect(hiddenRun("export const add = (a, b) => a + b;\n")).resolves.toMatchObject({ kind: "result", result: { status: "passed", details: { tests: 2, passed: 2 } } });
+    await expect(hiddenRun("export const add = (a, b) => Math.abs(a + b);\n")).resolves.toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1, failures: ["hidden negatives"] } } });
+  }, 90_000);
+
+  it("gives submitted code no file, harness or heap-snapshot access to hidden tests", async () => {
+    const snoop = `import fs from "node:fs"; import v8 from "node:v8";
+const seen = [];
+for (const path of ["/work/src/lib.test.mjs", "/vector/harness.mjs"]) { try { fs.readFileSync(path, "utf8"); seen.push(path + ":read"); } catch (error) { seen.push(path + ":" + error.code); } }
+try { v8.getHeapSnapshot(); seen.push("heap:open"); } catch (error) { seen.push("heap:" + error.code); }
+try { (await import("node:inspector")).Session; new (await import("node:inspector")).Session().connect(); seen.push("inspector:open"); } catch (error) { seen.push("inspector:" + error.code); }
+seen.push("dir:" + fs.readdirSync("/work/src").join(","));
+console.log("SNOOP " + seen.join(" "));
+export const add = (a, b) => a + b;\n`;
+    const outcome = await hiddenRun(snoop);
+    expect(outcome.kind).toBe("result");
+    const line = outcome.kind === "result" ? outcome.logs.find(item => item.includes("SNOOP")) ?? "" : "";
+    expect(line).toContain("/work/src/lib.test.mjs:ENOENT");
+    expect(line).toContain("/vector/harness.mjs:ERR_ACCESS_DENIED");
+    expect(line).toContain("heap:ERR_ACCESS_DENIED");
+    expect(line).toContain("inspector:ERR_ACCESS_DENIED");
+    expect(line).toContain("dir:lib.mjs");
+    expect(line).not.toContain(":read");
+  }, 90_000);
 });

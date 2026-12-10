@@ -1,6 +1,8 @@
 import { canonicalJson, sha256 } from "../platform/canonical.ts";
 import { artifactText, runPureAdapter } from "../verification/adapters.ts";
-import { decodeArtifact, evaluatePure, evaluateSubmission, needsSandbox, type CriterionResult, type EvaluationInput, type SandboxRunner } from "../verification/engine.ts";
+import { decodeArtifact, evaluatePure, evaluateSubmission, inputsFor, needsSandbox, type CriterionResult, type EvaluationInput, type SandboxRunner } from "../verification/engine.ts";
+import { committedEvaluator, type EvaluatorIdentity } from "../verification/evaluator.ts";
+import { sealedResult } from "./commitment.ts";
 import type { SandboxProfile } from "../verification/profile.ts";
 import type { ArtifactFormat } from "./types.ts";
 
@@ -15,17 +17,43 @@ export function automatedCriterion(method: string, format: ArtifactFormat, conte
 
 export function evaluateCriteria(input: EvaluationInput) { return evaluatePure(input); }
 
-type Bundle = { manifestHash?: unknown; manifest?: { criteria: EvaluationInput["criteria"] }; artifacts?: EvaluationInput["artifacts"]; inputs?: EvaluationInput["inputs"]; receipts?: Record<string, unknown>[] };
+type Receipt = Record<string, unknown> & { evidenceHash?: string; version?: number; status?: string; manifestHash?: string; bundleHash?: string;
+  inputs?: { name: string; sha256: string }[]; results?: CriterionResult[]; evaluator?: EvaluatorIdentity; hiddenMaterials?: { name: string; sha256: string }[];
+  restricted?: { digest: string; criteria: string[] } | null; attempt?: number };
+type Bundle = { manifestHash?: unknown; manifest?: { criteria: EvaluationInput["criteria"] }; artifacts?: EvaluationInput["artifacts"]; inputs?: EvaluationInput["inputs"];
+  receipts?: Receipt[]; restricted?: (Record<string, unknown> & { attempt?: number; digest?: string; results?: CriterionResult[] })[] };
+
+/** A replay that ran but did not reproduce the recorded results. `mismatched` names each criterion and both results. */
+export class ReplayMismatch extends Error {
+  readonly mismatched: { criterion: string; recorded: CriterionResult | null; replayed: CriterionResult | null }[];
+  constructor(mismatched: ReplayMismatch["mismatched"]) {
+    super(`The replay did not reproduce the recorded results for ${mismatched.map(item => item.criterion).join(", ")}.`);
+    this.mismatched = mismatched;
+  }
+}
+
+export interface ReplayOptions {
+  sandbox?: { profile: SandboxProfile; runner: SandboxRunner };
+  /** The replaying evaluator; defaults to this build's committed evaluator package. */
+  evaluator?: EvaluatorIdentity;
+  /** Replay a receipt of another evaluator version anyway; the result then says the evaluators differ. */
+  allowEvaluatorDifference?: boolean;
+}
 
 /**
- * Independently replays an evidence receipt. The caller supplies the trusted receipt digest. Pure criteria
- * are always recomputed. Execution criteria are recomputed only when a sandbox runner is supplied; otherwise
- * the replay reports them as not replayed rather than trusting the recorded result.
+ * Independently replays an evidence receipt. The caller supplies the trusted receipt digest. Pure criteria are
+ * recomputed; execution criteria only when a sandbox runner is supplied. Criteria are reported as not replayed,
+ * never as reproduced, when they execute code without a sandbox or depend on hidden material the bundle withholds
+ * (participants never receive it). Receipt version 3 binds the evaluator: a replay by a different evaluator is
+ * refused unless explicitly allowed, and is then labelled. Recorded results of criteria that used hidden material
+ * are sealed to counts; the recomputation is sealed the same way, and when the bundle carries the restricted record
+ * (sponsor and reviewer exports) its full results are compared too.
  */
-export async function replayCompetitiveEvidence(raw: Record<string, unknown>, expected: string, sandbox?: { profile: SandboxProfile; runner: SandboxRunner }) {
+export async function replayCompetitiveEvidence(raw: Record<string, unknown>, expected: string, options: ReplayOptions | { profile: SandboxProfile; runner: SandboxRunner } = {}) {
+  const settings: ReplayOptions = "runner" in options ? { sandbox: options as { profile: SandboxProfile; runner: SandboxRunner } } : options;
   const bundle = raw as Bundle;
   const receipt = bundle.receipts?.find(item => item.evidenceHash === expected);
-  const { evidenceHash, ...body } = receipt ?? {};
+  const { evidenceHash, ...body } = receipt ?? {} as Receipt;
   if (!/^[a-f0-9]{64}$/.test(expected) || evidenceHash !== expected || sha256(canonicalJson(body)) !== expected
     || body.status !== "evaluated" || body.manifestHash !== bundle.manifestHash || sha256(canonicalJson(bundle.manifest)) !== bundle.manifestHash) {
     throw new Error("The evidence or manifest does not match the trusted digest.");
@@ -33,18 +61,48 @@ export async function replayCompetitiveEvidence(raw: Record<string, unknown>, ex
   const artifacts = bundle.artifacts ?? [];
   const descriptors = artifacts.map(({ name, format, sha256 }) => ({ name, format, sha256 }));
   if (sha256(canonicalJson(descriptors)) !== body.bundleHash) throw new Error("The submitted bundle does not match the evidence.");
-  const recordedInputs = (body.inputs ?? []) as { name: string; sha256: string }[];
-  for (const input of recordedInputs) {
-    if (!bundle.inputs?.some(item => item.name === input.name && item.sha256 === input.sha256)) throw new Error(`Committed input ${input.name} is missing or altered.`);
+  const replayer = settings.evaluator ?? committedEvaluator();
+  const evaluator = body.evaluator ? { committed: body.evaluator, replayer, matches: body.evaluator.digest === replayer.digest } : null;
+  if (evaluator && !evaluator.matches && !settings.allowEvaluatorDifference) {
+    throw new Error(`The receipt was produced by evaluator ${body.evaluator!.version} (${body.evaluator!.digest.slice(0, 12)}…); this replayer is ${replayer.version} (${replayer.digest.slice(0, 12)}…). Use the matching evaluator, or allow the difference to compare anyway.`);
   }
-  const input: EvaluationInput = { criteria: bundle.manifest!.criteria, artifacts, inputs: bundle.inputs };
-  const pure = evaluatePure(input);
-  const recorded = body.results as CriterionResult[];
-  let results = pure;
-  let notReplayed: string[] = [];
-  if (sandbox) results = (await evaluateSubmission(input, pure, sandbox.profile, sandbox.runner)).results;
-  else notReplayed = input.criteria.filter(criterion => needsSandbox(criterion.method)).map(criterion => criterion.id);
-  const comparable = (list: CriterionResult[]) => list.filter(item => !notReplayed.includes(item.criterion));
-  if (canonicalJson(comparable(results)) !== canonicalJson(comparable(recorded))) throw new Error("The replay did not reproduce the recorded results.");
-  return { evidenceHash: expected, manifestHash: bundle.manifestHash, results: recorded, reproduced: comparable(results).map(item => item.criterion), notReplayed };
+  const hidden = new Set((body.hiddenMaterials ?? []).map(item => item.name));
+  const withheld = new Set<string>();
+  for (const input of body.inputs ?? []) {
+    const present = bundle.inputs?.find(item => item.name === input.name);
+    if (!present && hidden.has(input.name)) { withheld.add(input.name); continue; }
+    if (!present || present.sha256 !== input.sha256) throw new Error(`Committed input ${input.name} is missing or altered.`);
+  }
+  const criteria = bundle.manifest!.criteria;
+  const needs = (criterion: EvaluationInput["criteria"][number]) => inputsFor([criterion]);
+  const notReplayed = criteria.filter(criterion => (needsSandbox(criterion.method) && !settings.sandbox) || needs(criterion).some(name => withheld.has(name))).map(item => item.id);
+  const replayable = criteria.filter(criterion => !notReplayed.includes(criterion.id));
+  const recorded = (body.results ?? []) as CriterionResult[];
+  const sealed = new Set(body.restricted?.criteria ?? []);
+  const record = bundle.restricted?.find(item => item.attempt === body.attempt && typeof item.digest === "string" && item.digest === body.restricted?.digest);
+  if (record) {
+    const { digest: _digest, ...content } = record;
+    if (sha256(canonicalJson(content)) !== body.restricted!.digest) throw new Error("The restricted record does not match the receipt.");
+  }
+  let replayed: CriterionResult[] = [];
+  if (replayable.length) {
+    const input: EvaluationInput = { criteria: replayable, artifacts, inputs: bundle.inputs };
+    const pure = evaluatePure(input);
+    replayed = settings.sandbox ? (await evaluateSubmission(input, pure, settings.sandbox.profile, settings.sandbox.runner)).results : pure;
+  }
+  const mismatched: { criterion: string; recorded: CriterionResult | null; replayed: CriterionResult | null }[] = [];
+  for (const criterion of replayable) {
+    const before = recorded.find(item => item.criterion === criterion.id) ?? null;
+    let after: CriterionResult | null = replayed.find(item => item.criterion === criterion.id) ?? null;
+    if (after && before && !("cause" in before)) { const { cause: _cause, ...rest } = after; after = rest; }
+    const full = after;
+    if (after && sealed.has(criterion.id)) after = sealedResult(after);
+    if (canonicalJson(after) !== canonicalJson(before)) { mismatched.push({ criterion: criterion.id, recorded: before, replayed: after }); continue; }
+    const restrictedResult = record?.results?.find(item => item.criterion === criterion.id);
+    if (restrictedResult && canonicalJson(full) !== canonicalJson(restrictedResult)) mismatched.push({ criterion: criterion.id, recorded: restrictedResult, replayed: full });
+  }
+  if (mismatched.length) throw new ReplayMismatch(mismatched);
+  return { evidenceHash: expected, manifestHash: bundle.manifestHash, results: recorded, reproduced: replayable.map(item => item.id), notReplayed,
+    ...(withheld.size ? { withheld: [...withheld].sort() } : {}), ...(evaluator ? { evaluator } : {}),
+    ...(record ? { restrictedVerified: true } : {}) };
 }

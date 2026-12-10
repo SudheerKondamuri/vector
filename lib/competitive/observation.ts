@@ -2,9 +2,9 @@ import { performance } from "node:perf_hooks";
 import type { Address, Hex } from "viem";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
-import { confirmationDepth } from "./policies.ts";
+import { confirmationDepth, laneOf } from "./policies.ts";
 import { contractGeneration, escrowCodeMatches } from "./contracts.ts";
-import { chainTimes, competitionAbi, competitionRpc, fundingRecord, type FundingRecord, type MarketTask, type Profile } from "./funding.ts";
+import { chainTimes, competitionAbi, competitionAbiV3, competitionRpc, fundingRecord, LANE_CODES, type FundingRecord, type MarketTask, type Profile } from "./funding.ts";
 
 /**
  * Chain reads happen before any database transaction that locks marketplace rows.
@@ -101,9 +101,12 @@ function escrowIdentity(rpc: ReturnType<typeof competitionRpc>, profile: Profile
 /** Reads one escrow at the view's block. `at` is when the read completed, identical for every caller sharing it. */
 function escrowAt(view: ChainView, key: Hex) {
   return shared(`escrow|${deployment(view.profile)}|${view.block.hash}|${key}`, 0, async () => {
-    const record = await view.rpc.readContract({
-      address: view.profile.contractAddress as Address, abi: competitionAbi, functionName: "getEscrow", args: [key], blockNumber: view.block.number,
-    });
+    // Generation 3 returns the bound lane; earlier generations have none.
+    const address = view.profile.contractAddress as Address;
+    const record: { sponsor: Address; manifest: Hex; reward: bigint; primary: Address; backup: Address; submissionEnd: bigint; challengeEnd: bigint; status: number; lane?: number } =
+      contractGeneration(view.profile).generation === 3
+        ? await view.rpc.readContract({ address, abi: competitionAbiV3, functionName: "getEscrow", args: [key], blockNumber: view.block.number })
+        : await view.rpc.readContract({ address, abi: competitionAbi, functionName: "getEscrow", args: [key], blockNumber: view.block.number });
     return { record, at: performance.now() };
   });
 }
@@ -122,8 +125,15 @@ function evaluate(task: MarketTask, intent: FundingRecord, record: Escrow, view:
   const { submissionEnd, challengeEnd } = chainTimes(task.draft);
   const matches = record.sponsor.toLowerCase() === intent.sponsor && record.manifest === `0x${task.digest}`
     && record.reward === BigInt(task.draft.rewardAtomic!) && record.primary.toLowerCase() === intent.primary
-    && record.backup.toLowerCase() === intent.backup && record.submissionEnd === submissionEnd && record.challengeEnd === challengeEnd;
+    && record.backup.toLowerCase() === intent.backup && record.submissionEnd === submissionEnd && record.challengeEnd === challengeEnd
+    // Generation 3 binds the committed lane; an escrow funded with another lane is not this agreement's escrow.
+    && (contractGeneration(task.profile).generation !== 3 || record.lane === laneCode(task));
   return { status: matches ? record.status : 0, recorded: true, ...base };
+}
+
+function laneCode(task: MarketTask) {
+  const lane = laneOf(task.policies);
+  return lane ? LANE_CODES[lane] : -1;
 }
 
 /** Observes every funded task with one head view per deployment. Failures are returned per task, never thrown. */

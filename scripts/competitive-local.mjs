@@ -12,7 +12,7 @@ import solc from "solc";
 import { createPublicClient, createWalletClient, http, parseAbi } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { profileSetting, testPolicy } from "../lib/competitive/funding.ts";
+import { profileSetting, testPolicyV3 } from "../lib/competitive/funding.ts";
 import { verifyMarketplace } from "../tests/support/competitive-workflow.mjs";
 import { verifyConcurrency } from "../tests/support/competitive-concurrency.mjs";
 import { verifyPhase2 } from "../tests/support/competitive-phase2.mjs";
@@ -50,7 +50,9 @@ async function ready(name, probe) {
 }
 
 async function compile() {
-  const paths = ["src/VectorCompetitionEscrow.sol", "test/VectorCompetitionEscrow.t.sol"];
+  // The current escrow (generation 3) and the test token defined beside the generation 2 tests, which import the
+  // generation 2 source.
+  const paths = ["src/VectorCompetitionEscrow.sol", "test/VectorCompetitionEscrowV2.t.sol", "legacy/VectorCompetitionEscrowV2.sol"];
   const sources = Object.fromEntries(await Promise.all(paths.map(async path => [path, { content: await readFile(`contracts/${path}`, "utf8") }])));
   const output = JSON.parse(solc.compile(JSON.stringify({ language: "Solidity", sources, settings: {
     optimizer: { enabled: true, runs: 200 }, evmVersion: "shanghai", outputSelection: { "*": { "*": ["abi", "evm.bytecode.object"] } },
@@ -131,7 +133,7 @@ try {
 
   const environment = { ...process.env, DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_APP_ORIGIN: origin,
     SESSION_SECRET: randomBytes(32).toString("hex"), VECTOR_E2E_MODE: "true", VECTOR_ALLOW_JSON_TEST_STORAGE: "false",
-    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicy, contractAddress, tokenAddress),
+    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicyV3, contractAddress, tokenAddress),
     VECTOR_COMPETITIVE_RPC_URL: rpcUrl, NEXT_TELEMETRY_DISABLED: "1",
     // node-test@1 runs submitted code only inside the isolated Docker sandbox. Pass a locally available image pinned by
     // digest (VECTOR_SANDBOX_IMAGE=name@sha256:…) to enable it; without one, that criterion is unavailable.
@@ -154,6 +156,8 @@ try {
     await verifyConcurrency({ ...context, proxies });
     await verifyPhase2({ ...context, tokenAddress });
     await verifyPolicies({ ...context, tokenAddress });
+    const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
+    await verifyMcp({ ...context, tokenAddress });
     if (mode === "--browser-check") {
       const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
       await verifyBrowser({ ...context, ...verified, password });

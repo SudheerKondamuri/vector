@@ -24,6 +24,7 @@ export function phaseTone(phase: Phase): StatusTone {
     case "resolution-overdue":
       return "fail";
     case "refunded":
+    case "unresolved-refunded":
     case "timeout-refunded":
     case "abandoned":
     case "draft":
