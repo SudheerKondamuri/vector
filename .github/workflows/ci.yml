@@ -25,6 +25,8 @@ jobs:
         run: npm run check && npm run test:coverage
       - name: Check the registered escrow code matches the contract source
         run: node scripts/escrow-code.mjs --check
+      - name: Check the evaluator package digest matches the evaluator source
+        run: node scripts/evaluator-digest.mjs --check
       - name: Build production bundle
         run: npm run build
       - name: Build the installable CLI package
