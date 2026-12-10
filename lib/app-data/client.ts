@@ -655,7 +655,7 @@ export const vectorApi = {
     });
   },
 
-  finalizeResolution(taskId: string, input: { reason: string; selection?: string }): Promise<{ resolutionHash: string }> {
+  finalizeResolution(taskId: string, input: { reason?: string; selection?: string }): Promise<{ resolutionHash: string }> {
     return requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/finalize`, {
       method: "POST",
       body: JSON.stringify(input),
