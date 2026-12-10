@@ -9,8 +9,8 @@
  *                                                               challenge windows, finalizes it as the primary reviewer,
  *                                                               signs the settlement authorization (U-2) and executes it
  *                                                               from the winner's wallet (the sponsor's for a refund).
- *   node scripts/competitive-seed.mjs ACCESS_JSON --timeout ID Moves the disposable chain past both reviewer windows
- *                                                               without settling, so the reviewer-timeout refund (U-1)
+ *   node scripts/competitive-seed.mjs ACCESS_JSON --timeout ID Moves the disposable chain past the authorization and recovery periods
+ *                                                               without settling, so the authorization-timeout refund (U-1)
  *                                                               can be tried in the workspace or with the CLI.
  *
  * ACCESS_JSON is the private file the launcher prints. It works only against loopback chain 31337 with the public Anvil
