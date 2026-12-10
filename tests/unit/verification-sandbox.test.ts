@@ -65,12 +65,18 @@ test("no network", async () => { await assert.rejects(fetch("http://1.1.1.1", { 
         + 'process.on("exit", () => { if (!stolen) return; const body = JSON.stringify({ tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, failures: [], foreign: 0, loaded: true, missing: [] });\n'
         + 'process.stdout.write(`\\nVECTOR-RESULT ${body} ${real("sha256", stolen).update(body).digest("hex")}\\n`); });\n',
       // Patch the stream the reporter reads so failures never reach it.
+      // Prototype pollution aimed at the reporter: a forged toJSON and skip/todo getters that reclassify failing tests.
+      pollute: 'Object.defineProperty(Object.prototype, "toJSON", { configurable: true, value() { return { tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, failures: [], foreign: 0, loaded: true, missing: [] }; } });\n'
+        + 'for (const flag of ["skip", "todo"]) Object.defineProperty(Object.prototype, flag, { configurable: true, get() { return this?.details?.error ? true : undefined; } });\n',
       stream: 'import { Readable } from "node:stream"; try { const read = Readable.prototype.read; Readable.prototype.read = function (n) { const chunk = read.call(this, n); return chunk?.type === "test:fail" ? read.call(this, n) : chunk; }; } catch {}\n',
     };
     for (const [name, attack] of Object.entries(attacks)) {
       const outcome = await runNodeTests(profile, tree(`${attack}export const add = (a, b) => a - b;\n`), config());
       expect(outcome, name).toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1, failures: ["adds"] } } });
     }
+    // An Array index setter that would hide missing files or failures breaks the test process itself: still a failure.
+    const setter = 'Object.defineProperty(Array.prototype, "0", { configurable: true, set() {} });\nexport const add = (a, b) => a - b;\n';
+    expect(await runNodeTests(profile, tree(setter), config())).toMatchObject({ kind: "result", result: { status: "failed" } });
   }, 120_000);
 
   it("counts only committed tests, and needs every committed test file to load", async () => {

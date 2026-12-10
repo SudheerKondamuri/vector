@@ -1,7 +1,7 @@
 {
   "id": "vector-evaluators",
   "version": "1.1.0",
-  "digest": "22bfba03713f09d60c92b4466eeca73ea4fde27927e59b6adeac6987df78942e",
+  "digest": "047e1a0dab69db9b26e22da0cdbda993146dc7c9e6063afcca9195424b986be0",
   "files": [
     {
       "path": "lib/platform/canonical.ts",
@@ -37,7 +37,7 @@
     },
     {
       "path": "lib/verification/sandbox-reporter.mjs",
-      "sha256": "d6b45c1d238e164a48109b4ba550ab1fc5b0d6c6b16bfd732a87dde7eb3771a9"
+      "sha256": "a5e1ec83fee62435b1829c3ad607cac2a32422b54369ebb19dbe805b5c0f42d4"
     },
     {
       "path": "lib/verification/sandbox-runner.mjs",
