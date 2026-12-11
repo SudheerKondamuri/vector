@@ -250,7 +250,8 @@ export function commitDraft(id: string, revision: number, token?: string) {
     let sandbox: SandboxProfile | null;
     try { sandbox = sandboxProfile(); } catch (error) { throw new PilotError(503, (error as Error).message); }
     // Schema 3 binds the evaluator, environment, configuration digests and hidden material (lib/competitive/commitment.ts).
-    const verification = buildCommitment(agreement.criteria, inputs, sandbox, name => texts.find(row => row.name === name)?.content.toString("utf8"));
+    const verification = buildCommitment(agreement.criteria, inputs, sandbox, name => texts.find(row => row.name === name)?.content.toString("utf8"),
+      agreement.deliverables ?? []);
     const manifest = canonicalJson({
       schemaVersion: MANIFEST_SCHEMA,
       taskId: id,

@@ -81,7 +81,7 @@ export async function seedTask(pool: pg.Pool, options: SeedOptions) {
   const { rows: inputs } = await pool.query(`SELECT id, name, format, size_bytes AS "sizeBytes", digest AS sha256${schema3 ? ", visibility" : ""} FROM vector_competitive_inputs WHERE task_id = $1 ORDER BY name COLLATE "C"`, [id]);
   const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = draft as typeof draft & { participation?: unknown };
   const verification = schema3 ? buildCommitment(draft.criteria as Parameters<typeof buildCommitment>[0], inputs, sandboxProfile(),
-    name => options.inputs?.find(item => item.name === name)?.content) : undefined;
+    name => options.inputs?.find(item => item.name === name)?.content, (draft.deliverables ?? []) as Parameters<typeof buildCommitment>[4]) : undefined;
   const manifest = canonicalJson({ schemaVersion: schema3 ? 3 : 2, taskId: id, sponsorId: owner, ...agreement, inputs,
     selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
     review: { reviewHours, challengeHours, primaryReviewerId, backupReviewerId }, settlement: options.profile ?? fixtureProfile,

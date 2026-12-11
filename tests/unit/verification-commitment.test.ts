@@ -3,7 +3,7 @@
  * verification commitment, sealed (hidden-material) results, receipt version 3 and replay with withheld material.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ADAPTERS, runPureAdapter } from "../../lib/verification/adapters";
+import { ADAPTERS, EvaluatorMaterialError, runPureAdapter } from "../../lib/verification/adapters";
 import { causeOfCode, evaluatePure, FAILURE_CAUSES, PARTICIPANT_CAUSES, type EncodedFile } from "../../lib/verification/engine";
 import { committedEvaluator, configDigest, liveEvaluator } from "../../lib/verification/evaluator";
 import { buildCommitment, checkCommitment, commitmentOf, restrictedCriteria, sealedResult } from "../../lib/competitive/commitment";
@@ -56,6 +56,17 @@ describe("output-match@1", () => {
     expect(match("csv", "id,n\n2,b\n1,a\n", "id,n\n1,a\n2,b\n", { ignoreOrder: true }).status).toBe("passed");
     expect(match("csv", "n,id\n2,b\n1,a\n", "id,n\n1,a\n2,b\n", { ignoreOrder: true }).status).toBe("failed");
     expect(match("csv", "id,v\n1,0.5000\n", "id,v\n1,0.5\n").status).toBe("passed");
+    // Rows are a multiset, but each row keeps its cells in column order.
+    expect(match("csv", "name,age\n30,alice\n", "name,age\nalice,30\n", { ignoreOrder: true }).status).toBe("failed");
+    expect(match("csv", "name,age\nbob,40\n", "name,age\nalice,30\nbob,40\n", { ignoreOrder: true }).status).toBe("failed");
+  });
+
+  it("matches a few hundred unordered items in any order without exhausting the budget", () => {
+    const items = Array.from({ length: 300 }, (_, index) => index);
+    expect(match("json", JSON.stringify([...items].reverse()), JSON.stringify(items), { ignoreOrder: true }).status).toBe("passed");
+    const nested = Array.from({ length: 40 }, (_, group) => Array.from({ length: 40 }, (_, index) => group * 40 + index));
+    const shuffled = [...nested].reverse().map(group => [...group].reverse());
+    expect(match("json", JSON.stringify(shuffled), JSON.stringify(nested), { ignoreOrder: true }).status).toBe("passed");
   });
 
   it("compares text line by line, trimming whitespace unless told not to", () => {
@@ -67,8 +78,23 @@ describe("output-match@1", () => {
     expect(match("json", "{}", '{"constructor":1}').status).toBe("failed");
     expect(match("json", '{"constructor":1}', "{}").status).toBe("failed");
     expect(match("json", "{not json", "{}")).toMatchObject({ status: "failed", metric: 1 });
-    const many = JSON.stringify(Array.from({ length: 6000 }, (_, index) => index));
-    expect(match("json", many, many, { ignoreOrder: true }).status).toBe("failed");
+    // Beyond the work budget the committed material is at fault: unresolved, never the participant's failure.
+    const many = Array.from({ length: 6000 }, (_, index) => index);
+    expect(() => match("json", JSON.stringify([...many].reverse()), JSON.stringify(many), { ignoreOrder: true })).toThrow(EvaluatorMaterialError);
+  });
+
+  it("checks committed expected output against the deliverable's own format and the work budget", () => {
+    const check = (format: "json" | "csv" | "text", text: string, extra: Record<string, unknown> = {}) => () =>
+      ADAPTERS["output-match@1"].checkMaterial!(ADAPTERS["output-match@1"].config({ expected: "e", ...extra }), new Map([["e", text]]), format);
+    expect(check("json", "[1,2,]")).toThrow(/not valid json/);
+    expect(check("text", "[1,2,]")).not.toThrow();
+    expect(check("json", "[1,2]")).not.toThrow();
+    expect(check("json", JSON.stringify(Array.from({ length: 1000 }, (_, index) => index)), { ignoreOrder: true })).not.toThrow();
+    expect(check("json", JSON.stringify(Array.from({ length: 2000 }, (_, index) => index)), { ignoreOrder: true })).toThrow(/comparison steps/);
+    expect(check("json", JSON.stringify(Array.from({ length: 2000 }, (_, index) => index)))).not.toThrow();
+    const rows = ["id,v", ...Array.from({ length: 2000 }, (_, index) => `${index},x`)].join("\n");
+    expect(check("csv", rows)).not.toThrow();
+    expect(check("csv", rows, { ignoreOrder: true })).toThrow(/comparison steps/);
   });
 
   it("validates its configuration strictly", () => {
@@ -109,6 +135,8 @@ describe("failure causes", () => {
   });
 });
 
+const deliverables = [{ name: "change.diff", format: "unified-diff" as const }, { name: "out.json", format: "json" as const }];
+
 describe("schema 3 verification commitment", () => {
   const test = { id: "tests", method: "node-test@1", deliverable: "change.diff", config: { files: ["add.mjs", "add.test.mjs"], tests: ["add.test.mjs"] } };
   const compare = { id: "match", method: "output-match@1", deliverable: "out.json", config: { expected: "expected.json" } };
@@ -118,7 +146,7 @@ describe("schema 3 verification commitment", () => {
   const refuse = (run: () => unknown, pattern: RegExp) => expect(run).toThrow(pattern);
 
   it("binds the evaluator, environment, configuration digests and hidden material", () => {
-    const commitment = buildCommitment([test, compare], [input("add.mjs"), input("add.test.mjs", "hidden"), input("expected.json", "hidden")], sandbox, texts);
+    const commitment = buildCommitment([test, compare], [input("add.mjs"), input("add.test.mjs", "hidden"), input("expected.json", "hidden")], sandbox, texts, deliverables);
     expect(commitment.evaluator).toEqual(committedEvaluator());
     expect(commitment.environment.sandbox).toMatchObject({ image: sandbox.image, network: "none", limits: { memoryMiB: 384 } });
     expect(commitment.criteria).toEqual([
@@ -132,16 +160,16 @@ describe("schema 3 verification commitment", () => {
   });
 
   it("refuses hidden working material, unused or non-module hidden files, bad expected output and a missing sandbox", () => {
-    refuse(() => buildCommitment([test], [input("add.mjs", "hidden"), input("add.test.mjs")], sandbox, texts), /working material/);
-    refuse(() => buildCommitment([compare], [input("expected.json"), input("notes.txt", "hidden")], sandbox, texts), /not used by any criterion/);
+    refuse(() => buildCommitment([test], [input("add.mjs", "hidden"), input("add.test.mjs")], sandbox, texts, deliverables), /working material/);
+    refuse(() => buildCommitment([compare], [input("expected.json"), input("notes.txt", "hidden")], sandbox, texts, deliverables), /not used by any criterion/);
     const cjs = { ...test, config: { files: ["add.mjs", "add.test.js"], tests: ["add.test.js"] } };
-    refuse(() => buildCommitment([cjs], [input("add.mjs"), input("add.test.js", "hidden")], sandbox, texts), /\.mjs/);
-    refuse(() => buildCommitment([compare], [input("expected.json")], null, () => "\u0000"), /not valid UTF-8|not valid JSON/);
-    refuse(() => buildCommitment([test], [input("add.mjs"), input("add.test.mjs")], null, texts), /no digest-pinned sandbox/);
+    refuse(() => buildCommitment([cjs], [input("add.mjs"), input("add.test.js", "hidden")], sandbox, texts, deliverables), /\.mjs/);
+    refuse(() => buildCommitment([compare], [input("expected.json")], null, () => "\u0000", deliverables), /not valid UTF-8|not valid JSON/);
+    refuse(() => buildCommitment([test], [input("add.mjs"), input("add.test.mjs")], null, texts, deliverables), /no digest-pinned sandbox/);
   });
 
   it("lets a worker evaluate only with the committed evaluator, configuration and sandbox runtime", () => {
-    const commitment = buildCommitment([test], [input("add.mjs"), input("add.test.mjs")], sandbox, texts);
+    const commitment = buildCommitment([test], [input("add.mjs"), input("add.test.mjs")], sandbox, texts, deliverables);
     const live = committedEvaluator();
     expect(checkCommitment(commitment, [test], live, sandbox)).toBeNull();
     expect(checkCommitment(null, [test], { ...live, digest: "0".repeat(64) }, null)).toBeNull();
@@ -155,7 +183,7 @@ describe("sealed results, receipt version 3 and replay", () => {
   const criteria = [{ id: "shape", method: "json-schema@1", deliverable: "out.json", config: { schema: { type: "array" } } },
     { id: "match", method: "output-match@1", deliverable: "out.json", config: { expected: "expected.json" } }];
   const expected = file("expected.json", "json", "[1,2,3]", "hidden");
-  const commitment = buildCommitment(criteria, [{ name: "expected.json", sha256: expected.sha256, sizeBytes: 7, visibility: "hidden" }], null, () => "[1,2,3]");
+  const commitment = buildCommitment(criteria, [{ name: "expected.json", sha256: expected.sha256, sizeBytes: 7, visibility: "hidden" }], null, () => "[1,2,3]", deliverables);
   const manifest = { schemaVersion: 3, criteria, inputs: [{ name: "expected.json", sha256: expected.sha256, visibility: "hidden" }], verification: commitment };
   const manifestHash = sha256(canonicalJson(manifest));
 

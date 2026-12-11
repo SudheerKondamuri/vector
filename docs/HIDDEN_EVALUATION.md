@@ -50,6 +50,7 @@ Sponsors upload an input with `X-Vector-Input-Visibility: hidden`. Only evaluati
 
 - **Same-process code.** Submitted code runs in the same process as the tests. It sees the arguments the tests pass to it, including callbacks, whose source `Function.prototype.toString` returns. It can learn pass or fail.
 - **Probing.** Each submission reveals pass or fail and counts for hidden criteria. Repeated probing is bounded only by the agreement's participation terms (reservation limits and cooldowns, policy U-8). Sponsors who rely on hidden tests should set them.
+- **Guessable material (open, review finding 2026-12-11).** The manifest every reserving participant downloads carries each hidden file's plain SHA-256 and size. A small or predictable hidden file (a short expected output, a low-entropy test) can be confirmed or brute-forced offline by hashing candidates, which defeats the hiding. Until a salted commitment is introduced in a new manifest version, sponsors should only hide material with enough unpredictable content (for example several distinct expected values, or tests with non-trivial inputs).
 - **Integrity, not correctness.** A digest proves the material did not change. It does not prove the hidden tests are correct or fair.
 - **Container isolation.** It is not a hardware boundary (see `docs/SANDBOX_HARDENING.md` once Milestone 2.6 lands).
 
@@ -70,6 +71,10 @@ Tested against the real container in `tests/unit/verification-sandbox.test.ts`: 
 The declaring file of a test is taken from the test runner's call-site metadata, which submitted code can spoof (for example with a `sourceURL` comment). That can only add passing tests: a committed test that fails still counts as a failure, and the runner (not the reporter's input) records whether the committed files loaded.
 
 Not eliminated: code in the test process shares the tests' JavaScript realm. A submission can still return values crafted to satisfy weak assertions (for example `==` comparisons), observe the test inputs, or interfere with test-specific globals the committed tests rely on. Sponsors who need stronger guarantees should commit strict assertions or use an output-comparison criterion. Older schema 3 agreements committed to evaluator 1.0.0 no longer match this build's evaluator digest and become unresolved (infrastructure) rather than being evaluated by different code; none exist outside disposable local stacks.
+
+## output-match@1 comparison budget (evaluator 1.2.0)
+
+Comparison work depends only on the committed expected output: the artifact must have the same lengths, and the walk follows the expected structure. With `ignoreOrder`, each expected item may be compared with every actual item, so the worst case grows with the square of the list length. Commitment refuses an expected file whose worst case exceeds 2,000,000 comparison steps (roughly 1,400 unordered scalars, or 2,000,000 ordered values) and validates the file in the criterion's own deliverable format. If the budget is exceeded during evaluation anyway, the criterion is unresolved with cause `evaluator-config-defect`, never a participant failure. CSV with `ignoreOrder` compares data rows as a multiset but keeps each row's cells in column order.
 
 ## Sandbox controls
 

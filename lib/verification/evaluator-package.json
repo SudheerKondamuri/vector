@@ -1,7 +1,7 @@
 {
   "id": "vector-evaluators",
-  "version": "1.1.0",
-  "digest": "047e1a0dab69db9b26e22da0cdbda993146dc7c9e6063afcca9195424b986be0",
+  "version": "1.2.0",
+  "digest": "452d26f46c7e96dd24b67eb4887bd160c035da7c174ee8092081aca18b12f527",
   "files": [
     {
       "path": "lib/platform/canonical.ts",
@@ -9,7 +9,7 @@
     },
     {
       "path": "lib/verification/adapters.ts",
-      "sha256": "ba16034c091772fd76ccaaf2fe65e868315bb08ee40d3de84e438cfb92c32e1d"
+      "sha256": "87a839798e01a42a5f3168b1463f64598b4da79fdfec24047597ae44ab1638aa"
     },
     {
       "path": "lib/verification/csv.ts",

@@ -58,7 +58,8 @@ export interface AdapterDefinition<C = unknown> {
    */
   evaluationInputs?(config: C): string[];
   /** Checks committed evaluation material when the agreement is committed. Throws an Error with a sponsor-facing message. */
-  checkMaterial?(config: C, inputs: Map<string, string>): void;
+  /** Commit-time check of the committed material against the criterion's deliverable format; throws to refuse commitment. */
+  checkMaterial?(config: C, inputs: Map<string, string>, format: ArtifactFormat): void;
   evaluate?(context: EvaluationContext<C>): AdapterResult;
 }
 
@@ -410,8 +411,13 @@ export const nodeTest: AdapterDefinition<NodeTestConfig> = {
 export class EvaluatorMaterialError extends Error {}
 
 export type OutputMatchConfig = { expected: string; ignoreOrder: boolean; absoluteTolerance: number; relativeTolerance: number; trimWhitespace: boolean };
-const MAX_COMPARED = 50_000;
-const MAX_UNORDERED = 5_000;
+/**
+ * Worst-case comparison budget. Comparison work is bounded by the committed expected output (the artifact must have the
+ * same lengths and the walk follows the expected structure), so commitment refuses material whose worst case exceeds it
+ * and evaluation can never charge a budget overrun to the participant.
+ */
+const MAX_WORK = 2_000_000;
+type Comparison = { compared: number; mismatches: { path: string; reason: string }[] };
 
 function withinTolerance(actual: number, expected: number, config: OutputMatchConfig) {
   if (actual === expected) return true;
@@ -419,9 +425,9 @@ function withinTolerance(actual: number, expected: number, config: OutputMatchCo
 }
 
 /** Compares two values; records mismatch paths (never expected values, which may be hidden material). */
-function compareValues(actual: unknown, expected: unknown, config: OutputMatchConfig, path: string, out: { compared: number; mismatches: { path: string; reason: string }[] }): boolean {
+function compareValues(actual: unknown, expected: unknown, config: OutputMatchConfig, path: string, out: Comparison): boolean {
   out.compared++;
-  if (out.compared > MAX_COMPARED) throw new Error(`The comparison exceeds ${MAX_COMPARED} values.`);
+  if (out.compared > MAX_WORK) throw new EvaluatorMaterialError(`The comparison exceeds ${MAX_WORK} steps.`);
   const miss = (reason: string) => { if (out.mismatches.length < 10) out.mismatches.push({ path: path || "$", reason }); return false; };
   if (typeof expected === "number" && typeof actual === "number") return withinTolerance(actual, expected, config) || miss("number outside the committed tolerance");
   if (Array.isArray(expected)) {
@@ -447,15 +453,21 @@ function compareValues(actual: unknown, expected: unknown, config: OutputMatchCo
   return Object.is(actual, expected) || miss("value differs");
 }
 
-/** Multiset match: each expected item pairs with one distinct equal actual item (greedy, bounded). */
-function unorderedMatch(actual: unknown[], expected: unknown[], config: OutputMatchConfig, path: string, out: { compared: number; mismatches: { path: string; reason: string }[] }) {
-  if (expected.length > MAX_UNORDERED) throw new Error(`ignoreOrder supports at most ${MAX_UNORDERED} items per array.`);
+/**
+ * Multiset match: each expected item pairs with one distinct equal actual item (greedy, bounded). Items are compared with
+ * `itemConfig` (CSV rows keep their cells in column order). Every probe's work is charged to `out`, nesting included.
+ */
+function unorderedMatch(actual: unknown[], expected: unknown[], itemConfig: OutputMatchConfig, path: string, out: Comparison) {
   const used = new Set<number>();
   let unmatched = 0;
   for (const item of expected) {
-    const found = actual.findIndex((candidate, index) => !used.has(index) && compareValues(candidate, item, config, path, { compared: 0, mismatches: [] }));
-    out.compared += actual.length;
-    if (out.compared > MAX_COMPARED) throw new Error(`The comparison exceeds ${MAX_COMPARED} values.`);
+    const found = actual.findIndex((candidate, index) => {
+      if (used.has(index)) return false;
+      const probe: Comparison = { compared: out.compared, mismatches: [] };
+      const equal = compareValues(candidate, item, itemConfig, path, probe);
+      out.compared = probe.compared;
+      return equal;
+    });
     if (found === -1) unmatched++; else used.add(found);
   }
   if (!unmatched) return true;
@@ -474,6 +486,23 @@ function textLines(text: string, trim: boolean) {
   const lines = text.replace(/\r\n/g, "\n").split("\n").map(line => trim ? line.trim() : line);
   while (lines.length && lines.at(-1) === "") lines.pop();
   return lines;
+}
+
+/** Worst-case comparison steps for an expected value (each unordered item may be probed against every actual item). */
+function worstCase(expected: unknown, config: OutputMatchConfig): number {
+  if (Array.isArray(expected)) {
+    const items = expected.reduce((sum: number, item) => sum + worstCase(item, config), 0);
+    return 1 + (config.ignoreOrder ? expected.length * items : items);
+  }
+  if (isObject(expected)) return 1 + Object.values(expected).reduce((sum: number, value) => sum + worstCase(value, config), 0);
+  return 1;
+}
+
+function csvWorstCase(rows: unknown[][], config: OutputMatchConfig) {
+  const ordered = { ...config, ignoreOrder: false };
+  if (!config.ignoreOrder) return worstCase(rows, ordered);
+  const [head = [], ...data] = rows;
+  return worstCase(head, ordered) + 1 + data.length * data.reduce((sum, row) => sum + worstCase(row, ordered), 0);
 }
 
 /** Parses committed expected output. A file that does not parse is the sponsor's material defect, not the participant's. */
@@ -511,11 +540,10 @@ const outputMatch: AdapterDefinition<OutputMatchConfig> = {
   },
   inputNames: config => [config.expected],
   evaluationInputs: config => [config.expected],
-  checkMaterial(config, inputs) {
-    for (const format of ["json", "csv", "text"] as const) {
-      try { parseExpected(format, inputs.get(config.expected), config); return; } catch { /* try the next format */ }
-    }
-    throw new Error(`The expected output ${config.expected} is not valid JSON, CSV or text.`);
+  checkMaterial(config, inputs, format) {
+    const expected = parseExpected(format, inputs.get(config.expected), config);
+    const work = format === "csv" ? csvWorstCase(expected as unknown[][], config) : worstCase(expected, config);
+    if (work > MAX_WORK) throw new Error(`The expected output ${config.expected} could need ${work} comparison steps; the limit is ${MAX_WORK}. Use fewer values, or turn ignoreOrder off.`);
   },
   evaluate({ text, format, config, inputs }) {
     const expected = parseExpected(format, inputs.get(config.expected), config);
@@ -528,11 +556,16 @@ const outputMatch: AdapterDefinition<OutputMatchConfig> = {
       // Header row compared in place; data rows as a multiset.
       const [expectedHead, ...expectedRows] = expected as unknown[][];
       const [actualHead, ...actualRows] = actual as unknown[][];
-      ok = compareValues(actualHead, expectedHead, { ...config, ignoreOrder: false }, "row 1", out);
-      ok = compareValues(actualRows, expectedRows, config, "rows", out) && ok;
+      const ordered = { ...config, ignoreOrder: false };
+      ok = compareValues(actualHead, expectedHead, ordered, "row 1", out);
+      out.compared++;
+      if (actualRows.length !== expectedRows.length) {
+        if (out.mismatches.length < 10) out.mismatches.push({ path: "rows", reason: `expected ${expectedRows.length} data row(s), found ${actualRows.length}` });
+        ok = false;
+      } else ok = unorderedMatch(actualRows, expectedRows, ordered, "rows", out) && ok;
     } else ok = compareValues(actual, expected, config, "", out);
     const mismatches = out.mismatches.length;
-    if (ok) return pass(`The artifact matches the committed expected output (${out.compared} value(s) compared).`, { metric: 0, details: { compared: out.compared, mismatches: 0 } });
+    if (ok) return pass(`The artifact matches the committed expected output (${out.compared} comparison step(s)).`, { metric: 0, details: { compared: out.compared, mismatches: 0 } });
     return fail(`The artifact differs from the committed expected output at ${mismatches}${mismatches === 10 ? "+" : ""} location(s).`,
       { metric: mismatches, details: { compared: out.compared, mismatches, locations: out.mismatches } });
   },

@@ -12,6 +12,7 @@ import { adapter, artifactText } from "../verification/adapters.ts";
 import { committedEvaluator, configDigest, type EvaluatorIdentity } from "../verification/evaluator.ts";
 import { SANDBOX_LIMITS, type SandboxProfile } from "../verification/profile.ts";
 import type { CriterionResult } from "../verification/engine.ts";
+import type { ArtifactFormat } from "../verification/methods.ts";
 import type { AgreementDraft, InputDescriptor } from "./types.ts";
 
 export const MANIFEST_SCHEMA = 3;
@@ -33,7 +34,7 @@ export interface VerificationCommitment {
   hiddenMaterials: { name: string; sha256: string; sizeBytes: number }[];
 }
 
-type Criterion = Pick<NonNullable<AgreementDraft["criteria"]>[number], "id" | "config"> & { method: string };
+type Criterion = Pick<NonNullable<AgreementDraft["criteria"]>[number], "id" | "config" | "deliverable"> & { method: string };
 type Input = Pick<InputDescriptor, "name" | "sha256" | "sizeBytes"> & { visibility?: "public" | "hidden" };
 
 const conflict = (message: string) => new PilotError(409, message, undefined, undefined, "verification-commitment");
@@ -42,7 +43,8 @@ const conflict = (message: string) => new PilotError(409, message, undefined, un
  * Builds the commitment and checks the agreement's use of hidden material. `contents` returns the text of a committed
  * input, for adapters that check their evaluation material before commitment.
  */
-export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox: SandboxProfile | null, contents: (name: string) => string | undefined): VerificationCommitment {
+export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox: SandboxProfile | null, contents: (name: string) => string | undefined,
+  deliverables: { name: string; format: ArtifactFormat }[]): VerificationCommitment {
   const hiddenNames = new Set(inputs.filter(input => input.visibility === "hidden").map(input => input.name));
   const usedHidden = new Set<string>();
   const committedCriteria = criteria.map(criterion => {
@@ -62,7 +64,9 @@ export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox:
         const text = contents(name);
         if (text !== undefined) { try { texts.set(name, artifactText(Buffer.from(text, "utf8"))); } catch { throw conflict(`Committed input ${name} is not valid UTF-8 text.`); } }
       }
-      try { definition.checkMaterial(config, texts); } catch (error) { throw conflict(`Criterion ${criterion.id}: ${(error as Error).message}`); }
+      const format = deliverables.find(item => item.name === criterion.deliverable)?.format;
+      if (!format) throw conflict(`Criterion ${criterion.id} names an unknown deliverable.`);
+      try { definition.checkMaterial(config, texts, format); } catch (error) { throw conflict(`Criterion ${criterion.id}: ${(error as Error).message}`); }
     }
     return { id: criterion.id, method: criterion.method, configDigest: configDigest(criterion.config), materials: [...materials].sort(), hidden: hidden.sort() };
   });
