@@ -64,7 +64,9 @@ describe("sponsor-choice", () => {
   it("outcome-impact@1: a conclusively eligible nominee is selected despite other unresolved entries, never an unresolved one", () => {
     const rule = "outcome-impact@1";
     expect(analyzeSelection(choice, [entry("a", 1, "eligible"), entry("b", 2, "pending")], "a", rule)).toEqual({ winner: "a", blocking: [], reason: "decided" });
-    expect(analyzeSelection(choice, [entry("a", 1, "eligible"), entry("b", 2, "pending")], "b", rule)).toEqual({ winner: undefined, blocking: [], reason: "awaiting-nomination" });
+    // A pending nominee blocks (its verification decides the outcome), so an unrecoverable nominee can justify the unresolved refund.
+    expect(analyzeSelection(choice, [entry("a", 1, "eligible"), entry("b", 2, "pending")], "b", rule)).toEqual({ winner: undefined, blocking: ["b"], reason: "unresolved-could-change-outcome" });
+    expect(analyzeSelection(choice, [entry("b", 2, "pending")], "b", rule)).toEqual({ winner: undefined, blocking: ["b"], reason: "unresolved-could-change-outcome" });
     expect(analyzeSelection(choice, [entry("a", 1, "eligible")], undefined, rule)).toMatchObject({ winner: undefined, reason: "awaiting-nomination" });
     expect(analyzeSelection(choice, [entry("a", 1, "ineligible"), entry("b", 2, "pending")], undefined, rule)).toMatchObject({ winner: undefined, blocking: ["b"] });
     expect(analyzeSelection(choice, [entry("a", 1, "ineligible")], undefined, rule)).toMatchObject({ winner: null, reason: "no-eligible" });

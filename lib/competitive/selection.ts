@@ -58,6 +58,8 @@ export function analyzeSelection(policy: Pick<NonNullable<AgreementDraft["select
   }
   if (policy.method === "sponsor-choice") {
     if (rule === "unresolved-blocks@1" && pending.length) return { winner: undefined, blocking: pending.map(entry => entry.id), reason: "unresolved-could-change-outcome" };
+    // The nominated entry must itself be conclusively eligible: while its verification is pending, the outcome waits for it.
+    if (pending.some(entry => entry.id === nomination)) return { winner: undefined, blocking: [nomination!], reason: "unresolved-could-change-outcome" };
     if (!eligible.length) return pending.length ? { winner: undefined, blocking: pending.map(entry => entry.id), reason: "unresolved-could-change-outcome" } : { winner: null, blocking: [], reason: "no-eligible" };
     const chosen = eligible.find(entry => entry.id === nomination);
     return chosen ? { winner: chosen.id, blocking: [], reason: "decided" } : { winner: undefined, blocking: [], reason: "awaiting-nomination" };

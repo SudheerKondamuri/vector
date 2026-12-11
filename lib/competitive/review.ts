@@ -61,7 +61,7 @@ type Dispute = { id: string; kind: "rejection" | "eligibility" | "selection"; su
 const missing = () => new PilotError(404, "The competition review record is unavailable to this account.");
 const conflict = (message: string) => new PilotError(409, message);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const SPONSOR_CLOSED: ReviewStage[] = ["challenge", "primary", "backup", "unresolved"];
+const SPONSOR_CLOSED: ReviewStage[] = ["challenge", "primary", "backup", "recovery-primary", "recovery-backup", "unresolved"];
 
 function requiredId(value: unknown) {
   if (typeof value !== "string" || !uuid.test(value)) throw new PilotError(400, "Select a valid submission or dispute.");
@@ -215,12 +215,16 @@ async function disputes(client: PoolClient, taskId: string, operator?: string) {
     WHERE d.task_id=$1 ${operator ? "AND d.actor_id=$2" : ""} ORDER BY d.created_at, d.id`, operator ? [taskId, operator] : [taskId])).rows;
 }
 
-/** A sponsor-choice nomination is superseded when a selection challenge is upheld or the nominee lost eligibility. */
+/**
+ * A sponsor-choice nomination is superseded when a selection challenge is upheld or the nominee is conclusively
+ * ineligible. A nominee whose verification is pending is not superseded: the outcome waits for it.
+ */
 function nominationState(task: MarketTask, nominated: string | undefined, cases: Dispute[], entries: JudgedSubmission[]) {
   if (task.draft.selection?.method !== "sponsor-choice" || !nominated) return { superseded: false, supersededBy: null as string | null };
   const upheld = cases.find(item => item.kind === "selection" && item.outcome === "upheld");
   if (upheld) return { superseded: true, supersededBy: `selection challenge ${upheld.id}` };
-  if (!entries.some(item => item.id === nominated && item.eligibility === "eligible")) return { superseded: true, supersededBy: "the nominee is no longer eligible" };
+  const nominee = entries.find(item => item.id === nominated);
+  if (!nominee || nominee.eligibility === "ineligible") return { superseded: true, supersededBy: "the nominee is no longer eligible" };
   return { superseded: false, supersededBy: null };
 }
 
