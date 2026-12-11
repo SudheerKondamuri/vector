@@ -1,0 +1,73 @@
+# Hosted test chain: runs a private Anvil chain (31337) beside Vector instead of using Base Sepolia.
+# Test value only. Use with the base file: docker compose -f docker-compose.yml -f docker-compose.anvil.yml …
+# (COMPOSE_FILE=docker-compose.yml:docker-compose.anvil.yml in .env makes plain `docker compose` use both).
+# Runbook: docs/DEPLOYMENT.md ("Hosted test chain").
+#
+# - anvil: the chain, on the private network only, its state saved to a volume every 30 s and on shutdown.
+# - rpc-gateway: what browser wallets use, served by Caddy at https://<domain>/rpc. It passes only read calls and
+#   signed raw transactions; Anvil's test-control and account-signing methods are refused.
+# - chain (tools): `docker compose run --rm chain setup` deploys the test token and escrow once and prints the
+#   settlement profile; `docker compose run --rm chain fund 0xADDRESS [TOKENS]` gives a tester gas and test tokens.
+
+x-chain-env: &chain-env
+  VECTOR_LOCAL_CHAIN_HOST: anvil
+
+services:
+  anvil:
+    image: ghcr.io/foundry-rs/foundry@sha256:3a70bfa9bd2c732a767bb60d12c8770b40e8f9b6cca28efc4b12b1be81c7f28e  # v1.5.1
+    restart: unless-stopped
+    user: "0:0"   # writes the state volume
+    entrypoint: ["anvil"]
+    command: ["--host", "0.0.0.0", "--port", "8545", "--chain-id", "31337", "--block-time", "2",
+      "--mnemonic", "${ANVIL_MNEMONIC:?set ANVIL_MNEMONIC (a private, newly generated mnemonic; see the runbook)}",
+      "--state", "/data/anvil-state.json", "--state-interval", "30", "--silent"]
+    volumes: [vector-anvil:/data]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "cast", "chain-id", "--rpc-url", "http://127.0.0.1:8545"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [vector]
+
+  rpc-gateway:
+    image: vector-app:${VECTOR_IMAGE_TAG:-local}
+    restart: unless-stopped
+    command: ["node", "scripts/rpc-gateway.mjs"]
+    environment:
+      VECTOR_RPC_UPSTREAM: http://anvil:8545
+      VECTOR_RPC_PER_MINUTE: ${VECTOR_RPC_PER_MINUTE:-600}
+    depends_on:
+      anvil: { condition: service_healthy }
+    networks: [vector]
+
+  chain:
+    image: vector-app:${VECTOR_IMAGE_TAG:-local}
+    restart: "no"
+    profiles: [tools]
+    entrypoint: ["node", "scripts/anvil-chain.mjs"]
+    environment:
+      ANVIL_MNEMONIC: ${ANVIL_MNEMONIC}
+      VECTOR_COMPETITIVE_RPC_URL: http://anvil:8545
+    depends_on:
+      anvil: { condition: service_healthy }
+    networks: [vector]
+
+  web:
+    environment: *chain-env
+    depends_on:
+      anvil: { condition: service_healthy }
+
+  worker:
+    environment: *chain-env
+    depends_on:
+      anvil: { condition: service_healthy }
+
+  caddy:
+    volumes:
+      - ./Caddyfile.anvil:/etc/caddy/Caddyfile:ro
+    depends_on:
+      rpc-gateway: { condition: service_started }
+
+volumes:
+  vector-anvil:

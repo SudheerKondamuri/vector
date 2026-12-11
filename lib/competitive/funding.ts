@@ -1,7 +1,7 @@
 import { createPublicClient, encodeAbiParameters, http, keccak256, parseAbi, type Address, type Hex } from "viem";
 import { baseSepolia, foundry } from "viem/chains";
 import { PilotError } from "../platform/errors.ts";
-import { LEGACY_SETTLEMENT_PROFILES, registeredProfile, SETTLEMENT_PROFILES, type Policies } from "./policies.ts";
+import { LEGACY_SETTLEMENT_PROFILES, registeredProfile, rpcProblem, SETTLEMENT_PROFILES, type Policies } from "./policies.ts";
 import type { AgreementDraft } from "./types.ts";
 
 /** Generations 1 and 2. Events and `settle` are shared with generation 3; `fund`, `getEscrow` and the fallback differ. */
@@ -103,22 +103,18 @@ export function fundingRecord(task: MarketTask): FundingRecord | null {
 
 export { chainTimes } from "./lifecycle.ts";
 
-const loopback = ["127.0.0.1", "[::1]", "localhost"];
-
 /**
- * A client for the committed profile's chain. Local profiles need a loopback RPC. Base Sepolia needs HTTPS, or a loopback
- * RPC for a local simulation of chain 84532. The RPC URL may carry a provider key; it is never logged or returned.
+ * A client for the committed profile's chain. Local profiles need a loopback RPC, or the deployment's hosted test
+ * chain (VECTOR_LOCAL_CHAIN_HOST). Base Sepolia needs HTTPS, or a loopback RPC for a local simulation of chain 84532.
+ * The RPC URL may carry a provider key; it is never logged or returned.
  */
 export function competitionRpc(profile: Profile) {
   if (!settlementEnabled(profile)) throw new PilotError(409, "The committed policy has no enabled competitive escrow deployment.");
   let rpc: URL;
   try { rpc = new URL(process.env.VECTOR_COMPETITIVE_RPC_URL ?? ""); }
   catch { throw new PilotError(503, "Configure the competitive chain RPC."); }
-  const local = loopback.includes(rpc.hostname);
-  if (rpc.username || rpc.password || !(rpc.protocol === "https:" || (rpc.protocol === "http:" && local))) {
-    throw new PilotError(503, "The competitive chain RPC must use HTTPS, or HTTP on loopback.");
-  }
-  if (profile.chainId === 31337 && !local) throw new PilotError(503, "The local escrow profile requires a loopback chain RPC.");
+  const problem = rpcProblem(rpc, profile.chainId);
+  if (problem) throw new PilotError(503, `The competitive chain RPC ${problem}`);
   const chain = profile.chainId === 31337 ? foundry : baseSepolia;
   return createPublicClient({ chain, transport: http(rpc.href, { timeout: profile.chainId === 31337 ? 2000 : 8000, retryCount: 0 }), cacheTime: 0 });
 }

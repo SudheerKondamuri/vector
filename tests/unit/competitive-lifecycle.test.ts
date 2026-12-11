@@ -95,6 +95,14 @@ describe("competitive configuration report", () => {
     expect(configurationReport({ ...sepolia, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("base-sepolia-competitive", 31337) }).problems.join()).toMatch(/SETTLEMENT_PROFILE/);
     expect(configurationReport({ ...sepolia, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("local-competitive", 1) }).problems.join()).toMatch(/SETTLEMENT_PROFILE/);
     expect(JSON.stringify(configurationReport({ ...sepolia, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("base-sepolia-competitive", 84532) }))).not.toContain("key-abc");
+    // A deployment hosting its own disposable chain names the private container; nothing else changes.
+    const hosted = { ...base, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profile("local-competitive", 31337), VECTOR_COMPETITIVE_RPC_URL: "http://anvil:8545" };
+    expect(configurationReport(hosted).problems.join()).toMatch(/RPC_URL: must be an https URL/);
+    expect(configurationReport({ ...hosted, VECTOR_LOCAL_CHAIN_HOST: "anvil" })).toMatchObject({ ok: true });
+    expect(configurationReport({ ...hosted, VECTOR_LOCAL_CHAIN_HOST: "other" }).problems.join()).toMatch(/RPC_URL/);
+    expect(configurationReport({ ...hosted, VECTOR_LOCAL_CHAIN_HOST: "anvil.example.com" }).problems.join()).toMatch(/VECTOR_LOCAL_CHAIN_HOST/);
+    // Never for Base Sepolia: the hosted name does not make plain HTTP acceptable there.
+    expect(configurationReport({ ...sepolia, VECTOR_LOCAL_CHAIN_HOST: "anvil", VECTOR_COMPETITIVE_RPC_URL: "http://anvil:8545" }).problems.join()).toMatch(/RPC_URL/);
     const retired = configurationReport({ ...base, VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK: "3" });
     expect(retired.problems.join()).toMatch(/RESERVATIONS_PER_TASK: no longer supported/);
   });

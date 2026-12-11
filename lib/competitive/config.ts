@@ -4,7 +4,7 @@
  */
 import { rateLimits } from "./admission.ts";
 import { jobSettings } from "./jobs.ts";
-import { confirmationDepth } from "./policies.ts";
+import { confirmationDepth, localChainHost, rpcProblem } from "./policies.ts";
 import { scanSettings } from "./reconcile.ts";
 import { tokenDisplay } from "./status.ts";
 import { settlementProfile } from "./validation.ts";
@@ -21,12 +21,11 @@ export function configurationReport(env: Record<string, string | undefined> = pr
   if (profile === null) notes.push("No settlement profile: drafts can be saved but not committed.");
   if (env.VECTOR_COMPETITIVE_RPC_URL) {
     check("VECTOR_COMPETITIVE_RPC_URL", () => {
-      const url = new URL(env.VECTOR_COMPETITIVE_RPC_URL!);
-      const local = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
-      if (url.username || url.password || !(url.protocol === "https:" || (url.protocol === "http:" && local))) throw new Error("must be an https URL, or http on loopback.");
-      if ((profile as { chainId?: number } | null | undefined)?.chainId === 31337 && !local) throw new Error("must be a loopback URL for the local chain profile.");
+      const problem = rpcProblem(new URL(env.VECTOR_COMPETITIVE_RPC_URL!), (profile as { chainId?: number } | null | undefined)?.chainId, env);
+      if (problem) throw new Error(problem);
     });
   } else notes.push("No chain RPC: funding, discovery and settlement report the chain as unavailable.");
+  check("VECTOR_LOCAL_CHAIN_HOST", () => localChainHost(env));
   check("VECTOR_COMPETITIVE_RATE_LIMITS", rateLimits);
   check("VECTOR_COMPETITIVE_TOKEN_DISPLAY", () => tokenDisplay(env.VECTOR_COMPETITIVE_TOKEN_DISPLAY));
   check("VECTOR_COMPETITIVE_SCAN_RANGE / SCAN_LOOKBACK", () => scanSettings(env));

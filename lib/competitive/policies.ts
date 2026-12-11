@@ -92,6 +92,31 @@ export function deployableProfile(profile: { id: string; version: number; chainI
  * Confirmation depth for chain reads: the profile default, or VECTOR_COMPETITIVE_CONFIRMATIONS, which may raise it (to
  * at most 64) but never lower it below the profile's default (2 locally, 10 on Base Sepolia).
  */
+const LOOPBACK = ["127.0.0.1", "[::1]", "localhost"];
+
+/**
+ * A deployment that runs its own disposable test chain (31337) in a private container names that container's host
+ * here (VECTOR_LOCAL_CHAIN_HOST, one DNS label such as "anvil"). Without it the local profile needs a loopback RPC and
+ * is refused in production. Never applies to Base Sepolia, which needs HTTPS (or loopback for a local simulation).
+ */
+export function localChainHost(env: Record<string, string | undefined> = process.env): string | null {
+  const value = env.VECTOR_LOCAL_CHAIN_HOST?.trim();
+  if (!value) return null;
+  if (!/^[a-z][a-z0-9-]{0,62}$/.test(value)) throw new PilotError(503, "VECTOR_LOCAL_CHAIN_HOST must be one private host name, such as anvil.");
+  return value;
+}
+
+/** Whether an RPC URL is acceptable for a chain: HTTPS, or HTTP on loopback, or HTTP on the hosted local chain for 31337. */
+export function rpcProblem(rpc: URL, chainId: number | undefined, env: Record<string, string | undefined> = process.env): string | null {
+  const loopback = LOOPBACK.includes(rpc.hostname);
+  const hosted = chainId === 31337 && rpc.hostname === localChainHost(env);
+  if (rpc.username || rpc.password || !(rpc.protocol === "https:" || (rpc.protocol === "http:" && (loopback || hosted)))) {
+    return "must be an https URL, or http on loopback (or on VECTOR_LOCAL_CHAIN_HOST for the local chain).";
+  }
+  if (chainId === 31337 && !loopback && !hosted) return "must be a loopback URL, or the VECTOR_LOCAL_CHAIN_HOST container, for the local chain profile.";
+  return null;
+}
+
 export function confirmationDepth(profile: { id: string; version: number; chainId: number }, env: Record<string, string | undefined> = process.env) {
   const floor = registeredProfile(profile)?.confirmations ?? 2;
   const raw = env.VECTOR_COMPETITIVE_CONFIRMATIONS;

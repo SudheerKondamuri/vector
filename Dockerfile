@@ -31,6 +31,10 @@ COPY --from=builder --chown=root:root /app/lib ./lib
 COPY --from=builder --chown=root:root /app/worker ./worker
 COPY --from=builder --chown=root:root /app/db ./db
 COPY --from=builder --chown=root:root /app/scripts ./scripts
+# Contract sources for the hosted test chain's one-time setup (scripts/anvil-chain.mjs compiles them with solc).
+COPY --from=builder --chown=root:root /app/contracts/src ./contracts/src
+COPY --from=builder --chown=root:root /app/contracts/legacy ./contracts/legacy
+COPY --from=builder --chown=root:root /app/contracts/test/VectorCompetitionEscrowV2.t.sol ./contracts/test/
 # Application files are owned by root and read-only to the service user; Next.js writes only its cache.
 RUN mkdir -p .next/cache && chown vector:vector .next/cache
 USER vector

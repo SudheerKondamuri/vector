@@ -1,10 +1,17 @@
 # Deploying Vector with Docker Compose (EC2 or any Linux host)
 
-One host runs PostgreSQL, the web app, the verification worker and Caddy (automatic HTTPS). Settlement runs on
-**Base Sepolia only**: the escrow contract must be deployed there first. Nothing here uses mainnet or real funds.
+One host runs PostgreSQL, the web app, the verification worker and Caddy (automatic HTTPS). Settlement runs on one
+of two chains:
 
-The same `docker-compose.yml` is verified locally against a disposable chain by `node scripts/compose-verify.mjs`
-(see [Verifying the stack locally](#verifying-the-stack-locally)).
+- **Hosted test chain (current default).** A private Anvil chain (31337) runs beside Vector
+  (`docker-compose.anvil.yml`), with a test token and the escrow deployed by a one-time setup. Everything works end
+  to end, but tokens and payouts have no value, and whoever runs the server controls the chain. Use it for demos and
+  evaluation.
+- **Base Sepolia (84532).** A public testnet: the escrow is deployed there once, the server uses an https RPC, and
+  participants use testnet USDC. Switch to it later (see [Switching to Base Sepolia](#switching-to-base-sepolia)).
+
+Nothing here uses mainnet or real funds. The full stack with the hosted test chain is checked end to end by
+`node scripts/compose-verify.mjs` and in CI (see [Verifying the stack locally](#verifying-the-stack-locally)).
 
 ## What you need
 
@@ -13,8 +20,7 @@ The same `docker-compose.yml` is verified locally against a disposable chain by 
 | A Linux host | EC2 `t3.large` (2 vCPU, 8 GiB) recommended; `t3.medium` works if you build the image elsewhere. 30 GiB disk. Ubuntu 24.04 or Amazon Linux 2023. |
 | Security group | Inbound 80 and 443 from anywhere, 22 from your IP only. Nothing else: PostgreSQL and the app are not published. |
 | A DNS name | An A record (for example `vector.example.com`) pointing at the host's Elastic IP. Caddy obtains the certificate. |
-| Base Sepolia RPC | An https endpoint from a provider (Alchemy, Infura, QuickNode…). The public `https://sepolia.base.org` is rate limited. |
-| The escrow deployment | Address printed by `scripts/competitive-deploy.mjs`; see [BASE_SEPOLIA_DEPLOYMENT.md](BASE_SEPOLIA_DEPLOYMENT.md). Needs a testnet-only deployer key funded with Base Sepolia ETH. |
+| Base Sepolia only | An https RPC endpoint from a provider, and the escrow deployment (see [Switching to Base Sepolia](#switching-to-base-sepolia)). Not needed for the hosted test chain. |
 | Email (optional) | SMTP credentials. Without them, invitations are copied from the app by an admin and password reset is unavailable. |
 
 ## 1. Prepare the host
@@ -34,23 +40,37 @@ docker pull node:25-bookworm-slim
 docker image inspect --format '{{index .RepoDigests 0}}' node:25-bookworm-slim   # use as VECTOR_SANDBOX_IMAGE (node@sha256:…)
 ```
 
-## 2. Deploy the escrow (once, from your own machine)
-
-Follow [BASE_SEPOLIA_DEPLOYMENT.md](BASE_SEPOLIA_DEPLOYMENT.md): `--dry-run`, then deploy with `--yes`, then `--check`.
-Copy the printed `VECTOR_COMPETITIVE_SETTLEMENT_PROFILE` value. The deployer key never goes onto the server.
-
-## 3. Configure
+## 2. Configure
 
 ```sh
 cp .env.production.example .env && chmod 600 .env
 openssl rand -hex 32    # once for POSTGRES_PASSWORD, once for SESSION_SECRET
-nano .env               # domain, origin, secrets, RPC, settlement profile, sandbox image, DOCKER_GID
+nano .env               # domain, origin, secrets, sandbox image, DOCKER_GID, ANVIL_MNEMONIC
 ```
+
+The example file is set up for the hosted test chain: `COMPOSE_FILE` adds `docker-compose.anvil.yml`, and the RPC is
+`http://anvil:8545`. Generate a **new** mnemonic for `ANVIL_MNEMONIC`, for example with
+`docker run --rm --entrypoint cast ghcr.io/foundry-rs/foundry:v1.5.1 wallet new-mnemonic`. Never use the public
+`test test … junk` phrase on a server: its keys are known to everyone, so anyone could sign as the chain's
+accounts. The mnemonic stays in `.env`; it is never printed.
+
+## 3. Set up the hosted test chain (once)
+
+```sh
+docker build -t vector-app:local .
+docker compose run --rm chain setup
+# VECTOR_COMPETITIVE_SETTLEMENT_PROFILE='{"id":"local-competitive","version":3,...}'
+```
+
+Put the printed line into `.env`. Setup deploys the test token and escrow generation 3 from the chain's first
+account; running it again prints the same line without deploying anything. The chain's state is saved in the
+`vector-anvil` volume (every 30 seconds and on shutdown), so tasks and payouts survive restarts. Deleting that volume
+resets the chain; the database would then refer to contracts that no longer exist, so reset both together.
 
 ## 4. Start
 
 ```sh
-scripts/deploy-host.sh "$(git rev-parse HEAD)"   # builds the image, migrates, starts web, worker and Caddy
+scripts/deploy-host.sh "$(git rev-parse HEAD)"   # builds the image, migrates, starts everything
 docker compose ps                       # web healthy, worker running, migrate and sandbox-image exited 0
 curl -s https://vector.example.com/api/ready
 # {"status":"ready","checks":{"configuration":true,"database":true,"worker":true},...}
@@ -70,6 +90,28 @@ docker compose run --rm -e VECTOR_ADMIN_EMAIL=you@example.com -e VECTOR_ADMIN_NA
 ```
 
 Reviewers need a reviewer grant from an admin in the same panel before sponsors can appoint them.
+
+## 6. Connect wallets to the hosted test chain
+
+Funding, payout wallets and reviewer signatures use a browser wallet (MetaMask or similar). Each tester adds a custom
+network once:
+
+| Field | Value |
+|---|---|
+| RPC URL | `https://vector.example.com/rpc` (your domain) |
+| Chain ID | `31337` |
+| Currency symbol | `ETH` |
+
+They create a new account in the wallet (never import a real wallet's phrase) and send you its address. Give it gas
+and test tokens:
+
+```sh
+docker compose run --rm chain fund 0xTheirAddress 1000    # 1 test ETH and 1000 test tokens
+```
+
+The `/rpc` endpoint is a gateway (`scripts/rpc-gateway.mjs`), not Anvil itself: it passes only what a wallet needs
+(reads, gas estimates and transactions the wallet signed) and refuses Anvil's test controls (setting balances,
+moving time, impersonating accounts) and account signing, with a per-address rate limit. Only the server can mint.
 
 ## Upgrading
 
@@ -118,8 +160,23 @@ Copy the encrypted file off the host (for example to S3 with a retention policy)
 `gpg -d … | docker compose exec -T db pg_restore -U vector -d vector --clean --if-exists`. Also snapshot the EBS
 volume (Data Lifecycle Manager) for whole-host recovery.
 
+## Switching to Base Sepolia
+
+1. Deploy the escrow from your own machine with [BASE_SEPOLIA_DEPLOYMENT.md](BASE_SEPOLIA_DEPLOYMENT.md): `--dry-run`,
+   deploy with `--yes`, then `--check`. The deployer key never goes onto the server.
+2. In `.env`: remove the `COMPOSE_FILE` line (or set it to `docker-compose.yml`), set `VECTOR_COMPETITIVE_RPC_URL` to
+   your https provider endpoint, `VECTOR_COMPETITIVE_SETTLEMENT_PROFILE` to the printed Base Sepolia profile, and
+   `VECTOR_COMPETITIVE_TOKEN_DISPLAY` to `{"symbol":"USDC","decimals":6}`.
+3. `docker compose up -d --remove-orphans --wait`. Users switch their wallets to Base Sepolia.
+
+Tasks committed on the hosted test chain stay bound to it: their agreements name chain 31337 and its contract, and
+cannot move. Finish or refund them first, or start Base Sepolia with a fresh database.
+
 ## Trust boundaries and known limits
 
+- **The hosted test chain is not neutral.** The operator holds its mnemonic and can mint tokens, move the chain's
+  clock or replace the chain; the escrow's rules hold only as long as the operator does not. That is acceptable for
+  test value. Base Sepolia removes it.
 - **The worker can control the host's Docker.** It starts verification sandboxes through `/var/run/docker.sock`,
   which is root-equivalent on the host. Sandboxes themselves run without network, read-only, non-root, with
   CPU, memory and process limits. For anything beyond a testnet pilot, run the worker on a separate host, or use a
@@ -138,9 +195,17 @@ PATH="$HOME/.foundry/bin:$PATH" node scripts/compose-verify.mjs          # build
 PATH="$HOME/.foundry/bin:$PATH" node scripts/compose-verify.mjs --keep   # leave it running to look around
 ```
 
-It builds the same images, starts them with `docker-compose.verify.yml` (local Anvil chain on loopback, Caddy off,
-plain-http cookies) and checks: readiness of configuration, database and worker; sponsor commitment and funding
-through the API; an agent submission verified by the containerized worker; a `node-test@1` submission run in a
-sandbox started from the worker container through the host's Docker; reviewer-signed settlement paid on chain and
-reconciled. The override is for verification only and refuses to be useful on a public host (local chain profile,
-loopback-only RPC).
+It builds the same image and starts `docker-compose.yml` with `docker-compose.anvil.yml`, plus
+`docker-compose.verify.yml` (ports on loopback, Caddy off, plain-http cookies), then checks:
+
+- the one-time chain setup deploys the token and escrow, and running it again changes nothing;
+- readiness of configuration, database and worker;
+- sponsor commitment and funding through the API;
+- an agent submission verified by the containerized worker, and a `node-test@1` submission run in a sandbox started
+  from the worker container through the host's Docker;
+- reviewer-signed settlement paid on chain and reconciled;
+- the wallet RPC gateway passes wallet calls and refuses Anvil's control and signing methods;
+- the faucet funds a new address;
+- chain state survives an Anvil restart.
+
+The verify override uses the public test mnemonic and is for this check only; never deploy with it.

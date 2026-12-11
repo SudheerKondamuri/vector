@@ -5,8 +5,8 @@
 #   docker compose run --rm admin                create the first administrator (one-time, see the runbook)
 #   docker compose logs -f worker                follow verification and chain reconciliation
 #
-# Chains: Base Sepolia (84532) in production. The local chain profile (31337) is accepted only by the verification
-# override (docker-compose.verify.yml), never on a public host.
+# Chains: either a hosted disposable test chain (add docker-compose.anvil.yml: Anvil 31337, test value only) or
+# Base Sepolia (84532) through an https RPC. See docs/DEPLOYMENT.md.
 
 x-app: &app
   image: vector-app:${VECTOR_IMAGE_TAG:-local}
@@ -18,8 +18,8 @@ x-app: &app
     VECTOR_STORAGE: postgres
     VECTOR_APP_ORIGIN: ${VECTOR_APP_ORIGIN:?set VECTOR_APP_ORIGIN to the exact https origin users open}
     SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET (at least 32 random characters)}
-    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: ${VECTOR_COMPETITIVE_SETTLEMENT_PROFILE:?set VECTOR_COMPETITIVE_SETTLEMENT_PROFILE (printed by scripts/competitive-deploy.mjs)}
-    VECTOR_COMPETITIVE_RPC_URL: ${VECTOR_COMPETITIVE_RPC_URL:?set VECTOR_COMPETITIVE_RPC_URL (an https Base Sepolia endpoint)}
+    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: ${VECTOR_COMPETITIVE_SETTLEMENT_PROFILE:?set VECTOR_COMPETITIVE_SETTLEMENT_PROFILE (printed by the chain setup, see docs/DEPLOYMENT.md)}
+    VECTOR_COMPETITIVE_RPC_URL: ${VECTOR_COMPETITIVE_RPC_URL:?set VECTOR_COMPETITIVE_RPC_URL (http://anvil:8545 for the hosted test chain, or an https Base Sepolia endpoint)}
     VECTOR_COMPETITIVE_TOKEN_DISPLAY: ${VECTOR_COMPETITIVE_TOKEN_DISPLAY:?set VECTOR_COMPETITIVE_TOKEN_DISPLAY, for example {"symbol":"USDC","decimals":6}}
     VECTOR_COMPETITIVE_CONFIRMATIONS: ${VECTOR_COMPETITIVE_CONFIRMATIONS:-}
     # node-test@1 runs submitted code in a sandbox container pinned by digest. The web process commits the image

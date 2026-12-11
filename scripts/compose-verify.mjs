@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /**
- * Builds and runs the production Docker Compose stack (docker-compose.yml) against a disposable local Anvil chain,
- * then checks it end to end: readiness, sign-in, task commitment and funding, an agent submission verified by the
- * containerized worker (including node-test@1 in a sandbox started through the host's Docker), settlement on chain
- * and reconciliation. Everything is removed afterwards (containers, volumes, chain, scratch files).
+ * Builds and runs the production Docker Compose stack with its hosted test chain (docker-compose.yml +
+ * docker-compose.anvil.yml) and checks it end to end, the way an operator deploys it: one-time chain setup, readiness,
+ * sign-in, task commitment and funding, an agent submission verified by the containerized worker (including
+ * node-test@1 in a sandbox started through the host's Docker), reviewer-signed settlement paid on chain and
+ * reconciled, the public wallet RPC gateway, the faucet, and chain state surviving a restart. Everything is removed
+ * afterwards (containers, volumes, scratch files).
  *
  *   node scripts/compose-verify.mjs            build, verify, tear down
  *   node scripts/compose-verify.mjs --keep     leave the stack running and print how to stop it
  *
- * Needs Docker with Compose v2.24+, and anvil (VECTOR_ANVIL_BINARY or on PATH). The sandbox image is
- * node:25-bookworm-slim pinned to the digest present locally (pulled if missing).
+ * Needs Docker with Compose v2.24+. The sandbox image is node:25-bookworm-slim pinned to the digest present locally.
  */
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -19,11 +20,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { createPublicClient, createWalletClient, http, parseAbi } from "viem";
+import { createPublicClient, http, parseAbi } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { profileSetting, testPolicyV3 } from "../lib/competitive/funding.ts";
-import { ANVIL_MNEMONIC, compile, DEMO_ACCOUNTS, seed } from "./local-fixtures.mjs";
+import { ANVIL_MNEMONIC, DEMO_ACCOUNTS, seed } from "./local-fixtures.mjs";
 
 const run = promisify(execFile);
 const keep = process.argv.includes("--keep");
@@ -31,7 +31,6 @@ const project = `vector-verify-${randomBytes(3).toString("hex")}`;
 const scratch = await mkdtemp(join(tmpdir(), "vector-compose-"));
 const say = line => process.stdout.write(`${line}\n`);
 const step = async (name, work) => { const started = Date.now(); const value = await work(); say(`ok  ${name} (${((Date.now() - started) / 1000).toFixed(1)} s)`); return value; };
-let anvil;
 
 async function port() {
   const server = createServer();
@@ -48,30 +47,16 @@ async function until(name, probe, seconds = 120) {
   throw new Error(`Timed out waiting for ${name}.`);
 }
 
-const [webPort, dbPort, rpcPort] = [await port(), await port(), await port()];
+const [webPort, dbPort, rpcPort, gatewayPort] = [await port(), await port(), await port(), await port()];
 const origin = `http://127.0.0.1:${webPort}`;
 const rpcUrl = `http://127.0.0.1:${rpcPort}`;
 const envFile = join(scratch, "compose.env");
-const compose = (...args) => run("docker", ["compose", "-p", project, "--env-file", envFile, "-f", "docker-compose.yml", "-f", "docker-compose.verify.yml", ...args],
-  { maxBuffer: 64 * 1024 * 1024 });
+const files = ["-f", "docker-compose.yml", "-f", "docker-compose.anvil.yml", "-f", "docker-compose.verify.yml"];
+const compose = (...args) => run("docker", ["compose", "-p", project, "--env-file", envFile, ...files, ...args], { maxBuffer: 64 * 1024 * 1024 });
+const writeSettings = settings => writeFile(envFile, Object.entries(settings).map(([key, value]) => `${key}='${value}'`).join("\n") + "\n", { mode: 0o600 });
 
 try {
   const chain = createPublicClient({ chain: foundry, transport: http(rpcUrl, { timeout: 3000 }) });
-  const deployer = createWalletClient({ account: mnemonicToAccount(ANVIL_MNEMONIC, { addressIndex: 0 }), chain: foundry, transport: http(rpcUrl) });
-  const { tokenAddress, contractAddress } = await step("local chain and escrow generation 3", async () => {
-    anvil = spawn(process.env.VECTOR_ANVIL_BINARY || "anvil", ["--host", "127.0.0.1", "--port", String(rpcPort), "--chain-id", "31337", "--silent",
-      "--mnemonic", ANVIL_MNEMONIC, "--block-time", "2"], { stdio: "ignore" });
-    await until("Anvil", async () => await chain.getChainId() === 31337);
-    const [escrow, token] = await compile();
-    const deploy = async (artifact, args = []) => (await chain.waitForTransactionReceipt({
-      hash: await deployer.deployContract({ abi: artifact.abi, bytecode: `0x${artifact.evm.bytecode.object}`, args }) })).contractAddress;
-    const tokenAddress = await deploy(token);
-    const contractAddress = await deploy(escrow, [tokenAddress]);
-    await chain.waitForTransactionReceipt({ hash: await deployer.writeContract({ address: tokenAddress, abi: parseAbi(["function mint(address,uint256)"]),
-      functionName: "mint", args: [deployer.account.address, 1_000_000_000n] }) });
-    return { tokenAddress, contractAddress };
-  });
-
   const sandboxImage = await step("sandbox image pinned by digest", async () => {
     await run("docker", ["image", "inspect", "node:25-bookworm-slim"]).catch(() => run("docker", ["pull", "node:25-bookworm-slim"]));
     const { stdout } = await run("docker", ["image", "inspect", "--format", "{{index .RepoDigests 0}}", "node:25-bookworm-slim"]);
@@ -82,25 +67,41 @@ try {
   await chmod(snapshots, 0o1777); // the worker runs as uid 1001 inside its container
   const { stdout: dockerGroup } = await run("stat", ["-c", "%g", "/var/run/docker.sock"]);
   const password = randomBytes(18).toString("hex");
+  // As in the runbook: the settlement profile is unknown until the chain is set up.
   const settings = {
     POSTGRES_PASSWORD: randomBytes(18).toString("hex"), SESSION_SECRET: randomBytes(32).toString("hex"), VECTOR_APP_ORIGIN: origin,
-    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicyV3, contractAddress, tokenAddress), VECTOR_COMPETITIVE_RPC_URL: rpcUrl,
-    VECTOR_COMPETITIVE_TOKEN_DISPLAY: JSON.stringify({ symbol: "TEST", decimals: 6 }), VECTOR_SANDBOX_IMAGE: sandboxImage,
-    VECTOR_EVALUATOR_SNAPSHOT_DIR: snapshots, DOCKER_GID: dockerGroup.trim(), VECTOR_DOMAIN: "verify.invalid",
-    VERIFY_DB_PORT: String(dbPort), VERIFY_WEB_PORT: String(webPort), EMAIL_PROVIDER: "log",
+    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: "pending-chain-setup", VECTOR_COMPETITIVE_RPC_URL: "http://anvil:8545",
+    // The seed script signs as the demo accounts, so this disposable check uses the public test mnemonic.
+    ANVIL_MNEMONIC, VECTOR_COMPETITIVE_TOKEN_DISPLAY: JSON.stringify({ symbol: "TEST", decimals: 6 }), VECTOR_SANDBOX_IMAGE: sandboxImage,
+    VECTOR_EVALUATOR_SNAPSHOT_DIR: snapshots, DOCKER_GID: dockerGroup.trim(), VECTOR_DOMAIN: "verify.invalid", EMAIL_PROVIDER: "log",
+    VERIFY_DB_PORT: String(dbPort), VERIFY_WEB_PORT: String(webPort), VERIFY_CHAIN_PORT: String(rpcPort), VERIFY_GATEWAY_PORT: String(gatewayPort),
   };
-  await writeFile(envFile, Object.entries(settings).map(([key, value]) => `${key}='${value}'`).join("\n") + "\n", { mode: 0o600 });
+  await writeSettings(settings);
 
-  await step("docker compose build and start (db, migrate, web, worker)", async () => {
-    // docker build (the image docker-compose.yml names), then start without building.
-    await run("docker", ["build", "-q", "-t", "vector-app:local", "."], { maxBuffer: 64 * 1024 * 1024 });
-    await compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "db", "migrate", "web", "worker", "sandbox-image");
+  await step("image build", () => run("docker", ["build", "-q", "-t", "vector-app:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
+  const profile = await step("hosted chain setup deploys the test token and escrow generation 3", async () => {
+    const { stdout } = await compose("run", "--rm", "chain", "setup");
+    const line = stdout.trim().split("\n").find(item => item.startsWith("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE="));
+    const again = (await compose("run", "--rm", "chain", "setup")).stdout;
+    if (!line || !again.includes(line)) throw new Error(`Setup did not print a stable profile: ${stdout}`);
+    return JSON.parse(line.slice(line.indexOf("'") + 1, -1));
   });
+  const { tokenAddress, contractAddress } = profile;
+  await writeSettings({ ...settings, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify(profile) });
+  await step("docker compose start (db, migrate, web, worker, anvil, rpc-gateway)", () =>
+    compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "db", "migrate", "web", "worker", "sandbox-image", "anvil", "rpc-gateway"));
   const database = `postgresql://vector:${settings.POSTGRES_PASSWORD}@127.0.0.1:${dbPort}/vector`;
   const accounts = DEMO_ACCOUNTS.map((name, addressIndex) => ({ id: `fixture-${name}`, name, email: `${name}@example.test`,
     session: randomBytes(32).toString("base64url"), key: mnemonicToAccount(ANVIL_MNEMONIC, { addressIndex }) }));
   await step("demo accounts", () => seed(database, accounts, password));
 
+  await step("faucet gives the sponsor test tokens", async () => {
+    const sponsor = accounts[0].key.address;
+    const balance = () => chain.readContract({ address: tokenAddress, abi: parseAbi(["function balanceOf(address) view returns (uint256)"]), functionName: "balanceOf", args: [sponsor] });
+    const before = await balance();
+    await compose("run", "--rm", "chain", "fund", sponsor, "1000");
+    if (await balance() - before !== 1_000_000_000n) throw new Error("The faucet did not mint 1000 test tokens to the sponsor.");
+  });
   await step("/api/ready reports configuration, database and worker", () => until("readiness", async () => {
     const response = await fetch(`${origin}/api/ready`);
     const body = await response.json();
@@ -158,10 +159,25 @@ try {
     const settled = JSON.parse(stdout.slice(stdout.indexOf("{")));
     if (settled.settlement !== "paid" || settled.decision !== "pay") throw new Error(`Settlement did not complete: ${stdout.slice(0, 400)}`);
   });
+  await step("wallet RPC gateway passes wallet calls and refuses chain control and account signing", async () => {
+    const call = async body => (await fetch(`http://127.0.0.1:${gatewayPort}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+    if ((await call({ jsonrpc: "2.0", id: 1, method: "eth_chainId" })).result !== "0x7a69") throw new Error("eth_chainId did not pass through.");
+    for (const method of ["anvil_setBalance", "evm_increaseTime", "eth_sendTransaction", "eth_sign", "anvil_impersonateAccount"]) {
+      const answer = await call({ jsonrpc: "2.0", id: 2, method, params: [] });
+      if (answer.error?.code !== -32601) throw new Error(`${method} was not refused.`);
+    }
+    if ((await call({ jsonrpc: "2.0", id: 3, method: "eth_accounts" })).result?.length !== 0) throw new Error("eth_accounts exposed accounts.");
+  });
+  await step("chain state survives an Anvil restart", async () => {
+    const height = await chain.getBlockNumber();
+    await compose("restart", "anvil");
+    await until("Anvil after restart", async () => await chain.getChainId() === 31337, 60);
+    if (await chain.getBlockNumber() < height || ((await chain.getCode({ address: contractAddress })) ?? "0x") === "0x") throw new Error("The chain state was lost on restart.");
+  });
   const { stdout: logs } = await compose("logs", "--no-color", "worker");
   if (/Configuration problem|could not process a job/.test(logs)) throw new Error(`The worker reported problems:\n${logs.slice(-2000)}`);
   say(`\nThe production compose stack passed every check (project ${project}).`);
-  if (keep) say(`Left running: ${origin}/workspace (password ${password}). Stop: docker compose -p ${project} --env-file ${envFile} -f docker-compose.yml -f docker-compose.verify.yml down -v`);
+  if (keep) say(`Left running: ${origin}/workspace (password ${password}). Stop: docker compose -p ${project} --env-file ${envFile} ${files.join(" ")} down -v`);
 } catch (error) {
   process.stderr.write(`\nFAILED: ${error.message}\n`);
   try { process.stderr.write((await compose("logs", "--no-color", "--tail", "60", "web", "worker", "migrate")).stdout.slice(-6000)); } catch { /* no stack */ }
@@ -169,7 +185,6 @@ try {
 } finally {
   if (!keep || process.exitCode) {
     await compose("down", "-v", "--remove-orphans").catch(() => undefined);
-    anvil?.kill("SIGTERM");
     await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
   }
 }
