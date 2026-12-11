@@ -96,3 +96,18 @@ Screenshots: `docs/screenshots/engineering-phases/` (taken before the timeout-la
 ## Known flaky test
 
 - `tests/unit/vector-api.test.ts` "closes exactly at the submission deadline…" (retired legacy `/api/vector`): failed once in a full `npm run check` with the database suites enabled ("Sign in to continue"), then passed in three reruns. It mocks `Date.now` to the task deadline, so whether the test session has already expired at that instant depends on timing. Not caused by this work; legacy write paths are retired.
+
+## UltraReview of the 20 phase commits (2026-12-11, PR #3 against `81ede1d`)
+
+Fixed (commits c6c7c5e, c23bb75, 042cefe, 2c03f9e):
+- A pending sponsor-choice nominee no longer counts as superseded under outcome-impact@1; it blocks selection.
+- Reviewer appointments and participation history carry `recoveryHours` and the observed chain clock, so generation 3 tasks show the recovery period instead of a timeout refund; the workspace treats `recovery-review` as an active review phase; recovery stages count as after sponsor review.
+- output-match@1 (evaluator 1.2.0): one work budget charged for comparisons actually made; budget overruns are evaluator-material errors (unresolved); commitment checks the expected file in the deliverable's format and refuses material over the worst-case budget; CSV ignoreOrder keeps cell order within rows.
+- The worker hashes the evaluator files for every attempt.
+
+Open:
+- Guessable hidden material can be brute-forced from its plain digest in the participant-visible manifest. Needs a salted commitment in a new manifest version (documented in docs/HIDDEN_EVALUATION.md).
+- Agreements committed before schema 3 have no evaluator commitment and run on the current harness (owner decision: preserve the old harness for them, or record that they may switch).
+- No dedicated test for the per-attempt evaluator hash (it needs an on-disk change during a run).
+
+Results after the fixes (Node v26.8.1): `npm run check` with database suites 672 passed; `npm run test:competitive` 268 passed, coverage gate met; legacy coverage gate passes; build passes; `competitive-local.mjs --check` all stages verified; evaluator and escrow registries current. One sandbox timing test failed once with a 218 s wall-clock reading for a 6 s run (machine paused) and passed on rerun.
