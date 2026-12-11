@@ -13,6 +13,7 @@ import { DAY, stageBoundaries } from "../../lib/competitive/lifecycle";
 import { correctVerification, finalizeResolution, nominateWinner, reviewView } from "../../lib/competitive/review";
 import { fallbackPlan, settlementPlan, settlementStatus } from "../../lib/competitive/settlement";
 import { listTasks } from "../../lib/competitive/service";
+import { participationHistory, reviewerAppointments } from "../../lib/competitive/marketplace";
 import { runCompetitiveJob } from "../../lib/competitive/jobs";
 import { evaluatePure } from "../../lib/verification/engine";
 import { poolFor } from "../../lib/platform/database";
@@ -144,6 +145,40 @@ describe.skipIf(!testDatabaseUrl)("policy set @3 on escrow generation 3", () => 
     chain.at(task.schedule.recoveryPrimaryEnd);
     expect((await plan(task.id, backup.session)).expiresAt).toBe(Number(task.schedule.terminalEnd));
     await expect(plan(task.id, primary.session)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("waits for a sponsor nominee whose verification is pending instead of letting a reviewer select another entry", async () => {
+    const task = await competition({ selection: { method: "sponsor-choice", rules: "The clearest answer wins." } });
+    const nominee = await enter(task.id, early);
+    const other = await enter(task.id, late);
+    chain.at(task.submissionEnd + BigInt(10));
+    await nominateWinner(task.id, sponsor.session, { submissionId: nominee.id, reason: "The clearest and most complete answer." });
+    chain.at(task.challengeEnd + BigInt(10));
+    // The nominee's evidence is invalidated for re-execution and the job has not run yet: its eligibility is pending.
+    await correctVerification(task.id, primary.session, { submissionId: nominee.id, disposition: "re-execute", basis: "infrastructure-defect", reason: "The sandbox host failed during this evaluation." });
+    await expect(attempt(() => finalizeResolution(task.id, primary.session, { reason, selection: other.id }))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/cannot be overridden/) });
+    await expect(attempt(() => finalizeResolution(task.id, primary.session, { reason }))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/still unresolved/) });
+    while (await runCompetitiveJob(database, { workerId: "generation-3-test", engine })) { /* drain */ }
+    const { resolution } = await finalizeResolution(task.id, primary.session, { reason });
+    expect(resolution).toMatchObject({ decision: "pay", winner: nominee.id });
+  });
+
+  it("shows reviewers and participants the recovery period, not a timeout refund, until the terminal deadline", async () => {
+    const task = await competition();
+    await enter(task.id, early);
+    const observe = (at: bigint) => pool.query(`INSERT INTO vector_competitive_chain_clock (chain_id, head_number, head_timestamp, observed_at) VALUES ($1, 1, $2, clock_timestamp())
+      ON CONFLICT (chain_id) DO UPDATE SET head_timestamp = EXCLUDED.head_timestamp, observed_at = EXCLUDED.observed_at`, [stubProfileV3.chainId, at.toString()]);
+    const phases = async () => [
+      (await reviewerAppointments(primary.session)).appointments.find(item => item.id === task.id)!.lifecycle.phase,
+      (await participationHistory(early.session)).reservations.find(item => item.taskId === task.id)!.lifecycle.phase,
+    ];
+    chain.at(task.schedule.backupEnd + BigInt(10));
+    await observe(task.schedule.backupEnd + BigInt(10));
+    expect(await phases()).toEqual(["recovery-review", "recovery-review"]);
+    // The review page keeps the provisional outcome during recovery.
+    expect((await reviewView(task.id, primary.session, true)).provisional).not.toBeNull();
+    await observe(task.schedule.terminalEnd + BigInt(10));
+    expect(await phases()).toEqual(["resolution-overdue", "resolution-overdue"]);
   });
 
   it("refunds the sponsor as unresolved verification only when every entry that could change the outcome is unrecoverable", async () => {

@@ -47,9 +47,9 @@ export function reviewerAppointments(token: string) {
       FROM vector_competitive_tasks t JOIN vector_competitive_manifests m ON m.task_id = t.id
       WHERE t.state = 'committed' AND (t.draft->>'primaryReviewerId' = $1 OR t.draft->>'backupReviewerId' = $1)
       ORDER BY t.created_at DESC`, [actor.id]);
-    return { appointments: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, ...row }) => ({ ...row,
+    return { appointments: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, observedChainNow, ...row }) => ({ ...row,
       role: draft.primaryReviewerId === actor.id ? "primary" : "backup",
-      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state }) })) };
+      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, observedChainNow }) })) };
   });
 }
 
@@ -410,9 +410,9 @@ export function participationHistory(token: string) {
       FROM vector_competitive_reservations r JOIN vector_competitive_tasks t ON t.id=r.task_id
       LEFT JOIN vector_competitive_submissions s ON s.reservation_id=r.id LEFT JOIN vector_competitive_jobs j ON j.submission_id = s.id
       WHERE r.operator_id = $1 ORDER BY r.created_at DESC LIMIT 100`, [actor.id]);
-    return { reservations: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, taskState, winner, ...row }) => ({ ...row,
+    return { reservations: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, taskState, winner, recoveryHours, observedChainNow, ...row }) => ({ ...row,
       outcome: !resolutionDecision || !row.submissionId ? null : winner === row.submissionId ? "won" : "not-selected",
-      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state: taskState }) })) };
+      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state: taskState, recoveryHours, observedChainNow }) })) };
   }, "tasks:read");
 }
 

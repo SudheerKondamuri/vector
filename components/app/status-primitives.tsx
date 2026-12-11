@@ -19,6 +19,7 @@ export function phaseTone(phase: Phase): StatusTone {
     case "challenge":
     case "primary-review":
     case "backup-review":
+    case "recovery-review":
       return "warn";
     case "funding-lapsed":
     case "resolution-overdue":

@@ -52,7 +52,7 @@ export function mergeUnifiedWorkspaceTasks(input: {
     if (task.lifecycle.phase === "funding-unconfirmed") return "Confirming escrow deposit";
     if (task.lifecycle.phase === "sponsor-review") return "Assess & nominate winner";
     if (task.lifecycle.phase === "challenge") return "Monitor challenge window";
-    if (task.lifecycle.phase === "primary-review" || task.lifecycle.phase === "backup-review") return "Respond in review";
+    if (["primary-review", "backup-review", "recovery-review"].includes(task.lifecycle.phase)) return "Respond in review";
     if (task.lifecycle.phase === "resolution-overdue") return "Timeout refund available";
     if (task.lifecycle.phase === "resolved") return "Execute settlement";
     return null;
@@ -125,7 +125,7 @@ export function mergeUnifiedWorkspaceTasks(input: {
     const existing = byId.get(appt.id);
     const reviewerAction = !appt.accepted
       ? "Review & accept appointment"
-      : appt.lifecycle.phase === "primary-review" || appt.lifecycle.phase === "backup-review"
+      : ["primary-review", "backup-review", "recovery-review"].includes(appt.lifecycle.phase)
         ? "Adjudicate & finalize"
         : appt.lifecycle.phase === "resolved"
           ? "Sign settlement authorization"
