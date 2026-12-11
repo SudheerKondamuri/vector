@@ -1,20 +1,26 @@
-import { getProductionConfig } from "../../../lib/production/config";
+import { configurationReport } from "../../../lib/competitive/config";
 import { checkPostgresHealth, createPostgresPilotStore } from "../../../lib/pilot-server/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+
+/**
+ * Ready when the marketplace configuration is valid, PostgreSQL answers and, in production, a verification worker
+ * has reported within VECTOR_WORKER_HEARTBEAT_MAX_AGE_MS (default 2 minutes). Reports which check failed, never values.
+ */
 export async function GET() {
+  const checks = { configuration: false, database: false, worker: false };
   try {
-    const config = getProductionConfig();
-    if (config.storage === "postgres") {
-      await checkPostgresHealth(config.databaseUrl);
-      if (process.env.NODE_ENV === "production" && !(await createPostgresPilotStore(config.databaseUrl!).workerReady(Number(process.env.VECTOR_WORKER_HEARTBEAT_MAX_AGE_MS || 120_000)))) throw new Error("worker heartbeat is stale");
+    checks.configuration = configurationReport().ok;
+    if (process.env.DATABASE_URL) {
+      await checkPostgresHealth(process.env.DATABASE_URL);
+      checks.database = true;
+      checks.worker = process.env.NODE_ENV !== "production"
+        || await createPostgresPilotStore(process.env.DATABASE_URL).workerReady(Number(process.env.VECTOR_WORKER_HEARTBEAT_MAX_AGE_MS || 120_000));
     }
-    return Response.json({ status: "ready", storage: config.storage, time: new Date().toISOString() }, {
-      headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
-    });
-  } catch {
-    return Response.json({ status: "not_ready" }, { status: 503, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
-  }
+  } catch { /* The failing check stays false. */ }
+  const ready = checks.configuration && checks.database && checks.worker;
+  return Response.json({ status: ready ? "ready" : "not_ready", checks, time: new Date().toISOString() }, { status: ready ? 200 : 503, headers });
 }
