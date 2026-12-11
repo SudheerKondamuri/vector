@@ -121,3 +121,22 @@ jobs:
           name: competitive-screenshots
           path: competitive-screenshots/
           if-no-files-found: ignore
+
+  deployment:
+    # The production docker-compose.yml, built and checked end to end against a disposable local chain.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 25.x
+          cache: npm
+      - name: Set up Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+      - name: Install dependencies
+        run: npm ci
+      - name: Build and verify the compose stack
+        run: node scripts/compose-verify.mjs

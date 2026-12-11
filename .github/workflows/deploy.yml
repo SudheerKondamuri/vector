@@ -1,0 +1,50 @@
+name: Deploy
+
+# Deploys main to the server after CI passes on it, or on demand. Off until the repository variable
+# DEPLOY_ENABLED is "true". Setup: docs/DEPLOYMENT.md ("Continuous deployment").
+on:
+  workflow_run:
+    workflows: ["Vector CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - name: Deploy the commit over SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "unexpected commit id"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" "cd '${DEPLOY_PATH:-vector}' && scripts/deploy-host.sh $COMMIT"
+      - name: Wait until the site reports ready
+        env:
+          DEPLOY_ORIGIN: ${{ vars.DEPLOY_ORIGIN }}
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$DEPLOY_ORIGIN/api/ready"; then exit 0; fi
+            sleep 10
+          done
+          echo "the site did not report ready within 5 minutes"; exit 1

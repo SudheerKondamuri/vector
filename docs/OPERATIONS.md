@@ -2,6 +2,8 @@
 
 ## Backup
 
+For the Docker Compose deployment, use the `pg_dump` inside the `db` container (see [DEPLOYMENT.md](DEPLOYMENT.md#backups)); the image has no PostgreSQL client. On a host with a PostgreSQL 16 client:
+
 Backups are encrypted locally before they leave the host. Keep the passphrase in a secret manager;
 do not place it in the repository or a checked-in `.env` file.
 
@@ -33,14 +35,15 @@ the backup passphrase if it was exposed during the drill.
 
 ## Deployment checks
 
-1. Run migrations before starting web and worker services.
-2. Confirm `/api/health` returns process liveness and `/api/ready` returns database and worker readiness.
-3. Confirm the worker has a fresh heartbeat and the Base Sepolia reconciler has RPC, contract, start-block,
-   confirmation, and overlap settings.
-4. Confirm `VERIFIER_IMAGE` is an immutable digest and `NEXT_PUBLIC_*` settlement values were supplied
-   as Docker build arguments.
-5. Exercise one reference task in staging before accepting real invited work.
-6. Confirm `VECTOR_TRUSTED_PROXY_HOPS` matches the proxies in front of web: `1` behind the shipped Caddy
+Deployment itself: [DEPLOYMENT.md](DEPLOYMENT.md) (Docker Compose on one host, Base Sepolia).
+
+1. `docker compose up -d --build` runs migrations before web and worker start.
+2. `/api/health` is process liveness. `/api/ready` returns `checks.configuration`, `checks.database` and
+   `checks.worker` (a marketplace worker heartbeat within 2 minutes); all three must be true.
+3. `docker compose run --rm worker node worker/competitive.ts --check-config` validates the settlement profile,
+   RPC URL, sandbox image digest and other settings without printing values.
+4. Exercise one funded task end to end on Base Sepolia before inviting real participants.
+5. Confirm `VECTOR_TRUSTED_PROXY_HOPS` matches the proxies in front of web: `1` behind the shipped Caddy
    service, which replaces any client-supplied `X-Forwarded-For` with the connecting address. Use `0` if web is
    reachable directly, because a client could then forge the header.
 
@@ -54,7 +57,7 @@ One targeted account can still be locked for a window (8 failures without a prox
 
 ## Secret rotation
 
-Rotate `SESSION_SECRET`, `WORKER_AUTH_SECRET`, SMTP credentials, WalletConnect credentials, and RPC
+Rotate `SESSION_SECRET`, SMTP credentials and RPC
 credentials through a staged deployment. Session-secret rotation intentionally invalidates existing
 sessions; API tokens remain separately revocable and should be rotated when worker/tool credentials
 change.

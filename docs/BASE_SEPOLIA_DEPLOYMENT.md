@@ -75,10 +75,10 @@ Optional: to publish the source on Basescan, use `forge verify-contract` with a 
 
 ## Resulting settings
 
-Put these in the private environment of both the web app and the worker (`worker/competitive.ts`):
+Put these in the private environment of both the web app and the worker (`worker/competitive.ts`). With Docker Compose that is the server's `.env` ([DEPLOYMENT.md](DEPLOYMENT.md)); single-quote the JSON values there:
 
 ```sh
-VECTOR_COMPETITIVE_SETTLEMENT_PROFILE={"id":"base-sepolia-competitive","version":2,"chainId":84532,"contractAddress":"0xESCROW","tokenAddress":"0x036CbD53842c5426634e7929541eC2318f3dCF7e"}
+VECTOR_COMPETITIVE_SETTLEMENT_PROFILE={"id":"base-sepolia-competitive","version":3,"chainId":84532,"contractAddress":"0xESCROW","tokenAddress":"0x036CbD53842c5426634e7929541eC2318f3dCF7e"}
 VECTOR_COMPETITIVE_RPC_URL=https://…        # your Base Sepolia RPC; the script prints a placeholder, not the URL
 VECTOR_COMPETITIVE_TOKEN_DISPLAY={"symbol":"USDC","decimals":6}
 ```

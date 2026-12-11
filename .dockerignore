@@ -9,3 +9,7 @@ test-results
 .git
 .env*
 *.log
+.claude-worktrees
+contracts/out
+contracts/cache
+docs/screenshots

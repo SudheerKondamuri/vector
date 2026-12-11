@@ -1,0 +1,37 @@
+# Verification override: runs the production images against a disposable local Anvil chain on this machine.
+# Used only by scripts/compose-verify.mjs. Never deploy with it: it enables the local chain profile (31337) and
+# plain-http cookies (VECTOR_E2E_MODE), and publishes PostgreSQL on loopback.
+#
+# The web and worker share the host network because the local chain profile accepts only a loopback RPC URL.
+
+services:
+  db:
+    ports: ["127.0.0.1:${VERIFY_DB_PORT:?}:5432"]
+
+  migrate:
+    network_mode: host
+    networks: !reset []
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD}@127.0.0.1:${VERIFY_DB_PORT}/${POSTGRES_DB:-vector}
+
+  web:
+    network_mode: host
+    networks: !reset []
+    expose: !reset []
+    command: ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", "${VERIFY_WEB_PORT:?}"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:${VERIFY_WEB_PORT}/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD}@127.0.0.1:${VERIFY_DB_PORT}/${POSTGRES_DB:-vector}
+      VECTOR_E2E_MODE: "true"
+      VECTOR_TRUSTED_PROXY_HOPS: "0"
+
+  worker:
+    network_mode: host
+    networks: !reset []
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD}@127.0.0.1:${VERIFY_DB_PORT}/${POSTGRES_DB:-vector}
+      VECTOR_E2E_MODE: "true"
+
+  caddy:
+    profiles: [disabled]

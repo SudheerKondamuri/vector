@@ -1,3 +1,40 @@
+# Vector on one host: PostgreSQL, migrations, the web app, the verification worker and Caddy (HTTPS).
+# Configuration comes from .env (template: .env.production.example). Runbook: docs/DEPLOYMENT.md.
+#
+#   docker compose up -d --build                 start or upgrade everything
+#   docker compose run --rm admin                create the first administrator (one-time, see the runbook)
+#   docker compose logs -f worker                follow verification and chain reconciliation
+#
+# Chains: Base Sepolia (84532) in production. The local chain profile (31337) is accepted only by the verification
+# override (docker-compose.verify.yml), never on a public host.
+
+x-app: &app
+  image: vector-app:${VECTOR_IMAGE_TAG:-local}
+  build: { context: . }
+  restart: unless-stopped
+  networks: [vector]
+  environment: &app-env
+    DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vector}
+    VECTOR_STORAGE: postgres
+    VECTOR_APP_ORIGIN: ${VECTOR_APP_ORIGIN:?set VECTOR_APP_ORIGIN to the exact https origin users open}
+    SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET (at least 32 random characters)}
+    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: ${VECTOR_COMPETITIVE_SETTLEMENT_PROFILE:?set VECTOR_COMPETITIVE_SETTLEMENT_PROFILE (printed by scripts/competitive-deploy.mjs)}
+    VECTOR_COMPETITIVE_RPC_URL: ${VECTOR_COMPETITIVE_RPC_URL:?set VECTOR_COMPETITIVE_RPC_URL (an https Base Sepolia endpoint)}
+    VECTOR_COMPETITIVE_TOKEN_DISPLAY: ${VECTOR_COMPETITIVE_TOKEN_DISPLAY:?set VECTOR_COMPETITIVE_TOKEN_DISPLAY, for example {"symbol":"USDC","decimals":6}}
+    VECTOR_COMPETITIVE_CONFIRMATIONS: ${VECTOR_COMPETITIVE_CONFIRMATIONS:-}
+    # node-test@1 runs submitted code in a sandbox container pinned by digest. The web process commits the image
+    # into agreements; the worker runs it. Set VECTOR_VERIFICATION_SANDBOX=none to disable code-test criteria.
+    VECTOR_VERIFICATION_SANDBOX: ${VECTOR_VERIFICATION_SANDBOX:-docker}
+    VECTOR_SANDBOX_IMAGE: ${VECTOR_SANDBOX_IMAGE:-}
+    # Caddy replaces any client-supplied X-Forwarded-For with the connecting address, so one hop is trusted.
+    VECTOR_TRUSTED_PROXY_HOPS: ${VECTOR_TRUSTED_PROXY_HOPS:-1}
+    EMAIL_PROVIDER: ${EMAIL_PROVIDER:-log}
+    EMAIL_FROM: ${EMAIL_FROM:-}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+
 services:
   db:
     image: postgres:16-alpine
@@ -5,116 +42,83 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-vector}
       POSTGRES_USER: ${POSTGRES_USER:-vector}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-    volumes:
-      - vector-postgres:/var/lib/postgresql/data
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [vector-postgres:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vector} -d ${POSTGRES_DB:-vector}"]
       interval: 5s
       timeout: 5s
-      retries: 20
+      retries: 30
     networks: [vector]
 
   migrate:
-    build:
-      context: .
-      args: &vector-build-args
-        NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID: ${NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID:?NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is required}
-        NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL: ${NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL:?NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL is required}
-        NEXT_PUBLIC_BASE_SEPOLIA_ESCROW_ADDRESS: ${NEXT_PUBLIC_BASE_SEPOLIA_ESCROW_ADDRESS:?NEXT_PUBLIC_BASE_SEPOLIA_ESCROW_ADDRESS is required}
-        NEXT_PUBLIC_BASE_SEPOLIA_TOKEN_ADDRESS: ${NEXT_PUBLIC_BASE_SEPOLIA_TOKEN_ADDRESS:?NEXT_PUBLIC_BASE_SEPOLIA_TOKEN_ADDRESS is required}
+    <<: *app
     restart: "no"
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vector}
-    command: ["npm", "run", "migrate"]
+    command: ["node", "scripts/migrate.mjs"]
     depends_on:
-      db:
-        condition: service_healthy
-    networks: [vector]
+      db: { condition: service_healthy }
 
   web:
-    build:
-      context: .
-      args: *vector-build-args
-    restart: unless-stopped
-    environment:
-      NODE_ENV: production
-      VECTOR_APP_ORIGIN: ${VECTOR_APP_ORIGIN:?VECTOR_APP_ORIGIN is required}
-      # Caddy replaces any client-supplied X-Forwarded-For with the connecting address, so one hop is trusted for
-      # sign-in throttling. Set 0 if web is ever exposed without the caddy service in front of it.
-      VECTOR_TRUSTED_PROXY_HOPS: ${VECTOR_TRUSTED_PROXY_HOPS:-1}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vector}
-      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
-      WORKER_AUTH_SECRET: ${WORKER_AUTH_SECRET:?WORKER_AUTH_SECRET is required}
-      BASE_SEPOLIA_RPC_URL: ${BASE_SEPOLIA_RPC_URL:?BASE_SEPOLIA_RPC_URL is required}
-      BASE_SEPOLIA_ESCROW_ADDRESS: ${BASE_SEPOLIA_ESCROW_ADDRESS:?BASE_SEPOLIA_ESCROW_ADDRESS is required}
-      BASE_SEPOLIA_TOKEN_ADDRESS: ${BASE_SEPOLIA_TOKEN_ADDRESS:?BASE_SEPOLIA_TOKEN_ADDRESS is required}
-      BASE_SEPOLIA_START_BLOCK: ${BASE_SEPOLIA_START_BLOCK:?BASE_SEPOLIA_START_BLOCK is required}
-      BASE_SEPOLIA_CONFIRMATIONS: ${BASE_SEPOLIA_CONFIRMATIONS:-3}
-      BASE_SEPOLIA_REORG_OVERLAP_BLOCKS: ${BASE_SEPOLIA_REORG_OVERLAP_BLOCKS:-12}
-      WALLETCONNECT_PROJECT_ID: ${WALLETCONNECT_PROJECT_ID:?WALLETCONNECT_PROJECT_ID is required}
-      EMAIL_FROM: ${EMAIL_FROM:?EMAIL_FROM is required}
-      EMAIL_PROVIDER: ${EMAIL_PROVIDER:?EMAIL_PROVIDER is required}
-      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST is required}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:?SMTP_USER is required}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD is required}
+    <<: *app
     depends_on:
-      migrate:
-        condition: service_completed_successfully
-      db:
-        condition: service_healthy
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     expose: ["3000"]
-    networks: [vector]
+
+  # Pulls the digest-pinned sandbox image into the host's Docker so the worker can start sandboxes from it.
+  sandbox-image:
+    image: ${VECTOR_SANDBOX_IMAGE:-node:25-bookworm-slim}
+    restart: "no"
+    network_mode: none
+    entrypoint: ["node", "-e", "0"]
 
   worker:
-    build:
-      context: .
-      args: *vector-build-args
-    restart: unless-stopped
+    <<: *app
+    command: ["node", "worker/competitive.ts"]
     environment:
-      NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vector}
-      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
-      WORKER_AUTH_SECRET: ${WORKER_AUTH_SECRET:?WORKER_AUTH_SECRET is required}
-      BASE_SEPOLIA_RPC_URL: ${BASE_SEPOLIA_RPC_URL:?BASE_SEPOLIA_RPC_URL is required}
-      BASE_SEPOLIA_ESCROW_ADDRESS: ${BASE_SEPOLIA_ESCROW_ADDRESS:?BASE_SEPOLIA_ESCROW_ADDRESS is required}
-      BASE_SEPOLIA_TOKEN_ADDRESS: ${BASE_SEPOLIA_TOKEN_ADDRESS:?BASE_SEPOLIA_TOKEN_ADDRESS is required}
-      BASE_SEPOLIA_START_BLOCK: ${BASE_SEPOLIA_START_BLOCK:?BASE_SEPOLIA_START_BLOCK is required}
-      BASE_SEPOLIA_CONFIRMATIONS: ${BASE_SEPOLIA_CONFIRMATIONS:-3}
-      BASE_SEPOLIA_REORG_OVERLAP_BLOCKS: ${BASE_SEPOLIA_REORG_OVERLAP_BLOCKS:-12}
-      VERIFIER_IMAGE: ${VERIFIER_IMAGE:?VERIFIER_IMAGE must be a pinned verifier image digest}
-      EMAIL_PROVIDER: ${EMAIL_PROVIDER:?EMAIL_PROVIDER is required}
-      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST is required}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:?SMTP_USER is required}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD is required}
-      EMAIL_FROM: ${EMAIL_FROM:?EMAIL_FROM is required}
-    command: ["npm", "run", "worker"]
+      <<: *app-env
+      # Each attempt copies the measured evaluator files here and mounts them into the sandbox. The host's Docker
+      # daemon resolves mount sources on the host, so this directory is the same path on the host and in here.
+      VECTOR_EVALUATOR_SNAPSHOT_DIR: ${VECTOR_EVALUATOR_SNAPSHOT_DIR:-/var/lib/vector/evaluator-snapshots}
     volumes:
+      # Access to the host's Docker daemon is root-equivalent on the host; see the trust boundaries in docs/DEPLOYMENT.md.
       - /var/run/docker.sock:/var/run/docker.sock
-    group_add:
-      - ${DOCKER_GID:-999}
+      - ${VECTOR_EVALUATOR_SNAPSHOT_DIR:-/var/lib/vector/evaluator-snapshots}:${VECTOR_EVALUATOR_SNAPSHOT_DIR:-/var/lib/vector/evaluator-snapshots}
+    group_add: ["${DOCKER_GID:?set DOCKER_GID to the host docker group id (getent group docker)}"]
     depends_on:
-      migrate:
-        condition: service_completed_successfully
-      db:
-        condition: service_healthy
-    networks: [vector]
+      migrate: { condition: service_completed_successfully }
+      sandbox-image: { condition: service_completed_successfully }
+
+  # One-time bootstrap of the first administrator: VECTOR_ADMIN_EMAIL, _NAME and _PASSWORD passed with -e.
+  admin:
+    <<: *app
+    restart: "no"
+    profiles: [tools]
+    command: ["node", "scripts/create-admin.mjs"]
+    environment:
+      <<: *app-env
+      VECTOR_ADMIN_EMAIL: ${VECTOR_ADMIN_EMAIL:-}
+      VECTOR_ADMIN_NAME: ${VECTOR_ADMIN_NAME:-}
+      VECTOR_ADMIN_PASSWORD: ${VECTOR_ADMIN_PASSWORD:-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
     environment:
-      VECTOR_DOMAIN: ${VECTOR_DOMAIN:?VECTOR_DOMAIN is required}
-    ports:
-      - "80:80"
-      - "443:443"
+      VECTOR_DOMAIN: ${VECTOR_DOMAIN:?set VECTOR_DOMAIN (the DNS name pointing at this host)}
+    ports: ["80:80", "443:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - vector-caddy-data:/data
       - vector-caddy-config:/config
-    depends_on: [web]
+    depends_on:
+      web: { condition: service_healthy }
     networks: [vector]
 
 volumes:
