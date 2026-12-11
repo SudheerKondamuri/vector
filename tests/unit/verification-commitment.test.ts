@@ -61,6 +61,63 @@ describe("output-match@1", () => {
     expect(match("csv", "name,age\nbob,40\n", "name,age\nalice,30\nbob,40\n", { ignoreOrder: true }).status).toBe("failed");
   });
 
+  it("finds a one-to-one pairing under a tolerance that greedy pairing misses", () => {
+    expect(match("json", "[2,0]", "[1,2]", { ignoreOrder: true, absoluteTolerance: 1 }).status).toBe("passed");
+    expect(match("json", "[0,2]", "[1,2]", { ignoreOrder: true, absoluteTolerance: 1 }).status).toBe("passed");
+    expect(match("json", "[3,0]", "[1,2]", { ignoreOrder: true, absoluteTolerance: 1 }).status).toBe("passed");
+    expect(match("json", "[2,2]", "[1,3]", { ignoreOrder: true, absoluteTolerance: 0.5 }).status).toBe("failed");
+    // Overlapping windows: every expected value is within tolerance of two actual values.
+    expect(match("json", "[3,1,2,4]", "[1.5,2.5,3.5,0.5]", { ignoreOrder: true, absoluteTolerance: 0.6 }).status).toBe("passed");
+    expect(match("json", '[{"v":2},{"v":0}]', '[{"v":1},{"v":2}]', { ignoreOrder: true, absoluteTolerance: 1 }).status).toBe("passed");
+    expect(match("csv", "id,v\nb,2\na,0\n", "id,v\na,1\nb,2\n", { ignoreOrder: true, absoluteTolerance: 1 }).status).toBe("passed");
+    expect(match("json", "[2,0]", "[1,2]", { ignoreOrder: true, absoluteTolerance: 1 }).details).toMatchObject({ mismatches: 0 });
+  });
+
+  it("decides unordered matching exactly as an exhaustive search does, for every order of the items", () => {
+    const permutations = <T>(items: T[]): T[][] => items.length <= 1 ? [items]
+      : items.flatMap((item, index) => permutations([...items.slice(0, index), ...items.slice(index + 1)]).map(rest => [item, ...rest]));
+    const near = (a: number, b: number, tolerance: number) => a === b || Math.abs(a - b) <= tolerance;
+    const exhaustive = (actual: number[], expected: number[], tolerance: number) =>
+      permutations(actual).some(order => order.every((value, index) => near(value, expected[index], tolerance)));
+    let seed = 7;
+    const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    for (let round = 0; round < 300; round++) {
+      const size = 1 + Math.floor(random() * 5);
+      const tolerance = [0, 0.5, 1, 2][Math.floor(random() * 4)];
+      const expected = Array.from({ length: size }, () => Math.floor(random() * 6));
+      const actual = Array.from({ length: size }, () => Math.floor(random() * 6));
+      const truth = exhaustive(actual, expected, tolerance);
+      for (const order of permutations(actual).slice(0, 24)) {
+        const result = match("json", JSON.stringify(order), JSON.stringify(expected), { ignoreOrder: true, absoluteTolerance: tolerance });
+        expect(result.status, `${JSON.stringify(order)} vs ${JSON.stringify(expected)} ±${tolerance}`).toBe(truth ? "passed" : "failed");
+      }
+    }
+  });
+
+  it("respects duplicates: each actual item pairs with at most one expected item", () => {
+    expect(match("json", "[1,1,2]", "[1,2,2]", { ignoreOrder: true }).status).toBe("failed");
+    expect(match("json", "[1,1,2]", "[1,2,2]", { ignoreOrder: true, absoluteTolerance: 0.5 }).status).toBe("failed");
+    expect(match("json", "[1,1,2]", "[1,2,2]", { ignoreOrder: true, absoluteTolerance: 1 }).status).toBe("passed");
+    expect(match("json", "[2,1,1]", "[1,1,2]", { ignoreOrder: true }).status).toBe("passed");
+    expect(match("json", "[5,5]", "[5,5]", { ignoreOrder: true, relativeTolerance: 0.1 }).status).toBe("passed");
+  });
+
+  it("keeps tolerance matching within the committed work budget, even for an adversarial order", () => {
+    // 1,000 items with overlapping tolerance windows: the worst case (1,000,000 probes) is within the 2,000,000 budget.
+    const expected = Array.from({ length: 1000 }, (_, index) => index);
+    const actual = [...expected].reverse().map(value => value + 0.5);
+    const config = { ignoreOrder: true, absoluteTolerance: 1 };
+    const started = performance.now();
+    const result = match("json", JSON.stringify(actual), JSON.stringify(expected), config);
+    expect(result.status).toBe("passed");
+    expect(result.details?.compared).toBeLessThanOrEqual(1_000_001);
+    expect(performance.now() - started).toBeLessThan(4000);
+    const check = ADAPTERS["output-match@1"].checkMaterial!;
+    expect(() => check(ADAPTERS["output-match@1"].config({ expected: "e", ...config }), new Map([["e", JSON.stringify(expected)]]), "json")).not.toThrow();
+    const tooMany = JSON.stringify(Array.from({ length: 1500 }, (_, index) => index));
+    expect(() => check(ADAPTERS["output-match@1"].config({ expected: "e", ...config }), new Map([["e", tooMany]]), "json")).toThrow(/comparison steps/);
+  });
+
   it("matches a few hundred unordered items in any order without exhausting the budget", () => {
     const items = Array.from({ length: 300 }, (_, index) => index);
     expect(match("json", JSON.stringify([...items].reverse()), JSON.stringify(items), { ignoreOrder: true }).status).toBe("passed");

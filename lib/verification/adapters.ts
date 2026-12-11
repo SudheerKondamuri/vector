@@ -454,25 +454,84 @@ function compareValues(actual: unknown, expected: unknown, config: OutputMatchCo
 }
 
 /**
- * Multiset match: each expected item pairs with one distinct equal actual item (greedy, bounded). Items are compared with
- * `itemConfig` (CSV rows keep their cells in column order). Every probe's work is charged to `out`, nesting included.
+ * Multiset match: each expected item pairs with one distinct matching actual item. Items are compared with `itemConfig`
+ * (CSV rows keep their cells in column order). Every probe's work is charged to `out`, nesting included.
+ *
+ * Without tolerances, "matches" is an equivalence relation, so a greedy pass finds a complete pairing whenever one
+ * exists (and its step counts are those of evaluator 1.2.0). With a tolerance it is not transitive (1 matches 0 and 2,
+ * but 0 does not match 2), and greedy pairing can miss a valid pairing; there the full compatibility graph is built
+ * and a maximum bipartite matching (Hopcroft-Karp) decides, so the result does not depend on the order of the items.
  */
 function unorderedMatch(actual: unknown[], expected: unknown[], itemConfig: OutputMatchConfig, path: string, out: Comparison) {
-  const used = new Set<number>();
+  const probe = (candidate: unknown, item: unknown) => {
+    const scratch: Comparison = { compared: out.compared, mismatches: [] };
+    const equal = compareValues(candidate, item, itemConfig, path, scratch);
+    out.compared = scratch.compared;
+    return equal;
+  };
   let unmatched = 0;
-  for (const item of expected) {
-    const found = actual.findIndex((candidate, index) => {
-      if (used.has(index)) return false;
-      const probe: Comparison = { compared: out.compared, mismatches: [] };
-      const equal = compareValues(candidate, item, itemConfig, path, probe);
-      out.compared = probe.compared;
-      return equal;
-    });
-    if (found === -1) unmatched++; else used.add(found);
+  if (itemConfig.absoluteTolerance === 0 && itemConfig.relativeTolerance === 0) {
+    const used = new Set<number>();
+    for (const item of expected) {
+      const found = actual.findIndex((candidate, index) => !used.has(index) && probe(candidate, item));
+      if (found === -1) unmatched++; else used.add(found);
+    }
+  } else {
+    const edges = expected.map(item => actual.flatMap((candidate, index) => probe(candidate, item) ? [index] : []));
+    unmatched = expected.length - maximumMatching(edges, actual.length);
   }
   if (!unmatched) return true;
   if (out.mismatches.length < 10) out.mismatches.push({ path: path || "$", reason: `${unmatched} expected item(s) have no matching item` });
   return false;
+}
+
+/** Size of a maximum matching in a bipartite graph (Hopcroft-Karp, O(E·√V)). `edges[left]` lists the right vertices. */
+function maximumMatching(edges: number[][], rightCount: number) {
+  const NONE = -1;
+  const matchLeft = new Array<number>(edges.length).fill(NONE);
+  const matchRight = new Array<number>(rightCount).fill(NONE);
+  const layer = new Array<number>(edges.length).fill(0);
+  const bfs = () => {
+    const queue: number[] = [];
+    let found = false;
+    for (let left = 0; left < edges.length; left++) {
+      if (matchLeft[left] === NONE) { layer[left] = 0; queue.push(left); } else layer[left] = Infinity;
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const left = queue[head];
+      for (const right of edges[left]) {
+        const next = matchRight[right];
+        if (next === NONE) found = true;
+        else if (layer[next] === Infinity) { layer[next] = layer[left] + 1; queue.push(next); }
+      }
+    }
+    return found;
+  };
+  // Iterative depth-first augmentation along the BFS layers (no recursion depth limit for large inputs).
+  const augment = (start: number) => {
+    const stack: { left: number; edge: number }[] = [{ left: start, edge: 0 }];
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.edge >= edges[frame.left].length) { layer[frame.left] = Infinity; stack.pop(); continue; }
+      const right = edges[frame.left][frame.edge++];
+      const next = matchRight[right];
+      if (next === NONE) {
+        // Flip the path: every frame's current edge becomes matched.
+        for (let index = stack.length - 1; index >= 0; index--) {
+          const { left, edge } = stack[index];
+          const target = edges[left][edge - 1];
+          matchRight[target] = left;
+          matchLeft[left] = target;
+        }
+        return true;
+      }
+      if (layer[next] === layer[frame.left] + 1) stack.push({ left: next, edge: 0 });
+    }
+    return false;
+  };
+  let size = 0;
+  while (bfs()) for (let left = 0; left < edges.length; left++) if (matchLeft[left] === NONE && augment(left)) size++;
+  return size;
 }
 
 function csvCells(text: string) {

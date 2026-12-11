@@ -28,7 +28,7 @@ export function causeOfCode(code: string | null | undefined): FailureCause {
     case "sandbox-unavailable": case "sandbox-failed": case "invalid-sandbox-output": case "verifier-crashed": case "invalid-verifier-output": case "input-integrity": case "worker-crashed": return "infrastructure";
     case "sandbox-timeout": case "verifier-timeout": return "resource-exhaustion";
     case "sandbox-misconfigured": case "evaluator-mismatch": case "environment-mismatch": return "environment-defect";
-    case "adapter-defect": return "adapter-defect";
+    case "adapter-defect": case "evaluator-quarantined": return "adapter-defect";
     case "evaluator-material": return "evaluator-config-defect";
     default: return "unknown";
   }

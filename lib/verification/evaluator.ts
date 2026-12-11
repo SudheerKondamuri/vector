@@ -10,12 +10,14 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { canonicalJson } from "../platform/canonical.ts";
 import committed from "./evaluator-package.json" with { type: "json" };
 
 export const EVALUATOR_ID = "vector-evaluators";
-export const EVALUATOR_VERSION = "1.2.0";
+export const EVALUATOR_VERSION = "1.3.0";
 /** Repository-relative files of the evaluator package, in a fixed order. */
 export const EVALUATOR_FILES = [
   "lib/platform/canonical.ts",
@@ -25,6 +27,7 @@ export const EVALUATOR_FILES = [
   "lib/verification/json-schema.ts",
   "lib/verification/methods.ts",
   "lib/verification/patch.ts",
+  "lib/verification/profile.ts",
   "lib/verification/sandbox-harness.mjs",
   "lib/verification/sandbox-reporter.mjs",
   "lib/verification/sandbox-runner.mjs",
@@ -39,11 +42,60 @@ export function committedEvaluator(): EvaluatorIdentity {
   return { id: committed.id, version: committed.version, digest: committed.digest };
 }
 
-/** Computes the identity of the evaluator code on disk. Used by the worker and the replay tool, never by the web process. */
-export function liveEvaluator(root = process.cwd()): EvaluatorIdentity & { files: { path: string; sha256: string }[] } {
-  const files = EVALUATOR_FILES.map(path => ({ path, sha256: createHash("sha256").update(readFileSync(resolve(root, path))).digest("hex") }));
+export type MeasuredEvaluator = EvaluatorIdentity & { files: { path: string; sha256: string }[] };
+
+/** Reads every evaluator file exactly once and measures those bytes. */
+function readEvaluator(root: string) {
+  const contents = EVALUATOR_FILES.map(path => ({ path, bytes: readFileSync(resolve(root, path)) }));
+  const files = contents.map(({ path, bytes }) => ({ path, sha256: createHash("sha256").update(bytes).digest("hex") }));
   const digest = createHash("sha256").update(canonicalJson({ id: EVALUATOR_ID, version: EVALUATOR_VERSION, files })).digest("hex");
-  return { id: EVALUATOR_ID, version: EVALUATOR_VERSION, digest, files };
+  return { identity: { id: EVALUATOR_ID, version: EVALUATOR_VERSION, digest, files } as MeasuredEvaluator, contents };
+}
+
+/** Computes the identity of the evaluator code on disk. Used by the worker and the replay tool, never by the web process. */
+export function liveEvaluator(root = process.cwd()): MeasuredEvaluator {
+  return readEvaluator(root).identity;
+}
+
+/**
+ * A private, read-only copy of the measured evaluator files. Code that runs from it (the bounded evaluator process,
+ * the sandbox entry files) is exactly the code whose digest was measured, whatever happens to the source tree
+ * between measuring and running.
+ */
+export interface EvaluatorSnapshot { identity: MeasuredEvaluator; directory: string; path(relative: (typeof EVALUATOR_FILES)[number]): string; dispose(): Promise<void> }
+
+/**
+ * Copies the measured bytes into a new directory under `base` (VECTOR_EVALUATOR_SNAPSHOT_DIR, else the system temp
+ * directory). When the worker runs in a container and starts sandboxes through the host's Docker daemon, `base`
+ * must be a host directory mounted at the same path, because the daemon resolves bind-mount sources on the host.
+ */
+export async function snapshotEvaluator(root = process.cwd(), base = process.env.VECTOR_EVALUATOR_SNAPSHOT_DIR || tmpdir()): Promise<EvaluatorSnapshot> {
+  const { identity, contents } = readEvaluator(root);
+  const directory = await mkdtemp(join(base, "vector-evaluator-"));
+  try {
+    // ESM for the .ts and .mjs files, as in the repository.
+    await writeFile(join(directory, "package.json"), '{"type":"module"}\n', { mode: 0o444 });
+    for (const { path, bytes } of contents) {
+      const target = join(directory, path);
+      await mkdir(dirname(target), { recursive: true, mode: 0o755 });
+      // World-readable so the sandbox's unprivileged user can read the mounted entry files; never writable.
+      await writeFile(target, bytes, { mode: 0o444 });
+    }
+    await chmod(directory, 0o755);
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+  return { identity, directory, path: relative => join(directory, relative), dispose: () => rm(directory, { recursive: true, force: true }) };
+}
+
+/** Evaluator files that run inside the worker process itself (loaded once at start), as opposed to per-attempt copies. */
+export const IN_PROCESS_FILES = EVALUATOR_FILES.filter(path => !path.endsWith(".mjs") && path !== "worker/competitive-evaluate.ts");
+
+/** In-process files whose measured bytes differ from the bytes measured when the worker loaded its code. */
+export function changedSinceLoad(loaded: MeasuredEvaluator, measured: MeasuredEvaluator) {
+  const before = new Map(loaded.files.map(item => [item.path, item.sha256]));
+  return IN_PROCESS_FILES.filter(path => measured.files.find(item => item.path === path)?.sha256 !== before.get(path));
 }
 
 /** Digest of one criterion's committed configuration (absent configuration is null). */

@@ -52,7 +52,11 @@ export async function sandboxPreflight(profile: SandboxProfile) {
 
 const clean = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ");
 
-export async function runNodeTests(profile: SandboxProfile | null, files: Map<string, string>, config: NodeTestConfig, hidden?: Map<string, string>): Promise<SandboxOutcome> {
+/** Host paths of the trusted entry files mounted into the container: from the measured evaluator snapshot when given. */
+export type SandboxEntry = { harness: string; runner: string; reporter: string };
+
+export async function runNodeTests(profile: SandboxProfile | null, files: Map<string, string>, config: NodeTestConfig, hidden?: Map<string, string>,
+  entry: SandboxEntry = { harness, runner, reporter }): Promise<SandboxOutcome> {
   if (!profile) return { kind: "infrastructure", code: "sandbox-unavailable", message: "This deployment has no execution sandbox configured. An operator must configure VECTOR_VERIFICATION_SANDBOX and VECTOR_SANDBOX_IMAGE, then retry verification." };
   const preflight = await sandboxPreflight(profile);
   if (preflight) return { kind: "infrastructure", code: "sandbox-unavailable", message: `${preflight} An operator must load ${profile.image.split("@")[0]} at the pinned digest, then retry verification.` };
@@ -60,8 +64,8 @@ export async function runNodeTests(profile: SandboxProfile | null, files: Map<st
   const payload = JSON.stringify({ files: Object.fromEntries(files), tests: config.tests, timeoutMs: config.timeoutSeconds * 1000, ...(config.loopback ? { loopback: true } : {}),
     ...(hidden?.size ? { hidden: Object.fromEntries(hidden) } : {}) });
   const args = ["run", "--rm", "-i", `--name=${name}`, ...ISOLATION_FLAGS, "--env=TZ=UTC", "--workdir=/work", "--entrypoint=node",
-    `--mount=type=bind,source=${harness},target=/vector/harness.mjs,readonly`, `--mount=type=bind,source=${runner},target=/vector/runner.mjs,readonly`,
-    `--mount=type=bind,source=${reporter},target=/vector/reporter.mjs,readonly`,
+    `--mount=type=bind,source=${entry.harness},target=/vector/harness.mjs,readonly`, `--mount=type=bind,source=${entry.runner},target=/vector/runner.mjs,readonly`,
+    `--mount=type=bind,source=${entry.reporter},target=/vector/reporter.mjs,readonly`,
     profile.image, "/vector/harness.mjs"];
   const run = await docker(args, payload, config.timeoutSeconds * 1000 + 30_000);
   if (run.timedOut) {

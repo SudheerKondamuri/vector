@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { runCompetitiveJob, workerIdentity } from "../lib/competitive/jobs.ts";
+import { defaultEngine, runCompetitiveJob, workerIdentity } from "../lib/competitive/jobs.ts";
 import { sweepDeadlines } from "../lib/competitive/deadlines.ts";
 import { reconcileChain } from "../lib/competitive/reconcile.ts";
 import { poolFor } from "../lib/platform/database.ts";
@@ -13,6 +13,8 @@ if (process.argv.includes("--check-config") || !report.ok) {
   if (report.ok) process.stdout.write("Competitive configuration is valid.\n");
   process.exit(report.ok ? 0 : 1);
 }
+// Measure the evaluator modules this process has loaded, so later attempts can refuse if the files change under it.
+await defaultEngine();
 const database = process.env.DATABASE_URL!;
 const workerId = workerIdentity();
 let stopping = false;

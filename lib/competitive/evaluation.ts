@@ -62,9 +62,13 @@ export async function replayCompetitiveEvidence(raw: Record<string, unknown>, ex
   const descriptors = artifacts.map(({ name, format, sha256 }) => ({ name, format, sha256 }));
   if (sha256(canonicalJson(descriptors)) !== body.bundleHash) throw new Error("The submitted bundle does not match the evidence.");
   const replayer = settings.evaluator ?? committedEvaluator();
-  const evaluator = body.evaluator ? { committed: body.evaluator, replayer, matches: body.evaluator.digest === replayer.digest } : null;
+  // Under a compatibility record (an agreement committed to an earlier release), the code that produced the results
+  // is the executing evaluator the receipt names, not the committed one; a replay must use that code.
+  const compatibility = (body.environment as { compatibility?: { executed?: { version: string; digest: string } } } | undefined)?.compatibility;
+  const producer = compatibility?.executed ?? body.evaluator ?? null;
+  const evaluator = producer ? { committed: body.evaluator ?? null, producer, replayer, matches: producer.digest === replayer.digest } : null;
   if (evaluator && !evaluator.matches && !settings.allowEvaluatorDifference) {
-    throw new Error(`The receipt was produced by evaluator ${body.evaluator!.version} (${body.evaluator!.digest.slice(0, 12)}…); this replayer is ${replayer.version} (${replayer.digest.slice(0, 12)}…). Use the matching evaluator, or allow the difference to compare anyway.`);
+    throw new Error(`The receipt was produced by evaluator ${producer!.version} (${producer!.digest.slice(0, 12)}…); this replayer is ${replayer.version} (${replayer.digest.slice(0, 12)}…). Use the matching evaluator, or allow the difference to compare anyway.`);
   }
   const hidden = new Set((body.hiddenMaterials ?? []).map(item => item.name));
   const withheld = new Set<string>();

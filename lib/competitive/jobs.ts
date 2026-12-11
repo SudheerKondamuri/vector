@@ -19,7 +19,8 @@ import { poolFor } from "../platform/database.ts";
 import { canonicalJson, sha256 } from "../platform/canonical.ts";
 import { causeOfCode, evaluateSubmission, inputsFor, needsSandbox, type CriterionResult, type EvaluationInput, type SandboxRunner } from "../verification/engine.ts";
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
-import { liveEvaluator, type EvaluatorIdentity } from "../verification/evaluator.ts";
+import { changedSinceLoad, liveEvaluator, snapshotEvaluator, type EvaluatorIdentity, type EvaluatorSnapshot, type MeasuredEvaluator } from "../verification/evaluator.ts";
+import { LINEAGE_ID, releaseOf, type Compatibility } from "../verification/evaluator-lineage.ts";
 import { checkCommitment, commitmentOf, restrictedCriteria, sealedResult, type VerificationCommitment } from "./commitment.ts";
 import { notify } from "./notifications.ts";
 
@@ -140,10 +141,14 @@ export async function loadContext(pool: Pool, submissionId: string): Promise<Con
   } finally { client.release(); }
 }
 
-/** Pure adapters run in a separate, memory- and time-bounded Node process with an empty environment. */
-function pureInChild(input: EvaluationInput) {
+/**
+ * Pure adapters run in a separate, memory- and time-bounded Node process with an empty environment, from the attempt's
+ * evaluator snapshot when there is one (the code whose digest was measured).
+ */
+function pureInChild(input: EvaluationInput, snapshot?: EvaluatorSnapshot) {
   return new Promise<CriterionResult[]>((succeed, reject) => {
-    const child = execFile(process.execPath, ["--max-old-space-size=192", resolve("worker/competitive-evaluate.ts")], {
+    const entry = snapshot ? snapshot.path("worker/competitive-evaluate.ts") : resolve("worker/competitive-evaluate.ts");
+    const child = execFile(process.execPath, ["--max-old-space-size=192", entry], {
       env: { NODE_ENV: "production" }, timeout: 10_000, maxBuffer: 1024 * 1024, killSignal: "SIGKILL",
     }, (error, stdout) => {
       if (error) { reject(Object.assign(new Error("The isolated evaluator process failed or exceeded its runtime bounds."), { code: (error as { killed?: boolean }).killed ? "verifier-timeout" : "verifier-crashed" })); return; }
@@ -158,15 +163,34 @@ function pureInChild(input: EvaluationInput) {
   });
 }
 
-export interface Engine { pure: (input: EvaluationInput) => Promise<CriterionResult[]>; sandbox: SandboxRunner; profile: () => SandboxProfile | null; evaluator?: () => EvaluatorIdentity }
-/**
- * The evaluator identity, hashed from disk for every attempt: the evaluator child process and the sandbox mounts load
- * the files afresh, so a once-per-process value would go stale after an in-place update while the worker keeps running.
- */
+export interface Engine {
+  pure: (input: EvaluationInput, snapshot?: EvaluatorSnapshot) => Promise<CriterionResult[]>;
+  sandbox: SandboxRunner;
+  profile: () => SandboxProfile | null;
+  /** Identity of the evaluator, for engines without snapshots (tests). */
+  evaluator?: () => EvaluatorIdentity;
+  /** A private copy of the measured evaluator files for one attempt (the default engine). */
+  snapshot?: () => Promise<EvaluatorSnapshot>;
+  /** The evaluator files as measured when this process loaded them (the default engine). */
+  loaded?: MeasuredEvaluator;
+  /** The sandbox runner that mounts the snapshot's entry files. */
+  sandboxFrom?: (snapshot: EvaluatorSnapshot) => SandboxRunner;
+}
 const diskEvaluator = () => liveEvaluator();
+let loadedEvaluator: MeasuredEvaluator | null = null;
+/**
+ * The worker's engine. Every attempt measures the evaluator files once and runs the bounded evaluator process and the
+ * sandbox entry files from a private copy of exactly those bytes. Evaluator modules loaded into this process are
+ * measured once, after they are imported (the worker calls this at start); an attempt is refused when they no longer
+ * match the files on disk, because the process would then run code other than the code it measures.
+ */
 export const defaultEngine = async (): Promise<Engine> => {
   const { runNodeTests } = await import("../verification/sandbox.ts");
-  return { pure: pureInChild, sandbox: runNodeTests, profile: () => sandboxProfile(), evaluator: diskEvaluator };
+  loadedEvaluator ??= liveEvaluator();
+  return { pure: pureInChild, sandbox: runNodeTests, profile: () => sandboxProfile(), snapshot: () => snapshotEvaluator(), loaded: loadedEvaluator,
+    sandboxFrom: snapshot => (profile, files, config, hidden) => runNodeTests(profile, files, config, hidden, {
+      harness: snapshot.path("lib/verification/sandbox-harness.mjs"), runner: snapshot.path("lib/verification/sandbox-runner.mjs"),
+      reporter: snapshot.path("lib/verification/sandbox-reporter.mjs") }) };
 };
 
 function limitations(criteria: EvaluationInput["criteria"]) {
@@ -180,24 +204,62 @@ function limitations(criteria: EvaluationInput["criteria"]) {
 
 export type AttemptOutcome = { status: "evaluated" | "execution-error"; results: CriterionResult[]; logs: string[]; code: string | null; diagnostic: string | null; environment: Record<string, unknown> };
 
+/** Codes that cannot change on retry: the job goes unresolved at once. */
+const PERMANENT_CODES = new Set(["evaluator-quarantined"]);
+
 /** Performs one evaluation attempt. Infrastructure problems are returned as execution-error, never thrown. */
 export async function evaluateAttempt(context: Context, engine: Engine): Promise<AttemptOutcome> {
+  let snapshot: EvaluatorSnapshot | undefined;
+  if (engine.snapshot) {
+    try { snapshot = await engine.snapshot(); }
+    catch (error) { return attemptFailure(context, "evaluator-mismatch", `The worker could not measure its evaluator code: ${(error as Error).message}`); }
+  }
+  try { return await evaluateWith(context, engine, snapshot); }
+  finally { await snapshot?.dispose().catch(() => undefined); }
+}
+
+function attemptFailure(context: Context, code: string, message: string, environment: Record<string, unknown> = { runtime: process.version }): AttemptOutcome {
+  return { status: "execution-error", code, diagnostic: message, logs: [message], environment,
+    results: context.input.criteria.map(item => item.method === "sponsor-review@1" ? { criterion: item.id, method: item.method, status: "pending-human-review" as const }
+      : { criterion: item.id, method: item.method, status: "execution-error" as const, code, cause: causeOfCode(code), summary: message }) };
+}
+
+async function evaluateWith(context: Context, engine: Engine, snapshot: EvaluatorSnapshot | undefined): Promise<AttemptOutcome> {
   const { input } = context;
   let profile: SandboxProfile | null = null;
   const sandboxNeeded = input.criteria.some(criterion => needsSandbox(criterion.method));
   const environment = { runtime: process.version, adapters: [...new Set(input.criteria.map(item => item.method))].sort(),
     boundary: "bounded child Node process (pure adapters)", sandbox: null as null | { image: string; runtime: string } };
-  const failAll = (code: string, message: string): AttemptOutcome => ({ status: "execution-error", code, diagnostic: message, logs: [message], environment,
-    results: input.criteria.map(item => item.method === "sponsor-review@1" ? { criterion: item.id, method: item.method, status: "pending-human-review" as const }
-      : { criterion: item.id, method: item.method, status: "execution-error" as const, code, cause: causeOfCode(code), summary: message }) });
+  const failAll = (code: string, message: string) => attemptFailure(context, code, message, environment);
   try { if (sandboxNeeded) profile = engine.profile(); }
   catch (error) { return failAll("sandbox-misconfigured", `The sandbox configuration is invalid: ${(error as Error).message}`); }
+  let live: EvaluatorIdentity;
+  try { live = snapshot ? snapshot.identity : (engine.evaluator ?? diskEvaluator)(); }
+  catch (error) { return failAll("evaluator-mismatch", `The worker could not identify its evaluator code: ${(error as Error).message}`); }
+  if (snapshot && engine.loaded) {
+    const changed = changedSinceLoad(engine.loaded, snapshot.identity);
+    if (changed.length) return failAll("evaluator-mismatch", `The evaluator files ${changed.join(", ")} changed after this worker loaded them. Restart the worker, then retry verification.`);
+  }
   const commitment = context.commitment ?? null;
+  // An agreement committed to another release (or, before schema 3, to none) is evaluated only where the lineage
+  // records the current code as that release's code for the method; other criteria are quarantined, never re-judged.
+  const committedDigest = commitment ? commitment.evaluator.digest : null;
+  let quarantine = new Map<string, string>();
+  if (committedDigest !== live.digest) {
+    const release = releaseOf(committedDigest);
+    if (!release) {
+      const problem = checkCommitment(commitment, input.criteria, live, profile);
+      if (problem) return failAll(problem.code, problem.message);
+    } else {
+      const decisions = Object.fromEntries(input.criteria.map(criterion => [criterion.id, release.rule(criterion)])) as Record<string, Compatibility>;
+      quarantine = new Map(Object.entries(decisions).flatMap(([id, decision]) => decision.status === "quarantined" ? [[id, decision.reason]] : []));
+      Object.assign(environment, { compatibility: { lineage: LINEAGE_ID, committed: { version: release.version, digest: release.digest },
+        executed: { version: live.version, digest: live.digest }, criteria: decisions } });
+    }
+  }
   if (commitment) {
-    let live: EvaluatorIdentity;
-    try { live = (engine.evaluator ?? diskEvaluator)(); }
-    catch (error) { return failAll("evaluator-mismatch", `The worker could not identify its evaluator code: ${(error as Error).message}`); }
-    const problem = checkCommitment(commitment, input.criteria, live, profile);
+    // Configuration digests and the sandbox runtime are checked against the commitment whatever the evaluator release.
+    const problem = checkCommitment(commitment, input.criteria, { ...commitment.evaluator }, profile);
     if (problem) return failAll(problem.code, problem.message);
     // The committed image is the environment; the deployment setting only enables the runtime.
     if (profile && commitment.environment.sandbox) profile = { runtime: profile.runtime, image: commitment.environment.sandbox.image };
@@ -207,10 +269,22 @@ export async function evaluateAttempt(context: Context, engine: Engine): Promise
     environment.sandbox = { image: profile.image, runtime: profile.runtime };
     environment.boundary = `bounded child Node process (pure adapters); ${profile.runtime} sandbox (criteria that run submitted code)`;
   }
-  let pure: CriterionResult[];
-  try { pure = await engine.pure(input); }
-  catch (error) { return failAll((error as { code?: string }).code ?? "verifier-crashed", (error as Error).message); }
-  const { results, logs } = await evaluateSubmission(input, pure, profile, engine.sandbox);
+  const runnable: EvaluationInput = { ...input, criteria: input.criteria.filter(criterion => !quarantine.has(criterion.id)) };
+  let results: CriterionResult[] = [];
+  let logs: string[] = [];
+  if (runnable.criteria.length) {
+    let pure: CriterionResult[];
+    try { pure = await engine.pure(runnable, snapshot); }
+    catch (error) { return failAll((error as { code?: string }).code ?? "verifier-crashed", (error as Error).message); }
+    ({ results, logs } = await evaluateSubmission(runnable, pure, profile, snapshot && engine.sandboxFrom ? engine.sandboxFrom(snapshot) : engine.sandbox));
+  }
+  for (const [id, reason] of quarantine) {
+    const criterion = input.criteria.find(item => item.id === id)!;
+    const summary = `Not evaluated: the agreement committed an evaluator release whose ${criterion.method} is quarantined (${reason}). It is not re-judged by newer code; see the evaluator compatibility record.`;
+    results.push({ criterion: id, method: criterion.method, status: "execution-error", code: "evaluator-quarantined", cause: causeOfCode("evaluator-quarantined"), summary });
+    logs.push(`${id}: evaluator-quarantined`);
+  }
+  results.sort((left, right) => input.criteria.findIndex(item => item.id === left.criterion) - input.criteria.findIndex(item => item.id === right.criterion));
   const errors = results.filter(item => item.status === "execution-error");
   return { status: errors.length ? "execution-error" : "evaluated", results, logs, environment,
     code: errors[0]?.code ?? null, diagnostic: errors[0]?.summary ?? null };
@@ -268,7 +342,8 @@ export async function recordAttempt(pool: Pool, claim: Claim, context: Context, 
         last_error = NULL WHERE submission_id = $1`, [claim.submissionId]);
       await notify(client, { taskId: context.taskId, kind: "verification-complete", subject: claim.submissionId, recipients: [context.operatorId, context.ownerId],
         detail: { submissionId: claim.submissionId, attempt: claim.attempt } });
-    } else if (job.round_attempts >= MAX_ROUND_ATTEMPTS) {
+    } else if (job.round_attempts >= MAX_ROUND_ATTEMPTS || outcome.results.some(item => item.status === "execution-error")
+      && outcome.results.every(item => item.status !== "execution-error" || PERMANENT_CODES.has(item.code ?? ""))) {
       await unresolve(client, claim.submissionId, claim.round, outcome.code ?? "execution-error");
     } else {
       await client.query(`UPDATE vector_competitive_jobs SET status = 'queued', lease_id = NULL, lease_until = NULL, worker_id = NULL, started_at = NULL,
