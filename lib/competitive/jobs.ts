@@ -21,7 +21,7 @@ import { causeOfCode, evaluateSubmission, inputsFor, needsSandbox, type Criterio
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
 import { changedSinceLoad, liveEvaluator, snapshotEvaluator, type EvaluatorIdentity, type EvaluatorSnapshot, type MeasuredEvaluator } from "../verification/evaluator.ts";
 import { LINEAGE_ID, releaseOf, type Compatibility } from "../verification/evaluator-lineage.ts";
-import { checkCommitment, commitmentOf, restrictedCriteria, sealedResult, type VerificationCommitment } from "./commitment.ts";
+import { checkCommitment, commitmentOf, hiddenCommitment, restrictedCriteria, sealedResult, type VerificationCommitment } from "./commitment.ts";
 import { notify } from "./notifications.ts";
 
 export const MAX_ROUND_ATTEMPTS = 3;
@@ -45,7 +45,8 @@ export const backoffMs = (failed: number) => setting("VECTOR_VERIFICATION_RETRY_
 type Job = { submission_id: string; status: string; attempt: number; round: number; round_attempts: number; worker_id: string | null; started_at: Date | null };
 export type Claim = { submissionId: string; attempt: number; round: number; roundAttempts: number; leaseId: string; workerId: string; startedAt: Date };
 type Context = { taskId: string; ownerId: string; operatorId: string; reviewers: string[]; manifestHash: string; bundleHash: string; input: EvaluationInput;
-  inputDigests: { name: string; sha256: string }[]; commitment?: VerificationCommitment | null };
+  /** Committed input identities for the receipt: the plain digest, or for schema-4 hidden material only its commitment. */
+  inputDigests: ({ name: string; sha256: string } | { name: string; commitment: string })[]; commitment?: VerificationCommitment | null };
 
 export function workerIdentity() { return `${hostname().slice(0, 60)}:${process.pid}:${randomUUID().slice(0, 8)}`; }
 
@@ -121,20 +122,32 @@ export async function loadContext(pool: Pool, submissionId: string): Promise<Con
     const people = await parties(client, submissionId);
     const { rows: [row] } = await client.query<{ manifest: Buffer; manifestHash: string; bundleHash: string }>(`SELECT m.content AS manifest, m.digest AS "manifestHash",
       s.bundle_hash AS "bundleHash" FROM vector_competitive_submissions s JOIN vector_competitive_manifests m ON m.task_id = s.task_id WHERE s.id = $1`, [submissionId]);
-    const manifest = JSON.parse(row.manifest.toString("utf8")) as { criteria: EvaluationInput["criteria"]; inputs: { name: string; sha256: string; visibility?: "public" | "hidden" }[];
+    const manifest = JSON.parse(row.manifest.toString("utf8")) as { criteria: EvaluationInput["criteria"];
+      inputs: { id?: string; name: string; sha256?: string; commitment?: string; visibility?: "public" | "hidden" }[];
       schemaVersion?: number; verification?: VerificationCommitment };
     const { rows: artifacts } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
       replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [submissionId]);
     const names = inputsFor(manifest.criteria);
     const { rows: inputs } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
       replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_inputs WHERE task_id = $1 AND name = ANY($2) ORDER BY name COLLATE "C"`, [people.taskId, names]);
+    const salted = manifest.inputs.filter(item => item.commitment);
+    const salts = new Map(salted.length ? (await client.query<{ name: string; salt: Buffer }>(`SELECT i.name, h.salt FROM vector_competitive_hidden_salts h
+      JOIN vector_competitive_inputs i ON i.id = h.input_id WHERE i.task_id = $1`, [people.taskId])).rows.map(item => [item.name, item.salt]) : []);
+    const integrity = (name: string) => Object.assign(new Error(`Committed input ${name} is missing or does not match the manifest.`), { code: "input-integrity" });
     const inputDigests = names.map(name => {
       const committed = manifest.inputs.find(item => item.name === name);
       const stored = inputs.find(item => item.name === name);
-      if (!committed || stored?.sha256 !== committed.sha256) throw Object.assign(new Error(`Committed input ${name} is missing or does not match the manifest.`), { code: "input-integrity" });
+      if (!committed || !stored) throw integrity(name);
       // Visibility comes from the committed manifest, never from mutable state.
       if (committed.visibility === "hidden") stored.visibility = "hidden";
-      return { name, sha256: committed.sha256 };
+      if (committed.commitment) {
+        // Schema-4 hidden material: the stored bytes must open the salted commitment.
+        const salt = salts.get(name);
+        if (!salt || hiddenCommitment(salt, Buffer.from(stored.base64, "base64")) !== committed.commitment) throw integrity(name);
+        return { name, commitment: committed.commitment };
+      }
+      if (stored.sha256 !== committed.sha256) throw integrity(name);
+      return { name, sha256: committed.sha256! };
     });
     return { ...people, manifestHash: row.manifestHash, bundleHash: row.bundleHash, input: { criteria: manifest.criteria, artifacts, inputs }, inputDigests,
       commitment: commitmentOf(manifest) };

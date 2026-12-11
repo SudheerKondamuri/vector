@@ -540,7 +540,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const canonical = canonicalJson(manifest);
       const digest = sha256(canonical);
       if (competitive && (responseContext.raw !== canonical || responseContext.headers?.get("x-vector-manifest-sha256") !== digest
-          || (manifest.schemaVersion !== 2 && manifest.schemaVersion !== 3) || manifest.taskId !== id)) throw new CliError("invalid_manifest", "Manifest bytes or digest do not match the committed agreement", 7);
+          || ![2, 3, 4].includes(manifest.schemaVersion as number) || manifest.taskId !== id)) throw new CliError("invalid_manifest", "Manifest bytes or digest do not match the committed agreement", 7);
       await newFile(output, competitive ? canonical : `${canonical}\n`);
       emit({ output: resolve(output), taskId: id, manifestHash: competitive ? digest : `0x${digest}`, hashAlgorithm: "sha256" });
     } else if (Object.hasOwn(planAliases, command)) {
@@ -610,7 +610,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
         const canonical = canonicalJson(manifest);
         const digest = sha256(canonical);
         if (responseContext.raw !== canonical || responseContext.headers?.get("x-vector-manifest-sha256") !== digest
-          || (manifest.schemaVersion !== 2 && manifest.schemaVersion !== 3) || manifest.taskId !== id || !Array.isArray(manifest.inputs) || manifest.inputs.length > 16) {
+          || ![2, 3, 4].includes(manifest.schemaVersion as number) || manifest.taskId !== id || !Array.isArray(manifest.inputs) || manifest.inputs.length > 16) {
           throw new CliError("invalid_manifest", "Manifest bytes or digest do not match the committed agreement", 7);
         }
         const files: { name: string; content: Uint8Array }[] = [];
@@ -620,7 +620,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
             || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(input.name) || files.some(file => file.name === input.name)) {
             throw new CliError("invalid_manifest", "Manifest attachment metadata is invalid", 7);
           }
-          // Hidden evaluation material is committed by digest only; participants never receive its bytes.
+          // Hidden evaluation material is committed (by digest, or from schema 4 by a salted commitment); participants never receive its bytes.
           if (input.visibility === "hidden") { withheld.push(input.name); continue; }
           const content = await download(`${marketPath}/inputs/${input.id}`);
           if (content.length > 1048576 || content.length !== input.sizeBytes || sha256(content) !== input.sha256) {

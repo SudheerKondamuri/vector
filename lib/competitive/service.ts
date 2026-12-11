@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import type { MarketplaceScope } from "../marketplace-access.ts";
@@ -7,7 +7,7 @@ import { canonicalJson } from "../platform/canonical.ts";
 import { MAX_TASK_INPUT_BYTES, MAX_TASK_INPUTS, type AgreementDraft, type ArtifactFormat, type CompetitiveTask, type InputDescriptor } from "./types.ts";
 import { checkCriterionInputs, completeDraft, draftInput, settlementProfile } from "./validation.ts";
 import { agreementPolicies } from "./policies.ts";
-import { buildCommitment, MANIFEST_SCHEMA } from "./commitment.ts";
+import { buildCommitment, HIDDEN_SALT_BYTES, hiddenCommitment, MANIFEST_SCHEMA } from "./commitment.ts";
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
@@ -244,12 +244,20 @@ export function commitDraft(id: string, revision: number, token?: string) {
       return id;
     };
     const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = terms;
-    const inputs = await inputList(client, id);
-    checkCriterionInputs(agreement.criteria, inputs);
+    const stored = await inputList(client, id);
+    checkCriterionInputs(agreement.criteria, stored);
     const { rows: texts } = await client.query<{ name: string; content: Buffer }>("SELECT name, content FROM vector_competitive_inputs WHERE task_id = $1", [id]);
+    // Hidden material is committed by a salted commitment, never by its plain digest or size (schema 4).
+    const salts = new Map(stored.filter(input => input.visibility === "hidden").map(input => [input.id, randomBytes(HIDDEN_SALT_BYTES)]));
+    const inputs = stored.map(input => {
+      const salt = salts.get(input.id);
+      if (!salt) return input;
+      const { id: inputId, name, format, visibility } = input;
+      return { id: inputId, name, format, visibility, commitment: hiddenCommitment(salt, texts.find(row => row.name === name)!.content) };
+    });
     let sandbox: SandboxProfile | null;
     try { sandbox = sandboxProfile(); } catch (error) { throw new PilotError(503, (error as Error).message); }
-    // Schema 3 binds the evaluator, environment, configuration digests and hidden material (lib/competitive/commitment.ts).
+    // Schema 3 and later bind the evaluator, environment, configuration digests and hidden material (lib/competitive/commitment.ts).
     const verification = buildCommitment(agreement.criteria, inputs, sandbox, name => texts.find(row => row.name === name)?.content.toString("utf8"),
       agreement.deliverables ?? []);
     const manifest = canonicalJson({
@@ -266,6 +274,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
       policies: agreementPolicies(terms, settlement),
     });
     await client.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest, "utf8")]);
+    for (const [inputId, salt] of salts) await client.query("INSERT INTO vector_competitive_hidden_salts (input_id, salt) VALUES ($1, $2)", [inputId, salt]);
     return detail(client, await taskFor(client, id, actor.id));
   });
 }

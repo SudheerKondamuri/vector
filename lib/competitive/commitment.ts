@@ -1,12 +1,20 @@
 /**
- * Verification commitments of manifest schema 3.
+ * Verification commitments of manifest schema 3 and 4.
  *
  * At commitment the agreement binds the evaluator package (id, semantic version, digest of its code), the execution
  * environment (the digest-pinned sandbox image and its resource limits, when a criterion runs submitted code), each
  * criterion's configuration digest, the dependency policy and every committed material, public or hidden. The
  * worker refuses to evaluate when its evaluator or environment differs: that is an environment defect and leaves the
  * criterion unresolved, never failed. Manifests of schema 1 and 2 carry no such block and are never given one.
+ *
+ * Schema 4 commits hidden material by a salted commitment instead of its plain SHA-256 and size (`hiddenScheme`).
+ * A plain hash of a small or predictable hidden file (an expected answer such as `[1,2]`) can be found by guessing
+ * and hashing candidates, so participants would learn the hidden answer from the agreement they are shown. The salt
+ * is 32 random bytes stored immutably beside the input and given only to the sponsor and the appointed reviewers
+ * (with the hidden bytes, in their replay bundles); the worker verifies the bytes against the commitment before use.
+ * Schema 3 agreements keep their published plain hashes: they are not rewritten.
  */
+import { createHmac } from "node:crypto";
 import { PilotError } from "../platform/errors.ts";
 import { adapter, artifactText } from "../verification/adapters.ts";
 import { committedEvaluator, configDigest, type EvaluatorIdentity } from "../verification/evaluator.ts";
@@ -15,7 +23,11 @@ import type { CriterionResult } from "../verification/engine.ts";
 import type { ArtifactFormat } from "../verification/methods.ts";
 import type { AgreementDraft, InputDescriptor } from "./types.ts";
 
-export const MANIFEST_SCHEMA = 3;
+export const MANIFEST_SCHEMA = 4;
+/** Hidden-material commitment of schema 4: HMAC-SHA256 keyed by a 32-byte per-input salt, over the exact bytes. */
+export const HIDDEN_SCHEME = "hmac-sha256-salted@1";
+export const HIDDEN_SALT_BYTES = 32;
+export function hiddenCommitment(salt: Buffer, content: Buffer) { return createHmac("sha256", salt).update(content).digest("hex"); }
 export const DEPENDENCY_POLICY = {
   id: "committed-files-only@1",
   summary: "Evaluation uses only the committed materials, the submitted artifact and the committed evaluator. Nothing is installed or downloaded during evaluation, and sandboxed runs have no network.",
@@ -31,11 +43,15 @@ export interface VerificationCommitment {
   };
   dependencyPolicy: typeof DEPENDENCY_POLICY;
   criteria: { id: string; method: string; configDigest: string; materials: string[]; hidden: string[] }[];
-  hiddenMaterials: { name: string; sha256: string; sizeBytes: number }[];
+  /** Schema 3: plain digest and size. Schema 4: the salted commitment only (see HIDDEN_SCHEME). */
+  hiddenMaterials: ({ name: string; sha256: string; sizeBytes: number } | { name: string; commitment: string })[];
+  /** Schema 4 with hidden material. */
+  hiddenScheme?: typeof HIDDEN_SCHEME;
 }
 
 type Criterion = Pick<NonNullable<AgreementDraft["criteria"]>[number], "id" | "config" | "deliverable"> & { method: string };
-type Input = Pick<InputDescriptor, "name" | "sha256" | "sizeBytes"> & { visibility?: "public" | "hidden" };
+/** A committed input: public and schema-3 hidden inputs carry digest and size; schema-4 hidden inputs carry only their commitment. */
+type Input = Pick<InputDescriptor, "name"> & Partial<Pick<InputDescriptor, "sha256" | "sizeBytes">> & { visibility?: "public" | "hidden"; commitment?: string };
 
 const conflict = (message: string) => new PilotError(409, message, undefined, undefined, "verification-commitment");
 
@@ -79,14 +95,16 @@ export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox:
     environment: { pure: PURE_BOUNDARY, sandbox: executes && sandbox ? { runtime: sandbox.runtime, image: sandbox.image, network: "none", limits: SANDBOX_LIMITS } : null },
     dependencyPolicy: DEPENDENCY_POLICY,
     criteria: committedCriteria,
-    hiddenMaterials: inputs.filter(input => input.visibility === "hidden").map(({ name, sha256, sizeBytes }) => ({ name, sha256, sizeBytes }))
+    hiddenMaterials: inputs.filter(input => input.visibility === "hidden")
+      .map(({ name, sha256, sizeBytes, commitment }) => commitment ? { name, commitment } : { name, sha256: sha256!, sizeBytes: sizeBytes! })
       .sort((left, right) => left.name < right.name ? -1 : 1),
+    ...(inputs.some(input => input.visibility === "hidden" && input.commitment) ? { hiddenScheme: HIDDEN_SCHEME } : {}),
   };
 }
 
 /** The commitment of a parsed manifest, or null when it predates schema 3. */
 export function commitmentOf(manifest: { schemaVersion?: number; verification?: VerificationCommitment }): VerificationCommitment | null {
-  return manifest.schemaVersion !== undefined && manifest.schemaVersion >= MANIFEST_SCHEMA && manifest.verification ? manifest.verification : null;
+  return manifest.schemaVersion !== undefined && manifest.schemaVersion >= 3 && manifest.verification ? manifest.verification : null;
 }
 
 export type CommitmentProblem = { code: "evaluator-mismatch" | "environment-mismatch" | "evaluator-material"; message: string };

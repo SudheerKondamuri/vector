@@ -2,7 +2,7 @@ import { canonicalJson, sha256 } from "../platform/canonical.ts";
 import { artifactText, runPureAdapter } from "../verification/adapters.ts";
 import { decodeArtifact, evaluatePure, evaluateSubmission, inputsFor, needsSandbox, type CriterionResult, type EvaluationInput, type SandboxRunner } from "../verification/engine.ts";
 import { committedEvaluator, type EvaluatorIdentity } from "../verification/evaluator.ts";
-import { sealedResult } from "./commitment.ts";
+import { hiddenCommitment, sealedResult } from "./commitment.ts";
 import type { SandboxProfile } from "../verification/profile.ts";
 import type { ArtifactFormat } from "./types.ts";
 
@@ -18,10 +18,10 @@ export function automatedCriterion(method: string, format: ArtifactFormat, conte
 export function evaluateCriteria(input: EvaluationInput) { return evaluatePure(input); }
 
 type Receipt = Record<string, unknown> & { evidenceHash?: string; version?: number; status?: string; manifestHash?: string; bundleHash?: string;
-  inputs?: { name: string; sha256: string }[]; results?: CriterionResult[]; evaluator?: EvaluatorIdentity; hiddenMaterials?: { name: string; sha256: string }[];
+  inputs?: { name: string; sha256?: string; commitment?: string }[]; results?: CriterionResult[]; evaluator?: EvaluatorIdentity; hiddenMaterials?: { name: string }[];
   restricted?: { digest: string; criteria: string[] } | null; attempt?: number };
 type Bundle = { manifestHash?: unknown; manifest?: { criteria: EvaluationInput["criteria"] }; artifacts?: EvaluationInput["artifacts"]; inputs?: EvaluationInput["inputs"];
-  receipts?: Receipt[]; restricted?: (Record<string, unknown> & { attempt?: number; digest?: string; results?: CriterionResult[] })[] };
+  receipts?: Receipt[]; hiddenSalts?: { name: string; salt: string }[]; restricted?: (Record<string, unknown> & { attempt?: number; digest?: string; results?: CriterionResult[] })[] };
 
 /** A replay that ran but did not reproduce the recorded results. `mismatched` names each criterion and both results. */
 export class ReplayMismatch extends Error {
@@ -75,7 +75,14 @@ export async function replayCompetitiveEvidence(raw: Record<string, unknown>, ex
   for (const input of body.inputs ?? []) {
     const present = bundle.inputs?.find(item => item.name === input.name);
     if (!present && hidden.has(input.name)) { withheld.add(input.name); continue; }
-    if (!present || present.sha256 !== input.sha256) throw new Error(`Committed input ${input.name} is missing or altered.`);
+    if (!present) throw new Error(`Committed input ${input.name} is missing or altered.`);
+    if (input.commitment) {
+      // Schema-4 hidden material: the bundle's salt (sponsor and reviewers only) must open the committed commitment.
+      const salt = bundle.hiddenSalts?.find(item => item.name === input.name)?.salt;
+      if (!salt || !/^[a-f0-9]{64}$/.test(salt) || hiddenCommitment(Buffer.from(salt, "hex"), Buffer.from(present.base64, "base64")) !== input.commitment) {
+        throw new Error(`Committed input ${input.name} is missing or altered.`);
+      }
+    } else if (present.sha256 !== input.sha256) throw new Error(`Committed input ${input.name} is missing or altered.`);
   }
   const criteria = bundle.manifest!.criteria;
   const needs = (criterion: EvaluationInput["criteria"][number]) => inputsFor([criterion]);

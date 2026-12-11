@@ -3,13 +3,13 @@
  * loopback vector_*test database, with every migration applied in order, and seeds rows through the real
  * triggers (draft → inputs → manifest seal → funding → confirmed observation → reservation → submission).
  */
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import pg from "pg";
 import { keccak256, toHex } from "viem";
 import { agreementPolicies } from "../../lib/competitive/policies";
-import { buildCommitment } from "../../lib/competitive/commitment";
+import { buildCommitment, hiddenCommitment } from "../../lib/competitive/commitment";
 import { sandboxProfile } from "../../lib/verification/profile";
 import { canonicalJson, sha256 } from "../../lib/vector/canonical";
 import { poolFor } from "../../lib/pilot-server/store";
@@ -46,8 +46,10 @@ export interface SeedOptions {
   criteria: { id: string; method: string; deliverable: string; description?: string; config?: unknown }[];
   selection?: Record<string, unknown>;
   inputs?: { name: string; format: string; content: string; visibility?: "public" | "hidden" }[];
-  /** Seal manifest schema 3 with the verification commitment (lib/competitive/commitment.ts) instead of schema 2. */
-  schema?: 2 | 3;
+  /** Seal manifest schema 3 or 4 with the verification commitment (lib/competitive/commitment.ts) instead of schema 2. Schema 4 commits hidden material by salted commitment. */
+  schema?: 2 | 3 | 4;
+  /** Commit an earlier evaluator release instead of the current one (schema 3 and 4), as an agreement sealed before an upgrade. */
+  evaluator?: { id: string; version: string; digest: string };
   deadline?: string; reviewHours?: number; challengeHours?: number; capacity?: number;
   /** Settlement profile sealed into the manifest (defaults to an inert fixture profile with no enabled deployment). */
   profile?: Record<string, unknown>;
@@ -77,18 +79,27 @@ export async function seedTask(pool: pg.Pool, options: SeedOptions) {
     await pool.query("INSERT INTO vector_competitive_inputs (id, task_id, name, format, content, visibility) VALUES ($1,$2,$3,$4,$5,$6)",
       [randomUUID(), id, input.name, input.format, Buffer.from(input.content), input.visibility ?? "public"]);
   }
-  const schema3 = options.schema === 3;
-  const { rows: inputs } = await pool.query(`SELECT id, name, format, size_bytes AS "sizeBytes", digest AS sha256${schema3 ? ", visibility" : ""} FROM vector_competitive_inputs WHERE task_id = $1 ORDER BY name COLLATE "C"`, [id]);
+  const schema3 = options.schema === 3 || options.schema === 4;
+  const { rows: stored } = await pool.query(`SELECT id, name, format, size_bytes AS "sizeBytes", digest AS sha256${schema3 ? ", visibility" : ""} FROM vector_competitive_inputs WHERE task_id = $1 ORDER BY name COLLATE "C"`, [id]);
+  // As commitDraft does for schema 4: hidden inputs carry only a salted commitment; salts are written after the manifest.
+  const salts = new Map<string, Buffer>();
+  const inputs = stored.map(input => {
+    if (options.schema !== 4 || input.visibility !== "hidden") return input;
+    const salt = randomBytes(32);
+    salts.set(input.id, salt);
+    return { id: input.id, name: input.name, format: input.format, visibility: "hidden", commitment: hiddenCommitment(salt, Buffer.from(options.inputs!.find(item => item.name === input.name)!.content)) };
+  });
   const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = draft as typeof draft & { participation?: unknown };
   const verification = schema3 ? buildCommitment(draft.criteria as Parameters<typeof buildCommitment>[0], inputs, sandboxProfile(),
     name => options.inputs?.find(item => item.name === name)?.content, (draft.deliverables ?? []) as Parameters<typeof buildCommitment>[4]) : undefined;
-  const manifest = canonicalJson({ schemaVersion: schema3 ? 3 : 2, taskId: id, sponsorId: owner, ...agreement, inputs,
+  const manifest = canonicalJson({ schemaVersion: options.schema === 4 ? 4 : schema3 ? 3 : 2, taskId: id, sponsorId: owner, ...agreement, inputs,
     selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
     review: { reviewHours, challengeHours, primaryReviewerId, backupReviewerId }, settlement: options.profile ?? fixtureProfile,
-    ...(verification ? { verification } : {}),
+    ...(verification ? { verification: options.evaluator ? { ...verification, evaluator: options.evaluator } : verification } : {}),
     // Policies follow the profile's generation: @3 for a version 3 profile, the historical @2 otherwise.
     ...(options.policies === null ? {} : { policies: agreementPolicies(draft as Parameters<typeof agreementPolicies>[0], (options.profile ?? fixtureProfile) as { version: number }) }) });
   await pool.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest)]);
+  for (const [inputId, salt] of salts) await pool.query("INSERT INTO vector_competitive_hidden_salts (input_id, salt) VALUES ($1, $2)", [inputId, salt]);
   if (options.unfunded) return { id, draft, manifestHash: sha256(manifest) };
   const wallets = options.wallets ?? { sponsor: wallet(`${id}:sponsor`), primary: wallet(`${id}:primary`), backup: wallet(`${id}:backup`) };
   await pool.query(`INSERT INTO vector_competitive_funding (task_id, sponsor, primary_wallet, backup_wallet, escrow_key) VALUES ($1,$2,$3,$4,$5)`,

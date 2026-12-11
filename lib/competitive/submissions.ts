@@ -126,11 +126,16 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
     const inputs = replay ? (await client.query<{ name: string }>(`SELECT name, format, digest AS sha256, replace(encode(content, 'base64'), E'\\n', '') AS base64
       FROM vector_competitive_inputs WHERE task_id = $1 AND name = ANY($2) ORDER BY name COLLATE "C"`, [submission.taskId, inputsFor(committed.criteria)])).rows
       .filter(row => privileged || !hiddenNames.has(row.name)) : undefined;
+    // Salts of schema-4 hidden material open its commitments; only those who may hold the hidden bytes receive them.
+    const hiddenSalts = replay && privileged && hiddenNames.size ? (await client.query<{ name: string; salt: string }>(`SELECT i.name, encode(h.salt, 'hex') AS salt
+      FROM vector_competitive_hidden_salts h JOIN vector_competitive_inputs i ON i.id = h.input_id WHERE i.task_id = $1 ORDER BY i.name COLLATE "C"`,
+      [submission.taskId])).rows : [];
     const restricted = privileged ? (await client.query<{ attempt: number; content: Buffer; digest: string }>(`SELECT attempt, content, digest
       FROM vector_competitive_restricted_evidence WHERE submission_id = $1 ORDER BY attempt DESC`, [id])).rows
       .map(row => ({ attempt: row.attempt, digest: row.digest, ...JSON.parse(row.content.toString("utf8")) })) : [];
     return { submission, artifacts, ...evidence, manifestHash: manifest.digest, ...(privileged && restricted.length ? { restricted } : {}),
-      ...(replay ? { manifest: committed, inputs, ...(!privileged && hiddenNames.size ? { withheldInputs: [...hiddenNames].sort() } : {}) } : {}) };
+      ...(replay ? { manifest: committed, inputs, ...(hiddenSalts.length ? { hiddenSalts } : {}),
+        ...(!privileged && hiddenNames.size ? { withheldInputs: [...hiddenNames].sort() } : {}) } : {}) };
   }, "submissions:read");
 }
 
