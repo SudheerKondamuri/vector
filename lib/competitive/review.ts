@@ -216,8 +216,10 @@ async function disputes(client: PoolClient, taskId: string, operator?: string) {
 }
 
 /**
- * A sponsor-choice nomination is superseded when a selection challenge is upheld or the nominee is conclusively
- * ineligible. A nominee whose verification is pending is not superseded: the outcome waits for it.
+ * A sponsor-choice nomination is superseded when a selection challenge is upheld, or the nominee is conclusively
+ * ineligible or its verification was declared unrecoverable (it can never be paid; a reviewer then selects among the
+ * eligible entries, and only if none exists can the unresolved refund apply). A nominee whose verification is merely
+ * pending (re-executing, or awaiting a human criterion) is not superseded: the outcome waits for it.
  */
 function nominationState(task: MarketTask, nominated: string | undefined, cases: Dispute[], entries: JudgedSubmission[]) {
   if (task.draft.selection?.method !== "sponsor-choice" || !nominated) return { superseded: false, supersededBy: null as string | null };
@@ -225,8 +227,12 @@ function nominationState(task: MarketTask, nominated: string | undefined, cases:
   if (upheld) return { superseded: true, supersededBy: `selection challenge ${upheld.id}` };
   const nominee = entries.find(item => item.id === nominated);
   if (!nominee || nominee.eligibility === "ineligible") return { superseded: true, supersededBy: "the nominee is no longer eligible" };
+  if (unrecoverableEntry(nominee)) return { superseded: true, supersededBy: "the nominee's verification was declared unrecoverable" };
   return { superseded: false, supersededBy: null };
 }
+
+/** True when a criterion of the entry was declared unrecoverable (its outcome status is `unresolved`). */
+function unrecoverableEntry(entry: JudgedSubmission) { return entry.outcomes.some(item => item.status === "unresolved"); }
 
 function reviewers(task: MarketTask) { return [task.draft.primaryReviewerId, task.draft.backupReviewerId]; }
 
@@ -556,8 +562,7 @@ export function ruleOnDispute(taskId: string, token: string, value: unknown) {
 function unresolvedRefund(task: MarketTask, entries: JudgedSubmission[], nominated?: string) {
   if (!task.policies?.selection?.unresolvedRefund) return [];
   const { winner, blocking } = analyzeSelection(task.draft.selection!, entries, nominated, selectionRuleOf(task.policies));
-  const unrecoverable = (id: string) => entries.find(item => item.id === id)!.outcomes.some(item => item.status === "unresolved");
-  return winner === undefined && blocking.length && blocking.every(unrecoverable) ? blocking : [];
+  return winner === undefined && blocking.length && blocking.every(id => unrecoverableEntry(entries.find(item => item.id === id)!)) ? blocking : [];
 }
 
 /**

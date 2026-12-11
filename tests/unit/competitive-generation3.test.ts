@@ -163,6 +163,26 @@ describe.skipIf(!testDatabaseUrl)("policy set @3 on escrow generation 3", () => 
     expect(resolution).toMatchObject({ decision: "pay", winner: nominee.id });
   });
 
+  it("supersedes an unrecoverable sponsor nominee: an eligible entry is selected, and only without one is the sponsor refunded", async () => {
+    for (const withOther of [true, false]) {
+      const task = await competition({ selection: { method: "sponsor-choice", rules: "The clearest answer wins." } });
+      const nominee = await enter(task.id, early);
+      const other = withOther ? await enter(task.id, late) : null;
+      chain.at(task.submissionEnd + BigInt(10));
+      await nominateWinner(task.id, sponsor.session, { submissionId: nominee.id, reason: "The clearest and most complete answer." });
+      chain.at(task.challengeEnd + BigInt(10));
+      await correctVerification(task.id, primary.session, { submissionId: nominee.id, disposition: "unrecoverable", basis: "environment-defect", reason: "The evaluator image was corrupted for this run." });
+      if (other) {
+        await expect(attempt(() => finalizeResolution(task.id, primary.session, { reason }))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Select an eligible submission/) });
+        const { resolution } = await finalizeResolution(task.id, primary.session, { reason, selection: other.id });
+        expect(resolution).toMatchObject({ decision: "pay", winner: other.id });
+      } else {
+        const { resolution } = await finalizeResolution(task.id, primary.session, { reason });
+        expect(resolution).toMatchObject({ decision: "unresolved-refund", blocking: [nominee.id] });
+      }
+    }
+  });
+
   it("shows reviewers and participants the recovery period, not a timeout refund, until the terminal deadline", async () => {
     const task = await competition();
     await enter(task.id, early);

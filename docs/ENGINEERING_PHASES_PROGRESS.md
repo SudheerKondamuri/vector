@@ -100,7 +100,7 @@ Screenshots: `docs/screenshots/engineering-phases/` (taken before the timeout-la
 ## UltraReview of the 20 phase commits (2026-12-11, PR #3 against `81ede1d`)
 
 Fixed (commits c6c7c5e, c23bb75, 042cefe, 2c03f9e):
-- A pending sponsor-choice nominee no longer counts as superseded under outcome-impact@1; it blocks selection.
+- A pending sponsor-choice nominee no longer counts as superseded under outcome-impact@1; it blocks selection. A nominee declared unrecoverable is still superseded (a reviewer selects among eligible entries; the unresolved refund applies only when none exists), following a follow-up automated security review.
 - Reviewer appointments and participation history carry `recoveryHours` and the observed chain clock, so generation 3 tasks show the recovery period instead of a timeout refund; the workspace treats `recovery-review` as an active review phase; recovery stages count as after sponsor review.
 - output-match@1 (evaluator 1.2.0): one work budget charged for comparisons actually made; budget overruns are evaluator-material errors (unresolved); commitment checks the expected file in the deliverable's format and refuses material over the worst-case budget; CSV ignoreOrder keeps cell order within rows.
 - The worker hashes the evaluator files for every attempt.
