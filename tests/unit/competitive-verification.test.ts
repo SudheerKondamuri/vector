@@ -6,6 +6,7 @@ import { claimJob, evaluateAttempt, loadContext, recordAttempt, runCompetitiveJo
 import { retryVerification } from "../../lib/competitive/verification";
 import { sweepDeadlines } from "../../lib/competitive/deadlines";
 import { evaluatePure } from "../../lib/verification/engine";
+import { buildCommitment } from "../../lib/competitive/commitment";
 import { poolFor } from "../../lib/pilot-server/store";
 import { appoint, disposableSchema, person, seedPeople, seedSubmission, seedTask, testDatabaseUrl } from "../support/pg-fixture";
 
@@ -276,8 +277,20 @@ describe("receipt environment", () => {
       pure: async value => evaluatePure(value), profile: () => ({ runtime: "docker", image: `node@sha256:${"a".repeat(64)}` }),
       sandbox: async () => ({ kind: "result", logs: [], result: { status: "passed", summary: "All 1 committed test(s) passed in the isolated sandbox.", metric: 1 } }),
     };
-    const outcome = await evaluateAttempt({ input } as never, engine);
+    const profile = engine.profile()!;
+    const commitment = buildCommitment(input.criteria, input.inputs.map(item => ({ name: item.name, sha256: item.sha256, sizeBytes: Buffer.from(item.base64, "base64").length })),
+      profile, () => undefined, [{ name: "fix.diff", format: "unified-diff" }]);
+    const outcome = await evaluateAttempt({ input, commitment } as never, engine);
     expect(outcome.status).toBe("evaluated");
     expect(outcome.environment).toMatchObject({ boundary: expect.stringContaining("docker sandbox"), sandbox: { runtime: "docker" } });
+  });
+
+  it("never runs node-test@1 for an agreement that committed no evaluator: its results were forgeable then", async () => {
+    let ran = false;
+    const engine: Engine = { pure: async value => evaluatePure(value), profile: () => ({ runtime: "docker", image: `node@sha256:${"a".repeat(64)}` }),
+      sandbox: async () => { ran = true; return { kind: "result", logs: [], result: { status: "passed", summary: "passed", metric: 1 } }; } };
+    const outcome = await evaluateAttempt({ input } as never, engine);
+    expect(ran).toBe(false);
+    expect(outcome.results).toMatchObject([{ criterion: "tests", status: "execution-error", code: "evaluator-quarantined", cause: "adapter-defect" }]);
   });
 });
