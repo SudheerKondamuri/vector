@@ -159,11 +159,13 @@ function pureInChild(input: EvaluationInput) {
 }
 
 export interface Engine { pure: (input: EvaluationInput) => Promise<CriterionResult[]>; sandbox: SandboxRunner; profile: () => SandboxProfile | null; evaluator?: () => EvaluatorIdentity }
-let evaluatorOnDisk: EvaluatorIdentity | null = null;
-const diskEvaluator = () => (evaluatorOnDisk ??= liveEvaluator());
+/**
+ * The evaluator identity, hashed from disk for every attempt: the evaluator child process and the sandbox mounts load
+ * the files afresh, so a once-per-process value would go stale after an in-place update while the worker keeps running.
+ */
+const diskEvaluator = () => liveEvaluator();
 export const defaultEngine = async (): Promise<Engine> => {
   const { runNodeTests } = await import("../verification/sandbox.ts");
-  // Computed once per worker process from the files it actually runs.
   return { pure: pureInChild, sandbox: runNodeTests, profile: () => sandboxProfile(), evaluator: diskEvaluator };
 };
 
