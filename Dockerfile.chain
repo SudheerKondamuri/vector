@@ -1,0 +1,20 @@
+# The hosted test chain (Anvil, 31337) and its wallet RPC gateway: no web app code, test value only.
+# Used by docker-compose.anvil.yml and render.yaml. Runbook: docs/DEPLOYMENT.md, docs/RENDER_DEPLOYMENT.md.
+
+FROM ghcr.io/foundry-rs/foundry@sha256:3a70bfa9bd2c732a767bb60d12c8770b40e8f9b6cca28efc4b12b1be81c7f28e AS foundry
+# v1.5.1
+
+FROM node:25-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production VECTOR_COMPETITIVE_RPC_URL=http://127.0.0.1:8545
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY --from=foundry /usr/local/bin/anvil /usr/local/bin/anvil
+COPY lib ./lib
+COPY scripts/hosted-chain.mjs scripts/anvil-chain.mjs scripts/rpc-gateway.mjs scripts/local-fixtures.mjs scripts/render-start.mjs ./scripts/
+COPY contracts/src ./contracts/src
+COPY contracts/legacy ./contracts/legacy
+COPY contracts/test/VectorCompetitionEscrowV2.t.sol ./contracts/test/
+# Runs as root only because the mounted state volume is root-owned; the service is reachable on the private network only.
+EXPOSE 8545
+CMD ["node", "scripts/hosted-chain.mjs"]

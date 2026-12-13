@@ -6,6 +6,8 @@ services:
   db:
     ports: ["127.0.0.1:${VERIFY_DB_PORT:?}:5432"]
   anvil:
+    environment:
+      VECTOR_ALLOW_PUBLIC_MNEMONIC: "true"   # the seed script signs as the public demo accounts
     ports: ["127.0.0.1:${VERIFY_CHAIN_PORT:?}:8545"]
   rpc-gateway:
     ports: ["127.0.0.1:${VERIFY_GATEWAY_PORT:?}:8546"]

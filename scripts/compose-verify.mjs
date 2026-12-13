@@ -79,6 +79,7 @@ try {
   await writeSettings(settings);
 
   await step("image build", () => run("docker", ["build", "-q", "-t", "vector-app:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
+  await step("chain image build", () => run("docker", ["build", "-q", "-f", "Dockerfile.chain", "-t", "vector-chain:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
   const profile = await step("hosted chain setup deploys the test token and escrow generation 3", async () => {
     const { stdout } = await compose("run", "--rm", "chain", "setup");
     const line = stdout.trim().split("\n").find(item => item.startsWith("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE="));

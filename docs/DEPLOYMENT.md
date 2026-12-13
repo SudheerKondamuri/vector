@@ -10,6 +10,8 @@ of two chains:
 - **Base Sepolia (84532).** A public testnet: the escrow is deployed there once, the server uses an https RPC, and
   participants use testnet USDC. Switch to it later (see [Switching to Base Sepolia](#switching-to-base-sepolia)).
 
+For Render instead of your own server, see [RENDER_DEPLOYMENT.md](RENDER_DEPLOYMENT.md).
+
 Nothing here uses mainnet or real funds. The full stack with the hosted test chain is checked end to end by
 `node scripts/compose-verify.mjs` and in CI (see [Verifying the stack locally](#verifying-the-stack-locally)).
 
@@ -49,23 +51,25 @@ nano .env               # domain, origin, secrets, sandbox image, DOCKER_GID, AN
 ```
 
 The example file is set up for the hosted test chain: `COMPOSE_FILE` adds `docker-compose.anvil.yml`, and the RPC is
-`http://anvil:8545`. Generate a **new** mnemonic for `ANVIL_MNEMONIC`, for example with
-`docker run --rm --entrypoint cast ghcr.io/foundry-rs/foundry:v1.5.1 wallet new-mnemonic`. Never use the public
-`test test … junk` phrase on a server: its keys are known to everyone, so anyone could sign as the chain's
-accounts. The mnemonic stays in `.env`; it is never printed.
+`http://anvil:8545`. The next step creates `ANVIL_MNEMONIC`, the chain's private phrase. Never use the public
+`test test … junk` phrase on a server: anyone could sign as the chain's accounts, so the chain refuses to start with it.
 
 ## 3. Set up the hosted test chain (once)
 
 ```sh
-docker build -t vector-app:local .
-docker compose run --rm chain setup
+docker build -f Dockerfile.chain -t vector-chain:local .
+docker run --rm vector-chain:local node scripts/anvil-chain.mjs new
+# ANVIL_MNEMONIC='…'
 # VECTOR_COMPETITIVE_SETTLEMENT_PROFILE='{"id":"local-competitive","version":3,...}'
 ```
 
-Put the printed line into `.env`. Setup deploys the test token and escrow generation 3 from the chain's first
-account; running it again prints the same line without deploying anything. The chain's state is saved in the
-`vector-anvil` volume (every 30 seconds and on shutdown), so tasks and payouts survive restarts. Deleting that volume
-resets the chain; the database would then refer to contracts that no longer exist, so reset both together.
+Put both printed lines into `.env`; they belong together. On its first start the chain deploys the test token and
+escrow generation 3 at exactly those addresses (`docker compose run --rm chain setup` prints the profile again).
+
+A transaction is mined at once and confirmed about 2 seconds later; otherwise the chain adds one block a minute, because
+Anvil keeps every block in memory. The state is saved in the `vector-anvil` volume every minute and on shutdown, so
+tasks and payouts survive restarts. Deleting that volume resets the chain; the database would then refer to contracts
+that no longer exist, so reset both together.
 
 ## 4. Start
 

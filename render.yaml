@@ -1,0 +1,92 @@
+# Render Blueprint: Vector with its own hosted test chain (Anvil 31337, test value only). Runbook with the values to
+# paste, costs and limits: docs/RENDER_DEPLOYMENT.md.
+#
+# Differences from docker-compose.yml: Render offers no Docker daemon, so criteria that run submitted code
+# (node-test@1) are unavailable here; every other verification method works. Render terminates HTTPS itself (no Caddy).
+
+databases:
+  - name: vector-db
+    region: singapore
+    plan: 0.1c-256mb
+    postgresMajorVersion: "16"
+    ipAllowList: []   # private network only
+
+envVarGroups:
+  - name: vector-shared
+    envVars:
+      - key: SESSION_SECRET   # shared: the web app seals queued emails with it and the worker opens them
+        generateValue: true
+      - key: VECTOR_STORAGE
+        value: postgres
+      - key: VECTOR_COMPETITIVE_TOKEN_DISPLAY
+        value: '{"symbol":"TEST","decimals":6}'
+      - key: VECTOR_VERIFICATION_SANDBOX
+        value: none
+      - key: EMAIL_PROVIDER
+        value: log
+
+services:
+  - type: web
+    name: vector-web
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    autoDeployTrigger: checksPass
+    dockerCommand: node scripts/render-start.mjs web
+    preDeployCommand: node scripts/migrate.mjs
+    healthCheckPath: /api/health
+    envVars:
+      - fromGroup: vector-shared
+      - key: DATABASE_URL
+        fromDatabase: { name: vector-db, property: connectionString }
+      - key: VECTOR_APP_ORIGIN   # change this in the dashboard if you add a custom domain
+        fromService: { type: web, name: vector-web, envVarKey: RENDER_EXTERNAL_URL }
+      - key: VECTOR_CHAIN_HOST
+        fromService: { type: pserv, name: vector-chain, property: host }
+      - key: VECTOR_COMPETITIVE_SETTLEMENT_PROFILE   # from `node scripts/anvil-chain.mjs new`
+        sync: false
+
+  - type: worker
+    name: vector-worker
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    autoDeployTrigger: checksPass
+    dockerCommand: node scripts/render-start.mjs worker
+    envVars:
+      - fromGroup: vector-shared
+      - key: DATABASE_URL
+        fromDatabase: { name: vector-db, property: connectionString }
+      - key: VECTOR_CHAIN_HOST
+        fromService: { type: pserv, name: vector-chain, property: host }
+      - key: VECTOR_COMPETITIVE_SETTLEMENT_PROFILE
+        fromService: { type: web, name: vector-web, envVarKey: VECTOR_COMPETITIVE_SETTLEMENT_PROFILE }
+
+  # The chain. Private: only the services above and the gateway below can reach it.
+  - type: pserv
+    name: vector-chain
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    autoDeployTrigger: "off"   # redeploying restarts the chain; do it by hand when Dockerfile.chain changes
+    dockerfilePath: ./Dockerfile.chain
+    envVars:
+      - key: PORT
+        value: 8545
+      - key: ANVIL_MNEMONIC   # from `node scripts/anvil-chain.mjs new`; keep it private
+        sync: false
+    disk: { name: chain-state, mountPath: /data, sizeGB: 1 }
+
+  # What browser wallets connect to: reads and signed transactions only (scripts/rpc-gateway.mjs). Stateless, so the
+  # free plan works; it sleeps after 15 idle minutes and the first wallet request then takes about a minute.
+  - type: web
+    name: vector-rpc
+    runtime: docker
+    region: singapore
+    plan: free
+    autoDeployTrigger: checksPass
+    dockerfilePath: ./Dockerfile.chain
+    dockerCommand: node scripts/render-start.mjs rpc
+    envVars:
+      - key: VECTOR_CHAIN_HOST
+        fromService: { type: pserv, name: vector-chain, property: host }

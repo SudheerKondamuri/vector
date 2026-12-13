@@ -14,6 +14,7 @@ main() {
   git fetch --quiet origin
   git checkout --quiet --detach "$sha"
   docker build --quiet -t "vector-app:$sha" -t vector-app:local .
+  if grep -q '^COMPOSE_FILE=.*docker-compose.anvil.yml' .env; then docker build --quiet -f Dockerfile.chain -t vector-chain:local .; fi
   docker compose up -d --no-build --remove-orphans --wait --wait-timeout 300
   # Keep the three most recent commit images for rollback.
   docker image ls vector-app --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | grep -v ':local$' | sort -r | tail -n +4 | cut -f2 \

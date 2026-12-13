@@ -2,6 +2,8 @@
 /**
  * Tools for a deployment that hosts its own disposable test chain (docker-compose.anvil.yml). Test value only.
  *
+ *   node scripts/anvil-chain.mjs new                    Prints a new private ANVIL_MNEMONIC and the settlement profile
+ *                                                       its contracts will have. Offline; run it before deploying.
  *   node scripts/anvil-chain.mjs setup                  Deploys the test token and the generation 3 escrow from the
  *                                                       chain's first account (once; later runs find them) and prints
  *                                                       the VECTOR_COMPETITIVE_SETTLEMENT_PROFILE line.
@@ -12,15 +14,23 @@
  * Refuses any chain other than 31337.
  */
 import { createPublicClient, createWalletClient, getContractAddress, http, isAddress, parseAbi, parseEther, parseUnits } from "viem";
-import { mnemonicToAccount } from "viem/accounts";
+import { english, generateMnemonic, mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { profileSetting, testPolicyV3 } from "../lib/competitive/funding.ts";
 import { compile } from "./local-fixtures.mjs";
 
 const [command, target, amount = "1000"] = process.argv.slice(2);
 const fail = (message, code = 1) => { process.stderr.write(`${message}\n`); process.exit(code); };
-if (!["setup", "fund"].includes(command) || (command === "fund" && (!target || !isAddress(target) || !/^\d{1,9}$/.test(amount)))) {
-  fail("Usage: node scripts/anvil-chain.mjs setup | fund ADDRESS [TOKENS]", 2);
+if (!["new", "setup", "fund"].includes(command) || (command === "fund" && (!target || !isAddress(target) || !/^\d{1,9}$/.test(amount)))) {
+  fail("Usage: node scripts/anvil-chain.mjs new | setup | fund ADDRESS [TOKENS]", 2);
+}
+// The token and escrow are the deployer's first two transactions, so their addresses are known in advance.
+const contractsOf = deployer => ({ tokenAddress: getContractAddress({ from: deployer.address, nonce: 0n }), contractAddress: getContractAddress({ from: deployer.address, nonce: 1n }) });
+if (command === "new") {
+  const phrase = generateMnemonic(english);
+  const planned = contractsOf(mnemonicToAccount(phrase, { addressIndex: 0 }));
+  process.stdout.write(`ANVIL_MNEMONIC='${phrase}'\nVECTOR_COMPETITIVE_SETTLEMENT_PROFILE='${profileSetting(testPolicyV3, planned.contractAddress, planned.tokenAddress)}'\n`);
+  process.exit(0);
 }
 const mnemonic = process.env.ANVIL_MNEMONIC?.trim();
 const rpcUrl = process.env.VECTOR_COMPETITIVE_RPC_URL;
@@ -30,9 +40,7 @@ const chain = createPublicClient({ chain: foundry, transport: http(rpcUrl, { tim
 if (await chain.getChainId() !== 31337) fail("This tool only works on the disposable chain 31337.");
 const deployer = mnemonicToAccount(mnemonic, { addressIndex: 0 });
 const wallet = createWalletClient({ account: deployer, chain: foundry, transport: http(rpcUrl) });
-// The token and escrow are the deployer's first two transactions, so their addresses are known in advance.
-const tokenAddress = getContractAddress({ from: deployer.address, nonce: 0n });
-const contractAddress = getContractAddress({ from: deployer.address, nonce: 1n });
+const { tokenAddress, contractAddress } = contractsOf(deployer);
 const deployed = async address => ((await chain.getCode({ address })) ?? "0x") !== "0x";
 
 if (command === "setup") {
