@@ -88,5 +88,10 @@ services:
     dockerfilePath: ./Dockerfile.chain
     dockerCommand: node scripts/render-start.mjs rpc
     envVars:
+      # Render's forwarding headers are unverified, so none are trusted: all callers share one limit.
+      - key: VECTOR_TRUSTED_PROXY_HOPS
+        value: "0"
+      - key: VECTOR_RPC_PER_MINUTE
+        value: "3000"
       - key: VECTOR_CHAIN_HOST
         fromService: { type: pserv, name: vector-chain, property: host }

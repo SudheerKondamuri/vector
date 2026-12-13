@@ -3,13 +3,17 @@
  * Public JSON-RPC gateway for a hosted test chain (Anvil). Browser wallets need an RPC URL to read the chain and
  * broadcast transactions they signed; Anvil itself also answers test-control methods (anvil_*, evm_*: set balances,
  * move time, impersonate accounts) and signs for its unlocked accounts (eth_sendTransaction, eth_sign). Only the
- * read and raw-broadcast methods a wallet needs pass through; everything else is refused. Requests are size- and
- * rate-limited per client address.
+ * read and raw-broadcast methods a wallet needs pass through; everything else is refused. Requests are size-limited, and
+ * calls (each one in a batch) are limited per minute for each client address and for the gateway as a whole.
+ *
+ * The client address comes from X-Forwarded-For only as far as VECTOR_TRUSTED_PROXY_HOPS proxies are trusted, as in the
+ * app (lib/platform/request.ts). With 0, the default, it is the connecting address: a forged header changes nothing.
  *
  *   VECTOR_RPC_UPSTREAM=http://anvil:8545 node scripts/rpc-gateway.mjs      (listens on 0.0.0.0:8546)
  */
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
+import { clientAddress } from "../lib/platform/request.ts";
 
 export const ALLOWED_METHODS = new Set([
   "eth_chainId", "net_version", "web3_clientVersion", "eth_syncing", "eth_blockNumber", "eth_gasPrice", "eth_maxPriorityFeePerGas",
@@ -37,21 +41,34 @@ export function screen(parsed) {
   };
 }
 
-export function gateway({ upstream, perMinute = 600 }) {
+const MAX_TRACKED = 10_000;
+
+/** Counts calls in one-minute windows. A full table drops its oldest address; the total limit holds regardless. */
+export function limiter({ perMinute, totalPerMinute, now = Date.now }) {
+  let minute = -1, total = 0;
   const usage = new Map();
-  const limited = address => {
-    const minute = Math.floor(Date.now() / 60_000);
-    const entry = usage.get(address);
-    if (!entry || entry.minute !== minute) { usage.set(address, { minute, count: 1 }); if (usage.size > 10_000) usage.clear(); return false; }
-    return ++entry.count > perMinute;
+  return (address, calls) => {
+    const current = Math.floor(now() / 60_000);
+    if (current !== minute) { minute = current; total = 0; usage.clear(); }
+    const used = (usage.get(address) ?? 0) + calls;
+    if (!usage.has(address) && usage.size >= MAX_TRACKED) usage.delete(usage.keys().next().value);
+    usage.set(address, used);
+    if (used > perMinute) return true; // a limited client does not use up the total for everyone else
+    total += calls;
+    return total > totalPerMinute;
   };
+}
+
+export function gateway({ upstream, perMinute = 600, totalPerMinute = 3000, env = process.env }) {
+  const limited = limiter({ perMinute, totalPerMinute });
   return createServer(async (request, response) => {
     const reply = (status, body, headers = {}) => { if (!response.destroyed) response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body)); };
     if (request.method === "OPTIONS") { response.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type" }).end(); return; }
     if (request.method !== "POST") return reply(405, failure(null, -32600, "Use POST."));
-    // Behind Caddy, the first X-Forwarded-For entry is the client (Caddy replaces client-supplied values).
-    const client = String(request.headers["x-forwarded-for"] ?? request.socket.remoteAddress ?? "").split(",")[0].trim();
-    if (limited(client)) return reply(429, failure(null, -32005, "Rate limit exceeded."), { "retry-after": "60" });
+    const forwarded = String(request.headers["x-forwarded-for"] ?? "");
+    const client = clientAddress({ headers: { get: () => forwarded } }, env) ?? request.socket.remoteAddress ?? "";
+    const refuse = () => reply(429, failure(null, -32005, "Rate limit exceeded."), { "retry-after": "60" });
+    if (limited(client, 1)) return refuse();
     const chunks = [];
     let size = 0;
     for await (const chunk of request) { size += chunk.length; if (size > MAX_BODY) return reply(413, failure(null, -32600, "Request too large.")); chunks.push(chunk); }
@@ -59,6 +76,7 @@ export function gateway({ upstream, perMinute = 600 }) {
     try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return reply(400, failure(null, -32700, "Parse error.")); }
     const screened = screen(parsed);
     if (screened.error) return reply(400, screened.error);
+    if (screened.items.length > 1 && limited(client, screened.items.length - 1)) return refuse();
     const forward = screened.items.filter(item => item.forward).map(item => item.forward);
     let results = [];
     if (forward.length) {
@@ -77,7 +95,7 @@ export function gateway({ upstream, perMinute = 600 }) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const upstream = process.env.VECTOR_RPC_UPSTREAM;
   if (!upstream) { process.stderr.write("Set VECTOR_RPC_UPSTREAM (for example http://anvil:8545).\n"); process.exit(2); }
-  const server = gateway({ upstream, perMinute: Number(process.env.VECTOR_RPC_PER_MINUTE || 600) });
+  const server = gateway({ upstream, perMinute: Number(process.env.VECTOR_RPC_PER_MINUTE || 600), totalPerMinute: Number(process.env.VECTOR_RPC_TOTAL_PER_MINUTE || 3000) });
   server.listen(Number(process.env.PORT || 8546), "0.0.0.0", () => process.stdout.write(`RPC gateway listening on ${server.address().port}\n`));
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => server.close(() => process.exit(0)));
 }

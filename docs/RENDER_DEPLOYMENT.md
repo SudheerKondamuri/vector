@@ -70,8 +70,8 @@ by hand, because that restarts the chain (its state is on the disk and survives)
   memory in a test. Watch `vector-chain` memory and move it to a larger plan if it nears 512 MB.
 - **A crash can lose up to a minute of chain activity**; a normal restart or redeploy loses none.
 - **Per-address sign-in throttling is off** (`VECTOR_TRUSTED_PROXY_HOPS` unset), because Render's forwarding headers
-  have not been checked yet; per-account throttling still applies. The gateway's rate limit trusts the first
-  `X-Forwarded-For` entry, which a caller may be able to forge on Render.
+  have not been checked yet; per-account throttling still applies. For the same
+  reason all wallet gateway callers share one limit of 3,000 calls a minute, so one heavy caller can slow the others.
 - **Custom domain:** change `VECTOR_APP_ORIGIN` on `vector-web` to exactly that origin, or the app refuses all writes.
 - **Base Sepolia later:** remove `VECTOR_CHAIN_HOST` from web and worker, set `VECTOR_COMPETITIVE_RPC_URL`, the Base
   Sepolia settlement profile and token display, and delete `vector-chain` and `vector-rpc`. See

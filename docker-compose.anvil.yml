@@ -35,6 +35,7 @@ services:
     environment:
       VECTOR_RPC_UPSTREAM: http://anvil:8545
       VECTOR_RPC_PER_MINUTE: ${VECTOR_RPC_PER_MINUTE:-600}
+      VECTOR_TRUSTED_PROXY_HOPS: "1"   # Caddy replaces any client-supplied X-Forwarded-For
     depends_on:
       anvil: { condition: service_healthy }
     networks: [vector]

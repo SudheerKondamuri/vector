@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 // @ts-expect-error -- plain ESM script without type declarations
-import { gateway, screen } from "../../scripts/rpc-gateway.mjs";
+import { gateway, limiter, screen } from "../../scripts/rpc-gateway.mjs";
 
 describe("rpc gateway", () => {
   let upstream: Server, proxy: Server, url = "";
@@ -17,7 +17,7 @@ describe("rpc gateway", () => {
       response.end(JSON.stringify(calls.map(call => ({ jsonrpc: "2.0", id: call.id, result: call.method === "eth_chainId" ? "0x7a69" : "0x1" }))));
     });
     await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
-    proxy = gateway({ upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`, perMinute: 5 });
+    proxy = gateway({ upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`, perMinute: 8, env: {} });
     await new Promise<void>(resolve => proxy.listen(0, "127.0.0.1", resolve));
     url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
   });
@@ -47,7 +47,34 @@ describe("rpc gateway", () => {
     expect(seen).not.toContain("anvil_setBalance");
     expect((await fetch(url)).status).toBe(405);
     const statuses = [];
-    for (let i = 0; i < 4; i += 1) statuses.push((await post({ jsonrpc: "2.0", id: i, method: "eth_chainId" })).status);
-    expect(statuses).toContain(429);
+    // 4 calls used so far (one single, a batch of 3). Forged forwarding headers do not buy a new allowance.
+    for (let i = 0; i < 5; i += 1) {
+      statuses.push((await fetch(url, { method: "POST", headers: { "x-forwarded-for": `198.51.100.${i}` }, body: JSON.stringify({ jsonrpc: "2.0", id: i, method: "eth_chainId" }) })).status);
+    }
+    expect(statuses).toEqual([200, 200, 200, 200, 429]);
+  });
+
+  it("limits each client and the total, without letting a limited client use up the total", () => {
+    let time = 0;
+    const limited = limiter({ perMinute: 5, totalPerMinute: 12, now: () => time });
+    expect(limited("a", 5)).toBe(false);
+    expect(limited("a", 1)).toBe(true);
+    expect(limited("a", 50)).toBe(true);
+    expect(limited("b", 5)).toBe(false);
+    expect(limited("c", 2)).toBe(false);
+    expect(limited("d", 1)).toBe(true); // total reached
+    time = 60_000;
+    expect(limited("a", 5)).toBe(false);
+  });
+
+  it("uses the trusted proxy's entry, not one the client prepended", async () => {
+    const trusted = gateway({ upstream: "http://127.0.0.1:1", perMinute: 1, env: { VECTOR_TRUSTED_PROXY_HOPS: "1" } });
+    await new Promise<void>(resolve => trusted.listen(0, "127.0.0.1", resolve));
+    const call = async (forwarded: string) => (await fetch(`http://127.0.0.1:${(trusted.address() as AddressInfo).port}`, { method: "POST",
+      headers: { "x-forwarded-for": forwarded }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_accounts" }) })).status;
+    expect(await call("1.1.1.1, 203.0.113.7")).toBe(200);
+    expect(await call("2.2.2.2, 203.0.113.7")).toBe(429);
+    expect(await call("2.2.2.2, 203.0.113.8")).toBe(200);
+    trusted.close();
   });
 });
