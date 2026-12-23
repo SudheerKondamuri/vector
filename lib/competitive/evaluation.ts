@@ -5,6 +5,8 @@ import { committedEvaluator, type EvaluatorIdentity } from "../verification/eval
 import { hiddenCommitment, sealedResult } from "./commitment.ts";
 import type { SandboxProfile } from "../verification/profile.ts";
 import type { ArtifactFormat } from "./types.ts";
+import { isLarge } from "../work/formats.ts";
+import { largeResults } from "../work/large-results.ts";
 
 export { artifactText, decodeArtifact };
 export type { EvaluationInput, CriterionResult };
@@ -96,11 +98,16 @@ export async function replayCompetitiveEvidence(raw: Record<string, unknown>, ex
     if (sha256(canonicalJson(content)) !== body.restricted!.digest) throw new Error("The restricted record does not match the receipt.");
   }
   let replayed: CriterionResult[] = [];
-  if (replayable.length) {
-    const input: EvaluationInput = { criteria: replayable, artifacts, inputs: bundle.inputs };
+  // The bundle names change sets and files by digest only. Their criteria are judged by people, so nothing is recomputed.
+  const large = artifacts.filter(item => isLarge(item.format));
+  const byPeople = largeResults(replayable, large);
+  const computed = replayable.filter(criterion => !byPeople.some(result => result.criterion === criterion.id));
+  if (computed.length) {
+    const input: EvaluationInput = { criteria: computed, artifacts: artifacts.filter(item => !isLarge(item.format)), inputs: bundle.inputs };
     const pure = evaluatePure(input);
     replayed = settings.sandbox ? (await evaluateSubmission(input, pure, settings.sandbox.profile, settings.sandbox.runner)).results : pure;
   }
+  replayed.push(...byPeople);
   const mismatched: { criterion: string; recorded: CriterionResult | null; replayed: CriterionResult | null }[] = [];
   for (const criterion of replayable) {
     const before = recorded.find(item => item.criterion === criterion.id) ?? null;

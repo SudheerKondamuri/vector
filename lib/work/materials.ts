@@ -15,12 +15,14 @@ import { object, onlyKeys } from "../platform/request.ts";
 import { database } from "../competitive/admission.ts";
 import { activeReservation, marketSnapshot, requireOpen } from "../competitive/marketplace.ts";
 import { chainTransaction, editableTask, transaction } from "../competitive/service.ts";
+import { hasReviewerGrant } from "../competitive/identity.ts";
 import { objectStore, PART_BYTES } from "../storage/store.ts";
 import { appendPart, beginUpload, completedUpload, completeUpload, storageLimits } from "../storage/uploads.ts";
-import { fetchCommit, githubRepository } from "./github.ts";
+import { fetchCommit, githubRepository, onDefaultBranch } from "./github.ts";
 import { materialList, type SnapshotSource } from "./records.ts";
 import { readSnapshot, SnapshotError } from "./snapshot.ts";
-import { writeArchive } from "./tar.ts";
+import { insertFiles } from "./deliver.ts";
+import { MAX_PATH_BYTES, writeArchive } from "./tar.ts";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const missing = () => new PilotError(404, "Material not found.");
@@ -65,13 +67,13 @@ async function snapshotUpload(token: string, uploadId: unknown, source: Snapshot
     if (error instanceof SnapshotError) throw new PilotError(422, error.message, undefined, undefined, "invalid-snapshot");
     throw new PilotError(503, "File storage did not complete the request. Retry it.", undefined, 2, "storage-unavailable");
   }
+  const long = index.files.find(file => Buffer.byteLength(file.path) > MAX_PATH_BYTES);
+  if (long) throw new PilotError(422, `The path ${long.path.slice(0, 120)}… is longer than ${MAX_PATH_BYTES} bytes.`, undefined, undefined, "invalid-snapshot");
   return transaction(token, async (client, actor) => {
     await completedUpload(client, uploadId, actor.id);
     const { rows: [snapshot] } = await client.query(`INSERT INTO vector_snapshots (id, owner_id, object_sha256, size_bytes, tree_digest, file_count, content_bytes, source)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb) RETURNING ${descriptor}`, [randomUUID(), actor.id, sha256, sizeBytes, index.treeDigest, index.files.length, index.contentBytes, JSON.stringify(source)]);
-    const column = <K extends keyof typeof index.files[number]>(key: K) => index.files.map(file => file[key]);
-    await client.query(`INSERT INTO vector_snapshot_files (snapshot_id, path, mode, size_bytes, sha256, byte_offset)
-      SELECT $1, * FROM unnest($2::text[], $3::text[], $4::bigint[], $5::text[], $6::bigint[])`, [snapshot.id, column("path"), column("mode"), column("sizeBytes"), column("sha256"), column("offset")]);
+    await insertFiles(client, snapshot.id, index.files);
     return { snapshot };
   }, "submissions:write");
 }
@@ -105,7 +107,7 @@ async function importCommit(token: string, value: Record<string, unknown>) {
       }
     } finally { await file.close(); }
     await completeUpload(upload.id, token);
-    return await snapshotUpload(token, upload.id, { kind: "github", url: repository.url, commit, ...(tree.omitted.length ? { omitted: tree.omitted } : {}) });
+    return await snapshotUpload(token, upload.id, { kind: "github", url: repository.url, commit, onDefaultBranch: await onDefaultBranch(repository, commit), ...(tree.omitted.length ? { omitted: tree.omitted } : {}) });
   } finally {
     importing--;
     await cleanup?.();
@@ -145,19 +147,20 @@ export function detachMaterial(taskId: string, materialId: string, revision: num
 }
 
 /**
- * The one rule for reading a task's materials. The sponsor always may. An appointed reviewer and a participant who holds or
- * used a reservation may once the agreement is committed. Anyone else may only while the task is open and its sponsor made
- * the materials open. A refusal looks like an unknown task.
+ * The one rule for reading a task's materials. In a human session the sponsor always may, and an appointed reviewer with an
+ * active grant may once the agreement is committed; an agent credential never carries those roles. A participant who holds or
+ * used a reservation may. Anyone else may only while the task is open and its sponsor made the materials open. A refusal looks
+ * like an unknown task.
  */
-async function reading<T>(taskId: string, token: string, operation: (client: PoolClient) => Promise<T>) {
-  const owned = await transaction(token, async (client, actor) => {
+async function reading<T>(taskId: string, token: string, human: boolean, operation: (client: PoolClient) => Promise<T>) {
+  const owned = human && await transaction(token, async (client, actor) => {
     const { rowCount } = await client.query("SELECT FROM vector_competitive_tasks WHERE id = $1 AND owner_id = $2", [taskId, actor.id]);
     return rowCount ? { value: await operation(client) } : null;
   }, "tasks:read");
   if (owned) return owned.value;
-  return chainTransaction(token, { scope: "tasks:read", taskId, readOnly: true }, async (client, actor, _accounts, chain) => {
+  return chainTransaction(token, { scope: "tasks:read", taskId, readOnly: true }, async (client, actor, accounts, chain) => {
     const task = await marketSnapshot(client, taskId).catch(() => { throw missing(); });
-    const reviewer = [task.draft.primaryReviewerId, task.draft.backupReviewerId].includes(actor.id);
+    const reviewer = human && hasReviewerGrant(accounts, actor.id) && [task.draft.primaryReviewerId, task.draft.backupReviewerId].includes(actor.id);
     if (!reviewer && !(await activeReservation(client, taskId, actor.id))) {
       if (task.draft.work?.access !== "open") throw missing();
       await requireOpen(client, task, chain).catch(error => { throw (error as PilotError).status === 409 ? missing() : error; });
@@ -166,15 +169,15 @@ async function reading<T>(taskId: string, token: string, operation: (client: Poo
   });
 }
 
-export function taskMaterials(taskId: string, token: string) {
-  return reading(taskId, token, async client => ({ materials: await materialList(client, taskId, { inputs: true }) }));
+export function taskMaterials(taskId: string, token: string, human: boolean) {
+  return reading(taskId, token, human, async client => ({ materials: await materialList(client, taskId, { inputs: true }) }));
 }
 
 export type MaterialRead = { name: string; sizeBytes: number; sha256: string; start: number; end: number; open: () => Promise<Readable> };
 
 /** Resolves a material, or one file of a repository, to a byte range. The caller streams it after the transaction ends. */
-export function readMaterial(taskId: string, materialId: string, token: string, options: { path?: string; from?: number } = {}): Promise<MaterialRead> {
-  return reading(taskId, token, async client => {
+export function readMaterial(taskId: string, materialId: string, token: string, human: boolean, options: { path?: string; from?: number } = {}): Promise<MaterialRead> {
+  return reading(taskId, token, human, async client => {
     const { rows: [input] } = await client.query<{ name: string; content: Buffer; digest: string }>(`SELECT name, content, digest FROM vector_competitive_inputs WHERE task_id = $1 AND id = $2 AND visibility = 'public'`, [taskId, materialId]);
     const from = options.from ?? 0;
     const range = (size: number) => { if (from > size) throw new PilotError(416, "The requested range starts after the end of the file."); return { start: from, end: size - 1 }; };
@@ -200,8 +203,8 @@ export function readMaterial(taskId: string, materialId: string, token: string, 
   });
 }
 
-export function repositoryTree(taskId: string, materialId: string, token: string) {
-  return reading(taskId, token, async client => {
+export function repositoryTree(taskId: string, materialId: string, token: string, human: boolean) {
+  return reading(taskId, token, human, async client => {
     const { rows: [item] } = await client.query<{ id: string; treeDigest: string }>(`SELECT s.id, s.tree_digest AS "treeDigest" FROM vector_task_materials m JOIN vector_snapshots s ON s.id = m.snapshot_id
       WHERE m.task_id = $1 AND m.id = $2`, [taskId, materialId]);
     if (!item) throw missing();

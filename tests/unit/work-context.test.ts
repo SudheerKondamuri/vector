@@ -1,7 +1,7 @@
 /** Repository archives, the GitHub importer and who may read a task's materials. */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -229,6 +229,11 @@ describe.skipIf(!testDatabaseUrl)("materials on PostgreSQL", () => {
     const forbidden = await call(visitor, "GET", paths[1]);
     expect(await call(visitor, "GET", `materials/${randomUUID()}/${file.id}`)).toEqual(forbidden);
     for (const who of [sponsor, primary, backup]) for (const path of paths) expect((await send(who, "GET", path)).status, path).toBe(200);
+    // An agent credential of the sponsor or a reviewer does not carry those roles, and a revoked reviewer loses access.
+    for (const who of [sponsor, primary]) expect((await handleCompetitiveRequest(new Request(`http://localhost/api/marketplace/v2/${paths[1]}`, { headers: { authorization: `Bearer ${who.credential}` } }))).status).toBe(404);
+    await pool.query("UPDATE vector_reviewer_grants SET revoked_at = now(), revoked_by = 'test' WHERE user_id = $1 AND revoked_at IS NULL", [backup.id]);
+    expect((await send(backup, "GET", paths[1])).status).toBe(404);
+    await pool.query("INSERT INTO vector_reviewer_grants (user_id, granted_by, granted_at) VALUES ($1, 'test', now())", [backup.id]);
     expect((await call(entrant, "POST", `discovery/${task.id}/reserve`, { manifestHash: task.manifestHash })).status).toBe(200);
     for (const path of paths) expect((await send(entrant, "GET", path)).status, path).toBe(200);
     expect((await call(entrant, "GET", `discovery/${task.id}`)).body.task.materials).toHaveLength(3);
@@ -278,16 +283,30 @@ describe.skipIf(!testDatabaseUrl)("materials on PostgreSQL", () => {
         return execFileSync("tar", ["-czf", "-", "-C", directory, `hello-${commit}`]);
       } finally { await rm(directory, { recursive: true, force: true }); }
     };
-    const github = (answer: () => Response) => { const real = fetch; const asked: string[] = []; vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) => { if (!String(url).includes("codeload.github.com")) return real(url, init); asked.push(String(url)); return Promise.resolve(answer()); }); return asked; };
+    /** `tree`: what the API says the commit holds; null when it does not answer. */
+    const github = (answer: () => Response, tree: Files | null = null) => { const real = fetch; const asked: string[] = []; vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) => { if (String(url).includes("/git/trees/")) return Promise.resolve(tree ? Response.json({ truncated: false, tree: Object.entries(tree).map(([path, content]) => ({ path, type: "blob", mode: "100644", sha: createHash("sha1").update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest("hex") })) }) : new Response("", { status: 403 })); if (String(url).startsWith("https://api.github.com/")) return Promise.resolve(Response.json({ status: "ahead" })); if (!String(url).includes("codeload.github.com")) return real(url, init); asked.push(String(url)); return Promise.resolve(answer()); }); return asked; };
     const run = (repository: unknown = "octo/hello", at: unknown = commit) => call(sponsor, "POST", "snapshots", { github: { repository, commit: at } });
 
     it("imports the exact commit, and reports links it cannot represent", async () => {
       const body = await served(project, async directory => symlink("package.json", join(directory, "link.json")));
-      const asked = github(() => new Response(new Uint8Array(body)));
+      const asked = github(() => new Response(new Uint8Array(body)), project);
       const { status, body: { snapshot: made } } = await run();
       expect(status).toBe(201);
       expect(asked).toEqual([`https://codeload.github.com/octo/hello/tar.gz/${commit}`]);
-      expect(made).toMatchObject({ treeDigest: (await readSnapshot(pieces(await pack(project)))).treeDigest, source: { kind: "github", url: "https://github.com/octo/hello", commit, omitted: ["link.json"] } });
+      expect(made).toMatchObject({ treeDigest: (await readSnapshot(pieces(await pack(project)))).treeDigest, source: { kind: "github", url: "https://github.com/octo/hello", commit, onDefaultBranch: true, omitted: ["link.json"] } });
+    });
+
+    it("refuses an archive that differs from the commit", async () => {
+      const archive = (files: Files) => served(files).then(body => () => new Response(new Uint8Array(body)));
+      github(await archive({ "a.txt": "a\r\n" }), { "a.txt": "a\n" });
+      expect((await run()).body.error).toContain(".gitattributes");
+      github(await archive({ "a.txt": "a" }), { "a.txt": "a", "left-out.txt": "b" });
+      expect((await run()).status).toBe(422);
+      // Without GitHub's own list, attributes that can alter an archive are enough to refuse it.
+      github(await archive({ "a.txt": "a", "sub/.gitattributes": "docs export-ignore\n" }));
+      expect((await run()).status).toBe(422);
+      github(await archive({ "a.txt": "a", ".gitattributes": "* text=auto\n" }));
+      expect((await run()).status).toBe(201);
     });
 
     it("explains refusals and never follows the request to another host", async () => {

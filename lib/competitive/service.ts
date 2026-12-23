@@ -10,6 +10,7 @@ import { agreementPolicies } from "./policies.ts";
 import { buildCommitment, HIDDEN_SALT_BYTES, hiddenCommitment, MANIFEST_SCHEMA } from "./commitment.ts";
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
 import { materialList } from "../work/records.ts";
+import { deliverableProblem } from "../work/deliver.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainAdmission, database } from "./admission.ts";
@@ -253,6 +254,9 @@ export function commitDraft(id: string, revision: number, token?: string) {
     const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, work, ...agreement } = terms;
     const stored = await inputList(client, id);
     checkCriterionInputs(agreement.criteria, stored);
+    const materials = await materialList(client, id);
+    const problem = deliverableProblem(agreement.deliverables, materials.some(item => item.kind === "repository"));
+    if (problem) throw new PilotError(400, problem);
     const { rows: texts } = await client.query<{ name: string; content: Buffer }>("SELECT name, content FROM vector_competitive_inputs WHERE task_id = $1", [id]);
     // Hidden material is committed by a salted commitment, never by its plain digest or size (schema 4).
     const salts = new Map(stored.filter(input => input.visibility === "hidden").map(input => [input.id, randomBytes(HIDDEN_SALT_BYTES)]));
@@ -274,7 +278,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
       ...agreement,
       inputs,
       work: work ?? { access: "participants" },
-      materials: await materialList(client, id),
+      materials,
       selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
       review: { reviewHours, challengeHours, primaryReviewerId: reviewer(primaryReviewerId), backupReviewerId: reviewer(backupReviewerId) },
       settlement,

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import type { PoolClient } from "pg";
 import { hasReviewerGrant, type Directory } from "./identity.ts";
 import { PilotError } from "../platform/errors.ts";
@@ -10,6 +11,12 @@ import { activeReservation, marketSnapshot, marketTask, participantConflict, req
 import { chainTransaction, transaction } from "./service.ts";
 import { verificationState } from "./verification.ts";
 import { inputsFor } from "../verification/engine.ts";
+import type { ArtifactFormat } from "./types.ts";
+import { baseTree, changedFiles, deliverySource, inspectChange, isLarge, storeLarge, type ChangeSummary, type LargeArtifact } from "../work/deliver.ts";
+import { FILES_PREFIX } from "../work/changes.ts";
+import type { MaterialRead } from "../work/materials.ts";
+import { objectStore } from "../storage/store.ts";
+import { completedUpload } from "../storage/uploads.ts";
 
 export type Submission = { id: string; taskId: string; operatorId: string; bundleHash: string; createdAt: Date; payoutAddress: string };
 export const submissionColumns = `s.id, s.task_id AS "taskId", s.operator_id AS "operatorId", s.bundle_hash AS "bundleHash",
@@ -18,7 +25,34 @@ export const submissionTables = `vector_competitive_submissions s JOIN vector_co
 const missing = () => new PilotError(404, "Submission not found.");
 const filename = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
-function uploadFiles(task: MarketTask, value: unknown) {
+/**
+ * Checks the uploads named in a submission before its locking transaction: ownership, a reservation, and for a change set
+ * that it applies to the task's repository. Reading an archive takes time, so no database connection is held meanwhile.
+ */
+async function inspectUploads(taskId: string, token: string, value: unknown): Promise<LargeArtifact[]> {
+  const bundle = object(value);
+  const named = (Array.isArray(bundle.artifacts) ? bundle.artifacts : []).filter(item => item && typeof item === "object" && "uploadId" in item) as Record<string, unknown>[];
+  if (!named.length) return [];
+  if (named.length > 20) throw new PilotError(400, "Include every committed deliverable once.");
+  const prepared = await transaction(token, async (client, actor) => {
+    const task = await marketSnapshot(client, taskId);
+    if (!(await activeReservation(client, taskId, actor.id))) throw new PilotError(409, "Reserve an active submission slot first.");
+    const items: LargeArtifact[] = [];
+    for (const raw of named) {
+      onlyKeys(raw, ["name", "uploadId", "source"]);
+      const declared = task.draft.deliverables!.find(item => item.name === raw.name);
+      if (!declared || !isLarge(declared.format)) throw new PilotError(400, "An upload can deliver only a repository change set or a file deliverable.");
+      const source = deliverySource(raw.source);
+      if (source && declared.format !== "change-set") throw new PilotError(400, "Only repository changes have a source commit.");
+      items.push({ name: declared.name, format: declared.format, uploadId: raw.uploadId as string, ...(await completedUpload(client, raw.uploadId, actor.id)), source });
+    }
+    return { items, base: items.some(item => item.format === "change-set") ? await baseTree(client, taskId) : null };
+  }, "submissions:write");
+  for (const item of prepared.items) if (item.format === "change-set") Object.assign(item, await inspectChange(item.sha256, prepared.base!));
+  return prepared.items;
+}
+
+function uploadFiles(task: MarketTask, value: unknown, uploads: LargeArtifact[]) {
   const bundle = object(value);
   onlyKeys(bundle, ["manifestHash", "artifacts"]);
   if (bundle.manifestHash !== task.digest) throw new PilotError(409, "Accept the current manifest hash before submitting.");
@@ -28,26 +62,32 @@ function uploadFiles(task: MarketTask, value: unknown) {
   const unique = new Set<string>();
   const files = bundle.artifacts.map(item => {
     const raw = object(item);
-    onlyKeys(raw, ["name", "base64"]);
+    if ("uploadId" in raw) onlyKeys(raw, ["name", "uploadId", "source"]); else onlyKeys(raw, ["name", "base64"]);
     const declared = expected.find(requirement => requirement.name === raw.name);
     if (!declared || unique.has(declared.name)) throw new PilotError(400, "Each file must match a distinct deliverable name.");
     unique.add(declared.name);
+    if (isLarge(declared.format)) {
+      const large = uploads.find(upload => upload.name === declared.name);
+      if (!large) throw new PilotError(400, `Deliver ${declared.name} as an upload.`);
+      return { ...declared, content: null, large, sha256: large.sha256 };
+    }
     let content: Buffer;
     try { content = decodeArtifact(raw.base64); artifactText(content); }
     catch { throw new PilotError(400, "Submit bounded UTF-8 files using canonical Base64."); }
     size += content.length;
     if (size > 4 * 1048576) throw new PilotError(413, "Submissions may contain up to 4 MiB of files.");
-    return { ...declared, content, sha256: sha256(content) };
+    return { ...declared, content, large: null, sha256: sha256(content) };
   }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const bundleHash = sha256(canonicalJson(files.map(({ name, format, sha256 }) => ({ name, format, sha256 }))));
   return { files, bundleHash };
 }
 
-export function submitArtifacts(taskId: string, token: string, value: unknown) {
+export async function submitArtifacts(taskId: string, token: string, value: unknown) {
+  const uploads = await inspectUploads(taskId, token, value);
   return chainTransaction(token, { scope: "submissions:write", taskId }, async (client, actor, _accounts, chain) => {
     const task = await marketTask(client, taskId);
     if (participantConflict(task, actor.id)) throw new PilotError(403, "Appointed reviewers and sponsors cannot submit to this task.");
-    const { files, bundleHash } = uploadFiles(task, value);
+    const { files, bundleHash } = uploadFiles(task, value, uploads);
     const { rows: [prior] } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${submissionTables}
       WHERE s.task_id = $1 AND s.operator_id = $2`, [taskId, actor.id]);
     if (prior) {
@@ -60,8 +100,10 @@ export function submitArtifacts(taskId: string, token: string, value: unknown) {
     const id = randomUUID();
     await client.query(`INSERT INTO vector_competitive_submissions (id, task_id, reservation_id, operator_id, bundle_hash)
       VALUES ($1,$2,$3,$4,$5)`, [id, taskId, reservation.id, actor.id, bundleHash]);
-    for (const file of files) await client.query(`INSERT INTO vector_competitive_artifacts (submission_id,name,format,content)
-      VALUES ($1,$2,$3,$4)`, [id, file.name, file.format, file.content]);
+    for (const file of files) {
+      if (file.large) await storeLarge(client, id, actor.id, file.large);
+      else await client.query("INSERT INTO vector_competitive_artifacts (submission_id,name,format,content) VALUES ($1,$2,$3,$4)", [id, file.name, file.format, file.content]);
+    }
     await client.query("INSERT INTO vector_competitive_jobs (submission_id) VALUES ($1)", [id]);
     const { rows: [submission] } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${submissionTables} WHERE s.id = $1`, [id]);
     return { submission, created: true };
@@ -113,9 +155,10 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
   return transaction(token, async (client, actor, accounts) => {
     // Privilege is granted only by positive membership (sponsor or appointed reviewer), never by exclusion.
     const { submission, privileged } = await access(client, id, actor.id, accounts, human);
-    const { rows: artifacts } = await client.query(`SELECT name, format, digest AS sha256, octet_length(content) AS "sizeBytes"
+    const { rows } = await client.query(`SELECT name, format, digest AS sha256, coalesce(object_bytes, octet_length(content))::float8 AS "sizeBytes", change, source
       ${replay ? ", replace(encode(content, 'base64'), E'\\n', '') AS base64" : ""}
       FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [id]);
+    const artifacts = rows.map(row => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)));
     const evidence = await evidenceData(client, id);
     const { rows: [manifest] } = await client.query<{ content: Buffer; digest: string }>("SELECT content, digest FROM vector_competitive_manifests WHERE task_id = $1", [submission.taskId]);
     const committed = JSON.parse(manifest.content.toString("utf8"));
@@ -139,13 +182,41 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
   }, "submissions:read");
 }
 
-export function readArtifact(id: string, name: string, token: string, human: boolean) {
+export function readArtifact(id: string, name: string, token: string, human: boolean, options: { path?: string; from?: number } = {}): Promise<MaterialRead> {
+  if (!filename.test(name)) throw missing();
+  return transaction(token, async (client, actor, accounts): Promise<MaterialRead> => {
+    await authorize(client, id, actor.id, accounts, human);
+    const { rows: [file] } = await client.query<{ name: string; content: Buffer | null; digest: string; bytes: number; format: ArtifactFormat; snapshotId: string | null }>(`SELECT name, content, digest,
+      object_bytes::float8 AS bytes, format, snapshot_id AS "snapshotId" FROM vector_competitive_artifacts WHERE submission_id = $1 AND name = $2`, [id, name]);
+    if (!file) throw missing();
+    const from = options.from ?? 0;
+    const range = (size: number) => { if (from > size) throw new PilotError(416, "The requested range starts after the end of the file."); return { start: from, end: size - 1 }; };
+    if (file.content) {
+      if (options.path !== undefined) throw missing();
+      const content = file.content;
+      return { name: file.name, sizeBytes: content.length, sha256: file.digest, ...range(content.length), open: async () => Readable.from([content.subarray(from)]) };
+    }
+    if (options.path === undefined) {
+      const { start, end } = range(file.bytes);
+      return { name: file.snapshotId ? `${file.name}.tar` : file.name, sizeBytes: file.bytes, sha256: file.digest, start, end, open: async () => start > end ? Readable.from([]) : objectStore().read(file.digest, { start, end }) };
+    }
+    const { rows: [entry] } = await client.query<{ size: number; sha256: string; offset: number }>(`SELECT size_bytes::float8 AS size, sha256, byte_offset::float8 AS offset FROM vector_snapshot_files
+      WHERE snapshot_id = $1 AND path = $2`, [file.snapshotId, FILES_PREFIX + options.path]);
+    if (!entry) throw new PilotError(404, "The change set has no new content for that path.");
+    const { start, end } = range(entry.size);
+    return { name: options.path.split("/").at(-1)!, sizeBytes: entry.size, sha256: entry.sha256, start, end,
+      open: async () => start > end ? Readable.from([]) : objectStore().read(file.digest, { start: entry.offset + start, end: entry.offset + end }) };
+  }, "submissions:read");
+}
+
+/** What a delivered change set changes, file by file. */
+export function artifactChanges(id: string, name: string, token: string, human: boolean) {
   if (!filename.test(name)) throw missing();
   return transaction(token, async (client, actor, accounts) => {
-    await authorize(client, id, actor.id, accounts, human);
-    const { rows: [file] } = await client.query<{ name: string; content: Buffer }>("SELECT name, content FROM vector_competitive_artifacts WHERE submission_id = $1 AND name = $2", [id, name]);
-    if (!file) throw missing();
-    return file;
+    const submission = await authorize(client, id, actor.id, accounts, human);
+    const { rows: [file] } = await client.query<{ snapshotId: string | null; change: ChangeSummary }>(`SELECT snapshot_id AS "snapshotId", change FROM vector_competitive_artifacts WHERE submission_id = $1 AND name = $2`, [id, name]);
+    if (!file?.snapshotId) throw missing();
+    return changedFiles(client, submission.taskId, file.snapshotId, file.change);
   }, "submissions:read");
 }
 

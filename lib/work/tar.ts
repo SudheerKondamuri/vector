@@ -11,7 +11,8 @@ export interface TreeFile { path: string; mode: FileMode; sizeBytes: number }
 
 export const BLOCK = 512;
 export const MAX_TREE_FILES = 20_000;
-export const MAX_PATH_BYTES = 400;
+/** A path inside a repository. An archive entry may be six bytes longer, for the `files/` prefix of a change set. */
+export const MAX_PATH_BYTES = 390;
 /** Two zero blocks end the archive. */
 export const TRAILER = new Uint8Array(2 * BLOCK);
 const encoder = new TextEncoder();
@@ -25,9 +26,9 @@ export function comparePaths(left: string, right: string) {
 }
 
 /** Why a path cannot be part of a tree, or null. The same rule protects extraction on every operating system. */
-export function pathProblem(path: string): string | null {
+export function pathProblem(path: string, limit = MAX_PATH_BYTES): string | null {
   if (!path) return "is empty";
-  if (encoder.encode(path).length > MAX_PATH_BYTES) return `is longer than ${MAX_PATH_BYTES} bytes`;
+  if (encoder.encode(path).length > limit) return `is longer than ${limit} bytes`;
   if (!path.isWellFormed()) return "is not valid Unicode";
   if (/[\u0000-\u001f\u007f\\]/.test(path)) return "contains a control character or backslash";
   if (path.startsWith("/") || /^[A-Za-z]:/.test(path)) return "is not relative";
@@ -110,7 +111,7 @@ export function treeChecker() {
   const files = new Set<string>();
   let last: string | null = null;
   return (path: string) => {
-    const problem = pathProblem(path);
+    const problem = pathProblem(path, MAX_PATH_BYTES + 6);
     if (problem) throw new Error(`The path ${JSON.stringify(path.slice(0, 120))} ${problem}.`);
     if (last !== null && comparePaths(last, path) >= 0) throw new Error(`The path ${JSON.stringify(path)} is repeated or out of order.`);
     last = path;

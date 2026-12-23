@@ -10,6 +10,7 @@
  *   current lease, so a stale worker cannot overwrite a newer attempt. Attempt records and evidence are
  *   immutable and keyed by (submission, attempt), which makes completion idempotent.
  */
+import { largeResults } from "../work/large-results.ts";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
@@ -45,6 +46,8 @@ export const backoffMs = (failed: number) => setting("VECTOR_VERIFICATION_RETRY_
 type Job = { submission_id: string; status: string; attempt: number; round: number; round_attempts: number; worker_id: string | null; started_at: Date | null };
 export type Claim = { submissionId: string; attempt: number; round: number; roundAttempts: number; leaseId: string; workerId: string; startedAt: Date };
 type Context = { taskId: string; ownerId: string; operatorId: string; reviewers: string[]; manifestHash: string; bundleHash: string; input: EvaluationInput;
+  /** Deliverables kept in the object store. */
+  large?: { name: string; format: string; sha256: string }[];
   /** Committed input identities for the receipt: the plain digest, or for schema-4 hidden material only its commitment. */
   inputDigests: ({ name: string; sha256: string } | { name: string; commitment: string })[]; commitment?: VerificationCommitment | null };
 
@@ -126,7 +129,9 @@ export async function loadContext(pool: Pool, submissionId: string): Promise<Con
       inputs: { id?: string; name: string; sha256?: string; commitment?: string; visibility?: "public" | "hidden" }[];
       schemaVersion?: number; verification?: VerificationCommitment };
     const { rows: artifacts } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
-      replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [submissionId]);
+      replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_artifacts WHERE submission_id = $1 AND content IS NOT NULL ORDER BY name COLLATE "C"`, [submissionId]);
+    // Change sets and files stay in the object store: the text evaluator never receives them.
+    const { rows: large } = await client.query<{ name: string; format: string; sha256: string }>(`SELECT name, format, digest AS sha256 FROM vector_competitive_artifacts WHERE submission_id = $1 AND content IS NULL`, [submissionId]);
     const names = inputsFor(manifest.criteria);
     const { rows: inputs } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
       replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_inputs WHERE task_id = $1 AND name = ANY($2) ORDER BY name COLLATE "C"`, [people.taskId, names]);
@@ -149,7 +154,7 @@ export async function loadContext(pool: Pool, submissionId: string): Promise<Con
       if (stored.sha256 !== committed.sha256) throw integrity(name);
       return { name, sha256: committed.sha256! };
     });
-    return { ...people, manifestHash: row.manifestHash, bundleHash: row.bundleHash, input: { criteria: manifest.criteria, artifacts, inputs }, inputDigests,
+    return { ...people, manifestHash: row.manifestHash, bundleHash: row.bundleHash, input: { criteria: manifest.criteria, artifacts, inputs }, large, inputDigests,
       commitment: commitmentOf(manifest) };
   } finally { client.release(); }
 }
@@ -282,7 +287,8 @@ async function evaluateWith(context: Context, engine: Engine, snapshot: Evaluato
     environment.sandbox = { image: profile.image, runtime: profile.runtime };
     environment.boundary = `bounded child Node process (pure adapters); ${profile.runtime} sandbox (criteria that run submitted code)`;
   }
-  const runnable: EvaluationInput = { ...input, criteria: input.criteria.filter(criterion => !quarantine.has(criterion.id)) };
+  const byPeople = largeResults(input.criteria, context.large ?? []);
+  const runnable: EvaluationInput = { ...input, criteria: input.criteria.filter(criterion => !quarantine.has(criterion.id) && !byPeople.some(result => result.criterion === criterion.id)) };
   let results: CriterionResult[] = [];
   let logs: string[] = [];
   if (runnable.criteria.length) {
@@ -291,6 +297,7 @@ async function evaluateWith(context: Context, engine: Engine, snapshot: Evaluato
     catch (error) { return failAll((error as { code?: string }).code ?? "verifier-crashed", (error as Error).message); }
     ({ results, logs } = await evaluateSubmission(runnable, pure, profile, snapshot && engine.sandboxFrom ? engine.sandboxFrom(snapshot) : engine.sandbox));
   }
+  results.push(...byPeople);
   for (const [id, reason] of quarantine) {
     const criterion = input.criteria.find(item => item.id === id)!;
     const summary = `Not evaluated: the agreement committed an evaluator release whose ${criterion.method} is quarantined (${reason}). It is not re-judged by newer code; see the evaluator compatibility record.`;

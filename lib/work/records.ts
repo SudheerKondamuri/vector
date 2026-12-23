@@ -1,7 +1,7 @@
 /** Shapes and queries for work context that the agreement code needs. No service imports, so either side may use it. */
 import type { PoolClient } from "pg";
 
-export type SnapshotSource = { kind: "folder" } | { kind: "git"; commit: string; url?: string; omitted?: string[] } | { kind: "github"; commit: string; url: string; omitted?: string[] };
+export type SnapshotSource = { kind: "folder" } | { kind: "git"; commit: string; url?: string; omitted?: string[] } | { kind: "github"; commit: string; url: string; /** False: not confirmed, and possibly from a fork. */ onDefaultBranch: boolean; omitted?: string[] };
 
 /** What the sponsor says about doing the work. Fixed with the agreement. */
 export interface WorkTerms {

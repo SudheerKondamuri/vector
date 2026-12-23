@@ -187,14 +187,15 @@ describe.skipIf(!testDatabaseUrl)("competitive submissions and evidence on Postg
     it("bundles replay evidence with the artifacts, the committed manifest and only the inputs the criteria use", async () => {
       const replay = await inspectSubmission(mine, a.session, true, true);
       expect(replay.manifest).toMatchObject({ taskId: task.id, criteria: expect.any(Array) });
-      expect(replay.artifacts.map((item: { name: string; base64: string }) => [item.name, Buffer.from(item.base64, "base64").toString()]))
+      expect(replay.artifacts.map(item => [item.name, Buffer.from(item.base64 as string, "base64").toString()]))
         .toEqual([["change.diff", diff], ["report.md", report]]);
       expect(replay.inputs).toEqual([{ name: "base.txt", format: "text", sha256: sha256(Buffer.from("hello\n")), base64: b64("hello\n") }]);
     });
 
     it("serves artifact bytes under the same rules and rejects unsafe names", async () => {
-      expect((await readArtifact(mine, "change.diff", a.credential, false)).content.toString()).toBe(diff);
-      expect((await readArtifact(mine, "report.md", sponsor.session, true)).content.toString()).toBe(report);
+      const text = async (file: ReturnType<typeof readArtifact>) => Buffer.concat(await (await (await file).open()).toArray()).toString();
+      expect(await text(readArtifact(mine, "change.diff", a.credential, false))).toBe(diff);
+      expect(await text(readArtifact(mine, "report.md", sponsor.session, true))).toBe(report);
       await expect(readArtifact(mine, "missing.md", a.session, true)).rejects.toMatchObject({ status: 404 });
       await expect(readArtifact(mine, "report.md", outsider.session, true)).rejects.toMatchObject({ status: 404 });
       await expect(readArtifact(mine, "report.md", sponsor.credential, false)).rejects.toMatchObject({ status: 404 });

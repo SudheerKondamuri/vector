@@ -21,7 +21,7 @@ import { committedEvaluator, configDigest, type EvaluatorIdentity } from "../ver
 import { SANDBOX_LIMITS, type SandboxProfile } from "../verification/profile.ts";
 import type { CriterionResult } from "../verification/engine.ts";
 import type { ArtifactFormat } from "../verification/methods.ts";
-import type { AgreementDraft, InputDescriptor } from "./types.ts";
+import type { AgreementDraft, DeliverableFormat, InputDescriptor } from "./types.ts";
 
 /** Schema 5 adds the work terms and materials (lib/work). Its verification block is that of schema 4. */
 export const MANIFEST_SCHEMA = 5;
@@ -61,7 +61,7 @@ const conflict = (message: string) => new PilotError(409, message, undefined, un
  * input, for adapters that check their evaluation material before commitment.
  */
 export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox: SandboxProfile | null, contents: (name: string) => string | undefined,
-  deliverables: { name: string; format: ArtifactFormat }[]): VerificationCommitment {
+  deliverables: { name: string; format: DeliverableFormat }[]): VerificationCommitment {
   const hiddenNames = new Set(inputs.filter(input => input.visibility === "hidden").map(input => input.name));
   const usedHidden = new Set<string>();
   const committedCriteria = criteria.map(criterion => {
@@ -83,7 +83,7 @@ export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox:
       }
       const format = deliverables.find(item => item.name === criterion.deliverable)?.format;
       if (!format) throw conflict(`Criterion ${criterion.id} names an unknown deliverable.`);
-      try { definition.checkMaterial(config, texts, format); } catch (error) { throw conflict(`Criterion ${criterion.id}: ${(error as Error).message}`); }
+      try { definition.checkMaterial(config, texts, format as ArtifactFormat); } catch (error) { throw conflict(`Criterion ${criterion.id}: ${(error as Error).message}`); }
     }
     return { id: criterion.id, method: criterion.method, configDigest: configDigest(criterion.config), materials: [...materials].sort(), hidden: hidden.sort() };
   });

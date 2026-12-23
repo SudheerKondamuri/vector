@@ -1,7 +1,11 @@
 import type { Material, WorkTerms } from "../work/records.ts";
+import { LARGE_FORMATS, type LargeFormat } from "../work/formats.ts";
 import { ADAPTER_IDS, ARTIFACT_FORMATS, type ArtifactFormat } from "../verification/methods.ts";
 
 export { ARTIFACT_FORMATS, type ArtifactFormat };
+/** What a task can ask for: evaluator text formats, a change set against the task's repository, or a file of any type. */
+export const DELIVERABLE_FORMATS = [...ARTIFACT_FORMATS, ...LARGE_FORMATS] as const;
+export type DeliverableFormat = ArtifactFormat | LargeFormat;
 export const CRITERION_METHODS = ADAPTER_IDS;
 export const SELECTION_METHODS = ["sponsor-choice", "first-valid", "best-measured"] as const;
 export const MAX_INPUT_BYTES = 1024 * 1024;
@@ -19,7 +23,7 @@ export interface AgreementDraft {
   primaryReviewerId?: string;
   backupReviewerId?: string;
   rewardAtomic?: string;
-  deliverables?: { name: string; format: ArtifactFormat }[];
+  deliverables?: { name: string; format: DeliverableFormat }[];
   criteria?: { id: string; description: string; deliverable: string; method: typeof CRITERION_METHODS[number]; config?: unknown }[];
   selection?: { method: typeof SELECTION_METHODS[number]; rules?: string; metric?: string; direction?: "min" | "max" };
   /** U-8 (provisional): optional per-task reservation limits, fixed at commitment. Absent means no limits. */

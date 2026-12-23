@@ -207,6 +207,7 @@ export async function completedUpload(client: PoolClient, id: unknown, ownerId: 
 export const OBJECT_REFERENCES: string[] = [
   "EXISTS (SELECT FROM vector_snapshots WHERE object_sha256 = $1)",
   "EXISTS (SELECT FROM vector_task_materials WHERE object_sha256 = $1)",
+  "EXISTS (SELECT FROM vector_competitive_artifacts WHERE object_sha256 = $1)",
 ];
 
 /**
@@ -225,9 +226,9 @@ export async function sweepStorage(graceHours = LIFETIME_HOURS + 1, limit = 200)
     await pool.query("UPDATE vector_uploads SET swept_at = clock_timestamp() WHERE id = $1", [upload.id]);
     staging++;
   }
-  // Snapshots that no task uses release their archive.
+  // Snapshots that no task or submission uses release their archive.
   await pool.query(`DELETE FROM vector_snapshots WHERE id IN (SELECT s.id FROM vector_snapshots s WHERE s.created_at < clock_timestamp() - make_interval(hours => $1)
-    AND NOT EXISTS (SELECT FROM vector_task_materials m WHERE m.snapshot_id = s.id) ORDER BY s.created_at LIMIT $2)`, [graceHours, limit]);
+    AND NOT EXISTS (SELECT FROM vector_task_materials m WHERE m.snapshot_id = s.id) AND NOT EXISTS (SELECT FROM vector_competitive_artifacts a WHERE a.snapshot_id = s.id) ORDER BY s.created_at LIMIT $2)`, [graceHours, limit]);
   const { rows: old } = await pool.query<{ sha256: string }>(`SELECT o.sha256 FROM vector_objects o WHERE o.created_at < clock_timestamp() - make_interval(hours => $1)
     AND NOT EXISTS (SELECT FROM vector_uploads u WHERE u.sha256 = o.sha256 AND u.created_at > clock_timestamp() - make_interval(hours => $1))
     ${OBJECT_REFERENCES.map(query => `AND NOT ${query.replaceAll("$1", "o.sha256")}`).join(" ")} ORDER BY o.created_at LIMIT $2`, [graceHours, limit]);

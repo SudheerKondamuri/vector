@@ -2,6 +2,7 @@
  * Imports one commit of a public GitHub repository. The host is fixed and nothing in the request can change it, so an import
  * cannot reach any other address. Files are spooled to a private directory and written out again as a canonical archive.
  */
+import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,6 +24,46 @@ export function githubRepository(value: unknown) {
   const match = typeof value === "string" && /^(?:https:\/\/github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(value.trim());
   if (!match || /^\.+$/.test(match[2])) throw refuse(400, "Give a public GitHub repository as owner/name or its github.com address.");
   return { owner: match[1], name: match[2], url: `https://github.com/${match[1]}/${match[2]}` };
+}
+
+/**
+ * GitHub serves a fork's commit under its parent's address, so the address alone does not show that the commit is the
+ * project's own. True only when GitHub confirms that the default branch contains it; anything else is shown as unconfirmed.
+ */
+export async function onDefaultBranch(repository: { owner: string; name: string }, commit: string) {
+  const answer = await api(`${repository.owner}/${repository.name}/compare/${commit}...HEAD?per_page=1`) as { status?: string } | null;
+  return ["ahead", "identical"].includes(answer?.status ?? "");
+}
+
+const api = (path: string) => fetch(`https://api.github.com/repos/${path}`, { redirect: "error", signal: AbortSignal.timeout(20_000), headers: { "user-agent": "vector-import", accept: "application/vnd.github+json" } })
+  .then(async response => { if (response.ok) return await response.json() as unknown; await response.body?.cancel(); return null; }, () => null);
+
+/** The commit's own files and their Git object IDs, or null when GitHub does not say. */
+async function gitTree(repository: { owner: string; name: string }, commit: string) {
+  const answer = await api(`${repository.owner}/${repository.name}/git/trees/${commit}?recursive=1`) as { truncated?: boolean; tree?: { path: string; type: string; mode: string; sha: string }[] } | null;
+  return answer?.tree && !answer.truncated ? new Map(answer.tree.filter(item => item.type === "blob" && item.mode !== "120000").map(item => [item.path, item.sha])) : null;
+}
+
+/**
+ * GitHub's archives apply the repository's own .gitattributes: files can be left out or rewritten. A snapshot must hold what
+ * was committed, or later changes would be compared with something else, so every file is checked against its Git object ID.
+ * When GitHub does not give those, only a repository whose attributes cannot have altered anything is accepted.
+ */
+async function requireExact(files: ImportedTree["files"], tree: Map<string, string> | null) {
+  const altered = refuse(422, "GitHub's archive of this commit differs from the commit, because of the repository's .gitattributes. Upload a snapshot made with \"vector repo pack\" instead.");
+  for (const file of files) {
+    if (tree) {
+      const hash = createHash("sha1").update(`blob ${file.sizeBytes}\0`);
+      for await (const chunk of file.content()) hash.update(chunk);
+      if (tree.get(file.path) !== hash.digest("hex")) throw altered;
+    } else if (file.path.split("/").at(-1) === ".gitattributes") {
+      if (file.sizeBytes > 1024 * 1024) throw altered;
+      const parts: Uint8Array[] = [];
+      for await (const chunk of file.content()) parts.push(chunk);
+      if (/export-|eol|crlf|ident|working-tree-encoding/.test(Buffer.concat(parts).toString("utf8"))) throw altered;
+    }
+  }
+  if (tree && tree.size !== files.length) throw altered;
 }
 
 export async function fetchCommit(repository: { owner: string; name: string }, commit: string, maxBytes: number): Promise<ImportedTree> {
@@ -62,6 +103,7 @@ export async function fetchCommit(repository: { owner: string; name: string }, c
     if (failure) throw failure;
     let ordered: typeof files;
     try { ordered = orderedTree(files); } catch (error) { throw refuse(422, (error as Error).message); }
+    await requireExact(ordered, await gitTree(repository, commit));
     return { files: ordered, omitted, cleanup };
   } catch (error) {
     await cleanup();

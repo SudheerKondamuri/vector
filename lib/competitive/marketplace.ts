@@ -291,7 +291,7 @@ export function discoverTask(id: string, token: string) {
     const reservation = await activeReservation(client, id, actor.id);
     const projected = await projection(client, task);
     const eligibility = await reservationEligibility(client, task, actor.id, reservation, projected.availableSlots);
-    if (!projected.materials && (reservation || eligibility.role !== "participant")) projected.materials = await materialList(client, id, { inputs: true });
+    if (!projected.materials && reservation) projected.materials = await materialList(client, id, { inputs: true });
     return { task: projected, reservation, eligibility, actions: participantActions(task, reservation, eligibility) };
   });
 }

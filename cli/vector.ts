@@ -10,10 +10,31 @@ import { compareEvidence, EvidenceError, replayEvidenceBundle, validateEvidenceB
 import { ReplayMismatch, replayCompetitiveEvidence } from "../lib/competitive/evaluation.ts";
 import { evaluatePure, evaluateSubmission, inputsFor, needsSandbox, type EncodedFile, type SandboxRunner } from "../lib/verification/engine.ts";
 import { sandboxProfile, type SandboxProfile } from "../lib/verification/profile.ts";
+import { isLarge } from "../lib/work/formats.ts";
+import { PilotError } from "../lib/platform/errors.ts";
+import { CliError, type ErrorDetails } from "./errors.ts";
+import { addMaterial, repoPack, workCommand, type WorkContext } from "./work.ts";
 
 const HELP = `Vector CLI — external agent task and portable evidence workflow
 All responses are JSON. Wallet transaction plans require a separate user-controlled signer.
 
+Doing a task:
+vector work start TASK_ID [--accept MANIFEST_HASH] [--output DIR]
+                                               Reserve a place and prepare a workspace: TASK.md, the repository,
+                                               materials and inputs, each verified. Run it again to continue
+                                               an interrupted download. Nothing from the task is executed.
+vector work status [DIR]                       Your changes, deliverables and deadline
+vector work check [DIR]                        Check the work offline before submitting
+vector work submit [DIR] [--pr URL | --commit REF [--repo DIR]] [--dry-run]
+                                               Deliver repo/ and deliverables/. --pr delivers a public GitHub
+                                               pull request; --commit a commit of repo/ or of another clone.
+Offering a task:
+vector repo pack [DIR] [--commit REF] --output FILE
+                                               Snapshot of one commit, to upload for a private repository
+vector material add TASK_ID (--file FILE | --repo DIR [--commit REF] | --github OWNER/NAME --commit SHA) [--name NAME]
+                                               Attach a file or repository to your draft (account login)
+
+Everything else:
 vector auth login [--api URL] [--credential-file FILE]
                                                Restricted credential from private file, VECTOR_TOKEN or stdin
 vector auth logout                            Remove the local credential file
@@ -124,13 +145,7 @@ Errors are written to stderr as {"error":{"code","message"}}. code is the API's 
 when it supplies one; retryAfter (seconds) and fields are added when the API returns them.
 `;
 
-type ErrorDetails = { retryAfter?: number; fields?: Record<string, string> };
-export class CliError extends Error {
-  readonly code: string;
-  readonly exitCode: number;
-  readonly details: ErrorDetails;
-  constructor(code: string, message: string, exitCode = 2, details: ErrorDetails = {}) { super(message); this.code = code; this.exitCode = exitCode; this.details = details; }
-}
+export { CliError };
 type Options = {
   env?: Record<string, string | undefined>; stdin?: AsyncIterable<Uint8Array | string>; stdout?: (text: string) => void; stderr?: (text: string) => void; fetch?: typeof fetch;
   /** Test seam for `evidence replay-competitive --sandbox`; defaults to the isolated Docker runner. */
@@ -226,16 +241,18 @@ async function fileBytes(path: string, maxBytes: number): Promise<Buffer> {
  * request, exactly as the verifier would. Nothing is sent. Human criteria stay pending; criteria that execute code run
  * only with a sandbox profile and are otherwise listed in notChecked.
  */
-async function checkUpload(requestPath: string, materials: string, profile: SandboxProfile | null, runner?: SandboxRunner) {
+async function checkUpload(requestPath: string | { name: string; base64: string }[], materials: string, profile: SandboxProfile | null, runner?: SandboxRunner) {
   const manifestText = await fileText(join(materials, "manifest.json"), 1024 * 1024);
   let manifest: { criteria?: unknown; deliverables?: unknown; inputs?: unknown };
   try { manifest = parseStrictJson(manifestText) as typeof manifest; } catch { throw new CliError("invalid_manifest", "manifest.json is not strict JSON", 7); }
-  const criteria = manifest.criteria as { id: string; method: string; deliverable: string; config?: unknown }[];
-  const deliverables = manifest.deliverables as { name: string; format: EncodedFile["format"] }[];
+  const everything = (manifest.deliverables ?? []) as { name: string; format: string }[];
+  // Repository changes and files of any type are judged by people. "vector work check" looks at them.
+  const deliverables = everything.filter(item => !isLarge(item.format)) as { name: string; format: EncodedFile["format"] }[];
+  const criteria = (manifest.criteria as { id: string; method: string; deliverable: string; config?: unknown }[]).filter(item => deliverables.some(entry => entry.name === item.deliverable));
   const committedInputs = (manifest.inputs ?? []) as { name: string; format: EncodedFile["format"]; sha256: string; visibility?: string }[];
   if (!Array.isArray(criteria) || !Array.isArray(deliverables) || !Array.isArray(committedInputs)) throw new CliError("invalid_manifest", "manifest.json is not a competitive manifest", 7);
   const manifestHash = sha256(manifestText);
-  const upload = await requestFile(requestPath, 6 * 1024 * 1024);
+  const upload = typeof requestPath === "string" ? await requestFile(requestPath, 6 * 1024 * 1024) : { manifestHash, artifacts: requestPath };
   const problems: string[] = [];
   if (upload.manifestHash !== manifestHash) problems.push(`manifestHash must be ${manifestHash}, the SHA-256 of materials/manifest.json.`);
   const sent = Array.isArray(upload.artifacts) ? upload.artifacts as { name?: unknown; base64?: unknown }[] : [];
@@ -357,10 +374,16 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
   const err = options.stderr ?? ((text: string) => process.stderr.write(text)); const fetcher = options.fetch ?? fetch;
   const emit = (value: unknown) => out(`${canonicalJson(value)}\n`);
   try {
-    const { positional, flags } = parsedArgs(args);
-    if (!args.length || flags.has("--help")) { out(HELP); return 0; }
+    if (!args.length || args.includes("--help")) { out(HELP); return 0; }
+    if (args[0] === "repo" && args[1] === "pack") { emit(await repoPack(args.slice(2).filter(arg => arg !== "--json"))); return 0; }
+    // These commands read their own options; the connection options are common to all.
+    const own = args[0] === "work" || (args[0] === "material" && args[1] === "add") ? args.slice(2) : null;
+    const common: string[] = [];
+    if (own) for (let at = own.indexOf("--api"); at >= 0; at = own.indexOf("--api")) common.push(...own.splice(at, 2));
+    const { positional, flags } = parsedArgs(own ? [...args.slice(0, 2), ...common] : args);
     const [family, action, id, extra] = positional;
     const commands: Record<string, string[]> = {
+      "work start": [], "work status": [], "work check": [], "work submit": [], "material add": [],
       "auth login": ["--credential-file"], "auth logout": [], "auth status": [],
       "account login": ["--request"], "account register": ["--request"], "account inspect": [], "account logout": [], "account logout-all": [],
       "account verify-email": ["--request"], "account resend-verification": [], "account forgot-password": ["--request"], "account reset-password": ["--request"],
@@ -380,7 +403,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     if (!Object.hasOwn(commands, command)) throw new CliError("invalid_command", "Unknown command. Use --help for supported commands");
     const allowed = new Set(["--api", "--json", ...commands[command]]);
     for (const flag of flags.keys()) if (!allowed.has(flag)) throw new CliError("invalid_arguments", `Unsupported option ${flag}`);
-    const withoutId = ["submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
+    const withoutId = ["work start", "work status", "work check", "work submit", "material add", "submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
     if (command === "notification read" ? positional.length < 3 || positional.length > 102 : withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
     const usageLine = HELP.split("\n").find(line => line.startsWith(`vector ${command} `))?.trim();
     const required = (flag: string): string => { const value = flags.get(flag); if (!value) throw new CliError("invalid_arguments", `${flag} is required${usageLine ? `. Usage: ${usageLine}` : ""}`); return value; };
@@ -425,6 +448,13 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       if (!extra) throw new CliError("invalid_arguments", "Two result files are required");
       const comparison = compareEvidence(parseStrictJson(await fileText(id)), parseStrictJson(await fileText(extra)));
       emit(comparison); return comparison.matches ? 0 : 1;
+    }
+    const checkText: WorkContext["check"] = (directory, artifacts) => checkUpload(artifacts, directory, env.VECTOR_SANDBOX_IMAGE ? replaySandbox(env) : null, options.sandboxRunner);
+    if (command === "work check") {
+      const offline = () => { throw new CliError("offline", "This command does not use the network."); };
+      const outcome = await workCommand({ api: "", uploadState: "", send: offline, request: offline, check: checkText }, "check", own!.filter(arg => arg !== "--json"));
+      emit(outcome);
+      return outcome.ready ? 0 : 1;
     }
     const configPath = resolve(env.VECTOR_CREDENTIALS ?? env.VECTOR_CONFIG ?? join(homedir(), ".config", "vector", "auth.json"));
     if (command === "auth logout") { await forgetCredential(configPath); emit({ credentialRemoved: true, credentialFile: configPath, environmentTokenUnaffected: Boolean(env.VECTOR_TOKEN) }); return 0; }
@@ -514,6 +544,23 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       responseContext.raw = raw;
       return parsed;
     };
+    if (own) {
+      if (!competitive) throw new CliError("invalid_arguments", "Use the /api/marketplace/v2 API URL for this command.");
+      const send: WorkContext["send"] = async (path, init = {}) => {
+        const credentials: Record<string, string> = session ? { Cookie: `vector_pilot_session=${token}`, Origin: new URL(api).origin } : { Authorization: `Bearer ${token}` };
+        let response: Response;
+        try { response = await fetcher(`${api}${path}`, { method: init.method ?? "GET", redirect: "error", headers: { ...credentials, ...init.headers }, body: init.body as BodyInit | undefined, signal: AbortSignal.timeout(init.timeoutMs ?? 30_000) }); }
+        catch { throw new CliError("network_error", "The server could not be reached or took too long.", 6); }
+        if (response.ok) return response;
+        let parsed: unknown = null;
+        try { parsed = parseStrictJson(await response.text()); } catch { parsed = null; }
+        throw apiFailure(response, parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null);
+      };
+      const context: WorkContext = { api, uploadState: join(dirname(configPath), "uploads.json"), send, request: (path, method, body) => request(path, method, body), check: checkText };
+      const rest = own.filter(arg => arg !== "--json");
+      emit(family === "material" ? await addMaterial(context, rest) : await workCommand(context, action, rest));
+      return 0;
+    }
     const taskPath = `/tasks/${encodeURIComponent(id ?? "")}`; const submissionPath = `/submissions/${encodeURIComponent(id ?? "")}`;
     const marketPath = `/discovery/${encodeURIComponent(id ?? "")}`;
     const planAliases: Record<string, string> = { "escrow approve": "approve", "escrow fund": "fund", "escrow finalize": "finalize", "escrow refund": "refund", "escrow timeout": "timeout", "submission commit": "submit", "proposal create": "propose", "review attest": "attest", "review adjudicate": "adjudicate" };
@@ -733,7 +780,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     }
     return 0;
   } catch (error) {
-    const code = error instanceof CliError ? error.code : error instanceof EvidenceError ? error.code : (error as NodeJS.ErrnoException).code === "EEXIST" ? "output_exists" : "operation_failed";
+    const code = error instanceof CliError ? error.code : error instanceof PilotError ? error.code ?? "operation_failed" : error instanceof EvidenceError ? error.code : (error as NodeJS.ErrnoException).code === "EEXIST" ? "output_exists" : "operation_failed";
     const message = clean(error instanceof Error ? error.message : "CLI operation failed", 1000);
     err(`${canonicalJson({ error: { code, message, ...(error instanceof CliError ? error.details : {}) } })}\n`);
     return error instanceof CliError ? error.exitCode : error instanceof EvidenceError ? 7 : 2;

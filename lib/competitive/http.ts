@@ -9,7 +9,7 @@ import { draftInput, inputMetadata, validateInputContent } from "./validation.ts
 import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
 import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
-import { inspectSubmission, readArtifact, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
+import { artifactChanges, inspectSubmission, readArtifact, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
 import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
 import { fallbackPlan, settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
 import { admit, withAdmission, type RateClass } from "./admission.ts";
@@ -19,7 +19,7 @@ import { capabilityList } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
 import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
 import { PART_BYTES } from "../storage/store.ts";
-import { attachMaterial, createSnapshot, detachMaterial, readMaterial, repositoryTree, taskMaterials } from "../work/materials.ts";
+import { attachMaterial, createSnapshot, detachMaterial, readMaterial, repositoryTree, taskMaterials, type MaterialRead } from "../work/materials.ts";
 
 const prefix = "/api/marketplace/v2/";
 const headers = {
@@ -75,13 +75,13 @@ function download(content: Buffer, filename: string, type: string, hash?: string
 }
 
 /** Streams a stored file as a download. Never rendered in place: previews are built by the client from text. */
-async function stream(request: Request, taskId: string, materialId: string, token: string) {
+async function stream(request: Request, find: (options: { path?: string; from?: number }) => Promise<MaterialRead>) {
   const params = new URL(request.url).searchParams;
   for (const key of params.keys()) if (key !== "path" || params.getAll(key).length > 1) throw new PilotError(400, "Unknown or repeated parameter.");
   const raw = request.headers.get("range");
   const from = raw === null ? undefined : /^bytes=(\d{1,15})-$/.exec(raw)?.[1];
   if (raw !== null && from === undefined) throw new PilotError(416, "Only a range from a position to the end (bytes=N-) is supported.");
-  const file = await readMaterial(taskId, materialId, token, { path: params.get("path") ?? undefined, from: from === undefined ? undefined : Number(from) });
+  const file = await find({ path: params.get("path") ?? undefined, from: from === undefined ? undefined : Number(from) });
   let content;
   try { content = await file.open(); } catch (error) {
     console.error("[storage]", (error as Error).message);
@@ -157,8 +157,8 @@ async function route(request: Request, token: string, external: boolean, path: s
     if (resource === "submissions" && id && uuid.test(id) && method === "GET") {
       if (!action || (action === "evidence" && !inputId)) return json(await inspectSubmission(id, token, !external, action === "evidence"));
       if (action === "artifacts" && inputId) {
-        const artifact = await readArtifact(id, inputId, token, !external);
-        return download(artifact.content, artifact.name, "application/octet-stream");
+        if (new URL(request.url).search === "?view=changes") return json(await artifactChanges(id, inputId, token, !external));
+        return await stream(request, options => readArtifact(id, inputId, token, !external, options));
       }
     }
     if (resource === "uploads" && !inputId) {
@@ -185,9 +185,9 @@ async function route(request: Request, token: string, external: boolean, path: s
     }
     if (resource === "snapshots" && !id && method === "POST") return json(await createSnapshot(token, await jsonBody(request)), 201);
     if (resource === "materials" && id && uuid.test(id) && method === "GET") {
-      if (!action) return json(await taskMaterials(id, token));
-      if (uuid.test(action) && inputId === "tree") return json(await repositoryTree(id, action, token));
-      if (uuid.test(action) && !inputId) return await stream(request, id, action, token);
+      if (!action) return json(await taskMaterials(id, token, !external));
+      if (uuid.test(action) && inputId === "tree") return json(await repositoryTree(id, action, token, !external));
+      if (uuid.test(action) && !inputId) return await stream(request, options => readMaterial(id, action, token, !external, options));
     }
     if (resource === "participation" && !id && method === "GET") return json(await participationHistory(token));
     if (resource === "settlements" && id && uuid.test(id) && !inputId) {

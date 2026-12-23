@@ -1,7 +1,8 @@
 import { PilotError } from "../platform/errors.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import { parseStrictJson } from "../platform/canonical.ts";
-import { ARTIFACT_FORMATS, CRITERION_METHODS, SELECTION_METHODS, type AgreementDraft, type ArtifactFormat } from "./types.ts";
+import { isLarge } from "../work/formats.ts";
+import { ARTIFACT_FORMATS, CRITERION_METHODS, DELIVERABLE_FORMATS, SELECTION_METHODS, type AgreementDraft, type ArtifactFormat } from "./types.ts";
 import { automatedCriterion } from "./evaluation.ts";
 import { adapter } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
@@ -63,7 +64,7 @@ export function draftInput(value: unknown): AgreementDraft {
   }
   if (raw.deliverables !== undefined) draft.deliverables = list(raw.deliverables, "deliverables", item => {
     onlyKeys(item, ["name", "format"]);
-    return { name: text(item.name, "deliverable name", 100, safeFilename), format: choice(item.format, ARTIFACT_FORMATS, "deliverable format") };
+    return { name: text(item.name, "deliverable name", 100, safeFilename), format: choice(item.format, DELIVERABLE_FORMATS, "deliverable format") };
   });
   if (raw.criteria !== undefined) draft.criteria = list(raw.criteria, "criteria", item => {
     onlyKeys(item, ["id", "description", "method", "deliverable", "config"]);
@@ -134,6 +135,10 @@ export function completeDraft(draft: AgreementDraft) {
   for (const criterion of criteria) {
     const { capabilities } = adapter(criterion.method);
     const format = deliverables.find(item => item.name === criterion.deliverable)!.format;
+    if (isLarge(format)) {
+      if (criterion.method !== "sponsor-review@1") invalid(`Criterion ${criterion.id}: ${criterion.method} cannot check ${format === "file" ? "a file of any type" : "repository changes"}. Use human review for it.`);
+      continue;
+    }
     if (!capabilities.formats.includes(format)) invalid(`Criterion ${criterion.id}: ${criterion.method} accepts ${capabilities.formats.join(", ")} deliverables, not ${format}.`);
     if (criterion.method === "document-structure@1" && format !== "markdown" && (criterion.config as { requiredHeadings?: string[] })?.requiredHeadings) {
       invalid(`Criterion ${criterion.id}: required headings need a Markdown deliverable.`);
