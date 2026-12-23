@@ -641,7 +641,7 @@ export type RepositoryTestsConfig = RunSettings & { commands: string[]; tests?: 
 export type ProgramCase = { command: string; stdin?: string; expected: string };
 export type ProgramOutputConfig = RunSettings & { build?: string; cases: ProgramCase[]; format: "json" | "csv" | "text";
   ignoreOrder: boolean; absoluteTolerance: number; relativeTolerance: number; trimWhitespace: boolean };
-export type ScoreConfig = RunSettings & { run?: { command: string; stdin?: string }; scorer: { environment: string; command: string; files: string[] }; minimum?: number; maximum?: number };
+export type ScoreConfig = RunSettings & { run?: { command: string; stdin?: string }; scorer: { environment: string; command: string; files: string[]; example: string }; minimum?: number; maximum?: number };
 
 const RUN_KEYS = ["environment", "timeoutSeconds", "protected", "dependencies"];
 const MAX_CHECK_SECONDS = 1800;
@@ -728,15 +728,16 @@ const programOutput: AdapterDefinition<ProgramOutputConfig> = {
 
 const score: AdapterDefinition<ScoreConfig> = {
   id: "score@1", title: "Score",
-  description: "Scores a deliverable with the sponsor's own scorer. For repository changes, a committed command first produces the output in a sandbox. The scorer then runs in a second sandbox that holds only its committed files and that output, never the submitted code, and prints a number. Exit 0 gives the score, exit 1 rejects the output, and anything else is a defect of the scorer, which leaves the criterion unresolved.",
+  description: "Scores a deliverable with the sponsor's own scorer. For repository changes, a committed command first produces the output in a sandbox. The scorer then runs in a second sandbox that holds only its committed files and that output, never the submitted code, and prints a number. Exit 0 gives the score and exit 1 rejects the output. When the scorer ends any other way, it runs again on a committed example output: if that works, the submission's output broke it and fails; if not, the scorer is defective and the criterion stays unresolved.",
   capabilities: { ...RUNS, category: "metric", formats: ["change-set", "json", "csv", "text"], metric: "score" },
   limits: { maxArtifactBytes: MiB, timeoutMs: MAX_CHECK_SECONDS * 1000 },
-  configHelp: '{"environment": "python-3.12", "run": {"command": "python -m solver", "stdin": "instances.json"}, "scorer": {"environment": "python-3.12", "command": "python score.py output", "files": ["score.py", "answers.json"]}, "minimum": 0.8, "timeoutSeconds": 300}. Leave out "run" when the deliverable itself is scored. The scorer finds what it scores in the file named output.',
+  configHelp: '{"environment": "python-3.12", "run": {"command": "python -m solver", "stdin": "instances.json"}, "scorer": {"environment": "python-3.12", "command": "python score.py output", "files": ["score.py", "answers.json"], "example": "example.txt"}, "minimum": 0.8, "timeoutSeconds": 300}. Leave out "run" when the deliverable itself is scored. The scorer finds what it scores in the file named output. example is a committed file with an output that the scorer accepts.',
   config(raw) {
-    if (!isObject(raw)) throw new Error('Provide {"environment": "...", "scorer": {"command": "...", "files": ["..."]}}.');
+    if (!isObject(raw)) throw new Error('Provide {"environment": "...", "scorer": {"command": "...", "files": ["..."], "example": "..."}}.');
     keys(raw, [...RUN_KEYS, "run", "scorer", "minimum", "maximum"]);
-    if (!isObject(raw.scorer)) throw new Error('scorer must be {"command": "...", "files": ["<committed input file>"]}.');
-    keys(raw.scorer, ["environment", "command", "files"]);
+    if (!isObject(raw.scorer)) throw new Error('scorer must be {"command": "...", "files": ["<committed input file>"], "example": "<committed input file>"}.');
+    keys(raw.scorer, ["environment", "command", "files", "example"]);
+    if (raw.scorer.example === undefined) throw new Error("scorer.example must name a committed file with an output that the scorer accepts.");
     if (raw.run !== undefined) { if (!isObject(raw.run)) throw new Error('run must be {"command": "...", "stdin": "<input file>"}.'); keys(raw.run, ["command", "stdin"]); }
     const run = raw.run as Record<string, unknown> | undefined;
     const [minimum, maximum] = [finite(raw.minimum, "minimum"), finite(raw.maximum, "maximum")];
@@ -744,11 +745,11 @@ const score: AdapterDefinition<ScoreConfig> = {
     const files = fileList(raw.scorer.files, "scorer.files", 16);
     if (files.includes("output")) throw new Error("A scorer file cannot be named output: that is the file it scores.");
     return { ...runSettings(raw), ...(run ? { run: { command: command(run.command, "run.command"), ...(run.stdin === undefined ? {} : { stdin: inputName(run.stdin, "run.stdin") }) } } : {}),
-      scorer: { environment: environmentName(raw.scorer.environment ?? raw.environment, "scorer.environment"), command: command(raw.scorer.command, "scorer.command"), files },
+      scorer: { environment: environmentName(raw.scorer.environment ?? raw.environment, "scorer.environment"), command: command(raw.scorer.command, "scorer.command"), files, example: inputName(raw.scorer.example, "scorer.example") },
       ...(minimum === undefined ? {} : { minimum }), ...(maximum === undefined ? {} : { maximum }) };
   },
-  inputNames: config => unique([config.run?.stdin, ...config.scorer.files]),
-  evaluationInputs: config => unique([config.run?.stdin, ...config.scorer.files]),
+  inputNames: config => unique([config.run?.stdin, ...config.scorer.files, config.scorer.example]),
+  evaluationInputs: config => unique([config.run?.stdin, ...config.scorer.files, config.scorer.example]),
   check: config => ({ environments: unique([config.run ? config.environment : undefined, config.scorer.environment]), dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: [], runsSubmission: config.run !== undefined }),
 };
 

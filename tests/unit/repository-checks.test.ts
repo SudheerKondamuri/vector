@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { ADAPTERS } from "../../lib/verification/adapters";
 import { dockerLauncher, type Launcher, type RunPlan, type RunReport } from "../../lib/verification/launcher";
 import { checkEnvironments, sandboxProfile } from "../../lib/verification/profile";
-import { evaluateCheck, protectedChanges, type CheckMaterials, type CheckSubject } from "../../lib/verification/repository";
+import { createdPaths, evaluateCheck, protectedChanges, type CheckMaterials, type CheckSubject } from "../../lib/verification/repository";
 import { sha256 } from "../../lib/platform/canonical";
 import { treeDigest } from "../../lib/work/snapshot";
 import { orderedTree, writeArchive } from "../../lib/work/tar";
@@ -16,7 +16,7 @@ const archive = (files: Record<string, string>) => {
 };
 const subject = (files: Record<string, string>, changed: string[] = Object.keys(files)): CheckSubject => {
   const { tree, open } = archive(files);
-  return { artifactHash: "a".repeat(64), tree: { digest: treeDigest(tree), sizeBytes: 1000, changed, written: changed, growth: 1, open } };
+  return { artifactHash: "a".repeat(64), tree: { digest: treeDigest(tree), sizeBytes: 1000, changed, created: createdPaths([], changed), growth: 1, open } };
 };
 const image = (name: string) => `${name}@sha256:${"0".repeat(64)}`;
 const materials = (inputs: Record<string, string> = {}, images: Record<string, string> = { node: image("node") }): CheckMaterials => ({ inputs: new Map(Object.entries(inputs).map(([name, text]) => [name, Buffer.from(text)])), dependencies: new Map(), images });
@@ -27,6 +27,12 @@ const answering = (...reports: RunReport[]) => { const plans: RunPlan[] = []; co
 const ran = (steps: ReturnType<typeof step>[], ended: "completed" | "time-limit" | "memory-limit" = "completed"): RunReport => ({ kind: "ran", ended, steps });
 
 describe("configuration of checks", () => {
+  it("names the files and folders a delivery creates", () => {
+    expect(createdPaths(["src/a.js", "vendor/x/y.js"], ["src/b.js", "vendor/z/w/q.js", "new"])).toEqual(["src/b.js", "vendor/z", "vendor/z/w", "vendor/z/w/q.js", "new"]);
+    // A file that becomes a folder is new as a folder.
+    expect(createdPaths(["a"], ["a/b"])).toEqual(["a", "a/b"]);
+  });
+
   it("accepts what can be committed and explains what cannot", () => {
     const config = (method: keyof typeof ADAPTERS, raw: unknown) => ADAPTERS[method].config(raw);
     expect(config("repository-tests@1", { environment: "node", commands: [" npm test "], protected: ["test/", "test"] })).toEqual({ environment: "node", commands: ["npm test"], timeoutSeconds: 300, protected: ["test"] });
@@ -35,8 +41,9 @@ describe("configuration of checks", () => {
       [{ environment: "node", commands: ["x"], network: true }, /Unsupported/]] as const) expect(() => config("repository-tests@1", raw)).toThrow(message);
     expect(() => config("program-output@1", { environment: "node", cases: [{ command: "x" }] })).toThrow(/expected/);
     expect(() => config("program-output@1", { environment: "node", cases: [{ command: "x", expected: "e" }], format: "xml" })).toThrow(/format/);
-    expect(() => config("score@1", { environment: "node", scorer: { command: "x", files: ["output"] } })).toThrow(/output/);
-    expect(() => config("score@1", { environment: "node", scorer: { command: "x", files: ["s"] }, minimum: 2, maximum: 1 })).toThrow(/minimum/);
+    expect(() => config("score@1", { environment: "node", scorer: { command: "x", files: ["output"], example: "e" } })).toThrow(/output/);
+    expect(() => config("score@1", { environment: "node", scorer: { command: "x", files: ["s"] } })).toThrow(/example/);
+    expect(() => config("score@1", { environment: "node", scorer: { command: "x", files: ["s"], example: "e" }, minimum: 2, maximum: 1 })).toThrow(/minimum/);
     // Expected outputs are read when the agreement is committed, so a broken one never reaches a participant.
     const output = config("program-output@1", { environment: "node", cases: [{ command: "x", expected: "e.json" }], format: "json" });
     expect(() => ADAPTERS["program-output@1"].checkMaterial!(output, new Map([["e.json", "{"]]), "json")).toThrow(/not valid json/);
@@ -109,9 +116,9 @@ describe("results of checks", () => {
     expect(await evaluate([step(0), step(0, "[1]", true), step(0, "nonsense")])).toMatchObject({ status: "failed", metric: 0 });
   });
 
-  it("scores output in a sandbox of its own, and blames a broken scorer on nobody else", async () => {
-    const config = { environment: "node", run: { command: "solve" }, scorer: { command: "score", files: ["score.js"] }, minimum: 10 };
-    const evaluate = async (...reports: RunReport[]) => { const run = answering(...reports); return { ...(await evaluateCheck(criterion("score@1", config), subject({ "secret.js": "1" }), materials({ "score.js": "x" }), run.launcher)).result, plans: run.plans }; };
+  it("scores output in a sandbox of its own, and tells a broken scorer from output that breaks it", async () => {
+    const config = { environment: "node", run: { command: "solve" }, scorer: { command: "score", files: ["score.js"], example: "good" }, minimum: 10 };
+    const evaluate = async (...reports: RunReport[]) => { const run = answering(...reports); return { ...(await evaluateCheck(criterion("score@1", config), subject({ "secret.js": "1" }), materials({ "score.js": "x", good: "example" }), run.launcher)).result, plans: run.plans }; };
     const good = await evaluate(ran([step(0, "answer")]), ran([step(0, "checked\n12.5\n")]));
     expect(good).toMatchObject({ status: "passed", metric: 12.5 });
     const names: string[] = [];
@@ -121,10 +128,16 @@ describe("results of checks", () => {
     expect(await evaluate(ran([step(0, "a")]), ran([step(0, "9")]))).toMatchObject({ status: "failed", metric: 9 });
     expect(await evaluate(ran([step(0, "a")]), ran([step(1, "not a permutation")]))).toMatchObject({ status: "failed", summary: "The scorer rejected the output: not a permutation" });
     expect(await evaluate(ran([step(5)]))).toMatchObject({ status: "failed", summary: expect.stringContaining("nothing to score") });
-    for (const report of [ran([step(2)]), ran([step(0, "NaN")]), ran([step(0, "")]), ran([], "time-limit")]) expect(await evaluate(ran([step(0, "a")]), report)).toMatchObject({ status: "execution-error", cause: "evaluator-config-defect" });
+    for (const report of [ran([step(2)]), ran([step(0, "NaN")]), ran([step(0, "")]), ran([], "time-limit"), ran([], "memory-limit")]) {
+      const limit = report.kind === "ran" && report.ended !== "completed";
+      expect(await evaluate(ran([step(0, "a")]), report, ran([step(0, "4")]))).toMatchObject({ status: "failed", cause: limit ? "resource-limit" : "participant-invalid", summary: expect.stringContaining("works on the task's example") });
+      // Rejecting the example is as much a defect as breaking on it.
+      for (const example of [report, ran([step(1)])]) expect(await evaluate(ran([step(0, "a")]), report, example)).toMatchObject({ status: "execution-error", cause: "evaluator-config-defect" });
+    }
+    expect(await evaluate(ran([step(0, "a")]), ran([step(2)]), { kind: "infrastructure", code: "sandbox-failed", message: "gone" })).toMatchObject({ status: "execution-error", code: "sandbox-failed" });
     const direct = answering(ran([step(0, "3")]));
     const { run: _run, minimum: _minimum, ...scorerOnly } = config;
-    expect((await evaluateCheck(criterion("score@1", scorerOnly), { artifactHash: "b", content: Buffer.from("[1]") }, materials({ "score.js": "x" }), direct.launcher)).result).toMatchObject({ status: "passed", metric: 3 });
+    expect((await evaluateCheck(criterion("score@1", scorerOnly), { artifactHash: "b", content: Buffer.from("[1]") }, materials({ "score.js": "x", good: "example" }), direct.launcher)).result).toMatchObject({ status: "passed", metric: 3 });
     expect(direct.plans).toHaveLength(1);
   });
 });
@@ -191,9 +204,12 @@ describe.skipIf(!sandbox)("checks in the real sandbox", () => {
     const parts: Buffer[] = [];
     for await (const part of await archive({ "node_modules/left/package.json": "{\"main\":\"i.js\"}", "node_modules/left/i.js": "module.exports = 7" }).open()) parts.push(part as Buffer);
     const packages = { bytes: Buffer.concat(parts), sha256: sha256(Buffer.concat(parts)) };
+    const shadow = (files: Record<string, string>) => () => evaluate(files, { commands: ["node -e \"process.exit(require('left') === 7 ? 0 : 1)\""], dependencies: ["deps.tar"] }, {}, undefined, { dependencies: new Map([["deps.tar", { sha256: packages.sha256, open: async () => Readable.from([packages.bytes]) }]]) });
+    Object.assign(attacks, { "replaces a file of a package": shadow({ "node_modules/left/i.js": "module.exports = 7" }), "adds a file that shadows a package": shadow({ "node_modules/left.js": "module.exports = 7" }), "adds a file inside a package": shadow({ "node_modules/left/extra.js": "1" }) });
     const outcomes: Record<string, string> = {};
     for (const [name, attack] of Object.entries(attacks)) { const { result } = await attack(); outcomes[name] = `${result.status}${result.status === "failed" ? "" : `: ${result.summary}`}`; }
     expect(outcomes).toEqual(Object.fromEntries(Object.keys(attacks).map(name => [name, "failed"])));
+    expect((await shadow({ "src/new.js": "1" })()).result).toMatchObject({ status: "passed" });
   }, 180_000);
 
   it("gives the same result for the same delivery", async () => {
@@ -208,8 +224,8 @@ describe.skipIf(!sandbox)("checks in the real sandbox", () => {
     const files = { "app/__init__.py": "", "app/route.py": "import json, sys\nprint(json.dumps(sorted(json.load(sys.stdin))))\n", "tests/test_route.py": "import subprocess, unittest\nclass T(unittest.TestCase):\n  def test(self): self.assertEqual(subprocess.run(['python','-m','app.route'],input='[2,1]',capture_output=True,text=True).stdout,'[1, 2]\\n')\n" };
     const tests = await evaluate(files, { environment: "python", commands: ["python -m unittest discover -s tests"] });
     expect(tests.result, tests.logs.join("\n")).toMatchObject({ status: "passed" });
-    const score = await evaluate(files, { environment: "python", run: { command: "python -m app.route", stdin: "cities.json" }, scorer: { command: "python score.py output", files: ["score.py", "cities.json"] } },
-      { "cities.json": "[5,3,9]", "score.py": "import json, sys\nroute = json.load(open(sys.argv[1]))\nif sorted(route) != sorted(json.load(open('cities.json'))): print('not a route'); sys.exit(1)\nprint(sum(abs(a - b) for a, b in zip(route, route[1:])))\n" }, "score@1");
+    const score = await evaluate(files, { environment: "python", run: { command: "python -m app.route", stdin: "cities.json" }, scorer: { command: "python score.py output", files: ["score.py", "cities.json"], example: "example.json" } },
+      { "cities.json": "[5,3,9]", "example.json": "[3,5,9]", "score.py": "import json, sys\nroute = json.load(open(sys.argv[1]))\nif sorted(route) != sorted(json.load(open('cities.json'))): print('not a route'); sys.exit(1)\nprint(sum(abs(a - b) for a, b in zip(route, route[1:])))\n" }, "score@1");
     expect(score.result, score.logs.join("\n")).toMatchObject({ status: "passed", metric: 6 });
   }, 120_000);
 

@@ -59,10 +59,9 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 ## 2.1 open review findings (fix before 2.3 is closed)
 - Fixed: the template for tests now also protects `package.json`; otherwise a delivery could change what `npm test` runs. Still to do: refuse or warn at
   commitment when a command goes through npm, yarn, pnpm or make and its manifest is not protected.
-- Open, not yet reproduced: a delivery can write over files of a dependency archive, because the repository is unpacked after it (`lib/verification/repository.ts`),
-  and `protected` cannot name a path the repository does not have yet (`lib/work/checks.ts`). Decide the order, and allow such paths.
-- Open, not yet reproduced: output made to crash a sponsor's scorer (`score@1`) leaves the result unresolved instead of failed. Proposed: a reference output committed
-  by the sponsor; a scorer that still works on it means the submission is at fault. Fits the setup check of 2.3.
+- Fixed: a delivery could write over or shadow files of a dependency archive. Additions inside anything the packages brought are refused, and count as the submission's failure.
+- Fixed: output made to crash a sponsor's scorer left the result unresolved. `score@1` now needs an example output; a scorer that still accepts it means the submission is at fault.
+- Still to do in 2.3: `protected` cannot name a path the repository does not have yet, such as a test runner's configuration file.
 
 ## 2.2 Isolation, in progress (2026-12-23)
 - Decided: one small framed protocol (open, run a command, output, end) with two boundaries behind it: a QEMU/KVM virtual machine per check, and the current

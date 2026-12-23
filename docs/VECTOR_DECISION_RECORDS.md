@@ -37,6 +37,7 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
   scorer away from submitted code, so a sponsor can choose the stronger check where it matters. The interface says so when a sponsor picks tests.
 - No network, ever. Packages come as committed archives, so a check gives the same result later. This costs the sponsor an extra step.
 - Exceeding a committed limit is the submission's failure. A missing image, a changed file or a broken scorer is not: the result stays unresolved.
+  When a scorer breaks, it runs again on an example output the sponsor committed, which tells a broken scorer from output that broke it.
 - A submission must not be able to turn its own failure into the platform's. The process that keeps a sandbox open runs as another user, so submitted
   code cannot end it; committed tests replace whatever a delivery puts in their place; files that do not fit count against the delivery only if it added to them.
 - Every check goes through one `Launcher` function, so isolation can change without changing what a check means.

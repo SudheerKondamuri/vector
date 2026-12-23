@@ -17,8 +17,10 @@ import { comparePaths, writeArchive } from "../work/tar.ts";
 
 /** The repository with the delivered changes applied. */
 export interface DeliveredTree { digest: string; sizeBytes: number;
-  /** Every path the delivery adds, modifies or deletes, and those of them that exist in this tree. */
-  changed: string[]; written: string[];
+  /** Every path the delivery adds, modifies or deletes. */
+  changed: string[];
+  /** Files and folders of this tree that the original one does not have. */
+  created: string[];
   /** Bytes this tree has more than the original one. */
   growth: number;
   open: () => Promise<Readable> }
@@ -41,6 +43,13 @@ export const checkNeeds = (criterion: Pick<CommittedCriterion, "method" | "confi
   const definition = adapter(criterion.method);
   return definition.check?.(definition.config(criterion.config)) ?? null;
 };
+
+/** The files and folders that `added` files bring to a tree of `original` files. */
+export function createdPaths(original: string[], added: string[]) {
+  const parents = (path: string) => path.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/"));
+  const known = new Set(original.flatMap(parents));
+  return [...new Set(added.flatMap(path => [...parents(path).filter(parent => !known.has(parent)), path]))];
+}
 
 /** `path` is `guard` or lies beneath it. */
 const within = (path: string, guard: string) => path === guard || path.startsWith(`${guard}/`);
@@ -103,7 +112,9 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
   };
   const failed = (summary: string, extra: Partial<AdapterResult> = {}): Outcome => ({ result: { status: "failed", summary, ...extra } });
 
-  const tooLarge = () => failed(`With these changes, the repository and its packages do not fit in the ${CHECK_LIMITS.workMiB} MiB of the sandbox.`, { cause: "resource-limit" });
+  const blocked = (report: { kind: "no-space" } | { kind: "refused"; path: string } | { kind: "infrastructure"; code: string; message: string }): Outcome => report.kind === "infrastructure" ? report
+    : report.kind === "refused" ? failed(`The delivery adds files at ${report.path}, which comes with the task's packages. Packages cannot be changed or added to.`)
+    : failed(`With these changes, the repository and its packages do not fit in the ${CHECK_LIMITS.workMiB} MiB of the sandbox.`, { cause: "resource-limit" });
 
   let archives: RunPlan["archives"] = [];
   if (needs.runsSubmission) {
@@ -116,7 +127,7 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
       const archive = materials.dependencies.get(name);
       if (!archive) throw new Error(`The committed archive ${name} is missing from the evaluation.`);
       return { packed: true, open: async () => Readable.from(verifiedBytes(await archive.open(), archive.sha256)) };
-    }), { replaces: tree.written, open: async () => Readable.from(verifiedTree(await tree.open(), tree.digest)) },
+    }), { refuses: tree.created, open: async () => Readable.from(verifiedTree(await tree.open(), tree.digest)) },
     ...(needs.tests.length ? [{ ...filesArchive(needs.tests.map(({ input: name, path }) => ({ path, content: input(name) }))), replaces: needs.tests.map(item => item.path) }] : [])];
   }
   const launch = async (environment: string, plan: Pick<RunPlan, "archives" | "steps" | "stopOnFailure">) => {
@@ -124,6 +135,8 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
     if (!image) return { kind: "infrastructure" as const, code: "sandbox-unavailable" as const, message: `The agreement has no image for the environment ${environment}.` };
     log(`sandbox: ${image}`);
     const report = await launcher({ image, timeoutMs: config.timeoutSeconds * 1000, ...plan });
+    // Whatever comes with the packages is the sponsor's. A file added among them could replace or shadow what the checks rely on.
+    if (report.kind === "refused") return { ...report, delivered: true as const };
     if (report.kind === "no-space") {
       // The agreement's own files fit together or do not whatever was delivered, so only a delivery that adds to them can be at fault.
       if (needs.runsSubmission && report.archive >= needs.dependencies.length && subject.tree && subject.tree.growth > 0) return { ...report, delivered: true as const };
@@ -140,7 +153,7 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
 
   if ("commands" in config) {
     const report = await launch(config.environment, { archives, stopOnFailure: true, steps: config.commands.map(command => ({ command })) });
-    if (report.kind !== "ran") return report.kind === "no-space" ? tooLarge() : report;
+    if (report.kind !== "ran") return blocked(report);
     const passed = report.steps.filter(step => step.exit === 0).length;
     const extra = { metric: passed, details: { commands: report.steps.map((step, index) => ({ command: config.commands[index], exit: step.exit })), tests: config.commands.length, passed, failed: config.commands.length - passed } };
     const limit = exceeded(report, config.timeoutSeconds);
@@ -153,7 +166,7 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
   if ("cases" in config) {
     const build = config.build ? [{ command: config.build }] : [];
     const report = await launch(config.environment, { archives, stopOnFailure: false, steps: [...build, ...config.cases.map(item => ({ command: item.command, ...(item.stdin ? { stdin: input(item.stdin) } : {}) }))] });
-    if (report.kind !== "ran") return report.kind === "no-space" ? tooLarge() : report;
+    if (report.kind !== "ran") return blocked(report);
     const limit = exceeded(report, config.timeoutSeconds);
     const total = config.cases.length;
     if (build.length && report.steps[0]?.exit !== 0) {
@@ -180,7 +193,7 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
   let output = subject.content;
   if (config.run) {
     const report = await launch(config.environment, { archives, stopOnFailure: true, steps: [{ command: config.run.command, ...(config.run.stdin ? { stdin: input(config.run.stdin) } : {}) }] });
-    if (report.kind !== "ran") return report.kind === "no-space" ? tooLarge() : report;
+    if (report.kind !== "ran") return blocked(report);
     const limit = exceeded(report, config.timeoutSeconds);
     if (limit) return failed(`The program ${limit}.`, { cause: "resource-limit" });
     const [step] = report.steps;
@@ -189,16 +202,30 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
     output = step.stdout;
   }
   if (!output) throw new Error("There is nothing to score.");
-  const report = await launch(config.scorer.environment, { stopOnFailure: true, archives: [filesArchive([...config.scorer.files.map(name => ({ path: name, content: input(name) })), { path: "output", content: output }])], steps: [{ command: config.scorer.command }] });
-  if (report.kind !== "ran") return report.kind === "no-space" ? tooLarge() : report;
-  const defect = (message: string): Outcome => ({ code: "evaluator-material", message: `The committed scorer ${message}. The submission is not at fault.` });
-  if (report.ended !== "completed") return defect(exceeded(report, config.timeoutSeconds)!);
-  const [step] = report.steps;
-  const said = readable(step.stdout).trim().split("\n").at(-1)!.trim();
-  if (step.exit === 1) return failed(`The scorer rejected the output${said ? `: ${said.slice(0, 200)}` : "."}`);
-  if (step.exit !== 0) return defect(`exited with ${step.exit}`);
-  const value = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(said) ? Number(said) : NaN;
-  if (!Number.isFinite(value)) return defect("did not print a number on its last line");
+  const scorer = (content: Buffer) => launch(config.scorer.environment, { stopOnFailure: true, archives: [filesArchive([...config.scorer.files.map(name => ({ path: name, content: input(name) })), { path: "output", content }])], steps: [{ command: config.scorer.command }] });
+  const read = (report: Extract<RunReport, { kind: "ran" }>): { value: number } | { rejected: string } | { broken: string } => {
+    if (report.ended !== "completed") return { broken: exceeded(report, config.timeoutSeconds)! };
+    const [step] = report.steps;
+    const said = readable(step.stdout).trim().split("\n").at(-1)!.trim();
+    if (step.exit === 1) return { rejected: said };
+    if (step.exit !== 0) return { broken: `exited with ${step.exit}` };
+    const value = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(said) ? Number(said) : NaN;
+    return Number.isFinite(value) ? { value } : { broken: "did not print a number on its last line" };
+  };
+  const report = await scorer(output);
+  if (report.kind !== "ran") return blocked(report);
+  const scored = read(report);
+  if ("rejected" in scored) return failed(`The scorer rejected the output${scored.rejected ? `: ${scored.rejected.slice(0, 200)}` : "."}`);
+  if ("broken" in scored) {
+    // Either the output broke the scorer, or the scorer is broken. The committed example tells which.
+    log("The scorer runs again on the committed example.");
+    const control = await scorer(input(config.scorer.example));
+    if (control.kind === "infrastructure") return control;
+    const example = control.kind === "ran" ? read(control) : { broken: "did not fit in the sandbox" };
+    if ("value" in example) return failed(`The scorer ${scored.broken} on this output. It works on the task's example output.`, report.ended === "completed" ? {} : { cause: "resource-limit" });
+    return { code: "evaluator-material", message: `The committed scorer ${scored.broken}, and it does not accept the task's own example output either. The submission is not at fault.` };
+  }
+  const { value } = scored;
   const extra = { metric: value, details: { score: value } };
   if (config.minimum !== undefined && value < config.minimum) return failed(`Scored ${value}. At least ${config.minimum} is needed.`, extra);
   if (config.maximum !== undefined && value > config.maximum) return failed(`Scored ${value}. At most ${config.maximum} is allowed.`, extra);

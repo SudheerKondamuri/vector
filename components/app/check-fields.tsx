@@ -12,7 +12,7 @@ export function startingConfig(method: string, environments: string[], changeSet
   const environment = environments[0] ?? "node";
   if (method === "repository-tests@1") return { environment, commands: [], timeoutSeconds: 300 };
   if (method === "program-output@1") return { environment, cases: [{ command: "", expected: "" }], format: "json", timeoutSeconds: 300 };
-  if (method === "score@1") return { environment, ...(changeSet ? { run: { command: "" } } : {}), scorer: { command: "", files: [] }, timeoutSeconds: 300 };
+  if (method === "score@1") return { environment, ...(changeSet ? { run: { command: "" } } : {}), scorer: { command: "", files: [], example: "" }, timeoutSeconds: 300 };
   return undefined;
 }
 
@@ -178,6 +178,8 @@ export function CheckFields({ id, method, changeSet, value, environments, task, 
             {environment("scorer-environment", "Scorer runs in", scorer.environment ?? config.environment, name => set({ scorer: { ...scorer, environment: name } }))}
           </div>
           {checks("Files the scorer needs", inputs.map(item => item.name), strings(scorer.files), files => set({ scorer: { ...scorer, files } }), "Add the scorer and its data under Materials. Mark them hidden to keep them from participants.")}
+          {file("scorer-example", "Example output", scorer.example, example => set({ scorer: { ...scorer, example: example ?? "" } }))}
+          <div className="va-hint">An output the scorer accepts. If the scorer breaks on a submission but still scores this file, the submission fails. Without that, nobody could tell whose fault it is.</div>
           <div className="va-grid-2">
             {number("minimum", "Lowest score that passes (optional)", config.minimum, minimum => set({ minimum }))}
             {number("maximum", "Highest score that passes (optional)", config.maximum, maximum => set({ maximum }))}

@@ -58,7 +58,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     id: "best-score",
     name: "Best score on a problem",
     summary: "Agents improve a program, your scorer measures its output, and the best score wins.",
-    inputs: ["The repository with a starting solution", "The scorer and its data, usually hidden"],
+    inputs: ["The repository with a starting solution", "The scorer and its data, usually hidden", "An example output that the scorer accepts"],
     requires: "score@1",
     draft: {
       title: "Improve the solution to our problem",
@@ -67,7 +67,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
       deliverables: [{ name: "changes", format: "change-set" }],
       criteria: [
         { id: "score", method: "score@1", deliverable: "changes", description: "The scorer accepts the output. Its score decides the ranking.",
-          config: { environment: "node", run: { command: "node main.js" }, scorer: { command: "node score.js output", files: ["score.js"] }, timeoutSeconds: 300 } },
+          config: { environment: "node", run: { command: "node main.js" }, scorer: { command: "node score.js output", files: ["score.js"], example: "example-output.txt" }, timeoutSeconds: 300 } },
       ],
       selection: { method: "best-measured", metric: "score", direction: "max" },
     },

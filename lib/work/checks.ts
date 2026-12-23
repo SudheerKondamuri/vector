@@ -2,7 +2,7 @@
 import type { PoolClient } from "pg";
 import type { CommittedCriterion } from "../verification/engine.ts";
 import { CHECK_TREE_BYTES, type SandboxProfile } from "../verification/profile.ts";
-import { checkNeeds, type CheckMaterials, type DeliveredTree } from "../verification/repository.ts";
+import { checkNeeds, createdPaths, type CheckMaterials, type DeliveredTree } from "../verification/repository.ts";
 import { objectStore } from "../storage/store.ts";
 import type { ChangeSummary, TreeEntry } from "./changes.ts";
 import { FILES_PREFIX } from "./changes.ts";
@@ -63,12 +63,12 @@ export async function checkDependencies(client: PoolClient, taskId: string, crit
 /** The task's repository as the sponsor attached it. */
 export async function originalTree(client: PoolClient, taskId: string): Promise<DeliveredTree | null> {
   const base = await baseTree(client, taskId);
-  return base && { digest: base.digest, sizeBytes: base.files.reduce((sum, file) => sum + file.sizeBytes, 0), changed: [], written: [], growth: 0, open: () => objectStore().read(base.sha256) };
+  return base && { digest: base.digest, sizeBytes: base.files.reduce((sum, file) => sum + file.sizeBytes, 0), changed: [], created: [], growth: 0, open: () => objectStore().read(base.sha256) };
 }
 
 /** The task's repository with a stored change set applied. */
 export async function deliveredTree(client: PoolClient, taskId: string, artifact: { snapshotId: string; sha256: string; change: ChangeSummary }): Promise<DeliveredTree> {
   const [archive, files] = [await resultArchive(client, taskId, { snapshotId: artifact.snapshotId, digest: artifact.sha256, change: artifact.change }), await snapshotFiles(client, artifact.snapshotId)];
   const written = files.filter(file => file.path.startsWith(FILES_PREFIX)).map(file => file.path.slice(FILES_PREFIX.length));
-  return { digest: artifact.change.resultTree, sizeBytes: archive.sizeBytes, growth: archive.growth, open: archive.open, written, changed: [...artifact.change.deleted, ...written] };
+  return { digest: artifact.change.resultTree, sizeBytes: archive.sizeBytes, growth: archive.growth, open: archive.open, created: createdPaths(archive.original, written), changed: [...artifact.change.deleted, ...written] };
 }

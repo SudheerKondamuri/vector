@@ -18,10 +18,13 @@ export interface RunPlan {
   timeoutMs: number;
   /**
    * Tar archives unpacked in order into the working directory, so a later one replaces files of an earlier one. A stream that
-   * ends with an error fails the run before any command starts. Whatever stands where one of the `replaces` paths belongs, such
-   * as a folder in place of a file, is removed first, so no archive can keep a later one from being unpacked.
+   * ends with an error fails the run before any command starts.
    */
-  archives: { open: () => Promise<Readable>; packed?: boolean; replaces?: string[] }[];
+  archives: { open: () => Promise<Readable>; packed?: boolean;
+    /** Whatever stands where one of these paths belongs, such as a folder in place of a file, is removed first. */
+    replaces?: string[];
+    /** The run ends here if an earlier archive brought one of these paths. */
+    refuses?: string[] }[];
   steps: PlanStep[];
   /** Stop after the first command that does not exit with 0. */
   stopOnFailure: boolean;
@@ -31,6 +34,8 @@ export type RunReport =
   | { kind: "ran"; ended: "completed" | "time-limit" | "memory-limit"; steps: StepReport[] }
   /** The files do not fit. `archive` is the position of the one that did not. */
   | { kind: "no-space"; archive: number }
+  /** An earlier archive brought this path, and a later one refuses it. */
+  | { kind: "refused"; path: string }
   | { kind: "infrastructure"; code: "sandbox-unavailable" | "sandbox-failed" | "sandbox-timeout" | "input-integrity"; message: string };
 export type Launcher = (plan: RunPlan) => Promise<RunReport>;
 
@@ -41,6 +46,9 @@ export const WORKSPACE = "/work/repository";
 const [KEEP_USER, RUN_USER] = ["65533:65533", "65534:65534"];
 /** Reads paths, and removes a folder standing at one or anything but a folder standing above one. */
 const CLEAR = `while IFS= read -r p; do p="./$p"; if [ -d "$p" ] && [ ! -L "$p" ]; then rm -rf "$p"; fi; d="\${p%/*}"; while [ "$d" != . ]; do if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then rm -f "$d"; fi; d="\${d%/*}"; done; done`;
+
+/** Reads paths and prints the first one that exists. It reads to the end, so its input is never cut off. */
+const FIND = `found=; while IFS= read -r p; do if [ -z "$found" ] && { [ -e "./$p" ] || [ -L "./$p" ]; }; then found="$p"; fi; done; printf %s "$found"`;
 
 /** The boundary of every check. Commands may write and execute only in two memory-backed directories. */
 export const CHECK_FLAGS = ["--pull=never", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", `--pids-limit=${CHECK_LIMITS.pids}`,
@@ -108,13 +116,19 @@ export const dockerLauncher: Launcher = async plan => {
     const loading = AbortSignal.timeout(180_000);
     const made = await inside(["mkdir", "-p", WORKSPACE, "/tmp/home"], { signal: loading });
     if (made.code !== 0) return infrastructure("sandbox-failed", `The sandbox could not be prepared: ${readable(made.stderr).trim().slice(0, 300)}`);
-    for (const [archive, { open, packed, replaces }] of plan.archives.entries()) {
+    for (const [archive, { open, packed, replaces, refuses }] of plan.archives.entries()) {
       let loaded: Output;
       // A compressed archive must be a file for tar to recognise how it was compressed.
       // Packages may come with read-only folders, which must not stop the repository from being unpacked over them.
       const unpack = packed ? `cat > /work/archive && tar -xf /work/archive -C ${WORKSPACE} && rm /work/archive && chmod -R u+rwX ${WORKSPACE}` : `exec tar -xf - -C ${WORKSPACE}`;
+      const lines = (paths: string[]) => Readable.from([Buffer.from(`${paths.join("\n")}\n`)]);
+      if (refuses?.length && archive) {
+        const found = await inside(["sh", "-c", FIND], { input: lines(refuses), signal: loading }, ["-w", WORKSPACE]);
+        if (found.code !== 0) return infrastructure("sandbox-failed", `The files could not be compared in the sandbox: ${readable(found.stderr).trim().slice(0, 300)}`);
+        if (found.stdout.length) return { kind: "refused", path: readable(found.stdout) };
+      }
       if (replaces?.length && archive) {
-        const cleared = await inside(["sh", "-c", CLEAR], { input: Readable.from([Buffer.from(`${replaces.join("\n")}\n`)]), signal: loading }, ["-w", WORKSPACE]);
+        const cleared = await inside(["sh", "-c", CLEAR], { input: lines(replaces), signal: loading }, ["-w", WORKSPACE]);
         if (cleared.code !== 0) return infrastructure("sandbox-failed", `The files could not be prepared in the sandbox: ${readable(cleared.stderr).trim().slice(0, 300)}`);
       }
       try { loaded = await inside(["sh", "-c", unpack], { input: await open(), signal: loading }); }

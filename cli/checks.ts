@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { Launcher } from "../lib/verification/launcher.ts";
-import { checkNeeds, evaluateCheck, protectedChanges, type CheckMaterials, type DeliveredTree } from "../lib/verification/repository.ts";
+import { checkNeeds, createdPaths, evaluateCheck, protectedChanges, type CheckMaterials, type DeliveredTree } from "../lib/verification/repository.ts";
 import type { CriterionResult } from "../lib/verification/engine.ts";
 import { applyChange, CHANGE_FILE, FILES_PREFIX, parseChangeDocument, type ChangedFile, type TreeEntry } from "../lib/work/changes.ts";
 import { readSnapshot, treeDigest } from "../lib/work/snapshot.ts";
@@ -36,12 +36,12 @@ export function protectedProblems(manifest: CheckManifest, changes: ChangedFile[
   return touched.length ? [`These files are protected by the agreement, and changing them fails the checks: ${touched.slice(0, 10).join(", ")}.`] : [];
 }
 
-const effect = (changes: ChangedFile[]) => ({ changed: changes.map(item => item.path), written: changes.filter(item => item.after).map(item => item.path),
+const effect = (original: string[], changes: ChangedFile[]) => ({ changed: changes.map(item => item.path), created: createdPaths(original, changes.filter(item => item.after).map(item => item.path)),
   growth: changes.reduce((sum, item) => sum + (item.after?.sizeBytes ?? 0) - (item.before?.sizeBytes ?? 0), 0) });
 
 /** The repository as it would be delivered. */
-export async function sourceTree(tree: SourceTree, entries: TreeEntry[], changes: ChangedFile[]): Promise<DeliveredTree> {
-  return { digest: treeDigest(entries), sizeBytes: entries.reduce((sum, file) => sum + file.sizeBytes, 0), ...effect(changes), open: async () => Readable.from(writeArchive(tree.files, file => file.content())) };
+export async function sourceTree(tree: SourceTree, original: string[], entries: TreeEntry[], changes: ChangedFile[]): Promise<DeliveredTree> {
+  return { digest: treeDigest(entries), sizeBytes: entries.reduce((sum, file) => sum + file.sizeBytes, 0), ...effect(original, changes), open: async () => Readable.from(writeArchive(tree.files, file => file.content())) };
 }
 
 /** The delivered repository, rebuilt from the two archives anyone who may see the submission can download. */
@@ -56,7 +56,7 @@ export async function archivedTree(base: string, changes: string, expected: { tr
     const { tree, changes: list } = applyChange(original.files, original.treeDigest, parseChangeDocument(Buffer.concat(parts).toString("utf8")), delivered.files);
     const [old, next] = [new Map(original.files.map(file => [file.path, file])), new Map(delivered.files.map(file => [file.path, file]))];
     const content = (file: TreeFile) => { const change = next.get(FILES_PREFIX + file.path); return change ? slice(changes, change) : slice(base, old.get(file.path)!); };
-    return { digest: treeDigest(tree), sizeBytes: tree.reduce((sum, file) => sum + file.sizeBytes, 0), ...effect(list), open: async () => Readable.from(writeArchive(orderedTree(tree), content)) };
+    return { digest: treeDigest(tree), sizeBytes: tree.reduce((sum, file) => sum + file.sizeBytes, 0), ...effect(original.files.map(file => file.path), list), open: async () => Readable.from(writeArchive(orderedTree(tree), content)) };
   } catch (error) {
     if (error instanceof CliError) throw error;
     throw new CliError("invalid_file", `The archives could not be read: ${(error as Error).message}`);

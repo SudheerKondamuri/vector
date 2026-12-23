@@ -251,7 +251,7 @@ async function check(context: WorkContext, args: string[]) {
   const people = manifest.criteria.filter(item => item.method === "sponsor-review@1" && isLarge(manifest.deliverables.find(entry => entry.name === item.deliverable)?.format ?? "")).map(item => item.id);
   const inline = manifest.criteria.some(item => !people.includes(item.id) && !running.includes(item.id));
   const ran = running.length && flags.has("--run") && !problems.length
-    ? await runChecks(directory, manifest, change && await sourceTree(change.tree, await treeEntries(change.tree), change.changes), await context.launcher()) : null;
+    ? await runChecks(directory, manifest, change && await sourceTree(change.tree, (await baseOf(directory, state)).map(file => file.path), await treeEntries(change.tree), change.changes), await context.launcher()) : null;
   const failing = ran?.results.filter(item => item.status !== "passed") ?? [];
   // A sandbox that cannot run says nothing about the work.
   const broken = failing.find(item => item.status === "execution-error");
