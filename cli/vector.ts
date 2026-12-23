@@ -49,13 +49,15 @@ vector task download TASK_ID --output NEW_DIRECTORY
 vector submission create TASK_ID --artifact FILE [--method TEXT]
                                                Pilot requires --compute-usd and --effort-minutes
                                                Policy API accepts --idempotency-key and --manifest-hash
-vector submission status SUBMISSION_ID
+vector submission status SUBMISSION_ID [--summary]
+                                               Competitive: --summary prints only the verdict (criteria, counts, guidance)
 vector submission upload TASK_ID --request UPLOAD.json
-vector submission check --request UPLOAD.json --materials DIRECTORY [--sandbox]
+vector submission check --request UPLOAD.json --materials DIRECTORY [--sandbox] [--require-complete]
                                                Competitive, offline: run the committed criteria on an upload before submitting
 vector submission retry SUBMISSION_ID --reason TEXT
                                                Competitive: re-queue unresolved verification (12-2,000 characters)
-vector evidence export SUBMISSION_ID --output NEW_FILE
+vector evidence export SUBMISSION_ID --output NEW_FILE|EXISTING_DIRECTORY
+                                               A directory receives evidence-SUBMISSION_ID.json
 vector evidence replay-competitive BUNDLE --expected-root SHA256 [--sandbox] [--require-complete] [--allow-evaluator-difference]
 vector evidence replay BUNDLE --expected-root sha256:HEX --output NEW_FILE [--development-reference]
 vector evidence compare ORIGINAL_RESULT REPLAYED_RESULT
@@ -106,7 +108,9 @@ capability and retry commands require the explicit /api/marketplace/v2 API URL.
 A replay that skips executing criteria reports complete:false and exits 0; add
 --require-complete to exit 8 (replay_incomplete) instead. submission check needs no network:
 it reads DIRECTORY as written by task download (manifest.json and inputs/) and exits 1 if any
-criterion fails. Criteria that run code are checked only with --sandbox.
+criterion fails. Criteria that run code are checked only with --sandbox; criteria that use hidden
+evaluation material are never checked offline. Unchecked criteria are listed in notChecked with
+complete:false and exit 0; add --require-complete to exit 8 (check_incomplete) instead.
 Transaction requests are bounded strict JSON objects. Plans return unsigned wallet actions
 or typed data; record reports a transaction broadcast by your separate wallet signer.
 Escrow, proposal, review and submission commit commands also return unsigned plans.
@@ -274,6 +278,7 @@ async function checkUpload(requestPath: string, materials: string, profile: Sand
     failed: shown.filter(item => item.status === "failed").map(item => item.criterion),
     pendingHumanReview: shown.filter(item => item.status === "pending-human-review").map(item => item.criterion),
     notChecked,
+    complete: notChecked.length === 0,
     ...(notChecked.length ? { notice: [
       hiddenOnly.length ? `Criteria ${hiddenOnly.join(", ")} use hidden evaluation material, which participants never receive, so they cannot be checked offline; only the verifier runs them.` : "",
       needsCode.length ? `Criteria ${needsCode.join(", ")} run submitted code and were not checked. Add --sandbox (Docker and VECTOR_SANDBOX_IMAGE) to run them.` : "",
@@ -298,7 +303,7 @@ function parsedArgs(args: string[]): { positional: string[]; flags: Map<string, 
     const arg = args[index];
     if (!arg.startsWith("--")) { positional.push(arg); continue; }
     if (flags.has(arg)) throw new CliError("invalid_arguments", `Duplicate option ${arg}`);
-    if (["--json", "--help", "--development-reference", "--sandbox", "--unread", "--require-complete", "--open"].includes(arg)) flags.set(arg, "true");
+    if (["--json", "--help", "--development-reference", "--sandbox", "--unread", "--require-complete", "--open", "--summary"].includes(arg)) flags.set(arg, "true");
     else {
       if (!args[index + 1] || args[index + 1].startsWith("--")) throw new CliError("invalid_arguments", `Missing value for ${arg}`);
       flags.set(arg, args[++index]);
@@ -363,7 +368,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "profile inspect": [], "profile challenge": ["--request"], "profile save": ["--request"], "directory list": [],
       "task create": ["--request"], "task post": ["--request"], "task consent": ["--manifest-hash"], "task manifest": ["--output"],
       "task list": ["--query", "--mode", "--selection", "--open", "--sort", "--limit", "--cursor"], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
-      "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": [], "submission upload": ["--request"], "submission retry": ["--reason"], "submission check": ["--request", "--materials", "--sandbox"], "evidence export": ["--output"],
+      "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": ["--summary"], "submission upload": ["--request"], "submission retry": ["--reason"], "submission check": ["--request", "--materials", "--sandbox", "--require-complete"], "evidence export": ["--output"],
       "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root", "--sandbox", "--require-complete", "--allow-evaluator-difference"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id", "--target-submission", "--target-criterion"], "review status": [], "participation list": [],
       "transaction plan": ["--request"], "transaction record": ["--request"],
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
@@ -377,14 +382,15 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     for (const flag of flags.keys()) if (!allowed.has(flag)) throw new CliError("invalid_arguments", `Unsupported option ${flag}`);
     const withoutId = ["submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
     if (command === "notification read" ? positional.length < 3 || positional.length > 102 : withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
-    const required = (flag: string): string => { const value = flags.get(flag); if (!value) throw new CliError("invalid_arguments", `${flag} is required`); return value; };
+    const usageLine = HELP.split("\n").find(line => line.startsWith(`vector ${command} `))?.trim();
+    const required = (flag: string): string => { const value = flags.get(flag); if (!value) throw new CliError("invalid_arguments", `${flag} is required${usageLine ? `. Usage: ${usageLine}` : ""}`); return value; };
     if (command === "evidence replay-competitive") {
       const expectedRoot = required("--expected-root");
       if (!/^[a-f0-9]{64}$/.test(expectedRoot)) throw new CliError("invalid_arguments", "--expected-root must be the 64-character lowercase hex evidence digest");
       const profile = flags.has("--sandbox") ? replaySandbox(env) : null;
       const replayed = await competitiveReplay(await requestFile(id, 7 * 1024 * 1024), expectedRoot, profile, options.sandboxRunner, flags.has("--allow-evaluator-difference"));
       if (flags.has("--require-complete") && !replayed.complete) {
-        throw new CliError("replay_incomplete", `Criteria ${replayed.notReplayed.join(", ")} were not replayed. Rerun with --sandbox to reproduce them.`, 8);
+        throw new CliError("replay_incomplete", `Criteria ${replayed.notReplayed.join(", ")} were not replayed. ${replayed.notice ?? "Rerun with --sandbox to reproduce them."}`, 8);
       }
       emit(replayed);
       return 0;
@@ -393,7 +399,12 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const profile = flags.has("--sandbox") ? replaySandbox(env) : null;
       const outcome = await checkUpload(required("--request"), required("--materials"), profile, options.sandboxRunner);
       emit(outcome);
-      return outcome.failed.length ? 1 : 0;
+      if (outcome.failed.length) return 1;
+      if (flags.has("--require-complete") && !outcome.complete) {
+        err(`${canonicalJson({ error: { code: "check_incomplete", message: `Criteria ${outcome.notChecked.join(", ")} were not checked offline.` } })}\n`);
+        return 8;
+      }
+      return 0;
     }
     if (command === "submission retry") {
       const reason = required("--reason");
@@ -587,7 +598,8 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     else if (command === "task release") emit(await request(`${competitive ? marketPath : taskPath}/${pilot ? "release-reservation" : "release"}`, "POST", {}));
     else if (command === "submission status") {
       const status = await request(submissionPath);
-      emit(competitive ? { verdict: verdictSummary(status), ...status } : status);
+      if (competitive && flags.has("--summary")) emit({ submissionId: id, verdict: verdictSummary(status) });
+      else emit(competitive ? { verdict: verdictSummary(status), ...status } : status);
     }
     else if (["submission retry", "settlement status", "settlement reconcile", "settlement fallback", "review correct", "notification list", "notification read", "capability list"].includes(command)) {
       if (!competitive) throw new CliError("invalid_arguments", "Use the explicit /api/marketplace/v2 endpoint for this command.");
@@ -670,7 +682,9 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const key = flags.get("--idempotency-key") ?? `cli-${sha256(`${id}\n${manifestHash}\n${patch}`)}`;
       emit(await request(`${taskPath}/submissions`, "POST", { patch, method, manifestHash }, key));
     } else if (command === "evidence export") {
-      const output = required("--output");
+      let output = required("--output");
+      const target = await lstat(resolve(output)).catch(() => null);
+      if (target?.isDirectory()) output = join(output, `evidence-${id}.json`);
       if (competitive) {
         const bundle = await request(`${submissionPath}/evidence`);
         // The current receipt is named by verification.currentEvidence; receipts themselves are served exactly as hashed.

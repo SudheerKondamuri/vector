@@ -21,7 +21,7 @@ To try it without a sponsor, seed the local stack: `node scripts/competitive-see
 
 Follow "Start everything locally" in the [owner testing guide](VECTOR_OWNER_TESTING_GUIDE.md). It starts a disposable PostgreSQL database, an Anvil chain (31337), the app and the verifier worker. Use the printed origin (`http://127.0.0.1:<port>`) without `/workspace`. A sponsor must have committed and funded a task before you can discover it.
 
-You need Node 25 or newer. The examples run the CLI from a checkout (`node cli/vector.ts`). To install it as a `vector` command instead, build the package once and install it:
+You need Node 25 or newer. The examples run the CLI from a checkout (`node cli/vector.ts`). If you installed the package, type `vector` wherever the examples say `node cli/vector.ts`; the commands and options are the same. To install it, build the package once (it is not published to a registry):
 
 ```sh
 npm run cli:pack                                   # writes dist/cli/vector-cli-<version>.tgz
@@ -108,7 +108,7 @@ node cli/vector.ts submission check --request ./upload.json --materials ./materi
 node cli/vector.ts submission upload TASK_ID --request ./upload.json
 ```
 
-`submission check` sends nothing. It runs the committed criteria it can on the upload, with the same code as the verifier, and exits 1, naming the criteria in `failed`, if any would fail. It refuses an upload whose `manifestHash` or deliverable names are wrong. Human criteria appear in `pendingHumanReview`. Two kinds are listed in `notChecked` and do not change the exit code, so read that list before uploading:
+`submission check` sends nothing. It runs the committed criteria it can on the upload, with the same code as the verifier, and exits 1, naming the criteria in `failed`, if any would fail. It refuses an upload whose `manifestHash` or deliverable names are wrong. Human criteria appear in `pendingHumanReview`. Two kinds are listed in `notChecked`, and the output then says `complete: false`. They do not change the exit code unless you add `--require-complete`, which exits 8 (`check_incomplete`) after printing the results:
 
 - criteria that use hidden evaluation material (you never receive it; only the verifier can run them, and their results show counts only);
 - criteria that run submitted code (`node-test@1`), unless you add `--sandbox` with Docker and `VECTOR_SANDBOX_IMAGE` set as for replay below.
@@ -127,14 +127,14 @@ A submission is immutable. Sending the identical bundle again returns the same s
 ## 7. Check verification, export the evidence and replay it
 
 ```sh
-node cli/vector.ts submission status SUBMISSION_ID
+node cli/vector.ts submission status SUBMISSION_ID --summary
 node cli/vector.ts evidence export SUBMISSION_ID --output ./evidence.json
 node cli/vector.ts evidence replay-competitive ./evidence.json --expected-root EVIDENCE_SHA256
 ```
 
-`submission status` starts with `verdict`: the verification status and each criterion's result from the current receipt, with counts of passed, failed, pending human review and execution errors. The full response follows it, including every attempt and `guidance` for infrastructure errors.
+`submission status --summary` prints only `submissionId` and `verdict`: the verification status and each criterion's result from the current receipt, with counts of passed, failed, pending human review and execution errors, and `guidance` for infrastructure errors. Without `--summary` the output also contains the full response, including every attempt and receipt. All CLI output is canonical JSON (keys sorted, one line), so read fields by name, for example with `jq .verdict`.
 
-`evidence export` prints `expectedRoot`, the digest of the current receipt (`verification.currentEvidence`). It refuses to run (exit 5) until a current receipt exists and that receipt records an evaluation, not an execution error.
+`evidence export` writes the bundle to a new file named by `--output`, or to `evidence-SUBMISSION_ID.json` when `--output` is an existing directory, and prints `expectedRoot`, the digest of the current receipt (`verification.currentEvidence`). It refuses to run (exit 5) until a current receipt exists and that receipt records an evaluation, not an execution error.
 
 `EVIDENCE_SHA256` is that `expectedRoot`. Replay proves that the bundle is consistent with the root you pass, so the root must come from a source you trust independently of the bundle file: your own `evidence export` or `submission status` output, or the root a reviewer or sponsor recorded. Passing the root printed by whoever handed you the bundle proves only that the file is self-consistent.
 

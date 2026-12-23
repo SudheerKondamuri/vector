@@ -223,6 +223,19 @@ describe("competitive API commands", () => {
     expect(replay.output()).toMatchObject({ evidenceHash, complete: true });
   });
 
+  it("exports into an existing directory under a predictable name, and names the usage when --output is missing", async () => {
+    const data = await setup(); const { bundle, evidenceHash } = pureBundle();
+    const served = { ...bundle, submission: { id: submissionId }, verification: { status: "complete", currentEvidence: evidenceHash } };
+    expect(await runCli(["evidence", "export", submissionId, "--output", data.directory], { ...data.options, fetch: ok(served) })).toBe(0);
+    const written = join(data.directory, `evidence-${submissionId}.json`);
+    expect(data.output()).toMatchObject({ output: written, expectedRoot: evidenceHash });
+    expect((await stat(written)).isFile()).toBe(true);
+    const missing = await setup(); const unused = ok({});
+    expect(await runCli(["evidence", "export", submissionId], { ...missing.options, fetch: unused })).toBe(2);
+    expect(missing.failure().error.message).toMatch(/--output is required\. Usage: vector evidence export SUBMISSION_ID --output NEW_FILE\|EXISTING_DIRECTORY/);
+    expect(unused).not.toHaveBeenCalled();
+  });
+
   it("refuses to export before a current receipt exists", async () => {
     const data = await setup(); const { bundle } = pureBundle();
     const fetcher = ok({ ...bundle, verification: { status: "running", currentEvidence: null } });
@@ -257,6 +270,10 @@ describe("competitive API commands", () => {
       criteria: [{ criterion: "shape", status: "passed", summary: "ok" }, { criterion: "revenue", status: "failed", summary: "Measured sum = 1 outside the committed bounds." },
         { criterion: "review", status: "pending-human-review" }] });
     expect(data.output().receipts).toHaveLength(2);
+    const brief = await setup();
+    expect(await runCli(["submission", "status", submissionId, "--summary"], { ...brief.options, fetch: ok(status) })).toBe(0);
+    expect(Object.keys(brief.output())).toEqual(["submissionId", "verdict"]);
+    expect(brief.output()).toMatchObject({ submissionId, verdict: { passed: 1, failed: 1, pendingHumanReview: 1 } });
   });
 
   it("files each competitive challenge kind against the submission's task", async () => {
@@ -327,7 +344,7 @@ describe("competitive API commands", () => {
       const fetcher = vi.fn();
       expect(await runCli(await materials(data.directory, [{ name: "data.json", text: "[1,2]" }, { name: "fix.patch", text: good }]), { ...data.options, fetch: fetcher })).toBe(0);
       expect(fetcher).not.toHaveBeenCalled();
-      expect(data.output()).toMatchObject({ failed: [], pendingHumanReview: ["review"], notChecked: [] });
+      expect(data.output()).toMatchObject({ failed: [], pendingHumanReview: ["review"], notChecked: [], complete: true });
       expect(data.output().results.map((item: { criterion: string; status: string }) => `${item.criterion}:${item.status}`)).toEqual(["rows:passed", "applies:passed", "review:pending-human-review"]);
     });
 
@@ -343,9 +360,13 @@ describe("competitive API commands", () => {
       await writeFile(join(data.directory, "upload.json"), JSON.stringify({ manifestHash: sha256(text), artifacts: [{ name: "data.json", base64: Buffer.from("[1,2]").toString("base64") }] }));
       expect(await runCli(["submission", "check", "--request", join(data.directory, "upload.json"), "--materials", join(data.directory, "hidden")], data.options)).toBe(0);
       const output = data.output();
-      expect(output).toMatchObject({ failed: [], notChecked: ["match"] });
+      expect(output).toMatchObject({ failed: [], notChecked: ["match"], complete: false });
       expect(output.notice).toMatch(/match use hidden evaluation material/);
       expect(output.notice).not.toMatch(/run submitted code|--sandbox/);
+      const strict = await setup();
+      expect(await runCli(["submission", "check", "--request", join(data.directory, "upload.json"), "--materials", join(data.directory, "hidden"), "--require-complete"], strict.options)).toBe(8);
+      expect(strict.output()).toMatchObject({ complete: false, notChecked: ["match"] });
+      expect(strict.failure().error.code).toBe("check_incomplete");
     });
 
     it("exits 1 and names the failing criterion when a deliverable would fail", async () => {
