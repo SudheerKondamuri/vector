@@ -8,7 +8,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { CHANGE_FILE, changeDocument, compareTrees, FILES_PREFIX, type ChangedFile, type TreeEntry } from "../lib/work/changes.ts";
-import { MAX_TREE_FILES, orderedTree, pathProblem, writeArchive, type TreeFile } from "../lib/work/tar.ts";
+import { MAX_TREE_FILES, orderedTree, pathProblem, writeArchive, type FileMode, type TreeFile } from "../lib/work/tar.ts";
 import { CliError } from "./errors.ts";
 
 const run = promisify(execFile);
@@ -117,6 +117,30 @@ export async function workingTree(directory: string): Promise<SourceTree> {
   return { files: files.length ? checked(files) : [], omitted, pointers: [], close: () => undefined };
 }
 
+/** Runs a Git command that reads its input from a stream, optionally with an index of its own. */
+function gitInput(directory: string, args: string[], input: AsyncIterable<Uint8Array>, index?: string): Promise<string> {
+  return new Promise((done, fail) => {
+    const child = spawn("git", ["-C", directory, ...args], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(index ? { GIT_INDEX_FILE: index } : {}) } });
+    let [output, problem] = ["", ""];
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { problem = `${problem}${chunk}`.slice(0, 300); });
+    child.on("error", () => fail(new CliError("git_unavailable", "This command needs Git. Install it and try again.")));
+    child.on("close", code => { if (code === 0) done(output.trim()); else fail(new CliError("git_failed", `git ${args[0]} failed: ${problem.trim().split("\n")[0] || "unknown error"}`)); });
+    // Git's own exit status says why it stopped reading.
+    pipeline(Readable.from(input), child.stdin).catch(error => { if ((error as NodeJS.ErrnoException).code !== "EPIPE") { child.kill(); fail(error as Error); } });
+  });
+}
+
+/** Writes a commit whose parent is `commit` with these paths changed or deleted. The working tree, index and branches stay as they are. */
+export async function commitChanges(directory: string, commit: string, index: string, changes: { path: string; mode: FileMode; content: () => AsyncIterable<Uint8Array> }[], deleted: string[], message: string) {
+  await gitInput(directory, ["read-tree", commit], Readable.from([]), index);
+  const records = deleted.map(path => `0 ${"0".repeat(40)}\t${path}\0`);
+  for (const { path, mode, content } of changes) records.push(`100${mode} ${await gitInput(directory, ["hash-object", "-w", "--stdin"], content())}\t${path}\0`);
+  await gitInput(directory, ["update-index", "-z", "--index-info"], Readable.from(records.map(record => Buffer.from(record))), index);
+  const tree = await gitInput(directory, ["write-tree"], Readable.from([]), index);
+  return gitInput(directory, ["commit-tree", tree, "-p", commit, "-m", message], Readable.from([]));
+}
+
 async function digest(content: AsyncIterable<Uint8Array>) {
   const hash = createHash("sha256");
   for await (const chunk of content) hash.update(chunk);
@@ -125,9 +149,13 @@ async function digest(content: AsyncIterable<Uint8Array>) {
 
 /** Everything a tree changes compared with its base. */
 export async function changesFrom(base: TreeEntry[], tree: SourceTree): Promise<ChangedFile[]> {
-  const after: TreeEntry[] = [];
-  for (const { path, mode, sizeBytes, content } of tree.files) after.push({ path, mode, sizeBytes, sha256: await digest(content()) });
-  return compareTrees(base, after);
+  return compareTrees(base, await treeEntries(tree));
+}
+
+export async function treeEntries(tree: SourceTree) {
+  const list: TreeEntry[] = [];
+  for (const { path, mode, sizeBytes, content } of tree.files) list.push({ path, mode, sizeBytes, sha256: await digest(content()) });
+  return list;
 }
 
 /** Writes an archive to a new private file and measures it. */

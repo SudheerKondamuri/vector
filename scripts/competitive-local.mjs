@@ -125,6 +125,8 @@ try {
     if (mode === "--browser-check") {
       const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
       await verifyBrowser({ ...context, ...verified, password });
+      const { verifyWork } = await import("../tests/support/competitive-work.mjs");
+      await verifyWork(context);
     }
   } else {
     const access = { origin, rpcUrl, chainId: 31337, tokenAddress, contractAddress,

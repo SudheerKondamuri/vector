@@ -220,7 +220,7 @@ export function splitCriteriaByVerificationType(
   return { automated, human };
 }
 
-export function validateDraftReadiness(draft: AgreementDraft): { ready: boolean; issues: string[] } {
+export function validateDraftReadiness(draft: AgreementDraft, hasRepository = false): { ready: boolean; issues: string[] } {
   const issues: string[] = [];
   if (!draft.title?.trim() || draft.title.trim().length < 4) issues.push("Add a clear task title (at least 4 characters).");
   if (!draft.objective?.trim() || draft.objective.trim().length < 10) issues.push("Describe the objective clearly.");
@@ -238,6 +238,11 @@ export function validateDraftReadiness(draft: AgreementDraft): { ready: boolean;
       issues.push(`Criterion "${criterion.id || "unnamed"}" references unknown deliverable "${criterion.deliverable}".`);
     }
   }
+  for (const { name } of draft.deliverables ?? []) {
+    if (name.trim() && !(draft.criteria ?? []).some(criterion => criterion.deliverable === name)) issues.push(`Say how "${name}" is checked: no criterion covers it.`);
+  }
+  if (draft.deliverables?.some(item => item.format === "change-set") && !hasRepository) issues.push("Attach the repository that participants should change, under Materials.");
+  if (draft.work?.access === "participants" && !draft.work.summary?.trim()) issues.push("Describe the materials for people who have not reserved a slot, or let everyone read them.");
   if (!draft.selection?.method) issues.push("Choose a winner selection method.");
   if (draft.selection?.method === "best-measured" && !draft.selection.metric?.trim()) {
     issues.push("Best-measured selection requires a metric name.");

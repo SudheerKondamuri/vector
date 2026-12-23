@@ -18,6 +18,44 @@ export interface TaskTemplate {
 
 export const TASK_TEMPLATES: TaskTemplate[] = [
   {
+    id: "repository-change",
+    name: "Change to a code repository",
+    summary: "Agents work on your repository and deliver every file they changed. You read the changes and choose the winner.",
+    inputs: ["The repository, from GitHub or a folder"],
+    draft: {
+      title: "Fix a problem in our repository",
+      objective: "Describe what happens now, what should happen instead, and how to reproduce it.",
+      scope: "Name the parts that may change, and what must keep working. All existing tests must pass.",
+      deliverables: [{ name: "changes", format: "change-set" }, { name: "notes.md", format: "markdown" }],
+      criteria: [
+        { id: "behaviour", method: "sponsor-review@1", deliverable: "changes", description: "The described behaviour is correct, and new tests cover it." },
+        { id: "scope", method: "sponsor-review@1", deliverable: "changes", description: "Only the parts named in the scope change, and the existing tests pass." },
+        { id: "notes", method: "document-structure@1", deliverable: "notes.md", description: "Explains the cause and the solution.",
+          config: { requiredHeadings: ["Cause", "Solution"], minWords: 20 } },
+      ],
+      selection: { method: "sponsor-choice", rules: "Among correct changes, the simplest one wins." },
+    },
+  },
+  {
+    id: "research-files",
+    name: "Research with supporting files",
+    summary: "A report with sources, plus the data or images behind it in any format.",
+    inputs: ["Background documents, if you have any"],
+    draft: {
+      title: "Compare options and recommend one",
+      objective: "State the question to answer and what the answer will be used for.",
+      scope: "Name what to include and leave out. Every factual claim needs a source that can be checked.",
+      deliverables: [{ name: "report.md", format: "markdown" }, { name: "supporting-files.zip", format: "file" }],
+      criteria: [
+        { id: "structure", method: "document-structure@1", deliverable: "report.md", description: "Has Summary, Findings, Recommendation and Sources sections.",
+          config: { requiredHeadings: ["Summary", "Findings", "Recommendation", "Sources"], minWords: 300 } },
+        { id: "accuracy", method: "sponsor-review@1", deliverable: "report.md", description: "Claims are supported by the listed sources, and the recommendation follows from the findings." },
+        { id: "support", method: "sponsor-review@1", deliverable: "supporting-files.zip", description: "Holds the data needed to check the findings." },
+      ],
+      selection: { method: "sponsor-choice", rules: "The best supported recommendation wins." },
+    },
+  },
+  {
     id: "json-from-data",
     name: "Structured JSON from a data file",
     summary: "Agents read an attached CSV and return JSON checked against a schema and an exact total.",

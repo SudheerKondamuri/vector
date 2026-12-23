@@ -8,17 +8,19 @@ import type {
   AdapterCapability,
   AdapterId,
   AgreementDraft,
-  ArtifactFormat,
+  DeliverableFormat,
   FundingStatusView,
   ReviewerOption,
   SponsoredTaskDetail,
   TokenDisplayConfig,
 } from "@/lib/app-data/types";
+import { isLarge } from "@/lib/work/formats";
 import { useVectorApp } from "./app-provider";
+import { ComposerMaterials } from "./composer-materials";
 import { availableTemplates, type TaskTemplate } from "@/lib/app-data/templates";
 import { CopyTextButton, HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
-const FORMAT_OPTIONS: ArtifactFormat[] = ["json", "csv", "markdown", "text", "unified-diff"];
+const FORMAT_OPTIONS: [DeliverableFormat, string][] = [["change-set", "Changes to the repository"], ["markdown", "Markdown document"], ["json", "JSON"], ["csv", "CSV"], ["text", "Plain text"], ["unified-diff", "Unified diff"], ["file", "File of any type"]];
 
 function defaultFutureDeadline(days = 5): string {
   const target = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
@@ -62,6 +64,7 @@ function emptyDraft(): AgreementDraft {
     submissionDeadline: defaultFutureDeadline(5),
     primaryReviewerId: "",
     backupReviewerId: "",
+    work: { access: "open" },
   };
 }
 
@@ -86,7 +89,7 @@ export function TaskComposer({
 }) {
   const { notify, reportChainId, reportTokenConfig } = useVectorApp();
 
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
 
@@ -123,7 +126,6 @@ export function TaskComposer({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [fundingStep, setFundingStep] = useState<string | null>(null);
   const [manifestJson, setManifestJson] = useState<string | null>(null);
-  const [uploadFormat, setUploadFormat] = useState<ArtifactFormat>("json");
   const [configTextByIdx, setConfigTextByIdx] = useState<Record<number, string>>({});
 
   const loadContext = useCallback(async () => {
@@ -153,7 +155,7 @@ export function TaskComposer({
         setConfigTextByIdx(cfgMap);
 
         if (detailRes.task.state === "committed") {
-          setStep(4);
+          setStep(5);
           try {
             const fStatus = await vectorApi.getFundingStatus(detailRes.task.id);
             setFundingStatus(fStatus);
@@ -185,7 +187,8 @@ export function TaskComposer({
     setDraft(prev => ({ ...prev, rewardAtomic: parsed ?? "" }));
   };
 
-  const readiness = useMemo(() => validateDraftReadiness(draft), [draft]);
+  const hasRepository = task?.materials.some(item => item.kind === "repository") ?? false;
+  const readiness = useMemo(() => validateDraftReadiness(draft, hasRepository), [draft, hasRepository]);
 
   const parseCriteriaConfigs = (): AgreementDraft | null => {
     const nextCriteria = (draft.criteria ?? []).map((crit, idx) => {
@@ -237,48 +240,6 @@ export function TaskComposer({
         setActionError(err instanceof Error ? err.message : "Failed to save draft.");
       }
       return null;
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleAttachInput = async (file: File | null) => {
-    if (!file) return;
-    let currentTask = task;
-    if (!currentTask) {
-      currentTask = await handleSaveDraft();
-      if (!currentTask) return;
-    }
-    setSaving(true);
-    setActionError(null);
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const res = await vectorApi.attachTaskInput(currentTask.id, currentTask.revision, {
-        name: file.name,
-        format: uploadFormat,
-        content: bytes,
-      });
-      setTask(res.task);
-      notify(`Attached input ${file.name}.`);
-    } catch (err) {
-      if (err instanceof VectorApiError && err.code === "revision-conflict") setConflict(true);
-      setActionError(err instanceof Error ? err.message : "Unable to attach input file.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleRemoveInput = async (inputId: string) => {
-    if (!task) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      const res = await vectorApi.removeTaskInput(task.id, task.revision, inputId);
-      setTask(res.task);
-      notify("Input removed.");
-    } catch (err) {
-      if (err instanceof VectorApiError && err.code === "revision-conflict") setConflict(true);
-      setActionError(err instanceof Error ? err.message : "Unable to remove input.");
     } finally {
       setSaving(false);
     }
@@ -362,7 +323,13 @@ export function TaskComposer({
     }
   };
 
-  const updateDeliverable = (index: number, patch: Partial<{ name: string; format: ArtifactFormat }>) => {
+  /** Whether a check can judge what the deliverable holds. People judge repository changes and files of any type. */
+  const fits = (adapter: AdapterCapability, deliverable: string) => {
+    const format = draft.deliverables?.find(item => item.name === deliverable)?.format;
+    return !format || (isLarge(format) ? adapter.id === "sponsor-review@1" : adapter.capabilities.formats.includes(format));
+  };
+
+  const updateDeliverable = (index: number, patch: Partial<{ name: string; format: DeliverableFormat }>) => {
     setDraft(prev => {
       const next = [...(prev.deliverables ?? [])];
       next[index] = { ...next[index], ...patch };
@@ -418,7 +385,7 @@ export function TaskComposer({
             </button>
           </div>
           <h1 className="va-page-title">
-            {task ? task.draft.title || "Untitled draft" : "New competitive agreement"}
+            {task ? task.draft.title || "Untitled draft" : "New task"}
           </h1>
           <div className="va-row-meta" style={{ marginTop: 4 }}>
             {task ? (
@@ -465,14 +432,15 @@ export function TaskComposer({
         </div>
       )}
 
-      {/* 4-Step Guided Stepper */}
+      {/* Steps */}
       <div className="va-steps" role="tablist">
         {(
           [
-            [1, "Brief & deliverables"],
-            [2, "Verification & inputs"],
-            [3, "Selection & schedule"],
-            [4, "Reviewers, escrow & commit"],
+            [1, "Brief"],
+            [2, "Materials"],
+            [3, "Deliverables & checks"],
+            [4, "Selection & schedule"],
+            [5, "Reviewers, reward & commit"],
           ] as const
         ).map(([num, label]) => (
           <button
@@ -554,11 +522,41 @@ export function TaskComposer({
             />
           </div>
 
-          <div className="va-stack-sm" style={{ paddingTop: 12, borderTop: "1px solid var(--va-border)" }}>
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(2)}>
+              Next: Materials →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Step 2: Verification Criteria & Reference Inputs */}
+      {step === 2 && (
+        <>
+          <ComposerMaterials
+            task={task}
+            work={draft.work ?? { access: "open" }}
+            locked={isLocked}
+            ensureTask={async () => task ?? handleSaveDraft()}
+            onTask={setTask}
+            onWork={work => setDraft(prev => ({ ...prev, work }))}
+            onConflict={() => setConflict(true)}
+          />
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <button type="button" className="va-btn" onClick={() => setStep(1)}>← Back</button>
+            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(3)}>Next: Deliverables & checks →</button>
+          </div>
+        </>
+      )}
+
+      {/* Step 3: Deliverables and how they are checked */}
+      {step === 3 && (
+        <div className="va-pane va-pane-pad va-stack">
+          <div className="va-stack-sm" style={{ paddingBottom: 16, borderBottom: "1px solid var(--va-border)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
                 <h2 className="va-section-title">Required deliverables</h2>
-                <div className="va-hint">Every submission must include each declared filename and format.</div>
+                <div className="va-hint">Every submission must contain all of these.</div>
               </div>
               {!isLocked && (
                 <button
@@ -580,22 +578,24 @@ export function TaskComposer({
             </div>
 
             {(draft.deliverables ?? []).map((deliv, idx) => (
-              <div key={idx} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 160px auto", gap: 10, alignItems: "center" }}>
+              <div key={idx} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 210px auto", gap: 10, alignItems: "center" }}>
                 <input
                   className="va-input va-mono"
                   disabled={isLocked}
                   value={deliv.name}
                   onChange={e => updateDeliverable(idx, { name: e.target.value })}
-                  placeholder="patch.diff"
+                  aria-label={`Deliverable ${idx + 1} name`}
+                  placeholder="report.md"
                 />
                 <select
                   className="va-select"
+                  aria-label={`Deliverable ${idx + 1} kind`}
                   disabled={isLocked}
                   value={deliv.format}
-                  onChange={e => updateDeliverable(idx, { format: e.target.value as ArtifactFormat })}
+                  onChange={e => updateDeliverable(idx, { format: e.target.value as DeliverableFormat })}
                 >
-                  {FORMAT_OPTIONS.map(fmt => (
-                    <option key={fmt} value={fmt}>{fmt}</option>
+                  {FORMAT_OPTIONS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
                   ))}
                 </select>
                 {!isLocked && (draft.deliverables?.length ?? 0) > 1 && (
@@ -616,17 +616,6 @@ export function TaskComposer({
             ))}
           </div>
 
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(2)}>
-              Next: Verification & inputs →
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Step 2: Verification Criteria & Reference Inputs */}
-      {step === 2 && (
-        <div className="va-pane va-pane-pad va-stack">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
               <h2 className="va-section-title">Acceptance criteria</h2>
@@ -696,8 +685,8 @@ export function TaskComposer({
                         onChange={e => updateCriterion(idx, { method: e.target.value as AdapterId })}
                       >
                         {adapters.map(item => (
-                          <option key={item.id} value={item.id} disabled={!item.available}>
-                            {item.title} ({item.id}){!item.available ? " — unavailable" : ""}
+                          <option key={item.id} value={item.id} disabled={!item.available || !fits(item, crit.deliverable)}>
+                            {item.title}{!item.available ? " (unavailable here)" : !fits(item, crit.deliverable) ? " (not for this kind of deliverable)" : ""}
                           </option>
                         ))}
                       </select>
@@ -759,76 +748,15 @@ export function TaskComposer({
             })}
           </div>
 
-          <div className="va-stack-sm" style={{ paddingTop: 16, borderTop: "1px solid var(--va-border)" }}>
-            <h2 className="va-section-title">Reference input files</h2>
-            <div className="va-hint">Attach datasets, schemas, repositories, or fixtures referenced by automated verification adapters.</div>
-
-            {!isLocked && (
-              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                <select
-                  aria-label="Input file format"
-                  className="va-select"
-                  style={{ width: 140 }}
-                  value={uploadFormat}
-                  onChange={e => setUploadFormat(e.target.value as ArtifactFormat)}
-                >
-                  {FORMAT_OPTIONS.map(fmt => (
-                    <option key={fmt} value={fmt}>{fmt}</option>
-                  ))}
-                </select>
-                <input
-                  type="file"
-                  aria-label="Attach input file"
-                  disabled={saving}
-                  onChange={e => void handleAttachInput(e.target.files?.[0] ?? null)}
-                />
-              </div>
-            )}
-
-            {task && task.inputs.length > 0 ? (
-              <div className="va-stack-sm">
-                {task.inputs.map(inp => (
-                  <div key={inp.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", border: "1px solid var(--va-border)", borderRadius: 6 }}>
-                    <div>
-                      <div className="va-mono">{inp.name}</div>
-                      <div className="va-hint">{inp.format} · {inp.sizeBytes} bytes · SHA-256 {inp.sha256.slice(0, 12)}…</div>
-                    </div>
-                    <div className="va-actions-row">
-                      <button
-                        type="button"
-                        className="va-btn va-btn-sm"
-                        onClick={() => void vectorApi.downloadTaskInput(task.id, inp.id, inp.name)}
-                      >
-                        Download
-                      </button>
-                      {!isLocked && (
-                        <button
-                          type="button"
-                          className="va-btn va-btn-danger va-btn-sm"
-                          disabled={saving}
-                          onClick={() => void handleRemoveInput(inp.id)}
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="va-hint">No input files attached.</div>
-            )}
-          </div>
-
           <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <button type="button" className="va-btn" onClick={() => setStep(1)}>← Back</button>
-            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(3)}>Next: Selection & schedule →</button>
+            <button type="button" className="va-btn" onClick={() => setStep(2)}>← Back</button>
+            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(4)}>Next: Selection & schedule →</button>
           </div>
         </div>
       )}
 
       {/* Step 3: Selection Rule, Capacity, Windows & Participation Limits */}
-      {step === 3 && (
+      {step === 4 && (
         <div className="va-pane va-pane-pad va-stack">
           <div className="va-grid-2">
             <div className="va-field">
@@ -1017,14 +945,14 @@ export function TaskComposer({
           </div>
 
           <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <button type="button" className="va-btn" onClick={() => setStep(2)}>← Back</button>
-            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(4)}>Next: Reviewers, escrow & commit →</button>
+            <button type="button" className="va-btn" onClick={() => setStep(3)}>← Back</button>
+            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(5)}>Next: Reviewers, reward & commit →</button>
           </div>
         </div>
       )}
 
       {/* Step 4: Reviewers, Reward, Commit & Escrow Funding */}
-      {step === 4 && (
+      {step === 5 && (
         <div className="va-split-wide">
           <div className="va-pane va-pane-pad va-stack">
             <h2 className="va-section-title">Escrow reward & independent reviewers</h2>
@@ -1102,7 +1030,7 @@ export function TaskComposer({
                   </ul>
                 )}
                 <div className="va-actions-row" style={{ marginTop: 8 }}>
-                  <button type="button" className="va-btn" onClick={() => setStep(3)}>← Back</button>
+                  <button type="button" className="va-btn" onClick={() => setStep(4)}>← Back</button>
                   <button
                     type="button"
                     className="va-btn va-btn-primary"

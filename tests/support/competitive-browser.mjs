@@ -69,7 +69,8 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await page.getByRole("heading", { name: "Start from a template" }).waitFor();
     await page.getByRole("button", { name: /Cleaned dataset/ }).click();
     await page.getByLabel("Task title").fill(title);
-    await page.getByRole("button", { name: /Next: Verification & inputs/ }).click();
+    await page.getByRole("button", { name: /Next: Materials/ }).click();
+    await page.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
     await page.getByRole("button", { name: /Next: Selection & schedule/ }).click();
     await page.getByLabel("Maximum concurrent slots").fill("2");
     const deadline = new Date(Number((await chain.getBlock()).timestamp) * 1000 + 7_200_000).toISOString().slice(0, 16);
@@ -77,7 +78,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await page.getByLabel("Sponsor review window (hours)").fill("1");
     await page.getByLabel("Challenge window (hours)").fill("1");
     await page.getByLabel("Reservation length (minutes)").fill("45");
-    await page.getByRole("button", { name: /Next: Reviewers, escrow & commit/ }).click();
+    await page.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
     await page.getByLabel(/Reward amount/).fill("0.25");
     await page.getByLabel("Primary independent reviewer").selectOption(primary.id);
     await page.getByLabel("Backup independent reviewer").selectOption(backup.id);
@@ -105,10 +106,10 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await noOverflow(participant, "Explore");
     await participant.screenshot({ path: `${output}/marketplace.png`, animations: "disabled" });
     await participant.getByRole("button", { name: "Reserve slot" }).click();
-    await participant.getByText("Slot reserved").waitFor();
-    await participant.getByRole("button", { name: "Submit artifacts" }).click();
+    await participant.getByText("Slot reserved", { exact: true }).waitFor();
+    await participant.getByRole("button", { name: "Submit your work" }).click();
     await participant.getByLabel("cleaned.csv", { exact: true }).setInputFiles({ name: "cleaned.csv", mimeType: "text/csv", buffer: Buffer.from("id,score\n1,4\n2,7\n") });
-    await participant.getByRole("button", { name: "Submit immutable artifacts" }).click();
+    await participant.getByRole("button", { name: "Submit work", exact: true }).click();
     // Explore opens the task page once the submission is recorded; the participant sees its own entry there.
     await participant.waitForURL(/view=task/);
     await participant.getByText("cleaned.csv", { exact: true }).first().waitFor();

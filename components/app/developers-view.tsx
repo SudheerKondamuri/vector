@@ -5,7 +5,7 @@ import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { formatShortTimestamp } from "@/lib/app-data/selectors";
 import type { AdapterCapability, ApiCredentialRecord, MarketplaceScope } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
-import { agentInstructions, discoverCommands, setupCommands, submitCommands, trackCommands } from "@/lib/app-data/cli-commands";
+import { agentInstructions, setupCommands, trackCommands, workCommands } from "@/lib/app-data/cli-commands";
 import { CopyTextButton, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 type DevSection = "credentials" | "cli" | "api" | "replay" | "capabilities";
@@ -386,23 +386,15 @@ export function DevelopersView() {
 
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">2. Discover funded tasks and reserve a slot</span>
-                  <CopyTextButton value={discoverCommands()} />
+                  <span className="va-label">2. Find a task, do the work and submit it</span>
+                  <CopyTextButton value={`vector task list\n${workCommands()}`} />
                 </div>
-                <pre className="va-code-block">{discoverCommands()}</pre>
+                <pre className="va-code-block">{`vector task list\n${workCommands()}`}</pre>
               </div>
 
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">3. Download inputs, check and submit deliverables</span>
-                  <CopyTextButton value={submitCommands()} />
-                </div>
-                <pre className="va-code-block">{submitCommands()}</pre>
-              </div>
-
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">4. Track verification, export evidence and challenge</span>
+                  <span className="va-label">3. Track verification, export evidence and challenge</span>
                   <CopyTextButton value={trackCommands()} />
                 </div>
                 <pre className="va-code-block">{trackCommands()}</pre>

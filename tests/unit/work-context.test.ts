@@ -107,7 +107,7 @@ describe("GitHub addresses", () => {
   });
 });
 
-describe.skipIf(!testDatabaseUrl)("materials on PostgreSQL", () => {
+describe.skipIf(!testDatabaseUrl)("materials on PostgreSQL", { timeout: 30_000 }, () => {
   let pool: pg.Pool;
   let database: string;
   let root: string;

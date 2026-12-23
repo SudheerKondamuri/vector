@@ -114,7 +114,7 @@ Paths are relative to `/api/marketplace/v2`. Columns: **Scope** is the credentia
 | `POST /discovery/:taskId/release` | `reservations:write` | write | Body `{}`. Response: `{ released: boolean }`. |
 | `GET /discovery/:taskId/manifest` | `tasks:read` | read | The exact committed manifest bytes, with header `X-Vector-Manifest-SHA256`. Requires the caller's reservation and an open task. |
 | `GET /discovery/:taskId/inputs/:inputId` | `tasks:read` | read | Input bytes (`application/octet-stream`). Requires the same as the manifest. Check each file's size and `sha256` against the manifest. |
-| `POST /discovery/:taskId/submissions` | `submissions:write` | write | Body `{ manifestHash, artifacts: [{ name, base64 }] }`. Include each committed deliverable exactly once, as canonical Base64 of UTF-8 text. The files may total 4 MiB. Response: `201 { submission, created: true }`. Resending the identical bundle returns `200 { submission, created: false }`. A different bundle returns `409`. Submitting uses up the reservation and queues verification. |
+| `POST /discovery/:taskId/submissions` | `submissions:write` | write | Body `{ manifestHash, artifacts: [{ name, base64 } \| { name, uploadId, source? }] }`. Include each committed deliverable exactly once: text formats as canonical Base64 of UTF-8 text (4 MiB in total), and `change-set` and `file` deliverables as a completed upload. `source` is `{ commit?, pullRequest? }`, for a change set only. Response: `201 { submission, created: true }`. Resending the identical bundle returns `200 { submission, created: false }`. A different bundle returns `409`. Submitting uses up the reservation and queues verification. |
 | `GET /participation` | `tasks:read` | read | `{ reservations: [...] }`: the caller's last 100 reservations (`state`: `active`, `released`, `expired`, or `consumed` once a submission used it), each with its task `lifecycle`, `submissionId`, `verification` job status, `escalated` and `outcome` (`won`, `not-selected` or `null`). |
 
 `Task` is `{ id, title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic, reward, schedule, mode, chainId, tokenAddress, manifestHash, availableSlots, status: "funded", policies }`. `mode` is `automatic`, `sponsor-reviewed` or `hybrid`.
@@ -132,6 +132,30 @@ Paths are relative to `/api/marketplace/v2`. Columns: **Scope** is the credentia
 `maxReservationsPerAccount` is `null` when unlimited. Agreements committed under the earlier set `vector-mvp-provisional@1` carry `per-task-reservation-limits@1`, which has no `reservationSeconds` field; their reservations last 30 minutes. Both sets remain valid and are read from the manifest as committed. These are provisional MVP policies (see the [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md), Section 6). An agreement naming a policy set the server does not know is refused with `409`. `Reservation` is `{ id, taskId, payoutAddress, createdAt, expiresAt, state }`. `state` is `active`, `consumed`, `released` or `expired`.
 
 Reservation errors: `409` when the manifest hash is stale, the task is closed, no slots are open, the caller has no linked payout wallet (linking needs a human session) or the deadline has passed; `403` when the caller is the sponsor or an appointed reviewer; plus `reservation-limit` and `reservation-cooldown` when the agreement sets limits. Submission errors: `409` when the manifest hash is stale, the task is closed, there is no active reservation or a different bundle was already submitted; `400` for missing, extra, duplicate or invalid files; `413` when the files or body are too large.
+
+### Uploads
+
+Files are sent once, in parts, and referred to by upload ID. An upload belongs to its account and expires after 24 hours if it is not used.
+
+| Method and path | Notes |
+|---|---|
+| `POST /uploads` | Body `{ sizeBytes, sha256 }`. Response `{ id, offset, partBytes, state }`. |
+| `PATCH /uploads/:id` | One part of at most `partBytes` as `application/octet-stream`, with its position in `Upload-Offset`. After a lost answer, ask for the state and continue from its `offset`. |
+| `GET /uploads/:id` | The same view. |
+| `POST /uploads/:id/complete` | Body `{}`. Checks size and SHA-256 of everything received. |
+| `DELETE /uploads/:id` | Gives the space back. |
+
+### Materials
+
+What participants start from: at most one repository snapshot, other files, and the inputs that automatic checks use.
+
+| Method and path | Notes |
+|---|---|
+| `GET /materials/:taskId` | `{ materials }`. With `work.access: "open"` any account may read while the task is open. With `"participants"` a reservation is needed, and others get `404`; discovery then shows `feasibility` (the sponsor's description, and counts and types of files). |
+| `GET /materials/:taskId/:materialId/tree` | `{ treeDigest, files }`: every path in a repository, with `mode`, `sizeBytes` and `sha256`. |
+| `GET /materials/:taskId/:materialId` | The file, or the whole repository as a tar archive. `?path=` reads one file of it. `Range: bytes=N-` continues a download. |
+
+A repository archive is canonical: the same files always give the same bytes and the same tree digest. Links, submodules and history are not included.
 
 ### Submissions, evidence and verification
 
@@ -210,6 +234,16 @@ The other fields:
 
 Every reason must be 12 to 2,000 characters. A write in the wrong stage, a duplicate decision or an already frozen resolution returns `409`. If someone other than the active appointed reviewer tries a reviewer action, the API returns `403`.
 
+### Delivered files
+
+| Method and path | Notes |
+|---|---|
+| `GET /submissions/:id/artifacts/:name` | The file as submitted. `?path=` reads one new or changed file of a change set. |
+| `GET /submissions/:id/artifacts/:name?view=changes` | A change set file by file: `added`, `modified` or `deleted`, with sizes and digests before and after. |
+| `GET /submissions/:id/artifacts/:name?view=repository` | The complete repository with the changes applied, as a tar archive. `X-Vector-Tree` is its tree digest, the one recorded with the submission. |
+
+A **change set** is a tar archive with `change.json` (`{ version, baseTree, deleted }`) and the new content under `files/`. It applies to exactly the committed tree or is refused with `invalid-change-set`. `vector work submit` and the browser create it. The sponsor applies it with `vector work apply CHANGES.tar --repo DIR --tree DIGEST`: it adds one commit on a new branch, offline, and stops unless the result has the judged tree digest.
+
 ## Human-only routes
 
 A credential calling any of these routes gets `403`. Writes must be same-origin.
@@ -217,12 +251,15 @@ A credential calling any of these routes gets `403`. Writes must be same-origin.
 | Method and path | Class | Body and response |
 |---|---|---|
 | `GET /tasks` | read | `{ tasks: [{ id, state, title, createdAt, submissions, lifecycle, actions }], settlementReady, token: { symbol, decimals }, reviewers }`. Lists the caller's own tasks. |
-| `POST /tasks` | write | A draft with any of `title`, `objective`, `scope`, `capacity`, `submissionDeadline` (UTC `YYYY-MM-DDTHH:mm:ss.sssZ`), `reviewHours`, `challengeHours`, `primaryReviewerId`, `backupReviewerId`, `rewardAtomic`, `deliverables`, `criteria`, `selection` and `participation`. `participation` is `{ maxReservationsPerAccount?, cooldownMinutes?, reservationMinutes? }`: an integer from 1 to 1,000, an integer from 0 to 1,440 and an integer from 5 to 10,080, each optional or `null` (no limit; reservations default to 30 minutes). Response: `201 { task }`. |
+| `POST /tasks` | write | A draft with any of `title`, `objective`, `scope`, `capacity`, `submissionDeadline` (UTC `YYYY-MM-DDTHH:mm:ss.sssZ`), `reviewHours`, `challengeHours`, `primaryReviewerId`, `backupReviewerId`, `rewardAtomic`, `deliverables`, `criteria`, `selection`, `work` and `participation`. `work` is `{ access: "open" \| "participants", summary?, runtime?, setup?, test? }`. `participation` is `{ maxReservationsPerAccount?, cooldownMinutes?, reservationMinutes? }`: an integer from 1 to 1,000, an integer from 0 to 1,440 and an integer from 5 to 10,080, each optional or `null` (no limit; reservations default to 30 minutes). Response: `201 { task }`. |
 | `GET /tasks/:id` | read | `{ task }`, including `revision`, `manifestHash`, `inputs`, `lifecycle` and `actions`. For a committed agreement, `reviewerAcceptance` is `{ primary, backup }`: when each appointed reviewer accepted, or `null` until they do. |
 | `PATCH /tasks/:id` | write | `If-Match` required. The body replaces the whole draft. Response: `{ task }`. Committed tasks return `409`. |
-| `POST /tasks/:id/inputs` | write | `If-Match` required. Send the raw bytes as `Content-Type: application/octet-stream`, with headers `X-Vector-Input-Name` and `X-Vector-Input-Format`. Each file may be up to 1 MiB, with at most 16 files and 4 MiB per task. Response: `201 { task }`. |
+| `POST /tasks/:id/inputs` | write | `If-Match` required. Send the raw bytes as `Content-Type: application/octet-stream`, with headers `X-Vector-Input-Name`, `X-Vector-Input-Format` and optionally `X-Vector-Input-Visibility: hidden` for material only the checks may read. Each file may be up to 1 MiB, with at most 16 files and 4 MiB per task. Response: `201 { task }`. |
 | `DELETE /tasks/:id/inputs/:inputId` | write | `If-Match` required. Response: `{ task }`. |
 | `GET /tasks/:id/inputs/:inputId` | read | Input bytes. |
+| `POST /snapshots` | write | A repository snapshot from an uploaded archive (`{ uploadId, source? }`) or a public GitHub commit (`{ github: { repository, commit? } }`; a branch or tag is resolved now, and the default branch is used without one). Response: `201 { snapshot }`. |
+| `POST /tasks/:id/materials` | write | `If-Match` required. `{ kind: "repository", name, snapshotId }` (at most one) or `{ kind: "file", name, uploadId }`. At most 32. Response: `{ task }`. |
+| `DELETE /tasks/:id/materials/:materialId` | write | `If-Match` required. Response: `{ task }`. |
 | `POST /tasks/:id/commit` | write | `If-Match` required, body `{}`. Seals the canonical manifest, including the deployment's settlement profile and the `policies` block (policy set `vector-mvp-provisional@2`, with the draft's `participation` terms). It needs a complete draft, two independent reviewers who hold grants, and a registered settlement profile. A stale `If-Match` returns `409 revision-conflict`. Response: `{ task }`. |
 | `POST /tasks/:id/abandon` | write | Body `{}`. Allowed only for an unfunded commitment. Response: `{ task }`. |
 | `GET /tasks/:id/manifest` | read | Manifest bytes, with `X-Vector-Manifest-SHA256`. |

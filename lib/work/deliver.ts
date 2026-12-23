@@ -7,14 +7,13 @@ import { object, onlyKeys } from "../platform/request.ts";
 import type { AgreementDraft } from "../competitive/types.ts";
 import { objectStore } from "../storage/store.ts";
 import { completedUpload } from "../storage/uploads.ts";
-import { applyChange, ChangeError, CHANGE_FILE, compareTrees, FILES_PREFIX, MAX_CHANGE_DOCUMENT, parseChangeDocument, type TreeEntry } from "./changes.ts";
+import { applyChange, ChangeError, CHANGE_FILE, compareTrees, FILES_PREFIX, MAX_CHANGE_DOCUMENT, parseChangeDocument, type ChangeSummary, type TreeEntry } from "./changes.ts";
 import { archiveContents, readSnapshot, SnapshotError, treeDigest, type SnapshotIndex } from "./snapshot.ts";
 import { archiveSize, comparePaths, writeArchive } from "./tar.ts";
 
 export { LARGE_FORMATS, isLarge } from "./formats.ts";
 
 /** What a change set does, sealed with the submission. `resultTree` is what the sponsor's repository must become. */
-export interface ChangeSummary { baseTree: string; resultTree: string; added: number; modified: number; deleted: string[]; fileCount: number }
 export interface LargeArtifact { name: string; format: "change-set" | "file"; uploadId: string; sha256: string; sizeBytes: number; index?: SnapshotIndex; change?: ChangeSummary; source: Record<string, string> | null }
 
 const refused = (message: string) => new PilotError(422, message, undefined, undefined, "invalid-change-set");
@@ -104,8 +103,21 @@ export async function resultArchive(client: PoolClient, taskId: string, artifact
   const store = objectStore();
   return { sizeBytes: archiveSize(tree), open: async () => {
     const keep = new Set(kept.map(file => file.path));
-    const sources = { base: archiveContents(await store.read(base.sha256), base.files, file => keep.has(file.path)), change: archiveContents(await store.read(artifact.digest), changed, () => true) };
-    return Readable.from(writeArchive(tree, async function* (file) { yield* (await sources[file.from].next()).value!.content; }));
+    const opened: Readable[] = [];
+    const close = () => { for (const stream of opened) stream.destroy(); };
+    const read = async (sha256: string) => {
+      const stream = await store.read(sha256);
+      // Reading it reports the failure; until then an unheard error event would end the process.
+      stream.on("error", () => undefined);
+      opened.push(stream);
+      return stream;
+    };
+    try {
+      const sources = { base: kept.length ? archiveContents(await read(base.sha256), base.files, file => keep.has(file.path)) : null, change: archiveContents(await read(artifact.digest), changed, () => true) };
+      const archive = Readable.from(writeArchive(tree, async function* (file) { yield* (await sources[file.from]!.next()).value!.content; }));
+      // Also when the caller stops before the first byte.
+      return archive.on("close", close);
+    } catch (error) { close(); throw error; }
   } };
 }
 

@@ -409,7 +409,8 @@
   cursor: not-allowed;
 }
 
-.va-btn-primary {
+.va-btn-primary,
+.va-root a.va-btn-primary {
   background: var(--va-accent);
   border-color: var(--va-accent);
   color: #ffffff;
@@ -1011,7 +1012,7 @@
 /* ── Stepper (Task Composer) ────────────────────────────────────────────── */
 .va-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, auto);
   gap: 8px;
   margin-bottom: 24px;
 }
@@ -1203,4 +1204,356 @@
     width: 100%;
     max-width: none;
   }
+}
+
+/* ── Files: tree, text and changes ──────────────────────────────────────── */
+.va-files {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  border: 1px solid var(--va-border);
+  border-radius: var(--va-radius-md);
+  overflow: hidden;
+  height: 520px;
+}
+.va-files-tree {
+  overflow: auto;
+  padding: 8px;
+  border-right: 1px solid var(--va-border);
+  background: var(--va-surface);
+}
+.va-files-tree .va-input {
+  height: 32px;
+  margin-bottom: 6px;
+}
+.va-files-view {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.va-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.va-tree-list .va-tree-list {
+  padding-left: 14px;
+}
+.va-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: var(--va-radius-xs);
+  background: transparent;
+  color: var(--va-ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.va-tree-row:hover {
+  background: var(--va-surface-active);
+}
+.va-tree-row[data-selected="true"] {
+  background: var(--va-accent-soft);
+  color: var(--va-accent-hover);
+  font-weight: 500;
+}
+.va-tree-caret {
+  flex: 0 0 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+}
+.va-tree-caret:not([data-leaf])::before {
+  content: "";
+  border: 4px solid transparent;
+  border-left: 5px solid var(--va-ink-muted);
+  margin-left: 4px;
+}
+.va-tree-caret[data-open="true"]::before {
+  transform: rotate(90deg);
+  margin: 4px 0 0;
+}
+.va-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.va-tree-size {
+  font-size: 11.5px;
+  color: var(--va-ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.va-tree-mark {
+  flex: 0 0 12px;
+  font-family: var(--va-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.va-tree-mark[data-change="added"] { color: var(--va-pass); }
+.va-tree-mark[data-change="modified"] { color: var(--va-warn); }
+.va-tree-mark[data-change="deleted"] { color: var(--va-fail); }
+.va-file-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 5px 8px 5px 14px;
+  border-bottom: 1px solid var(--va-border);
+}
+.va-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.va-file-note {
+  padding: 16px 14px;
+}
+.va-code {
+  flex: 1;
+  overflow: auto;
+  font-family: var(--va-font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.va-code table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+.va-code-num {
+  width: 1%;
+  min-width: 40px;
+  padding: 0 10px;
+  text-align: right;
+  color: var(--va-ink-muted);
+  user-select: none;
+  vertical-align: top;
+}
+.va-code-line {
+  padding: 0 14px 0 6px;
+  white-space: pre;
+  tab-size: 4;
+}
+.va-code tr[data-sign="added"] { background: var(--va-pass-bg); }
+.va-code tr[data-sign="removed"] { background: var(--va-fail-bg); }
+.va-code-gap td {
+  padding: 2px 14px;
+  color: var(--va-ink-muted);
+  background: var(--va-surface);
+  text-align: center;
+}
+
+/* ── Task page ──────────────────────────────────────────────────────────── */
+.va-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 40px;
+  align-items: start;
+}
+.va-task-body > section {
+  padding: 24px 0;
+  border-top: 1px solid var(--va-border);
+}
+.va-task-body > section:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+.va-task-body h2 {
+  margin: 0 0 10px;
+  font-family: var(--va-font-heading);
+  font-size: 16px;
+  font-weight: 600;
+}
+.va-prose {
+  max-width: 72ch;
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--va-ink);
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.va-prose + .va-prose {
+  margin-top: 10px;
+  color: var(--va-ink-secondary);
+}
+.va-facts {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+}
+.va-facts dt {
+  color: var(--va-ink-muted);
+}
+.va-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.va-item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.va-item-list > li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--va-border);
+}
+.va-item-list > li:last-child {
+  border-bottom: none;
+}
+.va-reward {
+  font-family: var(--va-font-heading);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.va-progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--va-accent);
+}
+.va-details > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.va-details[open] > summary {
+  margin-bottom: 12px;
+}
+
+@media (max-width: 1080px) {
+  .va-task {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .va-task-side {
+    order: -1;
+  }
+}
+@media (max-width: 720px) {
+  .va-files {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(120px, 220px) minmax(240px, 420px);
+    height: auto;
+  }
+  .va-files-tree {
+    border-right: none;
+    border-bottom: 1px solid var(--va-border);
+  }
+  .va-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .va-facts dd {
+    margin-bottom: 10px;
+  }
+}
+.va-root .va-link {
+  color: var(--va-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.va-deliverable {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--va-border);
+}
+.va-change-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 13px;
+}
+.va-code-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.va-code-copy .va-btn {
+  background: var(--va-dark-bg);
+  color: var(--va-dark-ink);
+}
+.va-code-copy + .va-code-block,
+.va-code-block:has(+ .va-code-copy) {
+  padding-right: 76px;
+}
+.va-code-copy .va-btn:hover {
+  background: #1f2738;
+  color: #ffffff;
+}
+#deliver {
+  scroll-margin-top: 76px;
+}
+.va-import {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.va-import .va-btn {
+  height: 36px;
+}
+.va-fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.va-fieldset legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+.va-choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.va-choice input {
+  margin-top: 4px;
+}
+@media (max-width: 720px) {
+  .va-import {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.va-code[data-prose] .va-code-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.va-root input[type="file"] {
+  max-width: 100%;
+  font: inherit;
+  font-size: 13px;
+  color: var(--va-ink-secondary);
+}
+.va-root input[type="file"]::file-selector-button {
+  height: 32px;
+  margin-right: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--va-border-strong, var(--va-border));
+  border-radius: var(--va-radius-sm);
+  background: var(--va-bg);
+  color: var(--va-ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.va-root input[type="file"]::file-selector-button:hover {
+  background: var(--va-surface);
 }

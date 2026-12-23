@@ -12,9 +12,10 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 |---|---|---|
 | 0 Audit and plan | done | this commit |
 | 1.1 Storage | done | `competitive-storage.test.ts`: 15 passed on PostgreSQL with the directory driver and a real S3-compatible server (Garage 1.0.1) |
-| 1.2 Repository context | server and CLI done; browser in 1.4 | `work-context.test.ts`: 15 passed; importer also run against two real GitHub repositories |
-| 1.3 Workspace and delivery | done | `work-delivery.test.ts`: 7 passed, using the real CLI against the API on PostgreSQL |
-| 1.4 Reading and handover | next | |
+| 1.2 Repository context | done | `work-context.test.ts`: 16 passed; importer also run against two real GitHub repositories |
+| 1.3 Workspace and delivery | done | `work-delivery.test.ts`: 8 passed, using the real CLI against the API on PostgreSQL |
+| 1.4 Reading and handover | done | `competitive-work.mjs` on the full local stack, `work-browser.test.ts`: 4 passed, screens inspected at 1440, 820 and 390 px |
+| 2.1 Repository checks | next | |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
@@ -28,7 +29,20 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 - Security review findings fixed: agent credentials no longer carry sponsor or reviewer access to materials; a revoked reviewer loses it; a GitHub commit is marked `onDefaultBranch: false` unless GitHub confirms it.
 - Found by testing: GitHub's archives apply `.gitattributes`, so they can differ from the commit. The importer checks every file against its Git object ID, and `--pr` reads the commit with Git.
 
+## 1.4 Reading and handover (2026-12-23)
+- The task page starts with the work: what to do, the files (browsable before reserving), setup and tests, what to deliver, how it is checked, how payment works. The agreement record comes last, behind a disclosure.
+- The composer has five steps. Materials come from a public GitHub repository, a folder, or an archive made by `vector repo pack`.
+- Participants can deliver in the browser: it compares the edited folder with the original locally and sends only the differences.
+- The sponsor opens a task on the delivered work: changed files with a diff, comparison between two submissions, the complete repository or only the changes as a download.
+- `vector work apply` puts a delivery into the sponsor's repository as one commit on a new branch, offline, only if it fits the original and gives the judged result. It never merges, checks out or runs anything.
+- Found by running it: a browser cannot see executable flags, so a folder upload differs from the sponsor's own commit. `work apply` now accepts that one difference, still requires every byte to match, and keeps the repository's flags.
+- Demonstration (`tests/support/competitive-work.mjs`, scripted participants with real solutions): an 11-file project with a defect across two modules, one delivery through the browser and one through the CLI, comparison, download, apply, merge, and the project's tests passing in the sponsor's repository.
+- The coverage gate now also runs the `work-*` suites and measures `lib/work` and `lib/storage`. Its limits are unchanged.
+- Phase 1 gate (Node v26.8.1): `npm run test:competitive` with PostgreSQL, S3 (Garage) and the sandbox image 324 passed, limits met; `forge test` 62 passed; `npm run test:coverage` passed; `npm run test:e2e` 8 passed and 2 skipped in each storage mode (each skips the other mode's test); `competitive-local.mjs --browser-check` all stages passed; `npm run cli:pack` passed. The Compose check has not been repeated since the object store was added.
+- Known limits: people judge repository changes until 2.1; one submission per participant until 3.1; the payment section still shows the current policy's own wording.
+
 ## Working notes
+- `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.
 - S3 tests: `eval "$(tests/support/s3-server.sh)"` first; they skip without it.
 - Commits use the owner's identity with no attribution lines. Do not push without approval.
 - The test database is the disposable `vector-test-pg` container on 127.0.0.1:55432. This machine has about 7.6 GiB of memory and little free disk: run heavy suites one at a time.

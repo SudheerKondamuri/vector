@@ -6,17 +6,18 @@ import { createReadStream } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { canonicalJson, parseStrictJson, sha256 } from "../lib/vector/canonical.ts";
-import type { ChangedFile, TreeEntry } from "../lib/work/changes.ts";
+import { applyChange, ChangeError, CHANGE_FILE, FILES_PREFIX, MAX_CHANGE_DOCUMENT, parseChangeDocument, type ChangedFile, type TreeEntry } from "../lib/work/changes.ts";
 import { isLarge } from "../lib/work/formats.ts";
 import { githubRepository } from "../lib/work/github.ts";
 import type { Material, SnapshotSource, WorkTerms } from "../lib/work/records.ts";
 import { readSnapshot, treeDigest } from "../lib/work/snapshot.ts";
 import { CliError } from "./errors.ts";
 import { download, measure, settled, upload, type Connection } from "./transfer.ts";
-import { changeArchive, changesFrom, commitTree, git, spool, workingTree, type SourceTree } from "./tree.ts";
+import { changeArchive, changesFrom, commitChanges, commitTree, git, spool, treeEntries, workingTree, type SourceTree } from "./tree.ts";
 
 type Json = Record<string, unknown>;
 export interface WorkContext extends Connection {
@@ -367,10 +368,72 @@ export async function addMaterial(context: WorkContext, args: string[]) {
   } finally { await rm(temporary, { recursive: true, force: true }); }
 }
 
+/**
+ * Puts delivered changes into the sponsor's own repository as one commit on a new branch. It applies only to the exact files
+ * the participant started from, and the result must have the fingerprint that was judged. Nothing is checked out or run.
+ */
+async function apply(args: string[]) {
+  const { flags, rest: [file] } = options(args, { "--repo": true, "--commit": true, "--branch": true, "--tree": true }, [1, 1]);
+  const repository = resolve(flags.get("--repo") ?? ".");
+  const expected = flags.get("--tree");
+  if (expected !== undefined && !/^[0-9a-f]{64}$/.test(expected)) throw new CliError("invalid_arguments", "--tree is the 64-character fingerprint shown with the submission.");
+  const archive = resolve(file);
+  let index: Awaited<ReturnType<typeof readSnapshot>>;
+  let document: ReturnType<typeof parseChangeDocument>;
+  const content = (entry: { offset: number; sizeBytes: number }) => entry.sizeBytes ? createReadStream(archive, { start: entry.offset, end: entry.offset + entry.sizeBytes - 1 }) : Readable.from([]);
+  try {
+    index = await readSnapshot(createReadStream(archive));
+    const listed = index.files.find(entry => entry.path === CHANGE_FILE);
+    if (!listed || listed.sizeBytes > MAX_CHANGE_DOCUMENT) throw new Error("It has no list of changes.");
+    const parts: Buffer[] = [];
+    for await (const part of content(listed)) parts.push(part as Buffer);
+    document = parseChangeDocument(Buffer.concat(parts).toString("utf8"));
+  } catch (error) { throw new CliError("invalid_file", `${file} is not a set of changes from Vector: ${(error as Error).message}`); }
+  const base = await commitTree(repository, flags.get("--commit") ?? "HEAD");
+  const scratch = await mkdtemp(join(tmpdir(), "vector-apply-"));
+  try {
+    let files = await treeEntries(base);
+    let digest = treeDigest(files);
+    // A folder uploaded in a browser has lost its executable flags. Then every byte must still match, and the flags of this repository stay.
+    const executable = new Set<string>();
+    if (digest !== document.baseTree) {
+      for (const { path, mode } of files) if (mode === "755") executable.add(path);
+      files = files.map(entry => ({ ...entry, mode: "644" }));
+      digest = treeDigest(files);
+    }
+    if (digest !== document.baseTree) {
+      throw new CliError("wrong_base", `Commit ${base.commit.slice(0, 12)} does not hold the files the participant started from. Name the commit you gave participants with --commit, then merge the new branch into your current work. If you uploaded a folder with files that are not in Git, download the complete repository from the submission instead.`);
+    }
+    const result = applyChange(files, digest, document, index.files);
+    const tree = treeDigest(result.tree);
+    if (expected !== undefined && tree !== expected) throw new CliError("wrong_result", "These changes do not produce the files that were submitted. Download them again.", 7);
+    const branch = flags.get("--branch") ?? `vector/${tree.slice(0, 12)}`;
+    await git(repository, ["check-ref-format", "--branch", branch]).catch(() => { throw new CliError("invalid_arguments", `${branch} is not a valid branch name.`); });
+    if (await git(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).catch(() => "")) throw new CliError("branch_exists", `The branch ${branch} already exists. Choose another with --branch.`);
+    const changed = index.files.filter(entry => entry.path !== CHANGE_FILE).map(entry => {
+      const path = entry.path.slice(FILES_PREFIX.length);
+      return { path, mode: executable.has(path) ? "755" as const : entry.mode, content: () => content(entry) };
+    });
+    const commit = await commitChanges(repository, base.commit, join(scratch, "index"), changed, document.deleted, `Apply work delivered through Vector\n\nVector-Tree: ${tree}`);
+    const written = await commitTree(repository, commit);
+    try {
+      const modes = new Map(result.tree.map(entry => [entry.path, entry.mode]));
+      const stored = (await treeEntries(written)).map(entry => executable.has(entry.path) ? { ...entry, mode: modes.get(entry.path) ?? entry.mode } : entry);
+      if (treeDigest(stored) !== tree) throw new CliError("wrong_result", "Git did not store the files exactly as delivered. No branch was created.", 7);
+    } finally { written.close(); }
+    await git(repository, ["branch", "--no-track", branch, commit]);
+    return { branch, commit, base: base.commit, tree, checked: expected !== undefined, ...summary(result.changes), next: `git -C ${repository} diff ${base.commit.slice(0, 12)} ${branch}` };
+  } catch (error) {
+    if (error instanceof ChangeError) throw new CliError("invalid_file", error.message);
+    throw error;
+  } finally { base.close(); await rm(scratch, { recursive: true, force: true }); }
+}
+
 export async function workCommand(context: WorkContext, action: string, args: string[]): Promise<Json> {
   if (action === "start") return start(context, args);
   if (action === "status") return status(context, args);
   if (action === "check") return check(context, args);
   if (action === "submit") return submit(context, args);
-  throw new CliError("invalid_command", "Use work start, status, check or submit.");
+  if (action === "apply") return apply(args);
+  throw new CliError("invalid_command", "Use work start, status, check, submit or apply.");
 }

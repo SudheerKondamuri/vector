@@ -1,5 +1,7 @@
 import type { AdapterId, ArtifactFormat } from "@/lib/verification/methods";
-import type { AgreementDraft, InputDescriptor } from "@/lib/competitive/types";
+import type { AgreementDraft, DeliverableFormat, InputDescriptor } from "@/lib/competitive/types";
+import type { ChangeSummary } from "@/lib/work/changes";
+import type { Material, WorkTerms } from "@/lib/work/records";
 import type { Lifecycle, Phase, ReviewStage } from "@/lib/competitive/lifecycle";
 import type { MarketplaceScope } from "@/lib/marketplace-access";
 import type { MarketplaceProfile, PilotUser } from "@/lib/pilot-types";
@@ -8,7 +10,10 @@ export type {
   AdapterId,
   ArtifactFormat,
   AgreementDraft,
+  DeliverableFormat,
   InputDescriptor,
+  Material,
+  WorkTerms,
   Lifecycle,
   Phase,
   ReviewStage,
@@ -98,7 +103,7 @@ export interface DiscoveryTask {
   title: string;
   objective: string;
   scope: string;
-  deliverables: { name: string; format: ArtifactFormat }[];
+  deliverables: { name: string; format: DeliverableFormat }[];
   criteria: DiscoveryCriterion[];
   selection: {
     method: "sponsor-choice" | "first-valid" | "best-measured";
@@ -119,6 +124,12 @@ export interface DiscoveryTask {
   status: "funded";
   policies: CommittedPolicies | null;
   sponsorName?: string;
+  /** How the work is done, as the sponsor states it. Null for agreements made before manifest schema 5. */
+  work?: WorkTerms | null;
+  /** What the work starts from; null when the sponsor shows it only to participants and the caller is not one. */
+  materials?: Material[] | null;
+  /** What anyone can know about the materials before reserving. */
+  feasibility?: { count: number; sizeBytes: number; hiddenChecks: number; repository?: { fileCount: number; contentBytes: number; types: { type: string; files: number; bytes: number }[] } | null };
   inputs?: InputDescriptor[];
   /** The caller's relation to the task, derived by the server. */
   role?: TaskRole;
@@ -179,6 +190,7 @@ export interface SponsoredTaskDetail {
   manifestHash: string | null;
   committedAt: string | null;
   inputs: InputDescriptor[];
+  materials: Material[];
   lifecycle: Lifecycle & { reward: RewardDisplay | null };
   actions: SponsoredTaskSummary["actions"];
   policies?: CommittedPolicies | null;
@@ -381,7 +393,11 @@ export interface EvidenceReceipt {
 export interface SubmissionEvidenceView {
   submission: { id: string; taskId: string; createdAt: string; operatorLabel?: string };
   manifestHash: string;
-  artifacts: { name: string; format: ArtifactFormat; sha256: string; sizeBytes?: number; previewText?: string }[];
+  artifacts: { name: string; format: DeliverableFormat; sha256: string; sizeBytes?: number;
+    /** Present for repository changes. */
+    change?: ChangeSummary;
+    /** Where the participant says the work came from. */
+    source?: { pullRequest?: string; commit?: string } }[];
   job: { status: string };
   verification: {
     status: "queued" | "running" | "complete" | "unresolved";

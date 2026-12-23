@@ -12,6 +12,7 @@ import {
 import type { ReviewView, SettlementView, SubmissionEvidenceView, VerificationCorrection } from "@/lib/app-data/types";
 import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
+import { DeliveredWork } from "./delivered-work";
 import { replayCommands } from "@/lib/app-data/cli-commands";
 import {
   CopyTextButton,
@@ -90,7 +91,8 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
         const a = res.review.actions;
         const terminal = ["paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(res.settlement.status);
         if (a.sign || (!terminal && (res.settlement.authorization || res.settlement.fallback.available))) setTab("settlement");
-        else if (a.finalize || a.nominate || a.rule || a.counter || a.challenge || a.assess || a.assessIndependently) setTab("review");
+        else if (a.finalize || a.nominate || a.rule || a.counter || a.challenge) setTab("review");
+        // Judging starts with reading the work, so it opens on the submissions.
       }
       setReview(res.review);
       setSettlement(res.settlement);
@@ -267,7 +269,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
 
       <div className="va-tabs" role="tablist">
         <button type="button" role="tab" className="va-tab" data-active={tab === "evidence"} onClick={() => setTab("evidence")}>
-          Verification & evidence
+          Submissions
           <span className="va-tab-count">{review.candidates.length}</span>
         </button>
         <button type="button" role="tab" className="va-tab" data-active={tab === "review"} onClick={() => setTab("review")}>
@@ -311,6 +313,19 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
               {subLoading || !submission || !selectedCandidate ? (
                 <div className="va-hint">Loading submission evidence…</div>
               ) : (
+                <>
+                <DeliveredWork
+                  taskId={taskId}
+                  submission={submission}
+                  entries={review.candidates.map((cand, idx) => ({ id: cand.id, label: `#${idx + 1} ${cand.id.slice(0, 8)}` }))}
+                  onError={setActionError}
+                />
+                {(review.actions.assess || review.actions.assessIndependently) && humanCriteria.length > 0 && (
+                  <div className="va-callout" data-tone="accent">
+                    <div style={{ flex: 1 }}>{humanCriteria.length === 1 ? "One requirement is" : `${humanCriteria.length} requirements are`} yours to judge for this submission.</div>
+                    <button type="button" className="va-btn va-btn-primary va-btn-sm" onClick={() => setTab("review")}>Record your judgment</button>
+                  </div>
+                )}
                 <div className="va-split-wide">
                   {/* Left: Automated vs Human Criteria + Artifacts */}
                   <div className="va-stack">
@@ -438,31 +453,6 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                       )}
                     </section>
 
-                    {/* Artifacts */}
-                    <section className="va-pane va-pane-pad va-stack-sm">
-                      <h2 className="va-section-title">Submitted artifacts</h2>
-                      <div className="va-stack-sm">
-                        {submission.artifacts.map(art => (
-                          <div key={art.name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "10px 12px", border: "1px solid var(--va-border)", borderRadius: 6 }}>
-                            <div>
-                              <div className="va-mono" style={{ fontWeight: 500 }}>{art.name}</div>
-                              <div className="va-hint">
-                                {art.format}
-                                {art.sizeBytes !== undefined ? ` · ${art.sizeBytes} bytes` : ""} · SHA-256{" "}
-                                <span className="va-mono">{truncateHash(art.sha256, 10, 6)}</span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="va-btn va-btn-sm"
-                              onClick={() => void vectorApi.downloadSubmissionArtifact(submission.submission.id, art.name).catch(err => setActionError(err instanceof Error ? err.message : "Download failed."))}
-                            >
-                              Download
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
                   </div>
 
                   {/* Right: Dark Obsidian Cryptographic Provenance & Replay Pane */}
@@ -547,6 +537,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                     )}
                   </aside>
                 </div>
+                </>
               )}
             </>
           )}

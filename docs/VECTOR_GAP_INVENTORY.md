@@ -12,14 +12,14 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 
 ## Confirmed gaps
 
-### VG-01 A task cannot carry real work context — critical — in progress (Phase 1)
+### VG-01 A task cannot carry real work context — critical — closed (Phase 1)
 - Evidence: input names are flat (`safeFilename`, `lib/competitive/validation.ts`; CHECK in `db/migrations/003`), text formats only
   (`ARTIFACT_FORMATS`), at most 16 files, 1 MiB each, 4 MiB in total (`lib/competitive/types.ts`).
 - Impact: no repository, directory, binary file, dataset or lockfile can be given to a participant.
 - Fix: content-addressed object storage and repository snapshots pinned to a commit. Depends on VG-03.
 - Accept: a multi-directory repository is attached, browsed, downloaded and rebuilt byte for byte.
 
-### VG-02 Materials are invisible before reserving — critical — in progress (Phase 1)
+### VG-02 Materials are invisible before reserving — critical — closed (Phase 1)
 - Evidence: `projection()` in `lib/competitive/marketplace.ts` does not return the inputs at all, although
   `components/app/explore-view.tsx` has a "Reference inputs" section that reads `detail.task.inputs`. It never renders.
   `participationInput()` returns 404 without an active reservation. This is the direct cause of the "Fix slugify" incident.
@@ -27,12 +27,12 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Fix: list public materials (and the file tree) in discovery; let the sponsor choose open or after-reservation contents.
 - Accept: a signed-in visitor sees the files before reserving; a confidential task shows a feasibility card and leaks no contents.
 
-### VG-03 Bytes live in PostgreSQL — critical — in progress (Phase 1)
+### VG-03 Bytes live in PostgreSQL — critical — closed for large files (Phase 1); small text inputs and deliverables stay
 - Evidence: `bytea` columns capped at 1 MiB in migrations 003 and 005; uploads are single JSON or octet-stream bodies held in memory.
 - Fix: an object store behind one interface, resumable uploads, quotas and orphan cleanup. Existing rows stay readable.
 - Accept: an interrupted large upload resumes from its offset and its SHA-256 is verified; no new large bytes in PostgreSQL.
 
-### VG-04 Delivering work means hand-building base64 JSON — critical — in progress (Phase 1)
+### VG-04 Delivering work means hand-building base64 JSON — critical — closed (Phase 1)
 - Evidence: `uploadFiles()` in `lib/competitive/submissions.ts` accepts only `{name, base64}`; `vector submission upload --request`.
   `lib/verification/patch.ts` rejects directory paths and renames.
 - Fix: a change set made from a working directory, a commit or a pull request.
@@ -48,7 +48,7 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Fix: a new contract generation and policy version. Funded agreements keep their terms.
 - Accept: with every reviewer absent, an unchallenged objective winner is paid.
 
-### VG-07 The sponsor cannot consume the work — critical — in progress (Phase 1, comparison in Phase 3)
+### VG-07 The sponsor cannot consume the work — critical — closed for reading, comparing and applying (Phase 1); follow-up tasks in Phase 3
 - Evidence: `components/app/task-workbench.tsx` lists artifacts with one Download button. No diff, preview, comparison or integration path.
 - Accept: the sponsor reads a diff, downloads a verified change, and applies it to their repository with digests that match.
 
@@ -86,7 +86,7 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 ### VG-16 Agent obligations are scattered — medium — open (Phase 5)
 - Evidence: notifications, participation and review state are separate; there is no single list of pending decisions. MCP is stdio only.
 
-### VG-17 Sponsor text reaches agents unframed — medium — open (Phase 1 for `work start`, Phase 5 for MCP)
+### VG-17 Sponsor text reaches agents unframed — medium — closed for `work start` (Phase 1), open for MCP (Phase 5)
 - Accept: the CLI and MCP mark sponsor content as untrusted data, and nothing from a snapshot runs without the participant choosing it.
 
 ### VG-18 Two worker entry points — low — open (Phase 6)

@@ -9,11 +9,11 @@ test("commits and abandons a private task without changing its manifest bytes", 
   await page.getByRole("button", { name: /Structured JSON from a data file/ }).click();
   const title = `Private dataset agreement ${test.info().project.name}`;
   await page.getByLabel("Task title").fill(title);
-  await page.getByRole("button", { name: /Next: Verification & inputs/ }).click();
+  await page.getByRole("button", { name: /Next: Materials/ }).click();
   // Attaching an input saves the draft first; that must work before reviewers and the reward are chosen.
-  await page.getByLabel("Input file format").selectOption("json");
   await page.getByLabel("Attach input file").setInputFiles({ name: "records.json", mimeType: "application/json", buffer: Buffer.from('{ "rows": [1] }\n') });
-  await expect(page.getByText("Attached input records.json.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove records.json" })).toBeVisible();
+  await page.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
   await page.getByRole("button", { name: /Next: Selection & schedule/ }).click();
   await page.getByLabel("Maximum concurrent slots").fill("6");
   await page.getByLabel("Submission deadline").fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 16));
@@ -23,7 +23,7 @@ test("commits and abandons a private task without changing its manifest bytes", 
   await page.getByLabel("Reservation length (minutes)").fill("90");
   await page.getByLabel("Reservations per account").fill("2");
   await page.getByLabel("Cool-down before reserving again (minutes)").fill("15");
-  await page.getByRole("button", { name: /Next: Reviewers, escrow & commit/ }).click();
+  await page.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
   // The reward is entered in display units and stored exactly in base units (6 decimals: 1 = 1000000).
   await page.getByLabel(/Reward amount/).fill("1");
   await expect(page.getByText("Base units: 1000000")).toBeVisible();

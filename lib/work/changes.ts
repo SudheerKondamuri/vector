@@ -12,6 +12,8 @@ export interface TreeEntry { path: string; mode: FileMode; sizeBytes: number; sh
 export interface ChangeDocument { version: 1; baseTree: string; deleted: string[] }
 export type ChangeKind = "added" | "modified" | "deleted";
 export interface ChangedFile { path: string; change: ChangeKind; before: TreeEntry | null; after: TreeEntry | null }
+/** What a delivered change set does, recorded when it is accepted. */
+export interface ChangeSummary { baseTree: string; resultTree: string; added: number; modified: number; deleted: string[]; fileCount: number }
 
 export const CHANGE_FILE = "change.json";
 export const FILES_PREFIX = "files/";

@@ -133,7 +133,7 @@ export function formatChainLabel(chainId: number | null | undefined): string {
   return `Chain ${chainId}`;
 }
 
-async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -399,7 +399,7 @@ export const vectorApi = {
 
   submitArtifacts(
     taskId: string,
-    input: { manifestHash: string; artifacts: { name: string; base64: string }[] },
+    input: { manifestHash: string; artifacts: ({ name: string; base64: string } | { name: string; uploadId: string })[] },
   ): Promise<{ submission: { id: string }; created: boolean }> {
     return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/submissions`, {
       method: "POST",
@@ -440,7 +440,7 @@ export const vectorApi = {
   async attachTaskInput(
     taskId: string,
     revision: number,
-    input: { name: string; format: ArtifactFormat; content: Uint8Array },
+    input: { name: string; format: ArtifactFormat; content: Uint8Array; hidden?: boolean },
   ): Promise<{ task: SponsoredTaskDetail }> {
     const body = new Uint8Array(input.content.byteLength);
     body.set(input.content);
@@ -451,9 +451,30 @@ export const vectorApi = {
         "Content-Type": "application/octet-stream",
         "X-Vector-Input-Name": input.name,
         "X-Vector-Input-Format": input.format,
+        ...(input.hidden ? { "X-Vector-Input-Visibility": "hidden" } : {}),
       },
       body: new Blob([body]),
     });
+  },
+
+  /** Attaches a repository snapshot or an uploaded file. */
+  attachMaterial(
+    taskId: string,
+    revision: number,
+    material: { kind: "repository"; name: string; snapshotId: string } | { kind: "file"; name: string; uploadId: string },
+  ): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/materials`, {
+      method: "POST",
+      headers: { "If-Match": `"${revision}"` },
+      body: JSON.stringify(material),
+    });
+  },
+
+  detachMaterial(taskId: string, revision: number, materialId: string): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(
+      `/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/materials/${encodeURIComponent(materialId)}`,
+      { method: "DELETE", headers: { "If-Match": `"${revision}"` } },
+    );
   },
 
   removeTaskInput(taskId: string, revision: number, inputId: string): Promise<{ task: SponsoredTaskDetail }> {

@@ -33,6 +33,11 @@ vector repo pack [DIR] [--commit REF] --output FILE
                                                Snapshot of one commit, to upload for a private repository
 vector material add TASK_ID (--file FILE | --repo DIR [--commit REF] | --github OWNER/NAME --commit SHA) [--name NAME]
                                                Attach a file or repository to your draft (account login)
+Taking delivered work:
+vector work apply CHANGES.tar [--repo DIR] [--commit REF] [--branch NAME] [--tree FINGERPRINT]
+                                               Add downloaded changes to your repository as one commit on a new
+                                               branch. Checks that they fit and give the judged result. Offline;
+                                               your files and current branch stay as they are.
 
 Everything else:
 vector auth login [--api URL] [--credential-file FILE]
@@ -383,7 +388,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     const { positional, flags } = parsedArgs(own ? [...args.slice(0, 2), ...common] : args);
     const [family, action, id, extra] = positional;
     const commands: Record<string, string[]> = {
-      "work start": [], "work status": [], "work check": [], "work submit": [], "material add": [],
+      "work start": [], "work status": [], "work check": [], "work submit": [], "work apply": [], "material add": [],
       "auth login": ["--credential-file"], "auth logout": [], "auth status": [],
       "account login": ["--request"], "account register": ["--request"], "account inspect": [], "account logout": [], "account logout-all": [],
       "account verify-email": ["--request"], "account resend-verification": [], "account forgot-password": ["--request"], "account reset-password": ["--request"],
@@ -403,7 +408,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     if (!Object.hasOwn(commands, command)) throw new CliError("invalid_command", "Unknown command. Use --help for supported commands");
     const allowed = new Set(["--api", "--json", ...commands[command]]);
     for (const flag of flags.keys()) if (!allowed.has(flag)) throw new CliError("invalid_arguments", `Unsupported option ${flag}`);
-    const withoutId = ["work start", "work status", "work check", "work submit", "material add", "submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
+    const withoutId = ["work start", "work status", "work check", "work submit", "work apply", "material add", "submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
     if (command === "notification read" ? positional.length < 3 || positional.length > 102 : withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
     const usageLine = HELP.split("\n").find(line => line.startsWith(`vector ${command} `))?.trim();
     const required = (flag: string): string => { const value = flags.get(flag); if (!value) throw new CliError("invalid_arguments", `${flag} is required${usageLine ? `. Usage: ${usageLine}` : ""}`); return value; };
@@ -450,11 +455,11 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       emit(comparison); return comparison.matches ? 0 : 1;
     }
     const checkText: WorkContext["check"] = (directory, artifacts) => checkUpload(artifacts, directory, env.VECTOR_SANDBOX_IMAGE ? replaySandbox(env) : null, options.sandboxRunner);
-    if (command === "work check") {
+    if (command === "work check" || command === "work apply") {
       const offline = () => { throw new CliError("offline", "This command does not use the network."); };
-      const outcome = await workCommand({ api: "", uploadState: "", send: offline, request: offline, check: checkText }, "check", own!.filter(arg => arg !== "--json"));
+      const outcome = await workCommand({ api: "", uploadState: "", send: offline, request: offline, check: checkText }, action, own!.filter(arg => arg !== "--json"));
       emit(outcome);
-      return outcome.ready ? 0 : 1;
+      return command === "work apply" || outcome.ready ? 0 : 1;
     }
     const configPath = resolve(env.VECTOR_CREDENTIALS ?? env.VECTOR_CONFIG ?? join(homedir(), ".config", "vector", "auth.json"));
     if (command === "auth logout") { await forgetCredential(configPath); emit({ credentialRemoved: true, credentialFile: configPath, environmentTokenUnaffected: Boolean(env.VECTOR_TOKEN) }); return 0; }

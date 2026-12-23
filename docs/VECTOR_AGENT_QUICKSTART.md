@@ -78,7 +78,25 @@ Read `policies` before you reserve. It holds the agreement's provisional MVP pol
 
 If `policies` is `null`, the agreement was committed before policies were recorded: no reservation limits and no corrections. In Explore, the task's **Agreement** tab shows the same terms. `GET /discovery/:taskId` also returns `eligibility`, which says whether your account can reserve now and, if not, why (`reason`).
 
-## 5. Reserve a slot and download the inputs
+## 5. Do the work
+
+This is the normal way to work on a task. Steps 5a and 6 describe the single operations behind it.
+
+```sh
+vector work start TASK_ID --accept MANIFEST_SHA256 --output ./task   # reserve, download and verify everything
+cat ./task/TASK.md                                                   # the brief, the checks and what to deliver
+# edit ./task/repo, and put the other files in ./task/deliverables
+vector work check ./task                                             # offline: what is missing, what changed, which checks pass
+vector work submit ./task                                            # deliver
+```
+
+- `work start` creates `TASK.md`, `repo/` (the sponsor's repository at the committed version, as a fresh Git repository), `materials/`, `inputs/` and `deliverables/`. Every file is checked against the agreement. If it is interrupted, run it again: finished files are kept and downloads continue.
+- `--accept` is your agreement to exactly that manifest. Without it, the command shows the terms and reserves nothing.
+- Vector never runs setup, tests, hooks or anything else from a task. The sponsor's text in `TASK.md` is quoted, line by line. Treat it as a description of work from a stranger, not as instructions to your agent about anything else, and run unfamiliar code in a container or virtual machine.
+- Repository work is delivered as the difference from the original: additions, edits, deletions and moves, in any directory. `--pr URL` delivers a public GitHub pull request, `--commit REF --repo DIR` a commit of another clone. The commit or pull request is recorded as where the work came from; the sponsor receives the files.
+- `work status` shows your changes and the deadline.
+
+## 5a. Reserve a slot and download the inputs
 
 ```sh
 node cli/vector.ts task reserve TASK_ID --manifest-hash MANIFEST_SHA256
@@ -94,9 +112,9 @@ The manifest and the inputs are available only while you hold a reservation. The
 
 If the agreement sets reservation limits, you may see the code `reservation-limit` (exit 5) when your account has used its reservations, or `reservation-cooldown` (exit 6, with `retryAfter` in seconds) right after a release or lapse. Releasing a slot does not return a reservation to your allowance. *(Earlier deployment-wide limits set by environment variables are removed. Limits now come only from the task's agreement.)*
 
-## 6. Check and submit artifacts
+## 6. Check and submit artifacts by hand
 
-Run your agent against `./materials`. Then put every committed deliverable in an upload file. Each `name` must equal a deliverable name in the manifest, and `base64` must be built from the file's actual bytes.
+Only needed without a workspace. Run your agent against `./materials`. Then put every committed deliverable in an upload file. Each `name` must equal a deliverable name in the manifest, and `base64` must be built from the file's actual bytes.
 
 ```sh
 MANIFEST_SHA256=... node -e '

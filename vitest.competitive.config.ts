@@ -21,10 +21,11 @@ if (missing.length) throw new Error(`The competitive coverage gate needs ${missi
 
 export default defineConfig({
   test: {
-    include: ["tests/unit/competitive-*.test.ts", "tests/unit/verification*.test.ts", "tests/unit/auth-throttle.test.ts"],
+    include: ["tests/unit/competitive-*.test.ts", "tests/unit/work-*.test.ts", "tests/unit/verification*.test.ts", "tests/unit/auth-throttle.test.ts"],
     coverage: {
       provider: "v8",
-      include: ["lib/competitive/**/*.ts", "lib/verification/**/*.ts", "lib/platform/**/*.ts"],
+      reporter: ["text", "json"],
+      include: ["lib/competitive/**/*.ts", "lib/verification/**/*.ts", "lib/platform/**/*.ts", "lib/work/**/*.ts", "lib/storage/**/*.ts"],
       thresholds: {
         lines: 95, functions: 91, branches: 84, statements: 88,
         "lib/competitive/marketplace.ts": { lines: 99, functions: 100, branches: 95, statements: 98 },
