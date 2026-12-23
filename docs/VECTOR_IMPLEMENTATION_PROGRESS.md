@@ -16,7 +16,7 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 | 1.3 Workspace and delivery | done | `work-delivery.test.ts`: 8 passed, using the real CLI against the API on PostgreSQL |
 | 1.4 Reading and handover | done | `competitive-work.mjs` on the full local stack, `work-browser.test.ts`: 4 passed, screens inspected at 1440, 820 and 390 px |
 | 2.1 Repository checks | done | `repository-checks.test.ts`: 16 passed in the real sandbox (Node, Python, Go); `work-delivery.test.ts`: 9 passed; browser journey on the full stack |
-| 2.2 Isolation | next | |
+| 2.2 Isolation | in progress | nothing verified yet |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
@@ -55,6 +55,24 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 - Gate (Node v26.8.1): `npm run check` 760 passed; `npm run test:competitive` 341 passed, limits met; `npm run build`; `competitive-local.mjs --browser-check` with the sandbox passed.
   Contracts did not change in this step and their tests were not repeated.
 - Known limits: sandboxes still share the host kernel and the worker still holds the Docker socket (2.2); a broken setup is found only after funding (2.3).
+
+## 2.1 open review findings (fix before 2.3 is closed)
+- Fixed: the template for tests now also protects `package.json`; otherwise a delivery could change what `npm test` runs. Still to do: refuse or warn at
+  commitment when a command goes through npm, yarn, pnpm or make and its manifest is not protected.
+- Open, not yet reproduced: a delivery can write over files of a dependency archive, because the repository is unpacked after it (`lib/verification/repository.ts`),
+  and `protected` cannot name a path the repository does not have yet (`lib/work/checks.ts`). Decide the order, and allow such paths.
+- Open, not yet reproduced: output made to crash a sponsor's scorer (`score@1`) leaves the result unresolved instead of failed. Proposed: a reference output committed
+  by the sponsor; a scorer that still works on it means the submission is at fault. Fits the setup check of 2.3.
+
+## 2.2 Isolation, in progress (2026-12-23)
+- Decided: one small framed protocol (open, run a command, output, end) with two boundaries behind it: a QEMU/KVM virtual machine per check, and the current
+  container where the host has no KVM. A separate sandbox service offers it on a local socket, without database access or secrets, so the worker no longer needs the
+  Docker socket. In virtual-machine mode nothing needs it: images are converted to ext4 files beforehand by the operator.
+- Found: Alpine's `linux-virt` kernel has virtio console, pci and mmio built in; `virtio_blk` and `ext4` (with jbd2, mbcache, crc16, crc32c) are modules for the initramfs.
+  QEMU 10 comes from the same distribution. `/dev/kvm` is usable here without root.
+- Written: `sandbox/guest/main.go`, the first process in the virtual machine. It compiles and passes `go vet`; it has never been booted.
+- Next: build the initramfs and image converter (`Dockerfile.sandbox`; the ext4 needs empty `/work`, `/vector`, `/tmp`, `/proc`, `/dev`, `/sys`), boot it, then `lib/sandbox/`
+  (protocol, docker, microvm, remote), `worker/sandbox.ts`, move `launcher.ts` and `sandbox.ts` onto it, compose, evidence wording, tests on both boundaries, measurements, DR-08.
 
 ## Working notes
 - `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.

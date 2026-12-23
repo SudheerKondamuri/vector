@@ -190,7 +190,7 @@ export function CheckFields({ id, method, changeSet, value, environments, task, 
       </div>
       {runsSubmission && (
         <div className="va-grid-2">
-          <Lines id={`${id}-protected`} label="Protected files and folders" value={strings(config.protected)} disabled={disabled} placeholder={"test\npackage.json"} hint="One per line. A delivery that changes any of them fails." onChange={paths => set({ protected: paths })} />
+          <Lines id={`${id}-protected`} label="Protected files and folders" value={strings(config.protected)} disabled={disabled} placeholder={"test\npackage.json"} hint="One per line. A delivery that changes any of them fails. Include the file that says what your command runs, such as package.json for npm test." onChange={paths => set({ protected: paths })} />
           {checks("Packages to unpack first", archives, strings(config.dependencies), dependencies => set({ dependencies }), "For installed packages, add an archive (.tar or .tar.gz) of, for example, node_modules under Materials.")}
         </div>
       )}

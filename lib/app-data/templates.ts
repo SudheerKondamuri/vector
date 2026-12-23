@@ -49,7 +49,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
       deliverables: [{ name: "changes", format: "change-set" }],
       criteria: [
         { id: "tests", method: "repository-tests@1", deliverable: "changes", description: "All tests pass, and the test files are unchanged.",
-          config: { environment: "node", commands: ["npm test"], timeoutSeconds: 300, protected: ["test"] } },
+          config: { environment: "node", commands: ["npm test"], timeoutSeconds: 300, protected: ["test", "package.json"] } },
       ],
       selection: { method: "first-valid" },
     },
