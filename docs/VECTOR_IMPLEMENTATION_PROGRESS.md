@@ -61,7 +61,8 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
   commitment when a command goes through npm, yarn, pnpm or make and its manifest is not protected.
 - Fixed: a delivery could write over or shadow files of a dependency archive. Additions inside anything the packages brought are refused, and count as the submission's failure.
 - Fixed: output made to crash a sponsor's scorer left the result unresolved. `score@1` now needs an example output; a scorer that still accepts it means the submission is at fault.
-- Still to do in 2.3: `protected` cannot name a path the repository does not have yet, such as a test runner's configuration file.
+- Still to do in 2.3: refuse a dependency archive that shares a folder with the repository (`originalTree` already reports it), because additions beside
+  its packages could not be told from ordinary work. `protected` cannot name a path the repository does not have yet, such as a test runner's configuration file.
 
 ## 2.2 Isolation, in progress (2026-12-23)
 - Decided: one small framed protocol (open, run a command, output, end) with two boundaries behind it: a QEMU/KVM virtual machine per check, and the current

@@ -60,10 +60,13 @@ export async function checkDependencies(client: PoolClient, taskId: string, crit
   }));
 }
 
-/** The task's repository as the sponsor attached it. */
+/**
+ * The task's repository as the sponsor attached it, for the setup check. All of it counts as created: packages that share a
+ * folder with the repository are refused, because a delivery could then add files beside them.
+ */
 export async function originalTree(client: PoolClient, taskId: string): Promise<DeliveredTree | null> {
   const base = await baseTree(client, taskId);
-  return base && { digest: base.digest, sizeBytes: base.files.reduce((sum, file) => sum + file.sizeBytes, 0), changed: [], created: [], growth: 0, open: () => objectStore().read(base.sha256) };
+  return base && { digest: base.digest, sizeBytes: base.files.reduce((sum, file) => sum + file.sizeBytes, 0), changed: [], created: createdPaths([], base.files.map(file => file.path)), growth: 0, open: () => objectStore().read(base.sha256) };
 }
 
 /** The task's repository with a stored change set applied. */

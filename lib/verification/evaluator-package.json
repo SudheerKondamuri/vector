@@ -1,7 +1,7 @@
 {
   "id": "vector-evaluators",
   "version": "1.4.0",
-  "digest": "c747423184d687e2bebdfad48e6fcf494fa073a2d33fdc04be154e50957dde84",
+  "digest": "b6629f628a1b5c0e0b171b13ba45767d2ed7de807856f3cad816cde6b53aa3b7",
   "files": [
     {
       "path": "lib/platform/canonical.ts",
@@ -9,7 +9,7 @@
     },
     {
       "path": "lib/verification/adapters.ts",
-      "sha256": "6a87085bdba1270401c030070b86bd62ec9439ddf18a67a0e80cc127b96b34d8"
+      "sha256": "7042e6d2060d88bb09c732bd26948d6134469da1152a1115226d373356fa3862"
     },
     {
       "path": "lib/verification/csv.ts",
@@ -25,7 +25,7 @@
     },
     {
       "path": "lib/verification/launcher.ts",
-      "sha256": "d99cd64eb8c89bdbe22966903d7db6f981d33a19b6b8b458b0078495d7ded1cc"
+      "sha256": "b8b05df06ca4f7317bcbc7dc6128712e71e71166ff3b9cd7b2fc8a3cbdcabd66"
     },
     {
       "path": "lib/verification/methods.ts",
@@ -41,7 +41,7 @@
     },
     {
       "path": "lib/verification/repository.ts",
-      "sha256": "c6f8bfe3c0d94089a6afb17afaa1daa0c8d35cfd6372831ea25c907bf287303b"
+      "sha256": "9f79e41a3457c2a6cda75de4e956fd9056c69e8836540b43b0198dfff14de1a6"
     },
     {
       "path": "lib/verification/sandbox-harness.mjs",
