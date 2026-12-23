@@ -12,7 +12,7 @@ import { chainTransaction, transaction } from "./service.ts";
 import { verificationState } from "./verification.ts";
 import { inputsFor } from "../verification/engine.ts";
 import type { ArtifactFormat } from "./types.ts";
-import { baseTree, changedFiles, deliverySource, inspectChange, isLarge, storeLarge, type ChangeSummary, type LargeArtifact } from "../work/deliver.ts";
+import { baseTree, changedFiles, deliverySource, inspectChange, isLarge, resultArchive, storeLarge, type ChangeSummary, type LargeArtifact } from "../work/deliver.ts";
 import { FILES_PREFIX } from "../work/changes.ts";
 import type { MaterialRead } from "../work/materials.ts";
 import { objectStore } from "../storage/store.ts";
@@ -206,6 +206,18 @@ export function readArtifact(id: string, name: string, token: string, human: boo
     const { start, end } = range(entry.size);
     return { name: options.path.split("/").at(-1)!, sizeBytes: entry.size, sha256: entry.sha256, start, end,
       open: async () => start > end ? Readable.from([]) : objectStore().read(file.digest, { start: entry.offset + start, end: entry.offset + end }) };
+  }, "submissions:read");
+}
+
+/** The whole repository as it is with a delivered change set applied. */
+export function artifactRepository(id: string, name: string, token: string, human: boolean): Promise<MaterialRead> {
+  if (!filename.test(name)) throw missing();
+  return transaction(token, async (client, actor, accounts) => {
+    const submission = await authorize(client, id, actor.id, accounts, human);
+    const { rows: [file] } = await client.query<{ snapshotId: string | null; digest: string; change: ChangeSummary }>(`SELECT snapshot_id AS "snapshotId", digest, change FROM vector_competitive_artifacts WHERE submission_id = $1 AND name = $2`, [id, name]);
+    if (!file?.snapshotId) throw missing();
+    const archive = await resultArchive(client, submission.taskId, { ...file, snapshotId: file.snapshotId });
+    return { name: `repository-${id.slice(0, 8)}.tar`, sizeBytes: archive.sizeBytes, sha256: file.change.resultTree, start: 0, end: archive.sizeBytes - 1, open: archive.open };
   }, "submissions:read");
 }
 

@@ -1,14 +1,15 @@
 /** Deliverables that are too large or too structured for inline text: change sets and files, delivered through uploads. */
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { PilotError } from "../platform/errors.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import type { AgreementDraft } from "../competitive/types.ts";
 import { objectStore } from "../storage/store.ts";
 import { completedUpload } from "../storage/uploads.ts";
 import { applyChange, ChangeError, CHANGE_FILE, compareTrees, FILES_PREFIX, MAX_CHANGE_DOCUMENT, parseChangeDocument, type TreeEntry } from "./changes.ts";
-import { readSnapshot, SnapshotError, treeDigest, type SnapshotIndex } from "./snapshot.ts";
+import { archiveContents, readSnapshot, SnapshotError, treeDigest, type SnapshotIndex } from "./snapshot.ts";
+import { archiveSize, comparePaths, writeArchive } from "./tar.ts";
 
 export { LARGE_FORMATS, isLarge } from "./formats.ts";
 
@@ -47,7 +48,7 @@ export async function baseTree(client: PoolClient, taskId: string) {
 }
 
 export async function snapshotFiles(client: PoolClient, snapshotId: string) {
-  return (await client.query<TreeEntry & { offset: number }>(`SELECT path, mode, size_bytes::float8 AS "sizeBytes", sha256, byte_offset::float8 AS offset FROM vector_snapshot_files WHERE snapshot_id = $1 ORDER BY path`, [snapshotId])).rows;
+  return (await client.query<TreeEntry & { offset: number }>(`SELECT path, mode, size_bytes::float8 AS "sizeBytes", sha256, byte_offset::float8 AS offset FROM vector_snapshot_files WHERE snapshot_id = $1 ORDER BY byte_offset`, [snapshotId])).rows;
 }
 
 /** Reads and checks an uploaded change set against the base. No database connection is held. */
@@ -89,6 +90,23 @@ export async function insertFiles(client: PoolClient, snapshotId: string, files:
   await client.query(`INSERT INTO vector_snapshot_files (snapshot_id, path, mode, size_bytes, sha256, byte_offset)
     SELECT $1, * FROM unnest($2::text[], $3::text[], $4::bigint[], $5::text[], $6::bigint[])`,
   [snapshotId, files.map(file => file.path), files.map(file => file.mode), files.map(file => file.sizeBytes), files.map(file => file.sha256), files.map(file => file.offset)]);
+}
+
+/** The task's repository with a change set applied, as one archive. Both archives are read once, side by side. */
+export async function resultArchive(client: PoolClient, taskId: string, artifact: { snapshotId: string; digest: string; change: ChangeSummary }) {
+  const base = await baseTree(client, taskId);
+  if (!base) throw new PilotError(404, "The task has no repository.");
+  const changed = (await snapshotFiles(client, artifact.snapshotId)).filter(file => file.path.startsWith(FILES_PREFIX));
+  const replaced = new Set([...artifact.change.deleted, ...changed.map(file => file.path.slice(FILES_PREFIX.length))]);
+  const kept = base.files.filter(file => !replaced.has(file.path));
+  const tree = [...kept.map(file => ({ ...file, from: "base" as const })), ...changed.map(file => ({ ...file, path: file.path.slice(FILES_PREFIX.length), from: "change" as const }))].sort((left, right) => comparePaths(left.path, right.path));
+  if (treeDigest(tree) !== artifact.change.resultTree) throw new Error("The stored change set does not produce its recorded tree.");
+  const store = objectStore();
+  return { sizeBytes: archiveSize(tree), open: async () => {
+    const keep = new Set(kept.map(file => file.path));
+    const sources = { base: archiveContents(await store.read(base.sha256), base.files, file => keep.has(file.path)), change: archiveContents(await store.read(artifact.digest), changed, () => true) };
+    return Readable.from(writeArchive(tree, async function* (file) { yield* (await sources[file.from].next()).value!.content; }));
+  } };
 }
 
 /** The files a stored change set touches, with their state before and after. */

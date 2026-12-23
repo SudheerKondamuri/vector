@@ -43,6 +43,17 @@ class Source {
   async ended() { return !this.rest.length && ((await this.chunks.next()).done ?? false); }
 }
 
+/** The contents of an archive already indexed, in order, from one pass over it. Entries that `wanted` declines are skipped. */
+export async function* archiveContents<T extends IndexedFile>(stream: AsyncIterable<Uint8Array>, files: T[], wanted: (file: T) => boolean) {
+  const source = new Source(stream);
+  const skip = async (size: number) => { for await (const part of source.pass(size)) void part; };
+  for (const file of files) {
+    if (!wanted(file)) continue;
+    await skip(file.offset - source.position);
+    yield { file, content: source.pass(file.sizeBytes) };
+  }
+}
+
 const HELP = "Create the archive with \"vector repo pack\", or attach a public GitHub commit.";
 const field = (block: Buffer, at: number, size: number) => block.subarray(at, at + size).toString("latin1").split("\0", 1)[0];
 const number = (text: string) => /^[0-7]+$/.test(text) ? parseInt(text, 8) : NaN;

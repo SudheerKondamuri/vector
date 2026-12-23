@@ -57,7 +57,7 @@ describe("canonical archive", () => {
   });
 
   it("refuses unsafe paths and trees that cannot exist on disk", () => {
-    for (const path of ["", "/etc/passwd", "../x", "a/../b", "a//b", "./a", "a/", "a\\b", "C:/x", "a\nb", ".git/config", "sub/.GIT/hooks/x", ".git./x", "git~1/x", "a".repeat(256), "\ud800", `${"d/".repeat(220)}f`]) expect(pathProblem(path), path).not.toBeNull();
+    for (const path of ["", "/etc/passwd", "../x", "a/../b", "a//b", "./a", "a/", "a\\b", "C:/x", "a\nb", ".git/config", "sub/.GIT/hooks/x", ".git./x", "git~1/x", ".git::$INDEX_ALLOCATION/hooks/x", "a:b", ".g\u200cit/hooks/x", "a\u2028b", "a".repeat(256), "\ud800", `${"d/".repeat(220)}f`]) expect(pathProblem(path), path).not.toBeNull();
     for (const path of ["a", ".github/workflows/ci.yml", ".gitignore", "git/x", "a b/ü.txt"]) expect(pathProblem(path)).toBeNull();
     const tree = (...paths: string[]) => () => orderedTree(paths.map(path => ({ path, mode: "644" as const, sizeBytes: 0 })));
     expect(tree("a", "a/b")).toThrow("both a file and a directory");
@@ -284,7 +284,7 @@ describe.skipIf(!testDatabaseUrl)("materials on PostgreSQL", () => {
       } finally { await rm(directory, { recursive: true, force: true }); }
     };
     /** `tree`: what the API says the commit holds; null when it does not answer. */
-    const github = (answer: () => Response, tree: Files | null = null) => { const real = fetch; const asked: string[] = []; vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) => { if (String(url).includes("/git/trees/")) return Promise.resolve(tree ? Response.json({ truncated: false, tree: Object.entries(tree).map(([path, content]) => ({ path, type: "blob", mode: "100644", sha: createHash("sha1").update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest("hex") })) }) : new Response("", { status: 403 })); if (String(url).startsWith("https://api.github.com/")) return Promise.resolve(Response.json({ status: "ahead" })); if (!String(url).includes("codeload.github.com")) return real(url, init); asked.push(String(url)); return Promise.resolve(answer()); }); return asked; };
+    const github = (answer: () => Response, tree: Files | null = null) => { const real = fetch; const asked: string[] = []; vi.stubGlobal("fetch", (url: string | URL, init?: RequestInit) => { if (String(url).includes("/git/trees/")) return Promise.resolve(tree ? Response.json({ truncated: false, tree: Object.entries(tree).map(([path, content]) => ({ path, type: "blob", mode: "100644", sha: createHash("sha1").update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest("hex") })) }) : new Response("", { status: 403 })); if (String(url).startsWith("https://api.github.com/")) return Promise.resolve(Response.json({ status: "ahead", sha: commit })); if (!String(url).includes("codeload.github.com")) return real(url, init); asked.push(String(url)); return Promise.resolve(answer()); }); return asked; };
     const run = (repository: unknown = "octo/hello", at: unknown = commit) => call(sponsor, "POST", "snapshots", { github: { repository, commit: at } });
 
     it("imports the exact commit, and reports links it cannot represent", async () => {
@@ -296,23 +296,29 @@ describe.skipIf(!testDatabaseUrl)("materials on PostgreSQL", () => {
       expect(made).toMatchObject({ treeDigest: (await readSnapshot(pieces(await pack(project)))).treeDigest, source: { kind: "github", url: "https://github.com/octo/hello", commit, onDefaultBranch: true, omitted: ["link.json"] } });
     });
 
+    it("fixes a branch to the commit it names now", async () => {
+      const body = await served(project);
+      const asked = github(() => new Response(new Uint8Array(body)), project);
+      const { status, body: { snapshot: made } } = await run("octo/hello", "release/1.0");
+      expect([status, made.source.commit]).toEqual([201, commit]);
+      expect(asked).toEqual([`https://codeload.github.com/octo/hello/tar.gz/${commit}`]);
+    });
+
     it("refuses an archive that differs from the commit", async () => {
       const archive = (files: Files) => served(files).then(body => () => new Response(new Uint8Array(body)));
       github(await archive({ "a.txt": "a\r\n" }), { "a.txt": "a\n" });
       expect((await run()).body.error).toContain(".gitattributes");
       github(await archive({ "a.txt": "a" }), { "a.txt": "a", "left-out.txt": "b" });
       expect((await run()).status).toBe(422);
-      // Without GitHub's own list, attributes that can alter an archive are enough to refuse it.
-      github(await archive({ "a.txt": "a", "sub/.gitattributes": "docs export-ignore\n" }));
-      expect((await run()).status).toBe(422);
-      github(await archive({ "a.txt": "a", ".gitattributes": "* text=auto\n" }));
-      expect((await run()).status).toBe(201);
+      // Without GitHub's own list nothing shows that the archive is complete.
+      github(await archive({ "a.txt": "a" }));
+      expect((await run()).body.error).toContain("could not be checked");
     });
 
     it("explains refusals and never follows the request to another host", async () => {
       github(() => new Response("", { status: 404 }));
       expect((await run()).body.error).toContain("no public repository");
-      expect((await run("octo/hello", "main")).status).toBe(400);
+      expect((await run("octo/hello", "../main")).status).toBe(400);
       expect((await run("https://169.254.169.254/a/b")).status).toBe(400);
       github(() => new Response(new Uint8Array(randomBytes(500))));
       expect((await run()).status).toBe(502);

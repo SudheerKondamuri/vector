@@ -9,7 +9,7 @@ import { draftInput, inputMetadata, validateInputContent } from "./validation.ts
 import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
 import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
-import { artifactChanges, inspectSubmission, readArtifact, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
+import { artifactChanges, artifactRepository, inspectSubmission, readArtifact, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
 import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
 import { fallbackPlan, settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
 import { admit, withAdmission, type RateClass } from "./admission.ts";
@@ -157,6 +157,14 @@ async function route(request: Request, token: string, external: boolean, path: s
     if (resource === "submissions" && id && uuid.test(id) && method === "GET") {
       if (!action || (action === "evidence" && !inputId)) return json(await inspectSubmission(id, token, !external, action === "evidence"));
       if (action === "artifacts" && inputId) {
+        if (new URL(request.url).search === "?view=repository") {
+          const { sha256: tree, ...file } = await artifactRepository(id, inputId, token, !external);
+          const response = await stream(new Request(new URL(request.url).origin, { signal: request.signal }), async () => ({ ...file, sha256: tree }));
+          // Not one stored object: it is identified by its tree digest and cannot be resumed.
+          for (const name of ["x-vector-sha256", "accept-ranges"]) response.headers.delete(name);
+          response.headers.set("x-vector-tree", tree);
+          return response;
+        }
         if (new URL(request.url).search === "?view=changes") return json(await artifactChanges(id, inputId, token, !external));
         return await stream(request, options => readArtifact(id, inputId, token, !external, options));
       }

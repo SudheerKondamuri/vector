@@ -18,7 +18,7 @@ import { chainTransaction, editableTask, transaction } from "../competitive/serv
 import { hasReviewerGrant } from "../competitive/identity.ts";
 import { objectStore, PART_BYTES } from "../storage/store.ts";
 import { appendPart, beginUpload, completedUpload, completeUpload, storageLimits } from "../storage/uploads.ts";
-import { fetchCommit, githubRepository, onDefaultBranch } from "./github.ts";
+import { fetchCommit, githubRepository, onDefaultBranch, resolveCommit } from "./github.ts";
 import { materialList, type SnapshotSource } from "./records.ts";
 import { readSnapshot, SnapshotError } from "./snapshot.ts";
 import { insertFiles } from "./deliver.ts";
@@ -82,14 +82,14 @@ let importing = 0;
 async function importCommit(token: string, value: Record<string, unknown>) {
   onlyKeys(value, ["repository", "commit"]);
   const repository = githubRepository(value.repository);
-  const commit = value.commit;
-  if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) throw new PilotError(400, "Give the full 40-character commit ID. A branch can move, so it cannot fix the work.");
+  if (value.commit !== undefined && typeof value.commit !== "string") throw new PilotError(400, "Name a branch, a tag or a commit.");
   await transaction(token, async () => undefined, "submissions:write");
   if (importing >= 2) throw new PilotError(503, "Other repositories are being imported. Retry shortly.", undefined, 10, "import-busy");
   importing++;
   const directory = await mkdtemp(join(tmpdir(), "vector-archive-"));
   let cleanup: (() => Promise<void>) | undefined;
   try {
+    const commit = await resolveCommit(repository, value.commit as string || "HEAD");
     const tree = await fetchCommit(repository, commit, Math.min(storageLimits().objectBytes, 512 * 1024 * 1024));
     cleanup = tree.cleanup;
     const path = join(directory, "archive");

@@ -30,13 +30,15 @@ export function pathProblem(path: string, limit = MAX_PATH_BYTES): string | null
   if (!path) return "is empty";
   if (encoder.encode(path).length > limit) return `is longer than ${limit} bytes`;
   if (!path.isWellFormed()) return "is not valid Unicode";
-  if (/[\u0000-\u001f\u007f\\]/.test(path)) return "contains a control character or backslash";
-  if (path.startsWith("/") || /^[A-Za-z]:/.test(path)) return "is not relative";
+  // A colon names a drive or, on NTFS, another stream of a file: `.git::$INDEX_ALLOCATION` is the .git directory.
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\\:]/.test(path)) return "contains a control character, a colon or a backslash";
+  if (path.startsWith("/")) return "is not relative";
   for (const segment of path.split("/")) {
     if (!segment || segment === "." || segment === "..") return "is not in its simplest form";
     if (encoder.encode(segment).length > 255) return "has a name longer than 255 bytes";
     // Names Git and some file systems treat as the repository's own directory.
-    if (/^(\.git|git~\d+)[. ]*$/i.test(segment)) return "is inside a .git directory";
+    // HFS+ ignores the characters removed here when it compares names.
+    if (/^(\.git|git~\d+)[. ]*$/i.test(segment.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, ""))) return "is inside a .git directory";
   }
   return null;
 }
