@@ -195,7 +195,7 @@ async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: 
   const { notReplayed } = result;
   const withheld = "withheld" in result ? result.withheld as string[] : [];
   return { ...result, complete: notReplayed.length === 0, sandbox: profile ? { runtime: profile.runtime, image: profile.image } : null,
-    ...(notReplayed.length ? { notice: `Criteria ${notReplayed.join(", ")} were not replayed: ${withheld.length ? `hidden evaluation material (${withheld.join(", ")}) is not in this bundle, or ` : ""}they execute submitted code and need --sandbox (Docker and VECTOR_SANDBOX_IMAGE pinned by digest). Their recorded results are not verified by this replay.` } : {}) };
+    ...(notReplayed.length ? { notice: `Criteria ${notReplayed.join(", ")} were not replayed: ${withheld.length ? `criteria that use hidden evaluation material (${withheld.join(", ")}) can be replayed only by the sponsor or reviewers, whose bundles carry it; ` : ""}criteria that execute submitted code need --sandbox (Docker and VECTOR_SANDBOX_IMAGE pinned by digest). Their recorded results are not verified by this replay.` } : {}) };
 }
 /** Per-criterion outcome of the current receipt, so callers need not search receipts for it. */
 function verdictSummary(status: Record<string, unknown>) {
@@ -265,14 +265,19 @@ async function checkUpload(requestPath: string, materials: string, profile: Sand
     }
   } catch (error) { throw new CliError("invalid_upload", `The upload could not be evaluated: ${(error as Error).message}`); }
   // Criteria that use hidden evaluation material cannot be checked offline; Vector evaluates them after upload.
-  const notChecked = criteria.filter(criterion => usesHidden(criterion) || (!profile && needsSandbox(criterion.method))).map(criterion => criterion.id);
+  const hiddenOnly = criteria.filter(criterion => usesHidden(criterion)).map(criterion => criterion.id);
+  const needsCode = criteria.filter(criterion => !usesHidden(criterion) && !profile && needsSandbox(criterion.method)).map(criterion => criterion.id);
+  const notChecked = criteria.map(criterion => criterion.id).filter(id => hiddenOnly.includes(id) || needsCode.includes(id));
   const shown = results.filter(item => !notChecked.includes(item.criterion));
   return {
     manifestHash, results: shown.map(({ criterion, method, status, summary }) => ({ criterion, method, status, summary })),
     failed: shown.filter(item => item.status === "failed").map(item => item.criterion),
     pendingHumanReview: shown.filter(item => item.status === "pending-human-review").map(item => item.criterion),
     notChecked,
-    ...(notChecked.length ? { notice: `Criteria ${notChecked.join(", ")} run submitted code and were not checked. Add --sandbox (Docker and VECTOR_SANDBOX_IMAGE) to run them.` } : {}),
+    ...(notChecked.length ? { notice: [
+      hiddenOnly.length ? `Criteria ${hiddenOnly.join(", ")} use hidden evaluation material, which participants never receive, so they cannot be checked offline; only the verifier runs them.` : "",
+      needsCode.length ? `Criteria ${needsCode.join(", ")} run submitted code and were not checked. Add --sandbox (Docker and VECTOR_SANDBOX_IMAGE) to run them.` : "",
+    ].filter(Boolean).join(" ") } : {}),
   };
 }
 

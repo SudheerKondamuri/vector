@@ -331,6 +331,23 @@ describe("competitive API commands", () => {
       expect(data.output().results.map((item: { criterion: string; status: string }) => `${item.criterion}:${item.status}`)).toEqual(["rows:passed", "applies:passed", "review:pending-human-review"]);
     });
 
+    it("explains that criteria using hidden material cannot be checked offline, without blaming code execution", async () => {
+      const data = await setup();
+      const hiddenManifest = { schemaVersion: 4, taskId: "t", deliverables: [{ name: "data.json", format: "json" }],
+        inputs: [{ id: "00000000-0000-4000-8000-000000000002", name: "expected.json", format: "json", visibility: "hidden", commitment: "0".repeat(64) }],
+        criteria: [{ id: "rows", method: "json-array-length@1", deliverable: "data.json" },
+          { id: "match", method: "output-match@1", deliverable: "data.json", config: { expected: "expected.json" } }] };
+      const text = canonicalJson(hiddenManifest);
+      await mkdir(join(data.directory, "hidden"), { recursive: true });
+      await writeFile(join(data.directory, "hidden", "manifest.json"), text);
+      await writeFile(join(data.directory, "upload.json"), JSON.stringify({ manifestHash: sha256(text), artifacts: [{ name: "data.json", base64: Buffer.from("[1,2]").toString("base64") }] }));
+      expect(await runCli(["submission", "check", "--request", join(data.directory, "upload.json"), "--materials", join(data.directory, "hidden")], data.options)).toBe(0);
+      const output = data.output();
+      expect(output).toMatchObject({ failed: [], notChecked: ["match"] });
+      expect(output.notice).toMatch(/match use hidden evaluation material/);
+      expect(output.notice).not.toMatch(/run submitted code|--sandbox/);
+    });
+
     it("exits 1 and names the failing criterion when a deliverable would fail", async () => {
       const data = await setup();
       const stale = good.replace("a - b", "a * b");

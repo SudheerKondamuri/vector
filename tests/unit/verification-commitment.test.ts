@@ -263,11 +263,23 @@ describe("sealed results, receipt version 3 and replay", () => {
     expect(body).toMatchObject({ version: 3, evaluator: committedEvaluator(), dependencyPolicy: "committed-files-only@1", restricted: { digest: expect.any(String), criteria: ["match"] } });
     const sealed = body.results.find((item: { criterion: string }) => item.criterion === "match");
     expect(sealed).toEqual({ criterion: "match", method: "output-match@1", artifactHash: expect.any(String), status: "failed", metric: 1, cause: "participant-invalid",
-      summary: "Did not pass the hidden evaluation material (1 difference(s)).", details: { compared: expect.any(Number), mismatches: 1 } });
+      summary: "Did not pass the hidden evaluation material (1 difference(s)).", details: { mismatches: 1 } });
     expect(body.logs).toEqual([]);
     expect(record.results[0].details.locations).toEqual([{ path: "[2]", reason: "number outside the committed tolerance" }]);
     expect(record.logs).toEqual(["match: compared"]);
     expect(sealedResult({ criterion: "x", method: "m", status: "passed", summary: "detail", details: { names: ["secret"], tests: 2 } })).toEqual({ criterion: "x", method: "m", status: "passed", summary: "Passed the hidden evaluation material.", details: { tests: 2 } });
+  });
+
+  it("never shows the step count, which grows with the hidden file, yet replays receipts sealed with it", async () => {
+    const { body, record, participant } = exported("[1,2,4]");
+    expect(record.results[0].details.compared).toBeGreaterThan(3);
+    expect(JSON.stringify(body.results)).not.toContain("compared");
+    // A receipt sealed before the change carried the count; the sponsor's replay still reproduces it exactly.
+    const legacy = { ...body, results: body.results.map((item: { criterion: string; details?: object }) => item.criterion === "match"
+      ? { ...item, details: { compared: record.results[0].details.compared, mismatches: 1 } } : item) };
+    const legacyHash = sha256(Buffer.from(canonicalJson(legacy)));
+    const bundle = { ...participant, receipts: [{ ...legacy, evidenceHash: legacyHash }], inputs: [expected], restricted: [record] };
+    await expect(replayCompetitiveEvidence(bundle, legacyHash)).resolves.toMatchObject({ reproduced: ["shape", "match"], notReplayed: [] });
   });
 
   it("replays what a participant may hold and reports withheld criteria as not replayed", async () => {

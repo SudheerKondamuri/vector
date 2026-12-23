@@ -56,7 +56,7 @@ Legend: done = implemented and verified with the tests named; partial = implemen
 | Milestone | Status | Notes |
 |---|---|---|
 | 4.1 Regression | done | Results below (2026-12-10, Node v26.8.1). |
-| 4.2 End-to-end agents | partial | Deterministic clients only: the local stack check (16 stages, real app/worker/PostgreSQL/Anvil/sandbox, MCP over stdio, Chromium). No real AI agent was run in this phase (cost); the last real-agent run is recorded in docs/MVP_DEMONSTRATION.md and predates policy set @3. |
+| 4.2 End-to-end agents | done | Deterministic clients in the local stack check (16 stages), plus a real-agent run on 2026-12-23 (two Claude Sonnet subagents, installed CLI package, hidden-material task, on-chain payout): docs/MVP_DEMONSTRATION.md, run 2. |
 | 4.3 Base Sepolia readiness | partial | Generation 3 deploy + `--check` verified on a local Anvil simulating chain 84532 with a 6-decimal test token (VERSION, token, runtime code). Not deployed: needs owner RPC, testnet-only key and go-ahead. |
 | 4.4 Security review | done | Self-review plus automated commit reviews; fixed: objective-lane freeze authority, forgeable node-test@1 summary, reporter key theft, foreign tests, setup-marker forgery, prototype pollution of the signed body. Residual risks in docs/HIDDEN_EVALUATION.md. |
 | 4.5 Documentation | done | Architecture (generation 3, trust limits), runbook, decision memo (@3), policies progress, API (actions), agent quickstart (MCP), hidden evaluation (result integrity, sandbox controls, gVisor). |

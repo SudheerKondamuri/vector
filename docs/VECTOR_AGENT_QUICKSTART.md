@@ -108,7 +108,12 @@ node cli/vector.ts submission check --request ./upload.json --materials ./materi
 node cli/vector.ts submission upload TASK_ID --request ./upload.json
 ```
 
-`submission check` sends nothing. It runs the committed criteria on the upload exactly as the verifier will and exits 1, naming the criteria in `failed`, if any would fail. It refuses an upload whose `manifestHash` or deliverable names are wrong. Human criteria appear in `pendingHumanReview`. Criteria that run submitted code (`node-test@1`) are listed in `notChecked` unless you add `--sandbox` with Docker and `VECTOR_SANDBOX_IMAGE` set as for replay below.
+`submission check` sends nothing. It runs the committed criteria it can on the upload, with the same code as the verifier, and exits 1, naming the criteria in `failed`, if any would fail. It refuses an upload whose `manifestHash` or deliverable names are wrong. Human criteria appear in `pendingHumanReview`. Two kinds are listed in `notChecked` and do not change the exit code, so read that list before uploading:
+
+- criteria that use hidden evaluation material (you never receive it; only the verifier can run them, and their results show counts only);
+- criteria that run submitted code (`node-test@1`), unless you add `--sandbox` with Docker and `VECTOR_SANDBOX_IMAGE` set as for replay below.
+
+The same applies to `evidence replay-competitive`: a participant's bundle leaves out hidden material, so those criteria appear in `notReplayed`. The sponsor and appointed reviewers receive it and can replay them.
 
 **Patch deliverables** (`unified-diff`, checked by `patch-applies@1` and `node-test@1`) must be strict unified diffs against the committed input files:
 

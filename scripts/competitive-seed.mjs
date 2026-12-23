@@ -72,7 +72,8 @@ async function fund(sponsor, reviewers, terms, inputs = []) {
   let { data: { task } } = await call("/tasks", { session: sponsor.session, body: terms });
   for (const input of inputs) {
     ({ data: { task } } = await call(`/tasks/${task.id}/inputs`, { session: sponsor.session, raw: Buffer.from(input.content),
-      headers: { "content-type": "application/octet-stream", "if-match": `"${task.revision}"`, "x-vector-input-name": input.name, "x-vector-input-format": input.format } }));
+      headers: { "content-type": "application/octet-stream", "if-match": `"${task.revision}"`, "x-vector-input-name": input.name, "x-vector-input-format": input.format,
+        ...(input.visibility ? { "x-vector-input-visibility": input.visibility } : {}) } }));
   }
   ({ data: { task } } = await call(`/tasks/${task.id}/commit`, { session: sponsor.session, body: {}, headers: { "if-match": `"${task.revision}"` } }));
   for (const reviewer of reviewers) await call(`/appointments/${task.id}`, { session: reviewer.session, body: { manifestHash: task.manifestHash } });
@@ -156,6 +157,18 @@ const tasks = [await fund(sponsor, [primary, backup], { ...common,
     { id: "orders", method: "numeric-metric@1", deliverable: "summary.json", description: "Counts each paid order once.", config: { aggregate: "sum", pointer: "/customers", field: "orders", minimum: 4, maximum: 4 } },
     { id: "revenue", method: "numeric-metric@1", deliverable: "summary.json", description: "Totals paid revenue exactly.", config: { aggregate: "sum", pointer: "/customers", field: "totalCents", minimum: 33900, maximum: 33900 } },
   ] }, [{ name: "orders.csv", format: "csv", content: orders }])];
+
+// Hidden expected output (manifest schema 4: committed by salted commitment, never shown to participants).
+const readings = ["sensor,reading", "A,10.5", "B,7", "A,11.25", "C,3.3", "B,8.1", "C,3.4", "A,9", ""].join("\n");
+const means = JSON.stringify([{ sensor: "A", mean: 10.25 }, { sensor: "B", mean: 7.55 }, { sensor: "C", mean: 3.35 }]);
+tasks.push(await fund(sponsor, [primary, backup], { ...common,
+  title: "Average sensor readings",
+  objective: "Produce means.json: a JSON array with one object per sensor, {\"sensor\": <name>, \"mean\": <arithmetic mean of its readings>}.",
+  scope: "Use readings.csv. Any order. Means are compared with an absolute tolerance of 0.01 against a hidden expected file.",
+  capacity: 3, selection: { method: "first-valid" }, deliverables: [{ name: "means.json", format: "json" }],
+  criteria: [{ id: "means", method: "output-match@1", deliverable: "means.json", description: "Matches the hidden expected means within 0.01, in any order.",
+    config: { expected: "expected-means.json", ignoreOrder: true, absoluteTolerance: 0.01 } }] },
+[{ name: "readings.csv", format: "csv", content: readings }, { name: "expected-means.json", format: "json", content: means, visibility: "hidden" }]));
 
 if (sandbox) {
   const source = "/** Converts a title into a URL slug. */\nexport function slugify(text) {\n  return text.toLowerCase().replace(\" \", \"-\");\n}\n";

@@ -107,7 +107,7 @@ export async function replayCompetitiveEvidence(raw: Record<string, unknown>, ex
     let after: CriterionResult | null = replayed.find(item => item.criterion === criterion.id) ?? null;
     if (after && before && !("cause" in before)) { const { cause: _cause, ...rest } = after; after = rest; }
     const full = after;
-    if (after && sealed.has(criterion.id)) after = sealedResult(after);
+    if (after && sealed.has(criterion.id)) after = sealedResult(after, { keepCompared: typeof before?.details?.compared === "number" });
     if (canonicalJson(after) !== canonicalJson(before)) { mismatched.push({ criterion: criterion.id, recorded: before, replayed: after }); continue; }
     const restrictedResult = record?.results?.find(item => item.criterion === criterion.id);
     if (restrictedResult && canonicalJson(full) !== canonicalJson(restrictedResult)) mismatched.push({ criterion: criterion.id, recorded: restrictedResult, replayed: full });

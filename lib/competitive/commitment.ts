@@ -136,10 +136,16 @@ export function restrictedCriteria(commitment: VerificationCommitment | null) {
   return new Set((commitment?.criteria ?? []).filter(item => item.hidden.length).map(item => item.id));
 }
 
-const COUNT_FIELDS = ["tests", "passed", "failed", "cancelled", "skipped", "compared", "mismatches"];
-/** The participant-visible form of a result that used hidden material: status, cause, metric and counts only. */
-export function sealedResult(result: CriterionResult): CriterionResult {
-  const counts = Object.fromEntries(COUNT_FIELDS.filter(key => typeof result.details?.[key] === "number").map(key => [key, result.details![key]]));
+const COUNT_FIELDS = ["tests", "passed", "failed", "cancelled", "skipped", "mismatches"];
+/**
+ * The participant-visible form of a result that used hidden material: status, cause, metric and counts only.
+ * output-match@1's `compared` step count is left out: it grows with the hidden expected file, so it described the hidden
+ * material rather than the submission. Receipts sealed before 2026-12-23 include it; replay passes `keepCompared` to
+ * reproduce them exactly.
+ */
+export function sealedResult(result: CriterionResult, { keepCompared = false } = {}): CriterionResult {
+  const fields = keepCompared ? [...COUNT_FIELDS, "compared"] : COUNT_FIELDS;
+  const counts = Object.fromEntries(fields.filter(key => typeof result.details?.[key] === "number").map(key => [key, result.details![key]]));
   const summary = result.status === "passed" ? "Passed the hidden evaluation material."
     : result.status === "failed" ? `Did not pass the hidden evaluation material${typeof counts.failed === "number" ? ` (${counts.failed} of ${counts.tests ?? "?"} test(s) failed)` : typeof counts.mismatches === "number" ? ` (${counts.mismatches} difference(s))` : ""}.`
       : result.summary;

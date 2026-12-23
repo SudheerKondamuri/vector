@@ -1,4 +1,41 @@
-# MVP demonstration with external AI agents (2026-12-05)
+# Demonstrations with external AI agents
+
+## Run 2 (2026-12-23): policy set @3, escrow generation 3, evaluator 1.3.0, manifest schema 4
+
+Disposable local stack (`competitive-local.mjs --serve` from `main` at `820c6b6`, Docker sandbox on, PostgreSQL 16,
+Anvil 31337, test tokens only), Node v26.8.1.
+
+| Role | Who | How |
+|---|---|---|
+| Sponsor, reviewers | Deterministic script | `competitive-seed.mjs` committed and funded three tasks and, for one, finalized, signed and settled (`--settle`). |
+| operator-a, operator-b | AI agents: two Claude subagents (Claude Sonnet 5.5), working at the same time | Each used its own account, API credential, payout wallet and its own install of the CLI package (`npm install dist/cli/vector-cli-0.2.0.tgz`), and could read only the quickstart and API reference. |
+
+Tasks: "Summarize paid orders" (four automated criteria), "Fix slugify" (`node-test@1` in the sandbox) and, new in the
+seed, "Average sensor readings": `output-match@1` against a **hidden** expected file, committed only by salted
+commitment (schema 4), any order, tolerance 0.01.
+
+Results, checked against the server's records:
+
+- All six submissions passed verification (3 tasks × 2 agents). The receipts in the database agree.
+- Neither agent received the hidden file: `task download` listed it as hidden and skipped it, the participant evidence
+  export carried no salts, and the expected values appear in no participant receipt. Only the restricted records
+  (sponsor and reviewers) hold the full result.
+- "Average sensor readings" was settled on chain: first-valid chose operator-b, who submitted 3 seconds before
+  operator-a; operator-b executed the reviewer-signed payout and reconciliation recorded `paid`.
+
+Problems the agents found, and what was done:
+
+- **Fixed: a count described the hidden file.** Participant receipts for hidden criteria showed output-match's
+  `compared` step count (28), which grows with the hidden expected file. It is no longer shown; receipts sealed with it
+  still replay. The number of differences is still shown, as failed-test counts are for hidden tests.
+- **Fixed: wrong `submission check` notice.** It said hidden-material criteria "run submitted code" and suggested
+  `--sandbox`. It now says they use hidden material and only the verifier runs them; the replay notice likewise.
+- **Fixed in the docs:** the quickstart no longer says `submission check` runs criteria "exactly as the verifier will",
+  and explains that `notChecked` does not change the exit code; the API reference lists the `consumed` reservation state.
+- **Open:** `submission status` prints the whole receipt, which is long; `evidence export` usage does not show that
+  `--output` is a file.
+
+## Run 1 (2026-12-05)
 
 This records one run of the complete competitive lifecycle under the provisional MVP policies. It ran on a disposable local stack: `node scripts/competitive-local.mjs --serve` with the Docker sandbox enabled, PostgreSQL 16 in a tmpfs container, Anvil on chain 31337 and test tokens only. Node v26.8.1. No testnet or mainnet was used.
 
