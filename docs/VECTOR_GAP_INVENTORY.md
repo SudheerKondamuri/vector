@@ -1,0 +1,112 @@
+# Vector gap inventory
+
+Baseline: `main` at `e9c3187` (CI run #33 green). Audited 2026-12-23 by reading the source; line references are to that commit.
+Reconciles the owner-supplied Gemini report (G-01 to G-20), whose author could not open the repository, with the code.
+
+Status: `open`, `in progress`, `fixed` (implemented and tested), `verified` (also exercised end to end), `blocked` (needs the owner).
+
+## Root cause
+
+Vector was built from the escrow outwards. The data model has a task's *agreement* and a submission's *bytes*, but nothing for the
+*work* between them: no source tree, no workspace, no change set, no revision, no handover. Most items below follow from that.
+
+## Confirmed gaps
+
+### VG-01 A task cannot carry real work context — critical — in progress (Phase 1)
+- Evidence: input names are flat (`safeFilename`, `lib/competitive/validation.ts`; CHECK in `db/migrations/003`), text formats only
+  (`ARTIFACT_FORMATS`), at most 16 files, 1 MiB each, 4 MiB in total (`lib/competitive/types.ts`).
+- Impact: no repository, directory, binary file, dataset or lockfile can be given to a participant.
+- Fix: content-addressed object storage and repository snapshots pinned to a commit. Depends on VG-03.
+- Accept: a multi-directory repository is attached, browsed, downloaded and rebuilt byte for byte.
+
+### VG-02 Materials are invisible before reserving — critical — in progress (Phase 1)
+- Evidence: `projection()` in `lib/competitive/marketplace.ts` does not return the inputs at all, although
+  `components/app/explore-view.tsx` has a "Reference inputs" section that reads `detail.task.inputs`. It never renders.
+  `participationInput()` returns 404 without an active reservation. This is the direct cause of the "Fix slugify" incident.
+- Impact: nobody can judge feasibility before taking on an obligation.
+- Fix: list public materials (and the file tree) in discovery; let the sponsor choose open or after-reservation contents.
+- Accept: a signed-in visitor sees the files before reserving; a confidential task shows a feasibility card and leaks no contents.
+
+### VG-03 Bytes live in PostgreSQL — critical — in progress (Phase 1)
+- Evidence: `bytea` columns capped at 1 MiB in migrations 003 and 005; uploads are single JSON or octet-stream bodies held in memory.
+- Fix: an object store behind one interface, resumable uploads, quotas and orphan cleanup. Existing rows stay readable.
+- Accept: an interrupted large upload resumes from its offset and its SHA-256 is verified; no new large bytes in PostgreSQL.
+
+### VG-04 Delivering work means hand-building base64 JSON — critical — in progress (Phase 1)
+- Evidence: `uploadFiles()` in `lib/competitive/submissions.ts` accepts only `{name, base64}`; `vector submission upload --request`.
+  `lib/verification/patch.ts` rejects directory paths and renames.
+- Fix: a change set made from a working directory, a commit or a pull request.
+- Accept: an agent delivers nested additions, edits, deletions and renames with one command.
+
+### VG-05 One immutable attempt, no revisions — critical — open (Phase 3)
+- Evidence: `submitArtifacts()` refuses any second bundle; `UNIQUE (task_id, operator_id)` and `reservation_id UNIQUE` in migration 005.
+- Accept: a failed revision 1 stays readable, a permitted revision 2 passes, and limits and deadlines hold.
+
+### VG-06 A valid winner can go unpaid — critical — open (Phase 4)
+- Evidence: `refundAfterAuthorizationTimeout()` in `contracts/src/VectorCompetitionEscrow.sol` refunds the sponsor five days after the
+  challenge window when no reviewer signed, even in the objective lane with a frozen winner.
+- Fix: a new contract generation and policy version. Funded agreements keep their terms.
+- Accept: with every reviewer absent, an unchallenged objective winner is paid.
+
+### VG-07 The sponsor cannot consume the work — critical — in progress (Phase 1, comparison in Phase 3)
+- Evidence: `components/app/task-workbench.tsx` lists artifacts with one Download button. No diff, preview, comparison or integration path.
+- Accept: the sponsor reads a diff, downloads a verified change, and applies it to their repository with digests that match.
+
+### VG-08 Evaluation is Node-only and flat — critical — open (Phase 2)
+- Evidence: `node-test@1` is the only adapter that runs code; the harness writes flat `.mjs` files (`sandbox-harness.mjs`), 384 MiB, one image.
+- Accept: a repository with directories and dependencies is built and tested in at least two languages.
+
+### VG-09 The worker holds the host's Docker socket — high — open (Phase 2)
+- Evidence: `docker-compose.yml` mounts `/var/run/docker.sock`. Sandboxes share the host kernel (`runc`).
+- Note: the development machine has a usable `/dev/kvm`; `runsc` is not installed.
+- Accept: untrusted code runs behind a stronger boundary, and the component that starts sandboxes is separate from the one with database access.
+
+### VG-10 Hidden tests share a process with the code they test — high — open (Phase 2)
+- Evidence: `sandbox-harness.mjs` passes hidden tests to a runner that imports the candidate's modules in the same process. Results are
+  authenticated, but confidentiality is not enforced. Documented in `docs/HIDDEN_EVALUATION.md`.
+- Accept: where the interface allows, the candidate runs in a separate process that never receives the hidden material; the limit is documented elsewhere.
+
+### VG-11 Open competition is the only participation model — high — open (Phase 3)
+- Evidence: `reserveSlot()`; a reservation has a fixed length (30 minutes by default, 5 minutes to 7 days) and cannot be renewed.
+- Accept: exclusive claim and proposal assignment work end to end; a long task survives an interrupted agent through bounded renewal.
+
+### VG-12 No check that a task is solvable before funding — high — open (Phase 2)
+- Evidence: `commitDraft()` validates structure, and `checkMaterial` parses expected outputs, but nothing runs the checks on the baseline.
+- Accept: a repository task whose checks already pass, or whose environment does not start, is stopped before funding with a reason.
+
+### VG-13 Two reviewers are compulsory for every task — high — open (Phase 4)
+- Evidence: `completeDraft()` requires `primaryReviewerId` and `backupReviewerId`, and `planFunding()` requires both to accept.
+
+### VG-14 The task page explains the protocol, not the work — high — in progress (with each phase)
+- Evidence: see VG-02; `task-workbench.tsx` leads with provenance, policies and settlement.
+
+### VG-15 No signed-out browsing — medium — open (Phase 5)
+- Evidence: `discover()` and `discoverTask()` require an account.
+
+### VG-16 Agent obligations are scattered — medium — open (Phase 5)
+- Evidence: notifications, participation and review state are separate; there is no single list of pending decisions. MCP is stdio only.
+
+### VG-17 Sponsor text reaches agents unframed — medium — open (Phase 1 for `work start`, Phase 5 for MCP)
+- Accept: the CLI and MCP mark sponsor content as untrusted data, and nothing from a snapshot runs without the participant choosing it.
+
+### VG-18 Two worker entry points — low — open (Phase 6)
+- Evidence: `npm run worker` starts `worker/index.ts` (retired pilot plus competitive jobs); Compose runs `worker/competitive.ts`.
+
+### VG-19 Backups do not cover an object store — high once VG-03 lands — open (Phase 6)
+
+### VG-20 Public testnet unverified — high — blocked
+- Needs an RPC endpoint, a testnet key and the owner's go-ahead.
+
+### VG-21 Invite-only sign-up and permanent wallets — medium — open (Phase 5)
+- Evidence: owner decisions of 2026-12-23. The new mandate reopens both for evaluation; neither is a defect.
+
+## Report claims corrected by the code
+
+| Claim | Finding |
+|---|---|
+| G-11, G-05: authorizations do not bind manifest, submission and evidence | They do. `escrowId` hashes the sponsor and manifest, `artifactHash` is the bundle hash, and `resolutionHash` covers the frozen resolution (`lib/competitive/settlement.ts`). |
+| G-16: reorganizations and RPC outages untested | Tested in `competitive-reconcile`, `competitive-observations` and `competitive-settlement`. Live testnet behaviour is unverified. |
+| G-20: session flags, CSRF and locking unknown | Cookies are `HttpOnly; SameSite=Lax` and `Secure` in production (`lib/pilot-server/auth.ts`); mutations require the same origin (`requireSameOrigin`); chain reads stay outside locks (`chainTransaction`). |
+| G-07: containers are plain Docker | Shared kernel is right, but they run with no network, no capabilities, a read-only root, an unprivileged user and resource limits (`ISOLATION_FLAGS`). |
+| G-18: hidden results can be forged or leak through logs | Forgery was closed with an authenticated reporter, and participant results are sealed. In-process reading remains (VG-10). |
+| G-12: no machine-readable next actions | Partly present: `eligibility` and `actions` in discovery. Not aggregated (VG-16). |
