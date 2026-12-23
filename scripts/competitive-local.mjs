@@ -98,7 +98,7 @@ try {
   const environment = { ...process.env, DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_APP_ORIGIN: origin,
     SESSION_SECRET: randomBytes(32).toString("hex"), VECTOR_E2E_MODE: "true", VECTOR_ALLOW_JSON_TEST_STORAGE: "false",
     VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicyV3, contractAddress, tokenAddress),
-    VECTOR_COMPETITIVE_RPC_URL: rpcUrl, NEXT_TELEMETRY_DISABLED: "1",
+    VECTOR_COMPETITIVE_RPC_URL: rpcUrl, NEXT_TELEMETRY_DISABLED: "1", VECTOR_OBJECT_STORE_DIR: join(scratch, "objects"),
     // node-test@1 runs submitted code only inside the isolated Docker sandbox. Pass a locally available image pinned by
     // digest (VECTOR_SANDBOX_IMAGE=name@sha256:…) to enable it; without one, that criterion is unavailable.
     ...(process.env.VECTOR_SANDBOX_IMAGE && !process.env.VECTOR_VERIFICATION_SANDBOX ? { VECTOR_VERIFICATION_SANDBOX: "docker" } : {}) };

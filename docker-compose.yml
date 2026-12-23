@@ -13,6 +13,7 @@ x-app: &app
   build: { context: . }
   restart: unless-stopped
   networks: [vector]
+  volumes: [vector-objects:/var/lib/vector/objects]
   environment: &app-env
     DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vector}
     VECTOR_STORAGE: postgres
@@ -28,6 +29,15 @@ x-app: &app
     VECTOR_SANDBOX_IMAGE: ${VECTOR_SANDBOX_IMAGE:-}
     # Caddy replaces any client-supplied X-Forwarded-For with the connecting address, so one hop is trusted.
     VECTOR_TRUSTED_PROXY_HOPS: ${VECTOR_TRUSTED_PROXY_HOPS:-1}
+    # Uploaded files: the shared volume by default, or an S3-compatible service (then set VECTOR_OBJECT_STORE_DIR empty).
+    VECTOR_OBJECT_STORE_DIR: ${VECTOR_OBJECT_STORE_DIR-/var/lib/vector/objects}
+    VECTOR_S3_ENDPOINT: ${VECTOR_S3_ENDPOINT:-}
+    VECTOR_S3_BUCKET: ${VECTOR_S3_BUCKET:-}
+    VECTOR_S3_REGION: ${VECTOR_S3_REGION:-}
+    VECTOR_S3_ACCESS_KEY_ID: ${VECTOR_S3_ACCESS_KEY_ID:-}
+    VECTOR_S3_SECRET_ACCESS_KEY: ${VECTOR_S3_SECRET_ACCESS_KEY:-}
+    VECTOR_MAX_UPLOAD_MIB: ${VECTOR_MAX_UPLOAD_MIB:-}
+    VECTOR_ACCOUNT_STORAGE_MIB: ${VECTOR_ACCOUNT_STORAGE_MIB:-}
     EMAIL_PROVIDER: ${EMAIL_PROVIDER:-log}
     EMAIL_FROM: ${EMAIL_FROM:-}
     SMTP_HOST: ${SMTP_HOST:-}
@@ -85,6 +95,7 @@ services:
       # daemon resolves mount sources on the host, so this directory is the same path on the host and in here.
       VECTOR_EVALUATOR_SNAPSHOT_DIR: ${VECTOR_EVALUATOR_SNAPSHOT_DIR:-/var/lib/vector/evaluator-snapshots}
     volumes:
+      - vector-objects:/var/lib/vector/objects
       # Access to the host's Docker daemon is root-equivalent on the host; see the trust boundaries in docs/DEPLOYMENT.md.
       - /var/run/docker.sock:/var/run/docker.sock
       - ${VECTOR_EVALUATOR_SNAPSHOT_DIR:-/var/lib/vector/evaluator-snapshots}:${VECTOR_EVALUATOR_SNAPSHOT_DIR:-/var/lib/vector/evaluator-snapshots}
@@ -123,6 +134,7 @@ services:
 
 volumes:
   vector-postgres:
+  vector-objects:
   vector-caddy-data:
   vector-caddy-config:
 

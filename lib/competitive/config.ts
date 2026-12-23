@@ -9,6 +9,8 @@ import { scanSettings } from "./reconcile.ts";
 import { tokenDisplay } from "./status.ts";
 import { settlementProfile } from "./validation.ts";
 import { sandboxProfile } from "../verification/profile.ts";
+import { storeFromEnv } from "../storage/store.ts";
+import { storageLimits } from "../storage/uploads.ts";
 
 export function configurationReport(env: Record<string, string | undefined> = process.env) {
   const problems: string[] = [];
@@ -36,5 +38,8 @@ export function configurationReport(env: Record<string, string | undefined> = pr
   }
   const sandbox = check("VECTOR_VERIFICATION_SANDBOX / VECTOR_SANDBOX_IMAGE", () => sandboxProfile(env));
   if (sandbox === null) notes.push("No execution sandbox: criteria that run submitted code (node-test@1) cannot be committed.");
+  const store = check("VECTOR_OBJECT_STORE_DIR / VECTOR_S3_*", () => storeFromEnv(env));
+  if (store === null) notes.push("No file storage: repositories, large files and change sets cannot be uploaded.");
+  check("VECTOR_MAX_UPLOAD_MIB / VECTOR_ACCOUNT_STORAGE_MIB", () => storageLimits(env));
   return { ok: problems.length === 0, problems, notes };
 }

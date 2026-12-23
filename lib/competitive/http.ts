@@ -16,6 +16,8 @@ import { retryVerification } from "./verification.ts";
 import { listNotifications, markNotificationsRead } from "./notifications.ts";
 import { capabilityList } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
+import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
+import { PART_BYTES } from "../storage/store.ts";
 
 const prefix = "/api/marketplace/v2/";
 const headers = {
@@ -138,6 +140,28 @@ async function route(request: Request, token: string, external: boolean, path: s
         const artifact = await readArtifact(id, inputId, token, !external);
         return download(artifact.content, artifact.name, "application/octet-stream");
       }
+    }
+    if (resource === "uploads" && !inputId) {
+      if (!id && method === "POST") {
+        const body = await jsonBody(request);
+        onlyKeys(body, ["sizeBytes", "sha256"]);
+        return json(await beginUpload(token, body), 201);
+      }
+      if (id && uuid.test(id)) {
+        if (!action && method === "GET") return json(await readUpload(id, token));
+        if (!action && method === "DELETE") return json(await cancelUpload(id, token));
+        if (!action && method === "PATCH") {
+          if (request.headers.get("content-type") !== "application/octet-stream") throw new PilotError(415, "Send the part as application/octet-stream.");
+          const offset = request.headers.get("upload-offset") ?? "";
+          if (!/^\d{1,15}$/.test(offset)) throw new PilotError(400, "Send the part's position in Upload-Offset.");
+          return json(await appendPart(id, token, Number(offset), () => bytes(request, PART_BYTES)));
+        }
+        if (action === "complete" && method === "POST") {
+          onlyKeys(await jsonBody(request), []);
+          return json(await completeUpload(id, token));
+        }
+      }
+      throw new PilotError(404, "Competitive route not found.");
     }
     if (resource === "participation" && !id && method === "GET") return json(await participationHistory(token));
     if (resource === "settlements" && id && uuid.test(id) && !inputId) {
