@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { accessToken, requireSameOrigin } from "../platform/request.ts";
 import { errorCode, PilotError } from "../platform/errors.ts";
 import { object, onlyKeys } from "../platform/request.ts";
@@ -18,6 +19,7 @@ import { capabilityList } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
 import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
 import { PART_BYTES } from "../storage/store.ts";
+import { attachMaterial, createSnapshot, detachMaterial, readMaterial, repositoryTree, taskMaterials } from "../work/materials.ts";
 
 const prefix = "/api/marketplace/v2/";
 const headers = {
@@ -70,6 +72,24 @@ function download(content: Buffer, filename: string, type: string, hash?: string
     headers: { ...headers, "content-type": type, "content-disposition": `attachment; filename="${filename}"`,
       ...(hash ? { "x-vector-manifest-sha256": hash } : {}) },
   });
+}
+
+/** Streams a stored file as a download. Never rendered in place: previews are built by the client from text. */
+async function stream(request: Request, taskId: string, materialId: string, token: string) {
+  const params = new URL(request.url).searchParams;
+  for (const key of params.keys()) if (key !== "path" || params.getAll(key).length > 1) throw new PilotError(400, "Unknown or repeated parameter.");
+  const raw = request.headers.get("range");
+  const from = raw === null ? undefined : /^bytes=(\d{1,15})-$/.exec(raw)?.[1];
+  if (raw !== null && from === undefined) throw new PilotError(416, "Only a range from a position to the end (bytes=N-) is supported.");
+  const file = await readMaterial(taskId, materialId, token, { path: params.get("path") ?? undefined, from: from === undefined ? undefined : Number(from) });
+  let content;
+  try { content = await file.open(); } catch (error) {
+    console.error("[storage]", (error as Error).message);
+    throw new PilotError(503, "File storage did not complete the request. Retry it.", undefined, 2, "storage-unavailable");
+  }
+  return new Response(Readable.toWeb(content) as unknown as ReadableStream, { status: from === undefined ? 200 : 206, headers: { ...headers, "content-type": "application/octet-stream",
+    "content-security-policy": "sandbox; default-src 'none'", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16)}`)}`,
+    "content-length": String(file.end - file.start + 1), "accept-ranges": "bytes", "x-vector-sha256": file.sha256, ...(from === undefined ? {} : { "content-range": `bytes ${file.start}-${file.end}/${file.sizeBytes}` }) } });
 }
 
 export async function handleCompetitiveRequest(request: Request) {
@@ -163,6 +183,12 @@ async function route(request: Request, token: string, external: boolean, path: s
       }
       throw new PilotError(404, "Competitive route not found.");
     }
+    if (resource === "snapshots" && !id && method === "POST") return json(await createSnapshot(token, await jsonBody(request)), 201);
+    if (resource === "materials" && id && uuid.test(id) && method === "GET") {
+      if (!action) return json(await taskMaterials(id, token));
+      if (uuid.test(action) && inputId === "tree") return json(await repositoryTree(id, action, token));
+      if (uuid.test(action) && !inputId) return await stream(request, id, action, token);
+    }
     if (resource === "participation" && !id && method === "GET") return json(await participationHistory(token));
     if (resource === "settlements" && id && uuid.test(id) && !inputId) {
       if (!action && method === "GET") return json(await settlementStatus(id, token, !external));
@@ -240,6 +266,15 @@ async function route(request: Request, token: string, external: boolean, path: s
       onlyKeys(await jsonBody(request), []);
       const task = action === "commit" ? await commitDraft(id, revision(request), token) : await abandonCommitment(id, token);
       return json({ task });
+    } else if (action === "materials") {
+      if (!inputId && method === "POST") {
+        await attachMaterial(id, revision(request), await jsonBody(request), token);
+        return json({ task: await getTask(id, token) }, 201);
+      }
+      if (inputId && uuid.test(inputId) && method === "DELETE") {
+        await detachMaterial(id, inputId, revision(request), token);
+        return json({ task: await getTask(id, token) });
+      }
     } else if (action === "inputs") {
       if (!inputId && method === "POST") {
         const match = revision(request);

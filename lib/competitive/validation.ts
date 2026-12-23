@@ -7,7 +7,7 @@ import { adapter } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
 import { deployableProfile, localChainHost } from "./policies.ts";
 
-const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection", "participation"];
+const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection", "participation", "work"];
 export const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
 const safeFilename = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 const address = /^0x[0-9a-fA-F]{40}$/;
@@ -106,12 +106,20 @@ export function draftInput(value: unknown): AgreementDraft {
     }
     draft.participation = participation;
   }
+  if (raw.work !== undefined) {
+    const work = object(raw.work);
+    onlyKeys(work, ["access", "summary", "runtime", "setup", "test"]);
+    draft.work = { access: choice(work.access, ["open", "participants"] as const, "material access") };
+    for (const [key, limit] of [["summary", 2000], ["runtime", 200], ["setup", 1000], ["test", 1000]] as const) {
+      if (work[key] !== undefined && work[key] !== "") draft.work[key] = text(work[key], `work ${key}`, limit);
+    }
+  }
   return draft;
 }
 
 export function completeDraft(draft: AgreementDraft) {
   const { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
-    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection, participation } = draft;
+    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection, participation, work } = draft;
   if (!title || !objective || !scope || !capacity || !submissionDeadline || !reviewHours || !challengeHours
     || !primaryReviewerId || !backupReviewerId || !rewardAtomic || !deliverables?.length || !criteria?.length || !selection) {
     invalid("Complete the brief, deliverables, criteria, schedule, reviewers, selection and reward before committing.");
@@ -134,11 +142,12 @@ export function completeDraft(draft: AgreementDraft) {
       invalid(`Criterion ${criterion.id}: ${criterion.method} needs an execution sandbox that this deployment does not provide.`);
     }
   }
+  if (work?.access === "participants" && !work.summary) invalid("Describe the materials so that people can judge the work before reserving, or make them open.");
   if (selection.method === "best-measured" && !criteria.some(criterion => criterion.id === selection.metric && adapter(criterion.method).capabilities.metric)) {
     invalid("Measured selection must name a committed criterion whose method produces a measurement.");
   }
   return { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
-    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection, participation };
+    primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection, participation, work };
 }
 
 /** Commit-time check that every input a criterion depends on is a committed text input of the task. */

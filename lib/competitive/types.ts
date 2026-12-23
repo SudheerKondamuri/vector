@@ -1,3 +1,4 @@
+import type { Material, WorkTerms } from "../work/records.ts";
 import { ADAPTER_IDS, ARTIFACT_FORMATS, type ArtifactFormat } from "../verification/methods.ts";
 
 export { ARTIFACT_FORMATS, type ArtifactFormat };
@@ -23,6 +24,8 @@ export interface AgreementDraft {
   selection?: { method: typeof SELECTION_METHODS[number]; rules?: string; metric?: string; direction?: "min" | "max" };
   /** U-8 (provisional): optional per-task reservation limits, fixed at commitment. Absent means no limits. */
   participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number };
+  /** Manifest schema 5: how the work is done and who may see its materials before reserving. */
+  work?: WorkTerms;
   /**
    * The recovery period of the committed settlement profile (escrow generation 3). Never sponsor input: read queries merge
    * it from the manifest (`committedDraft` in funding.ts). Absent for agreements without a recovery period.
@@ -49,6 +52,8 @@ export interface CompetitiveTask {
   manifestHash: string | null;
   committedAt: string | null;
   inputs: InputDescriptor[];
+  /** The repository snapshot and large files (lib/work). Small text inputs are in `inputs`. */
+  materials: Material[];
   /** For a committed agreement: when the primary and backup reviewers accepted (null until they do). */
   reviewerAcceptance?: { primary: string | null; backup: string | null } | null;
   lifecycle?: import("./lifecycle.ts").Lifecycle & { reward: { atomic: string; display: string; symbol: string; decimals: number } | null };

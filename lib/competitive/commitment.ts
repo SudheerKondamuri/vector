@@ -23,7 +23,8 @@ import type { CriterionResult } from "../verification/engine.ts";
 import type { ArtifactFormat } from "../verification/methods.ts";
 import type { AgreementDraft, InputDescriptor } from "./types.ts";
 
-export const MANIFEST_SCHEMA = 4;
+/** Schema 5 adds the work terms and materials (lib/work). Its verification block is that of schema 4. */
+export const MANIFEST_SCHEMA = 5;
 /** Hidden-material commitment of schema 4: HMAC-SHA256 keyed by a 32-byte per-input salt, over the exact bytes. */
 export const HIDDEN_SCHEME = "hmac-sha256-salted@1";
 export const HIDDEN_SALT_BYTES = 32;

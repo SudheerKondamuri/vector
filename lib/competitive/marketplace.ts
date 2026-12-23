@@ -1,3 +1,4 @@
+import { materialList, repositoryShape, type Material } from "../work/records.ts";
 import { randomUUID } from "node:crypto";
 import { encodeFunctionData, erc20Abi, type Address } from "viem";
 import type { PoolClient } from "pg";
@@ -153,12 +154,25 @@ async function projection(client: PoolClient, task: MarketTask) {
     WHERE task_id = $1 AND (state = 'consumed' OR (state = 'active' AND expires_at > clock_timestamp()))`, [task.id]);
   const { title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic } = task.draft;
   const { symbol, decimals } = tokenDisplay();
-  return { id: task.id, title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic,
+  const work = task.draft.work ?? null;
+  const materials = await materialList(client, task.id, { inputs: true });
+  return { id: task.id, title, objective, scope, work, ...(await visibleMaterials(client, task.id, materials, work?.access === "open")), deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic,
     reward: { atomic: rewardAtomic!, display: formatAmount(rewardAtomic!, decimals, symbol), symbol, decimals },
     schedule: stageSchedule(task.draft), mode: taskMode(criteria!),
     chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: capacity! - used, status: "funded",
     // The committed policy terms, disclosed before reservation exactly as sealed in the manifest (null: committed before policies).
     policies: task.policies };
+}
+
+/**
+ * What the materials look like before reserving. Open materials are listed in full. Otherwise only their amount and file types
+ * are shown: a name or path can itself be confidential.
+ */
+async function visibleMaterials(client: PoolClient, taskId: string, materials: Material[], open: boolean) {
+  const { rows: [{ hidden }] } = await client.query<{ hidden: number }>("SELECT count(*)::int AS hidden FROM vector_competitive_inputs WHERE task_id = $1 AND visibility = 'hidden'", [taskId]);
+  const repository = materials.find(item => item.repository)?.repository;
+  return { materials: open ? materials : null, feasibility: { count: materials.length, sizeBytes: materials.reduce((size, item) => size + item.sizeBytes, 0), hiddenChecks: hidden,
+    repository: repository ? { fileCount: repository.fileCount, contentBytes: repository.contentBytes, types: await repositoryShape(client, taskId) } : null } };
 }
 
 /** Automatic, sponsor-reviewed or hybrid, from the committed per-criterion methods. */
@@ -277,6 +291,7 @@ export function discoverTask(id: string, token: string) {
     const reservation = await activeReservation(client, id, actor.id);
     const projected = await projection(client, task);
     const eligibility = await reservationEligibility(client, task, actor.id, reservation, projected.availableSlots);
+    if (!projected.materials && (reservation || eligibility.role !== "participant")) projected.materials = await materialList(client, id, { inputs: true });
     return { task: projected, reservation, eligibility, actions: participantActions(task, reservation, eligibility) };
   });
 }

@@ -9,6 +9,7 @@ import { checkCriterionInputs, completeDraft, draftInput, settlementProfile } fr
 import { agreementPolicies } from "./policies.ts";
 import { buildCommitment, HIDDEN_SALT_BYTES, hiddenCommitment, MANIFEST_SCHEMA } from "./commitment.ts";
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
+import { materialList } from "../work/records.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainAdmission, database } from "./admission.ts";
@@ -134,6 +135,7 @@ async function detail(client: PoolClient, task: TaskRow): Promise<CompetitiveTas
     manifestHash: manifest.rows[0]?.digest ?? null,
     committedAt: manifest.rows[0]?.committed_at.toISOString() ?? null,
     inputs: await inputList(client, task.id),
+    materials: await materialList(client, task.id),
     reviewerAcceptance,
     lifecycle, actions: sponsorActions(lifecycle.phase),
   };
@@ -146,6 +148,11 @@ function requireRevision(task: TaskRow, revision: number) {
 function editable(task: TaskRow, revision: number) {
   if (task.state !== "draft") throw new PilotError(409, "Committed agreements and their inputs are immutable.");
   requireRevision(task, revision);
+}
+
+/** Locks the owner's draft at the revision they last read. */
+export async function editableTask(client: PoolClient, id: string, owner: string, revision: number) {
+  editable(await taskFor(client, id, owner, true), revision);
 }
 
 export function listTasks(token?: string) {
@@ -202,7 +209,7 @@ export function addInput(id: string, revision: number, info: { name: string; for
   return transaction(token, async (client, actor) => {
     editable(await taskFor(client, id, actor.id, true), revision);
     const files = await inputList(client, id);
-    if (files.some(file => file.name === info.name)) throw new PilotError(409, "An attachment already uses this name.");
+    if (files.some(file => file.name === info.name) || (await materialList(client, id)).some(item => item.name === info.name)) throw new PilotError(409, "An attachment already uses this name.");
     if (files.length >= MAX_TASK_INPUTS || files.reduce((bytes, file) => bytes + file.sizeBytes, content.length) > MAX_TASK_INPUT_BYTES) {
       throw new PilotError(413, "A task can contain up to 16 attachments and 4 MiB of input data.");
     }
@@ -243,7 +250,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
       if (id === actor.id || !hasReviewerGrant(accounts, id)) throw new PilotError(409, "Each reviewer must hold an active grant and be independent of the sponsor.");
       return id;
     };
-    const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, ...agreement } = terms;
+    const { primaryReviewerId, backupReviewerId, reviewHours, challengeHours, participation: _participation, work, ...agreement } = terms;
     const stored = await inputList(client, id);
     checkCriterionInputs(agreement.criteria, stored);
     const { rows: texts } = await client.query<{ name: string; content: Buffer }>("SELECT name, content FROM vector_competitive_inputs WHERE task_id = $1", [id]);
@@ -266,6 +273,8 @@ export function commitDraft(id: string, revision: number, token?: string) {
       sponsorId: actor.id,
       ...agreement,
       inputs,
+      work: work ?? { access: "participants" },
+      materials: await materialList(client, id),
       selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
       review: { reviewHours, challengeHours, primaryReviewerId: reviewer(primaryReviewerId), backupReviewerId: reviewer(backupReviewerId) },
       settlement,

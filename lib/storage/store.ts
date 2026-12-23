@@ -102,8 +102,9 @@ export class DirectoryStore implements ObjectStore {
   }
   async discard(handle: string) { await rm(this.staging(handle), { recursive: true, force: true }); }
   async read(sha256: string, range?: { start: number; end: number }) {
-    const file = await open(this.object(sha256), "r");
-    return file.createReadStream(range ?? {});
+    // Checked first so that a missing object is an error here, not in the middle of a response.
+    await access(this.object(sha256));
+    return createReadStream(this.object(sha256), range ?? {});
   }
   async has(sha256: string) { return access(this.object(sha256)).then(() => true, () => false); }
   async remove(sha256: string) { await rm(this.object(sha256), { force: true }); }
