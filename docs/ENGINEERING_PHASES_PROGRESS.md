@@ -76,6 +76,31 @@ Legend: done = implemented and verified with the tests named; partial = implemen
 
 Screenshots: `docs/screenshots/engineering-phases/` (taken before the timeout-label wording fix, so `review.png` still says "Reviewer-timeout fallback refund").
 
+## Release stabilization (2026-12-23, Node v26.8.1)
+
+Baseline `ea67989`; CI run #32 on it failed at "Build production bundle" (next/font/google needs network at build).
+
+- **Build:** fonts bundled in `app/fonts` (SIL OFL, from the Fontsource packages) via `next/font/local`; a build with no
+  network at all (`unshare -rn npm run build`) passes.
+- **Decisions:** U-4, U-5, U-7, P2-1 and permanent wallet linking recorded as provisional MVP decisions (owner decision
+  memo). No agreement semantics or settlement rules changed.
+- **Agent experience:** `submission status --summary`; `evidence export --output DIR`; missing-option errors name the
+  usage line; `submission check` reports `complete` and accepts `--require-complete` (exit 8); quickstart updated.
+- **Release:** concurrent migrations serialized by an advisory lock (tested: two simultaneous runs on a fresh database
+  both exit 0, one applies all 18); hosted-chain state included in the backup runbook; CLAUDE.md synchronized.
+
+| Check | Result |
+|---|---|
+| `npm run check` with both PostgreSQL suites | 697 passed, 0 skipped |
+| `npm run test:coverage` (legacy gate) | passed |
+| `npm run test:competitive` | 281 passed, gate met (90.79 / 87 / 91.98 / 95.99) |
+| `escrow-code.mjs --check`, `evaluator-digest.mjs --check`, `npm run build`, `npm run cli:pack` | passed |
+| `forge test` | 62 passed |
+| Playwright, JSON storage | 8 passed, 2 skipped (PostgreSQL-only spec) |
+| Playwright, PostgreSQL (migrated and seeded `vector_m2_browser_test`) | 8 passed, 2 skipped (JSON-only spec) |
+| `competitive-local.mjs --browser-check` (CLI, MCP, sandbox, policies, Chromium) | all stages passed |
+| `compose-verify.mjs` (images, hosted chain, worker, sandbox via host Docker, payout, gateway, restart) | all 13 checks passed |
+
 ## Decisions
 
 (Recorded as made; each names the files it affects.)
