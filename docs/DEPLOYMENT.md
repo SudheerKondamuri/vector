@@ -164,6 +164,20 @@ Copy the encrypted file off the host (for example to S3 with a retention policy)
 `gpg -d … | docker compose exec -T db pg_restore -U vector -d vector --clean --if-exists`. Also snapshot the EBS
 volume (Data Lifecycle Manager) for whole-host recovery.
 
+**With the hosted test chain, the chain is state too.** Its escrows, balances and payouts live only in the `anvil`
+volume (`/data/anvil-state.json`), and the database records what it observed there. Back both up at the same moment,
+or a restore can show payments the chain no longer has (or miss ones it has):
+
+```sh
+docker compose stop web worker anvil          # anvil writes its state file on shutdown; db keeps running
+docker compose exec -T db pg_dump -U vector -Fc vector | gpg --symmetric --cipher-algo AES256 -o "vector-$(date +%F).dump.gpg"
+docker cp "$(docker compose ps -aq anvil)":/data/anvil-state.json "anvil-state-$(date +%F).json"
+docker compose up -d --wait
+```
+
+The state file holds no keys, but encrypt it as well if the host is shared. On Base Sepolia only the database needs
+backing up: the public chain keeps the funds, and the worker re-reads it.
+
 ## Switching to Base Sepolia
 
 1. Deploy the escrow from your own machine with [BASE_SEPOLIA_DEPLOYMENT.md](BASE_SEPOLIA_DEPLOYMENT.md): `--dry-run`,

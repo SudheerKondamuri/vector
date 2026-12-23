@@ -16,6 +16,8 @@ const client = new Client({ connectionString, application_name: "vector-migratio
 try {
   await client.connect();
   await client.query("BEGIN");
+  // Concurrent runs (two deploys, a manual run during a deploy) wait here instead of racing on the same migration.
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('vector-schema-migrations'))");
   await client.query("CREATE TABLE IF NOT EXISTS vector_schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
   const applied = new Set((await client.query("SELECT version FROM vector_schema_migrations")).rows.map(row => row.version));
   for (const file of files) {
