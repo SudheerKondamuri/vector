@@ -58,9 +58,10 @@ export async function beginUpload(token: string, value: { sizeBytes?: unknown; s
   const store = objectStore();
   const id = randomUUID();
   // Checked before staging is opened, and again under a lock when the row is written.
+  // Expired, cancelled and rejected uploads count until their bytes are really gone (swept_at).
   const quota = async (client: PoolClient, owner: string) => {
     const { rows: [usage] } = await client.query<{ open: number; bytes: number }>(`SELECT count(*) FILTER (WHERE state = 'open' AND expires_at > clock_timestamp())::int AS open,
-      coalesce(sum(size_bytes) FILTER (WHERE (state = 'open' AND expires_at > clock_timestamp()) OR (state = 'complete' AND EXISTS (SELECT FROM vector_objects o WHERE o.sha256 = u.sha256))), 0)::float8 AS bytes
+      coalesce(sum(size_bytes) FILTER (WHERE swept_at IS NULL OR (state = 'complete' AND EXISTS (SELECT FROM vector_objects o WHERE o.sha256 = u.sha256))), 0)::float8 AS bytes
       FROM vector_uploads u WHERE owner_id = $1`, [owner]);
     if (usage.open >= MAX_OPEN) throw new PilotError(409, `Finish or cancel one of your ${MAX_OPEN} open uploads first.`, undefined, undefined, "too-many-uploads");
     if (usage.bytes + sizeBytes > limits.accountBytes) throw new PilotError(413, "This upload would exceed your account's storage allowance.", undefined, undefined, "storage-quota");
@@ -129,6 +130,10 @@ export async function appendPart(id: string, token: string, offset: number, read
   }
 }
 
+/** Removes the staged bytes now; if that fails the sweep does it, and until then they count towards the account's allowance. */
+const clearStaging = (store: ObjectStore, row: UploadRow) => store.discard(row.handle)
+  .then(() => database().query("UPDATE vector_uploads SET swept_at = clock_timestamp() WHERE id = $1", [row.id])).catch(() => undefined);
+
 /** Assembles, measures and publishes the object. Repeating it after success returns the same result. */
 export async function completeUpload(id: string, token: string) {
   const store = objectStore();
@@ -139,6 +144,7 @@ export async function completeUpload(id: string, token: string) {
     const measured = await storage(() => store.finish(row.handle, row.parts));
     if (measured.sha256 !== row.sha256 || measured.sizeBytes !== row.sizeBytes) {
       await database().query("UPDATE vector_uploads SET state = 'rejected', claim = NULL, claimed_until = NULL WHERE id = $1 AND claim = $2", [id, claim]);
+      await clearStaging(store, row);
       throw new PilotError(422, "The uploaded bytes do not match the declared SHA-256. Start a new upload.", undefined, undefined, "upload-rejected");
     }
     const complete = await publish(store, row.handle, measured.sha256, measured.sizeBytes, async client => {
@@ -146,7 +152,7 @@ export async function completeUpload(id: string, token: string) {
       if (!done) throw new PilotError(409, "Another request is completing this upload.", undefined, 2, "upload-busy");
       return done;
     });
-    await store.discard(row.handle).then(() => database().query("UPDATE vector_uploads SET swept_at = clock_timestamp() WHERE id = $1", [id])).catch(() => undefined);
+    await clearStaging(store, row);
     return view(complete);
   } catch (error) {
     await release(id, claim);
@@ -154,13 +160,16 @@ export async function completeUpload(id: string, token: string) {
   }
 }
 
-/** Publishes a staged object and records it, holding the digest's lock so the sweep cannot remove it in between. */
-export async function publish<T>(store: ObjectStore, handle: string, sha256: string, sizeBytes: number, record: (client: PoolClient) => Promise<T>) {
+/**
+ * Publishes a staged object, then records it. The copy runs without a database connection. The sweep cannot remove the object
+ * in between: it spares every digest with a recent upload, and this upload is younger than that window.
+ */
+async function publish<T>(store: ObjectStore, handle: string, sha256: string, sizeBytes: number, record: (client: PoolClient) => Promise<T>) {
+  await storage(() => store.promote(handle, sha256));
   const client = await database().connect();
   try {
     await client.query("BEGIN");
     await lockObject(client, sha256);
-    await storage(() => store.promote(handle, sha256));
     await client.query("INSERT INTO vector_objects (sha256, size_bytes) VALUES ($1, $2) ON CONFLICT DO NOTHING", [sha256, sizeBytes]);
     const result = await record(client);
     await client.query("COMMIT");
@@ -179,7 +188,7 @@ export async function cancelUpload(id: string, token: string) {
   if (!claim) throw new PilotError(409, "A complete upload cannot be cancelled.", undefined, undefined, "upload-complete");
   // Expiring it lets the sweep remove the staging area even if this process stops now.
   await database().query("UPDATE vector_uploads SET expires_at = clock_timestamp(), claim = NULL, claimed_until = NULL WHERE id = $1 AND claim = $2", [id, claim]);
-  await objectStore().discard(row.handle).then(() => database().query("UPDATE vector_uploads SET swept_at = clock_timestamp() WHERE id = $1", [id])).catch(() => undefined);
+  await clearStaging(objectStore(), row);
   return { cancelled: true };
 }
 
@@ -194,14 +203,17 @@ export async function completedUpload(client: PoolClient, id: unknown, ownerId: 
   return { sha256: row.sha256, sizeBytes: row.sizeBytes };
 }
 
-/** Queries that return true when an object ($1) is still referred to. Modules that keep references add theirs here. */
-export const OBJECT_REFERENCES: string[] = [];
+/** Conditions that hold while an object ($1) is still referred to. Every table with a reference is listed here, and has a foreign key as well. */
+export const OBJECT_REFERENCES: string[] = [
+  "EXISTS (SELECT FROM vector_snapshots WHERE object_sha256 = $1)",
+  "EXISTS (SELECT FROM vector_task_materials WHERE object_sha256 = $1)",
+];
 
 /**
  * Removes staging areas of finished or expired uploads, then objects that nothing refers to. An unreferenced object is kept
  * for a grace period, because an upload is completed before the task or submission that will use it.
  */
-export async function sweepStorage(graceHours = LIFETIME_HOURS, limit = 200) {
+export async function sweepStorage(graceHours = LIFETIME_HOURS + 1, limit = 200) {
   const store = objectStore();
   const pool = database();
   let staging = 0;
@@ -213,6 +225,9 @@ export async function sweepStorage(graceHours = LIFETIME_HOURS, limit = 200) {
     await pool.query("UPDATE vector_uploads SET swept_at = clock_timestamp() WHERE id = $1", [upload.id]);
     staging++;
   }
+  // Snapshots that no task uses release their archive.
+  await pool.query(`DELETE FROM vector_snapshots WHERE id IN (SELECT s.id FROM vector_snapshots s WHERE s.created_at < clock_timestamp() - make_interval(hours => $1)
+    AND NOT EXISTS (SELECT FROM vector_task_materials m WHERE m.snapshot_id = s.id) ORDER BY s.created_at LIMIT $2)`, [graceHours, limit]);
   const { rows: old } = await pool.query<{ sha256: string }>(`SELECT o.sha256 FROM vector_objects o WHERE o.created_at < clock_timestamp() - make_interval(hours => $1)
     AND NOT EXISTS (SELECT FROM vector_uploads u WHERE u.sha256 = o.sha256 AND u.created_at > clock_timestamp() - make_interval(hours => $1))
     ${OBJECT_REFERENCES.map(query => `AND NOT ${query.replaceAll("$1", "o.sha256")}`).join(" ")} ORDER BY o.created_at LIMIT $2`, [graceHours, limit]);

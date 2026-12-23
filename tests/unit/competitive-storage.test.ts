@@ -149,6 +149,7 @@ describe.skipIf(!testDatabaseUrl)("resumable uploads on PostgreSQL", () => {
     expect((await complete(body.id)).body.code).toBe("upload-rejected");
     expect((await complete(body.id)).body.code).toBe("upload-rejected");
     expect(await objectStore().has(digest)).toBe(false);
+    expect(await readdir(join(root, "staging"))).not.toContain(body.id);
     expect((await pool.query("SELECT FROM vector_objects WHERE sha256 = $1", [digest])).rowCount).toBe(0);
   });
 
@@ -180,6 +181,13 @@ describe.skipIf(!testDatabaseUrl)("resumable uploads on PostgreSQL", () => {
     expect((await call(other, "POST", "uploads", { sizeBytes: 1048577, sha256: sha256("a") })).status).toBe(413);
     vi.stubEnv("VECTOR_ACCOUNT_STORAGE_MIB", "1");
     expect((await call(other, "POST", "uploads", { sizeBytes: 1048576, sha256: sha256("a") })).body.code).toBe("storage-quota");
+    // Bytes that could not be removed yet still count: cancelling does not free the allowance before the sweep does.
+    const held = await call(other, "POST", "uploads", { sizeBytes: 600_000, sha256: sha256("held") });
+    await call(other, "DELETE", `uploads/${held.body.id}`);
+    await pool.query("UPDATE vector_uploads SET swept_at = NULL WHERE id = $1", [held.body.id]);
+    expect((await call(other, "POST", "uploads", { sizeBytes: 600_000, sha256: sha256("held") })).body.code).toBe("storage-quota");
+    await sweepStorage();
+    expect((await call(other, "POST", "uploads", { sizeBytes: 600_000, sha256: sha256("held") })).status).toBe(201);
     vi.stubEnv("VECTOR_ACCOUNT_STORAGE_MIB", "");
     vi.stubEnv("VECTOR_MAX_UPLOAD_MIB", "");
     const opened = await Promise.all(Array.from({ length: 14 }, (_, index) => begin(Buffer.from(`many ${index}`), other)));
