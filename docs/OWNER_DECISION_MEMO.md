@@ -1,12 +1,25 @@
 # Owner decision memo
 
-Date: 2026-12-05. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. The other items remain open for owner decision.**
+Date: 2026-12-05, updated 2026-12-23. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. U-4, U-5, U-7, P2-1 and wallet replacement were confirmed on 2026-12-23 as provisional MVP decisions (below). No decision in this memo is open.**
 
 This memo collects the open product and financial decisions that stand between the local competitive MVP and a Base Sepolia pilot. For each one it records what the code does today, the options, a recommendation and what the decision blocks. The recommendations are input to the owner, not decisions. The code keeps every item below unresolved: U-1 and U-2 stay fixture-only, and the U-8 limits stay opt-in and off. *(Superseded 2026-12-05 for U-1, U-2, P2-7 and U-8: see each section's "Decision" and "Implemented" notes. The original analysis is kept below as the record.)*
 
 A provisional MVP policy is a deliberately simple mechanism approved so that Vector can be evaluated as a working system. It is not a final long-term decision. Each policy has a versioned ID in `lib/competitive/policies.ts` and is sealed into every newly committed manifest as the set `vector-mvp-provisional@1`. A later version cannot change an existing agreement. The [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (Sections 5.1 and 6) separates these policies from the permanent requirements. Implementation notes: [MVP_POLICIES_PROGRESS.md](MVP_POLICIES_PROGRESS.md).
 
 Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1 to U-8), [Phase 2 progress](PHASE2_PROGRESS.md) (P2-1 to P2-8), `contracts/src/VectorCompetitionEscrow.sol`, `lib/competitive/policies.ts`.
+
+## Release stabilization decisions (2026-12-23, owner-approved, provisional)
+
+The owner confirmed the current behaviour for the pilot. These are provisional MVP decisions, not permanent product
+policy: each can be revisited, and none changes a committed agreement, the settlement rules or policy set @3.
+
+| # | Decision | What it means in the code today |
+|---|---|---|
+| U-5 | **Invite-only registration** | Production forces invite-only (`NODE_ENV=production`); admins issue invitations. Open self-registration exists only outside production. |
+| U-4 | **PostgreSQL artifact storage, existing limits** | Inputs and artifacts stay in PostgreSQL `bytea`: 1 MiB per input and per artifact, 4 MiB per submission, backed up with the database. |
+| U-7 | **Installable CLI package, not published** | `npm run cli:pack` builds `dist/cli/vector-cli-<version>.tgz` (commands `vector` and `vector-mcp`), installed from the file. Nothing is published to a registry. |
+| Wallets | **Permanent wallet linking** | Option A of [WALLET_REPLACEMENT_EVALUATION.md](WALLET_REPLACEMENT_EVALUATION.md): a linked payout wallet cannot be changed (trigger `competitive_wallet_immutable`). A user who loses a wallet uses a new account. Vector never asks for seed phrases or private keys. |
+| P2-1 | **Keep `outcome-impact@1`** | An unresolved entry blocks selection only if it could change the outcome; if every such entry is declared unrecoverable, the reviewers authorize an unresolved-verification refund. Earlier policy sets keep their rules. |
 
 ## Policy set @3 (2026-12-10, owner-approved settlement direction)
 
@@ -23,13 +36,14 @@ New agreements commit to `vector-mvp-provisional@3` on escrow generation 3. Agre
 |---|---|---|---|---|
 | U-2 | Who signs settlement | **Decided 2026-12-05 (provisional): `reviewer-signature@1`.** Appointed reviewers sign; any party executes; no platform key | Nothing in code. Base Sepolia deployment still needs credentials and the owner's go-ahead | Done |
 | U-1 | Terminal fallback if nobody settles | **Decided 2026-12-05 (provisional): `sponsor-refund-after-reviewer-timeout@1`.** Anyone can refund the sponsor from challenge end + 48 hours | As U-2 | Done |
-| P2-1 | Submission whose verification never resolves | Selection stays pending. The task ends in the U-1 timeout refund unless resolved otherwise | Liveness of affected tasks | Still open. The U-1 refund now bounds the stall |
+| P2-1 | Submission whose verification never resolves | **Decided 2026-12-23 (provisional): keep `outcome-impact@1`** (policy set @3) | Nothing | Done |
 | P2-7 | Can a reviewer overturn automated results | **Decided 2026-12-05 (provisional): `reviewer-evidence-correction@1`.** Reviewers invalidate evidence and re-run it, or declare it unrecoverable; they never set a result | Nothing | Done |
 | U-8 | Re-entry and entry limits | **Decided 2026-12-05 (provisional): `per-task-reservation-limits@1`.** Optional per-task limits, sealed at commitment; env limits removed | Nothing | Done |
 | U-6 | `/arena` simulation pages | Mounted, `noindex` | Public demo clarity | (b): redirect them to `/workspace` and archive the simulation |
-| U-5 | Registration mode | Invite-only in production | Public pilot onboarding | Confirm invite-only for the pilot |
-| U-4 | Artifact storage | PostgreSQL `bytea`, 1 MiB per file | Larger datasets | Confirm PostgreSQL for the pilot; revisit above ~1 MiB |
-| U-7 | CLI distribution | In-repo `node cli/vector.ts` | External operators outside the repo | Confirm in-repo for the pilot; npm package later |
+| U-5 | Registration mode | **Decided 2026-12-23 (provisional): invite-only** | Nothing | Done |
+| U-4 | Artifact storage | **Decided 2026-12-23 (provisional): PostgreSQL `bytea`, existing limits** | Larger datasets (revisit above ~1 MiB) | Done |
+| U-7 | CLI distribution | **Decided 2026-12-23 (provisional): installable package, not published** | Nothing | Done |
+| — | Wallet replacement | **Decided 2026-12-23 (provisional): permanent linking** | Nothing | Done |
 | U-3 | Automated adapters | Resolved by the Phase 2 directive (P2-2) | Nothing | Confirm the record |
 
 ## U-2: settlement authority (financial)
@@ -121,4 +135,4 @@ New agreements commit to `vector-mvp-provisional@3` on escrow generation 3. Agre
 
 1. ~~U-2, then U-1 (with P2-1).~~ U-1 and U-2 were decided on 2026-12-05 (provisional). P2-1 is still open. Base Sepolia deployment tooling and a runbook exist ([BASE_SEPOLIA_DEPLOYMENT.md](BASE_SEPOLIA_DEPLOYMENT.md)). Deploying needs the owner's RPC endpoint, a testnet-only deployer key and the owner's go-ahead.
 2. ~~P2-7 and U-8, before inviting outside participants.~~ Decided on 2026-12-05 (provisional).
-3. U-6, U-5, U-4, U-7 and U-3: confirmations that can be given at once.
+3. ~~U-6, U-5, U-4, U-7 and U-3.~~ U-5, U-4, U-7, P2-1 and wallet replacement confirmed on 2026-12-23. U-6 is resolved in practice (redirects) and U-3 by P2-2.

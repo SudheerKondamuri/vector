@@ -243,7 +243,7 @@ These are release criteria. Current evidence and remaining demonstrations are re
 
 The following items are **not yet finalized** by the product specification and must be confirmed before or at the start of their respective implementation milestones:
 
-*Status 2026-12-05:* U-1, U-2 and U-8 are approved as provisional MVP policies (Section 5.1). Their rows below are kept as the original record of the question. U-3 is recorded as resolved by the Phase 2 directive (P2-2; see the [owner decision memo](OWNER_DECISION_MEMO.md)). U-4 to U-7 remain open.
+*Status 2026-12-05:* U-1, U-2 and U-8 are approved as provisional MVP policies (Section 5.1). Their rows below are kept as the original record of the question. U-3 is recorded as resolved by the Phase 2 directive (P2-2; see the [owner decision memo](OWNER_DECISION_MEMO.md)). *Status 2026-12-23:* U-4 (PostgreSQL storage, existing limits), U-5 (invite-only), U-7 (installable CLI package, not published) and permanent wallet linking are confirmed as provisional MVP decisions; U-6 is resolved in practice by redirecting the simulation routes. Nothing in this table remains open.
 
 | # | Area | Unresolved Detail | Options / Considerations |
 |---|---|---|---|

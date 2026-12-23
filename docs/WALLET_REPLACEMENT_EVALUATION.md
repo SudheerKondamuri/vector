@@ -1,6 +1,6 @@
 # Wallet recovery and replacement: evaluation
 
-Status: evaluation only (completion mandate §5, 2026-12-09). Nothing here is implemented. Replacing a payout wallet is a
+Status: evaluation (completion mandate §5, 2026-12-09). **Decided 2026-12-23 (provisional MVP decision): option A, permanent linking, for the pilot** ([owner decision memo](OWNER_DECISION_MEMO.md)). Options B and C are not implemented. Replacing a payout wallet is a
 new security and financial policy, so it needs an owner decision before any code changes.
 
 ## How wallets work today
