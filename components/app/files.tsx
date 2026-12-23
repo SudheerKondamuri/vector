@@ -152,6 +152,8 @@ export function FileText({ url, path, sizeBytes }: { url: string; path: string; 
   );
 }
 
+/** Longer hunks are cut in the browser, with a notice in place of the rest. */
+const MAX_DIFF_LINES = 4000;
 type Side = { url: string; sizeBytes: number; mode?: string } | null;
 const absent = { text: "" };
 
@@ -181,7 +183,7 @@ export function FileDiff({ path, before, after, downloadUrl, labels = ["before",
                 return (
                   <React.Fragment key={index}>
                     {index > 0 && <tr className="va-code-gap"><td colSpan={3}>⋯</td></tr>}
-                    {hunk.lines.slice(0, 4000).map((line, position) => {
+                    {hunk.lines.slice(0, MAX_DIFF_LINES).map((line, position) => {
                       const sign = line[0];
                       if (sign === "\\") return <tr key={position} className="va-code-gap"><td colSpan={3}>No newline at the end of the file</td></tr>;
                       const [oldNumber, newNumber] = [sign === "+" ? "" : left++, sign === "-" ? "" : right++];
@@ -192,6 +194,7 @@ export function FileDiff({ path, before, after, downloadUrl, labels = ["before",
                         </tr>
                       );
                     })}
+                    {hunk.lines.length > MAX_DIFF_LINES && <tr className="va-code-gap"><td colSpan={3}><strong>{(hunk.lines.length - MAX_DIFF_LINES).toLocaleString()} more changed lines are not shown.</strong> Download the file to review all of it.</td></tr>}
                   </React.Fragment>
                 );
               })}

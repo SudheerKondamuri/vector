@@ -250,6 +250,14 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect((await flagless("--commit", first)).out).toMatchObject({ files: 1, modified: 1 });
     expect(git(home, "show", "browser:bin/run.sh")).toContain("echo new");
     expect(git(home, "ls-tree", "browser", "bin/run.sh")).toMatch(/^100755 /);
+    // A delivery cannot replace a link, or put files beneath it: the participant never saw it, and the fingerprint does not cover it.
+    for (const path of ["link.json", "link.json/inside.txt"]) {
+      const over = [{ path, mode: "644" as const, file: new Blob(["replaced"]) }];
+      await writeFile(join(root, "over.tar"), Buffer.from(await changeSetBlob(treeDigest(plain), [{ path, change: "added" as const, before: null, after: entry(path) }], over).arrayBuffer()));
+      const { error } = await cli(sponsor, ["work", "apply", join(root, "over.tar"), "--repo", home, "--commit", first, "--branch", "over"]);
+      expect([error.code, error.message]).toEqual(["wrong_result", expect.stringContaining("a link or a nested repository")]);
+    }
+    expect(git(home, "branch", "--list", "over")).toBe("");
     await writeFile(join(root, "other.tar"), "not an archive");
     expect((await cli(sponsor, ["work", "apply", join(root, "other.tar"), "--repo", home])).error.code).toBe("invalid_file");
 

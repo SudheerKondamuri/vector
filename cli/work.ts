@@ -405,6 +405,9 @@ async function apply(args: string[]) {
       throw new CliError("wrong_base", `Commit ${base.commit.slice(0, 12)} does not hold the files the participant started from. Name the commit you gave participants with --commit, then merge the new branch into your current work. If you uploaded a folder with files that are not in Git, download the complete repository from the submission instead.`);
     }
     const result = applyChange(files, digest, document, index.files);
+    // The participant never saw links and nested repositories, and the fingerprint does not cover them. A delivery may not replace one.
+    const clash = result.changes.find(item => item.after && base.omitted.some(path => item.path === path || item.path.startsWith(`${path}/`) || path.startsWith(`${item.path}/`)));
+    if (clash) throw new CliError("wrong_result", `The delivery writes ${clash.path}, where your repository has a link or a nested repository. Nothing was changed. Review the downloaded files and apply this part by hand.`, 7);
     const tree = treeDigest(result.tree);
     if (expected !== undefined && tree !== expected) throw new CliError("wrong_result", "These changes do not produce the files that were submitted. Download them again.", 7);
     const branch = flags.get("--branch") ?? `vector/${tree.slice(0, 12)}`;
@@ -419,7 +422,7 @@ async function apply(args: string[]) {
     try {
       const modes = new Map(result.tree.map(entry => [entry.path, entry.mode]));
       const stored = (await treeEntries(written)).map(entry => executable.has(entry.path) ? { ...entry, mode: modes.get(entry.path) ?? entry.mode } : entry);
-      if (treeDigest(stored) !== tree) throw new CliError("wrong_result", "Git did not store the files exactly as delivered. No branch was created.", 7);
+      if (treeDigest(stored) !== tree || written.links.join("\n") !== base.links.join("\n")) throw new CliError("wrong_result", "Git did not store the files exactly as delivered. No branch was created.", 7);
     } finally { written.close(); }
     await git(repository, ["branch", "--no-track", branch, commit]);
     return { branch, commit, base: base.commit, tree, checked: expected !== undefined, ...summary(result.changes), next: `git -C ${repository} diff ${base.commit.slice(0, 12)} ${branch}` };

@@ -69,7 +69,7 @@ class Blobs {
 }
 
 /** The files of one commit, exactly as committed: no checkout, no filters. */
-export async function commitTree(directory: string, ref: string): Promise<SourceTree & { commit: string }> {
+export async function commitTree(directory: string, ref: string): Promise<SourceTree & { commit: string; links: string[] }> {
   if (ref.startsWith("-")) throw new CliError("invalid_arguments", "Name a commit, tag or branch.");
   const commit = (await git(directory, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]).catch(error => {
     if ((error as CliError).code === "git_unavailable") throw error;
@@ -79,11 +79,13 @@ export async function commitTree(directory: string, ref: string): Promise<Source
   const blobs = new Blobs(directory);
   const files: (SourceFile & { id: string })[] = [];
   const omitted: string[] = [];
+  // Mode, object and path of everything omitted, to prove that a delivery left it alone.
+  const links: string[] = [];
   const pointers: string[] = [];
   try {
     for (const entry of entries(await git(directory, ["ls-tree", "-r", "-z", "-l", "--full-tree", commit]))) {
       const [, mode, type, id, size, path] = /^(\d{6}) (\w+) ([0-9a-f]{40}) +(\d+|-)\t([^]+)$/.exec(entry) ?? [];
-      if (type !== "blob" || mode === "120000") { omitted.push(path ?? entry); continue; }
+      if (type !== "blob" || mode === "120000") { omitted.push(path ?? entry); links.push(`${mode} ${id} ${path}`); continue; }
       const sizeBytes = Number(size);
       files.push({ id, path, mode: mode === "100755" ? "755" : "644", sizeBytes, content: () => blobs.read(id, sizeBytes) });
     }
@@ -92,7 +94,7 @@ export async function commitTree(directory: string, ref: string): Promise<Source
       for await (const part of file.content()) parts.push(Buffer.from(part));
       if (isPointer(Buffer.concat(parts))) pointers.push(file.path);
     }
-    return { commit, files: checked(files), omitted, pointers, close: () => blobs.close() };
+    return { commit, files: checked(files), omitted, links, pointers, close: () => blobs.close() };
   } catch (error) { blobs.close(); throw error; }
 }
 
