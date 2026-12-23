@@ -36,8 +36,9 @@ export function configurationReport(env: Record<string, string | undefined> = pr
   for (const name of ["VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK", "VECTOR_COMPETITIVE_RESERVATION_COOLDOWN_SECONDS"]) {
     if (env[name]) problems.push(`${name}: no longer supported. Reservation limits are set per task in the agreement (participation).`);
   }
-  const sandbox = check("VECTOR_VERIFICATION_SANDBOX / VECTOR_SANDBOX_IMAGE", () => sandboxProfile(env));
-  if (sandbox === null) notes.push("No execution sandbox: criteria that run submitted code (node-test@1) cannot be committed.");
+  const sandbox = check("VECTOR_VERIFICATION_SANDBOX / VECTOR_SANDBOX_IMAGE / VECTOR_CHECK_ENVIRONMENTS", () => sandboxProfile(env));
+  if (sandbox === null) notes.push("No execution sandbox: criteria that run submitted code or commands cannot be committed.");
+  else if (sandbox) notes.push(`Environments for repository checks: ${Object.keys((sandbox as { environments?: object }).environments ?? {}).join(", ")}.`);
   const store = check("VECTOR_OBJECT_STORE_DIR / VECTOR_S3_*", () => storeFromEnv(env));
   if (store === null) notes.push("No file storage: repositories, large files and change sets cannot be uploaded.");
   check("VECTOR_MAX_UPLOAD_MIB / VECTOR_ACCOUNT_STORAGE_MIB", () => storageLimits(env));

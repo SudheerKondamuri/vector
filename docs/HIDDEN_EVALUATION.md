@@ -36,7 +36,18 @@ A mismatch is an environment or material defect: the criterion is recorded as `e
 
 ## Hidden material
 
-Sponsors upload an input with `X-Vector-Input-Visibility: hidden`. Only evaluation material may be hidden: the test files of `node-test@1` and the expected output of `output-match@1`.
+Sponsors upload an input with `X-Vector-Input-Visibility: hidden`. Only evaluation material may be hidden: the test files of `node-test@1` and `repository-tests@1`, the expected output of `output-match@1`, the cases of `program-output@1`, and the input, scorer and data of `score@1`.
+
+What submitted code can read differs by method:
+
+| Method | Hidden file | Can submitted code read it while it is checked? |
+|---|---|---|
+| `repository-tests@1`, `node-test@1` | test files | Yes. Tests run beside the code they test. |
+| `program-output@1` | standard input | Yes, it is what the program is given. |
+| `program-output@1` | expected output | No. It never enters the sandbox. |
+| `score@1` | scorer and its data | No. The scorer runs in a second sandbox that never holds submitted code. |
+
+Nothing read that way can leave the sandbox: it has no network, and participants receive counts only, never the output of a check that uses hidden files.
 
 | Guarantee | How |
 |---|---|

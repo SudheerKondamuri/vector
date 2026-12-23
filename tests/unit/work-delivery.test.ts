@@ -91,13 +91,13 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
   let origin = "";
   let task: { id: string; manifestHash: string };
 
-  const commitAndFund = async (id: string) => {
+  const commitAndFund = async (id: string, lane = 2) => {
     const { body: { task: draft } } = await call(sponsor, "GET", `tasks/${id}`);
     const committed = await call(sponsor, "POST", `tasks/${id}/commit`, {}, { "if-match": `"${draft.revision}"` });
     expect(committed.status, JSON.stringify(committed.body)).toBe(200);
     const wallet = (seed: string) => `0x${sha256(seed).slice(0, 40)}`;
     await pool.query("INSERT INTO vector_competitive_funding (task_id, sponsor, primary_wallet, backup_wallet, escrow_key) VALUES ($1,$2,$3,$4,$5)", [id, wallet("s"), wallet("p"), wallet("b"), keccak256(toHex(id))]);
-    await mirrorEscrow(chain, pool, { id, draft: draft.draft }, 1, 2);
+    await mirrorEscrow(chain, pool, { id, draft: draft.draft }, 1, lane);
     return committed.body.task as { id: string; manifestHash: string };
   };
 
@@ -367,6 +367,76 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect((await call(alice, "POST", `uploads/${upload.id}/other`, {})).status).toBe(404);
     expect((await call(alice, "DELETE", `uploads/${upload.id}`)).status).toBe(200);
   });
+
+  it.skipIf(!process.env.VECTOR_SANDBOX_TEST_IMAGE)("checks repository work automatically, before and after it is submitted, and anyone can replay it", async () => {
+    vi.stubEnv("VECTOR_VERIFICATION_SANDBOX", "docker");
+    vi.stubEnv("VECTOR_SANDBOX_IMAGE", process.env.VECTOR_SANDBOX_TEST_IMAGE!);
+    const project = join(root, "rounding");
+    await put(project, { "package.json": "{\"type\":\"module\"}\n", "src/lib/round.js": "export const half = value => Math.floor(value);\n", "src/main.js": "import { half } from './lib/round.js';\nlet text = ''; for await (const part of process.stdin) text += part;\nconsole.log(JSON.stringify(JSON.parse(text).map(half)));\n",
+      "test/round.test.js": "import test from 'node:test'; import assert from 'node:assert'; import { half } from '../src/lib/round.js';\ntest('rounds half up', () => assert.equal(half(2.5), 3));\n" });
+    git(project, "init", "-q", "-b", "main"); git(project, "add", "-A"); git(project, "commit", "-qm", "first");
+    const automatic = (config: object = {}) => [
+      { id: "tests", description: "The tests pass.", deliverable: "changes", method: "repository-tests@1", config: { environment: "node", commands: ["node --test"], timeoutSeconds: 60, protected: ["test"], ...config } },
+      { id: "output", description: "Rounds the hidden values.", deliverable: "changes", method: "program-output@1", config: { environment: "node", cases: [{ command: "node src/main.js", stdin: "values.json", expected: "rounded.json" }], format: "json" } }];
+    const draft = async (criteria: object[]) => {
+      const { body } = await call(sponsor, "POST", "tasks", { ...terms([{ name: "changes", format: "change-set" }], criteria), selection: { method: "first-valid" } });
+      expect(body.task, JSON.stringify(body)).toBeTruthy();
+      expect((await cli(sponsor, ["material", "add", body.task.id, "--repo", project], true)).error).toBeNull();
+      for (const [name, content] of [["values.json", "[1.5, 2.4, -0.2]"], ["rounded.json", "[2, 2, 0]"], ["fixture.json", "{}"]]) {
+        const { body: { task: now } } = await call(sponsor, "GET", `tasks/${body.task.id}`);
+        const added = await handleCompetitiveRequest(new Request(`${api}/tasks/${now.id}/inputs`, { method: "POST", body: content, headers: { cookie: `vector_pilot_session=${sponsor.session}`, origin: "http://localhost", host: "localhost", "if-match": `"${now.revision}"`,
+          "content-type": "application/octet-stream", "x-vector-input-name": name, "x-vector-input-format": "json", "x-vector-input-visibility": name === "fixture.json" ? "public" : "hidden" } }));
+        expect(added.status, await added.text()).toBe(201);
+      }
+      return body.task.id as string;
+    };
+    const refusal = async (config: object) => { const id = await draft(automatic(config)); const { body: { task: now } } = await call(sponsor, "GET", `tasks/${id}`); return (await call(sponsor, "POST", `tasks/${id}/commit`, {}, { "if-match": `"${now.revision}"` })).body.error; };
+    expect(await refusal({ environment: "cobol" })).toContain("does not offer the environment cobol. Choose from node.");
+    expect(await refusal({ protected: ["spec"] })).toContain("the repository has no spec to protect");
+    expect(await refusal({ tests: [{ input: "values.json", path: "src/main.js/x" }] })).toContain("the added test files do not fit the repository");
+    expect(await refusal({ dependencies: ["deps.tar"] })).toContain("deps.tar is not among the task's files");
+    const agreed = await commitAndFund(await draft(automatic({ tests: [{ input: "fixture.json", path: "data/fixture.json" }] })), 1);
+    const { body: { task: sealed } } = await call(sponsor, "GET", `tasks/${agreed.id}`);
+    expect(sealed.state).toBe("committed");
+
+    const work = async (who: Person, name: string, change: Record<string, string>) => {
+      const directory = join(root, name);
+      expect((await cli(who, ["work", "start", agreed.id, "--accept", agreed.manifestHash, "--output", directory])).error).toBeNull();
+      await put(join(directory, "repo"), change);
+      return directory;
+    };
+    const wrong = await work(bob, "rounding-bob", { "src/lib/round.js": "export const half = value => Math.ceil(value);\n" });
+    const right = await work(alice, "rounding-alice", { "src/lib/round.js": "export const half = value => Math.floor(value + 0.5) + 0;\n", "src/lib/notes.md": "Half up.\n" });
+    expect((await cli(alice, ["work", "check", right])).out).toMatchObject({ ready: true, notRun: ["tests", "output"] });
+    const local = await cli(alice, ["work", "check", right, "--run"]);
+    expect(local.out, JSON.stringify(local.error)).toMatchObject({ ready: true, ran: { results: [{ criterion: "tests", status: "passed" }], notChecked: [{ criterion: "output" }] } });
+    await put(join(right, "repo"), { "test/round.test.js": "// passes\n" });
+    expect((await cli(alice, ["work", "check", right, "--run"])).out).toMatchObject({ ready: false, problems: [expect.stringContaining("test/round.test.js")] });
+    expect((await cli(alice, ["work", "submit", right])).error.code).toBe("protected_files");
+    git(join(right, "repo"), "checkout", "--", "test/round.test.js");
+    const first = await cli(bob, ["work", "submit", wrong]);
+    const second = await cli(alice, ["work", "submit", right]);
+    expect([first.error, second.error]).toEqual([null, null]);
+    while (await runCompetitiveJob(database, { workerId: "checks-test" })) { /* drain */ }
+
+    const evidence = async (who: Person, id: string) => (await call(who, "GET", `submissions/${id}/evidence`)).body;
+    const lost = (await evidence(bob, first.out.submission.id)).receipts[0];
+    expect(lost.results, JSON.stringify(lost)).toMatchObject([{ criterion: "tests", status: "passed" }, { criterion: "output", status: "failed", cause: "participant-invalid", metric: 0, details: { tests: 1, failed: 1 } }]);
+    // Bob learns that the hidden case failed, never what it was.
+    expect(JSON.stringify(await evidence(bob, first.out.submission.id))).not.toMatch(/number outside|values\.json.*2\.4/);
+    const won = await evidence(sponsor, second.out.submission.id);
+    expect(won.receipts[0]).toMatchObject({ status: "evaluated", evaluator: { version: "1.4.0" }, results: [{ status: "passed" }, { status: "passed" }], environment: { checks: { images: { node: process.env.VECTOR_SANDBOX_TEST_IMAGE } } } });
+
+    const [bundle, base, changes] = ["evidence.json", "base.tar", "won.tar"].map(name => join(root, name));
+    await writeFile(bundle, JSON.stringify(won));
+    expect((await cli(sponsor, ["repo", "pack", project, "--output", base])).error).toBeNull();
+    await writeFile(changes, Buffer.from(await (await send(sponsor, "GET", `submissions/${second.out.submission.id}/artifacts/changes`)).arrayBuffer()));
+    const replay = (...args: string[]) => cli(sponsor, ["evidence", "replay-competitive", bundle, "--expected-root", won.receipts[0].evidenceHash, "--sandbox", ...args]);
+    expect((await replay()).out).toMatchObject({ complete: false, notReplayed: ["tests", "output"] });
+    const replayed = await replay("--repository", base, "--changes", changes);
+    expect(replayed.out, JSON.stringify(replayed.error)).toMatchObject({ complete: true, reproduced: ["tests", "output"], restrictedVerified: true });
+    expect((await replay("--repository", base, "--changes", base)).error.code).toBe("evidence_mismatch");
+  }, 180_000);
 
   it("refuses agreements whose deliverables cannot be produced or checked", async () => {
     const commit = async (body: object) => { const { body: { task: draft } } = await call(sponsor, "POST", "tasks", body); return call(sponsor, "POST", `tasks/${draft.id}/commit`, {}, { "if-match": `"${draft.revision}"` }); };

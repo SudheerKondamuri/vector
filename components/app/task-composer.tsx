@@ -17,6 +17,7 @@ import type {
 import { isLarge } from "@/lib/work/formats";
 import { useVectorApp } from "./app-provider";
 import { ComposerMaterials } from "./composer-materials";
+import { CheckFields, hasCheckFields, startingConfig } from "./check-fields";
 import { availableTemplates, type TaskTemplate } from "@/lib/app-data/templates";
 import { CopyTextButton, HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
@@ -126,6 +127,7 @@ export function TaskComposer({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [fundingStep, setFundingStep] = useState<string | null>(null);
   const [manifestJson, setManifestJson] = useState<string | null>(null);
+  const [environments, setEnvironments] = useState<string[]>([]);
   const [configTextByIdx, setConfigTextByIdx] = useState<Record<number, string>>({});
 
   const loadContext = useCallback(async () => {
@@ -142,6 +144,7 @@ export function TaskComposer({
       setSettlementReady(metaRes.settlementReady);
       reportTokenConfig(metaRes.token);
       setAdapters(capRes.adapters);
+      setEnvironments(capRes.environments);
 
       if (taskId) {
         const detailRes = await vectorApi.getSponsoredTask(taskId);
@@ -323,11 +326,13 @@ export function TaskComposer({
     }
   };
 
-  /** Whether a check can judge what the deliverable holds. People judge repository changes and files of any type. */
+  /** Whether a check can judge what the deliverable holds. Files of any type are judged by people. */
   const fits = (adapter: AdapterCapability, deliverable: string) => {
     const format = draft.deliverables?.find(item => item.name === deliverable)?.format;
-    return !format || (isLarge(format) ? adapter.id === "sponsor-review@1" : adapter.capabilities.formats.includes(format));
+    return !format || adapter.id === "sponsor-review@1" || (adapter.capabilities.formats as string[]).includes(format);
   };
+
+  const isChangeSet = (deliverable: string) => draft.deliverables?.find(item => item.name === deliverable)?.format === "change-set";
 
   const updateDeliverable = (index: number, patch: Partial<{ name: string; format: DeliverableFormat }>) => {
     setDraft(prev => {
@@ -682,7 +687,13 @@ export function TaskComposer({
                         className="va-select"
                         disabled={isLocked}
                         value={crit.method}
-                        onChange={e => updateCriterion(idx, { method: e.target.value as AdapterId })}
+                        onChange={e => {
+                          const method = e.target.value as AdapterId;
+                          updateCriterion(idx, { method });
+                          // Settings of one method mean nothing to another.
+                          const config = startingConfig(method, environments, isChangeSet(crit.deliverable));
+                          setConfigTextByIdx(prev => ({ ...prev, [idx]: config ? JSON.stringify(config, null, 2) : "" }));
+                        }}
                       >
                         {adapters.map(item => (
                           <option key={item.id} value={item.id} disabled={!item.available || !fits(item, crit.deliverable)}>
@@ -695,7 +706,7 @@ export function TaskComposer({
 
                   {adapter && (
                     <div className="va-hint" style={{ marginBottom: 10 }}>
-                      {adapter.description} {adapter.configHelp ? `· ${adapter.configHelp}` : ""}
+                      {adapter.description} {adapter.configHelp && !hasCheckFields(adapter.id) ? `· ${adapter.configHelp}` : ""}
                       {!adapter.available && adapter.unavailableReason ? ` (${adapter.unavailableReason})` : ""}
                     </div>
                   )}
@@ -712,7 +723,12 @@ export function TaskComposer({
                     />
                   </div>
 
-                  {crit.method !== "sponsor-review@1" && (
+                  {hasCheckFields(crit.method) && (
+                    <CheckFields id={`criterion-${idx}`} method={crit.method} changeSet={isChangeSet(crit.deliverable)} value={configTextByIdx[idx] ?? ""} environments={environments} task={task} disabled={isLocked}
+                      onChange={value => setConfigTextByIdx(prev => ({ ...prev, [idx]: value }))} />
+                  )}
+
+                  {crit.method !== "sponsor-review@1" && !hasCheckFields(crit.method) && (
                     <div className="va-field">
                       <label className="va-label" htmlFor={`criterion-${idx}-config`}>Adapter configuration (JSON, optional)</label>
                       <textarea
@@ -732,12 +748,11 @@ export function TaskComposer({
                       <button
                         type="button"
                         className="va-btn va-btn-ghost va-btn-sm"
-                        onClick={() =>
-                          setDraft(prev => ({
-                            ...prev,
-                            criteria: (prev.criteria ?? []).filter((_, i) => i !== idx),
-                          }))
-                        }
+                        onClick={() => {
+                          setDraft(prev => ({ ...prev, criteria: (prev.criteria ?? []).filter((_, i) => i !== idx) }));
+                          // Settings are kept by position, so those below move up with their criteria.
+                          setConfigTextByIdx(prev => Object.fromEntries(Object.entries(prev).filter(([at]) => Number(at) !== idx).map(([at, value]) => [Number(at) > idx ? Number(at) - 1 : at, value])));
+                        }}
                       >
                         Remove criterion
                       </button>

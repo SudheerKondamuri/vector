@@ -101,7 +101,7 @@ export async function resultArchive(client: PoolClient, taskId: string, artifact
   const tree = [...kept.map(file => ({ ...file, from: "base" as const })), ...changed.map(file => ({ ...file, path: file.path.slice(FILES_PREFIX.length), from: "change" as const }))].sort((left, right) => comparePaths(left.path, right.path));
   if (treeDigest(tree) !== artifact.change.resultTree) throw new Error("The stored change set does not produce its recorded tree.");
   const store = objectStore();
-  return { sizeBytes: archiveSize(tree), open: async () => {
+  return { sizeBytes: archiveSize(tree), growth: archiveSize(tree) - archiveSize(base.files), open: async () => {
     const keep = new Set(kept.map(file => file.path));
     const opened: Readable[] = [];
     const close = () => { for (const stream of opened) stream.destroy(); };

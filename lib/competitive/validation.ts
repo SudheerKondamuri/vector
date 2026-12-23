@@ -135,11 +135,10 @@ export function completeDraft(draft: AgreementDraft) {
   for (const criterion of criteria) {
     const { capabilities } = adapter(criterion.method);
     const format = deliverables.find(item => item.name === criterion.deliverable)!.format;
-    if (isLarge(format)) {
-      if (criterion.method !== "sponsor-review@1") invalid(`Criterion ${criterion.id}: ${criterion.method} cannot check ${format === "file" ? "a file of any type" : "repository changes"}. Use human review for it.`);
-      continue;
+    if (isLarge(format) && criterion.method !== "sponsor-review@1" && !(capabilities.formats as readonly string[]).includes(format)) {
+      invalid(`Criterion ${criterion.id}: ${criterion.method} cannot check ${format === "file" ? "a file of any type. Use human review for it." : "repository changes. Use repository tests, program output, a score or human review."}`);
     }
-    if (!capabilities.formats.includes(format)) invalid(`Criterion ${criterion.id}: ${criterion.method} accepts ${capabilities.formats.join(", ")} deliverables, not ${format}.`);
+    if (criterion.method !== "sponsor-review@1" && !(capabilities.formats as readonly string[]).includes(format)) invalid(`Criterion ${criterion.id}: ${criterion.method} accepts ${capabilities.formats.join(", ")} deliverables, not ${format}.`);
     if (criterion.method === "document-structure@1" && format !== "markdown" && (criterion.config as { requiredHeadings?: string[] })?.requiredHeadings) {
       invalid(`Criterion ${criterion.id}: required headings need a Markdown deliverable.`);
     }

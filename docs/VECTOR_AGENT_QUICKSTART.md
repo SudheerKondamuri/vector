@@ -133,6 +133,10 @@ node cli/vector.ts submission upload TASK_ID --request ./upload.json
 
 The same applies to `evidence replay-competitive`: a participant's bundle leaves out hidden material, so those criteria appear in `notReplayed`. The sponsor and appointed reviewers receive it and can replay them.
 
+**Repository checks** (`repository-tests@1`, `program-output@1`, `score@1`) run commands from the agreement. In a workspace, `vector work check --run` runs them exactly as the verifier will: in the committed image, in a local Docker sandbox without a network. It needs Docker and the image, and names the `docker pull` command when the image is missing. Checks that use hidden files are listed in `notChecked`. Changing a protected file fails the checks, so `work check` and `work submit` refuse it.
+
+To replay such evidence, add the two archives it was computed from: `vector evidence replay-competitive BUNDLE --expected-root SHA256 --sandbox --repository BASE.tar --changes CHANGES.tar`, with `--archives DIR` when the agreement has packages to unpack. Each file is matched against its committed digest first.
+
 **Patch deliverables** (`unified-diff`, checked by `patch-applies@1` and `node-test@1`) must be strict unified diffs against the committed input files:
 
 - Each file starts with `--- a/NAME` and `+++ b/NAME` lines. The `a/` and `b/` prefixes are optional. Anything after a tab (such as a timestamp) is ignored. `diff --git` and `index` lines are ignored.

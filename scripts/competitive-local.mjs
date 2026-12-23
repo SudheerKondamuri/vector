@@ -20,7 +20,7 @@ import { rpcProxy } from "../tests/support/rpc-proxy.mjs";
 
 const run = promisify(execFile);
 const mode = process.argv[2] || "--serve";
-if (!["--serve", "--check", "--browser-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check]");
+if (!["--serve", "--check", "--browser-check", "--work-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check]");
 const scratch = await mkdtemp(join(tmpdir(), "vector-competitive-"));
 const children = [];
 const proxies = [];
@@ -116,17 +116,23 @@ try {
     await startWeb(otherPort, secondary, proxies[1].url);
     await ready("second Vector process", async () => (await fetch(`${secondary}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
     const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database };
-    const verified = await verifyMarketplace(context);
-    await verifyConcurrency({ ...context, proxies });
-    await verifyPhase2({ ...context, tokenAddress });
-    await verifyPolicies({ ...context, tokenAddress });
-    const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
-    await verifyMcp({ ...context, tokenAddress });
-    if (mode === "--browser-check") {
-      const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
-      await verifyBrowser({ ...context, ...verified, password });
-      const { verifyWork } = await import("../tests/support/competitive-work.mjs");
+    if (mode !== "--work-check") {
+      const verified = await verifyMarketplace(context);
+      await verifyConcurrency({ ...context, proxies });
+      await verifyPhase2({ ...context, tokenAddress });
+      await verifyPolicies({ ...context, tokenAddress });
+      const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
+      await verifyMcp({ ...context, tokenAddress });
+      if (mode === "--browser-check") {
+        const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
+        await verifyBrowser({ ...context, ...verified, password });
+      }
+    }
+    if (mode !== "--check") {
+      const { verifyChecks, verifyWork } = await import("../tests/support/competitive-work.mjs");
       await verifyWork(context);
+      if (environment.VECTOR_VERIFICATION_SANDBOX === "docker") await verifyChecks(context);
+      else process.stdout.write("Automatic repository checks skipped: set VECTOR_SANDBOX_IMAGE to an image pinned by digest.\n");
     }
   } else {
     const access = { origin, rpcUrl, chainId: 31337, tokenAddress, contractAddress,

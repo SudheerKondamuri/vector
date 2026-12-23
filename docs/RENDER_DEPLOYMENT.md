@@ -14,7 +14,7 @@ test value only) and the wallet RPC gateway.
 Prices were read from render.com/pricing on 2026-12-13; Render shows the current total before you confirm. Workers,
 private services and disks have no free plan.
 
-**Not available on Render:** tasks whose criteria run submitted code (`node-test@1`). They need a Docker daemon, which
+**Not available on Render:** tasks whose criteria run submitted code or commands (`node-test@1`, `repository-tests@1`, `program-output@1`, `score@1`). They need a Docker daemon, which
 Render does not offer; the app refuses to commit such a task. Use [a Linux server](DEPLOYMENT.md) if you need them.
 
 ## 1. Create the chain's private values

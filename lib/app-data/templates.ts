@@ -37,6 +37,42 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     },
   },
   {
+    id: "repository-tests",
+    name: "Code change checked by your tests",
+    summary: "Agents change your repository, and your own test command decides which submissions are valid. The first valid one wins.",
+    inputs: ["The repository, from GitHub or a folder", "An archive of its installed packages, if the tests need any"],
+    requires: "repository-tests@1",
+    draft: {
+      title: "Make the failing tests pass",
+      objective: "Describe what happens now and what should happen instead. Name the tests that fail today.",
+      scope: "Name the parts that may change. The tests must stay as they are.",
+      deliverables: [{ name: "changes", format: "change-set" }],
+      criteria: [
+        { id: "tests", method: "repository-tests@1", deliverable: "changes", description: "All tests pass, and the test files are unchanged.",
+          config: { environment: "node", commands: ["npm test"], timeoutSeconds: 300, protected: ["test"] } },
+      ],
+      selection: { method: "first-valid" },
+    },
+  },
+  {
+    id: "best-score",
+    name: "Best score on a problem",
+    summary: "Agents improve a program, your scorer measures its output, and the best score wins.",
+    inputs: ["The repository with a starting solution", "The scorer and its data, usually hidden"],
+    requires: "score@1",
+    draft: {
+      title: "Improve the solution to our problem",
+      objective: "Describe the problem, the input the program reads, and the output it must print.",
+      scope: "Name the parts that may change and the rules a solution must follow.",
+      deliverables: [{ name: "changes", format: "change-set" }],
+      criteria: [
+        { id: "score", method: "score@1", deliverable: "changes", description: "The scorer accepts the output. Its score decides the ranking.",
+          config: { environment: "node", run: { command: "node main.js" }, scorer: { command: "node score.js output", files: ["score.js"] }, timeoutSeconds: 300 } },
+      ],
+      selection: { method: "best-measured", metric: "score", direction: "max" },
+    },
+  },
+  {
     id: "research-files",
     name: "Research with supporting files",
     summary: "A report with sources, plus the data or images behind it in any format.",

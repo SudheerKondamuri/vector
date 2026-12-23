@@ -46,12 +46,8 @@ async function solve(directory, solution) {
 }
 const tests = directory => run(process.execPath, ["--test"], { cwd: directory, env: { PATH: process.env.PATH } });
 
-/**
- * Repository work from end to end, on the disposable stack: a sponsor offers a multi-file project in the browser, one
- * participant works through the browser and one through the CLI, and the sponsor reads, compares and integrates the result.
- * The participants are scripted; their solutions are real and run against the project's tests.
- */
-export async function verifyWork({ origin, accounts, chain, scratch, title = "Fix tax rounding on invoices" }) {
+/** Browser, API and screenshot helpers shared by the journeys. `body` gets them; every page is closed afterwards. */
+async function stage({ origin, scratch, chain, accounts }, name, body) {
   const output = resolve(process.env.VECTOR_COMPETITIVE_SCREENSHOTS || `${scratch}/screenshots`);
   await mkdir(output, { recursive: true });
   const browser = await chromium.launch();
@@ -77,10 +73,68 @@ export async function verifyWork({ origin, accounts, chain, scratch, title = "Fi
     if (fullPage) await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({ path: `${output}/${name}.png`, fullPage, animations: "disabled" });
   };
-  const place = join(scratch, "work-demonstration");
+  /** Finishes the last two steps of the composer, commits in the browser, and funds from the sponsor's wallet. */
+  async function commitAndFund(compose, title, reward) {
+    await compose.getByLabel("Submission deadline").fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 16));
+    await compose.getByLabel("Reservation length (minutes)").fill("240");
+    await compose.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
+    await compose.getByLabel(/Reward amount/).fill(reward);
+    await compose.getByLabel("Primary independent reviewer").selectOption(primary.id);
+    await compose.getByLabel("Backup independent reviewer").selectOption(backup.id);
+    await compose.getByRole("button", { name: "Commit immutable agreement" }).click();
+    await compose.getByRole("heading", { name: "Commitment & escrow funding" }).waitFor();
+    const { id } = (await api(sponsor, "GET", "marketplace/v2/tasks")).tasks.find(item => item.title === title);
+    const { task } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}`);
+    for (const reviewer of [primary, backup]) await api(reviewer, "POST", `marketplace/v2/appointments/${id}`, { manifestHash: task.manifestHash });
+    const plan = await api(sponsor, "POST", `marketplace/v2/tasks/${id}/funding`, {});
+    for (const step of [plan.approval, plan.funding].filter(Boolean)) await chain.waitForTransactionReceipt({ hash: await sponsor.client.sendTransaction({ to: step.to, data: step.data }) });
+    for (let attempt = 0; ; attempt++) {
+      await chain.request({ method: "evm_mine" });
+      if ((await api(a, "GET", "marketplace/v2/discovery")).tasks.some(item => item.id === id)) break;
+      assert.ok(attempt < 40, "the funded task is listed");
+      await new Promise(done => setTimeout(done, 1000));
+    }
+    return { id, task };
+  }
+  const place = join(scratch, name);
   await rm(place, { recursive: true, force: true });
   await mkdir(place);
+  /** The installed CLI with a credential of `account`. A failing command returns its output too. */
+  const cliFor = async account => {
+    const { token } = await api(account, "POST", "pilot/auth/api-tokens", { name, scopes: ["tasks:read", "reservations:write", "submissions:read", "submissions:write"], expiresInDays: 1 });
+    return async (...args) => {
+      const { stdout, stderr } = await run(process.execPath, ["cli/vector.ts", ...args], { env: { PATH: process.env.PATH, HOME: place, VECTOR_TOKEN: token, VECTOR_API_URL: `${origin}/api/marketplace/v2` } }).catch(error => error);
+      assert.ok(stdout, stderr);
+      return JSON.parse(stdout);
+    };
+  };
   try {
+    for (const account of accounts.slice(0, 5)) {
+      if ((await api(account, "GET", "marketplace/v2/wallet")).address) continue;
+      const { message } = await api(account, "POST", "marketplace/v2/wallet/challenge", { address: account.key.address });
+      await api(account, "POST", "marketplace/v2/wallet/link", { signature: await account.key.signMessage({ message }) });
+    }
+    const result = await body({ output, place, open, api, shot, commitAndFund, cliFor, sponsor, primary, backup, a, b });
+    assert.deepEqual(errors, []);
+    return result;
+  } catch (error) {
+    if (errors.length) process.stderr.write(`Page errors: ${errors.join(" | ").slice(0, 1200)}\n`);
+    let index = 0;
+    for (const context of contexts) for (const page of context.pages()) await page.screenshot({ path: `${output}/${name}-failure-${++index}.png`, fullPage: true }).catch(() => undefined);
+    throw error;
+  } finally {
+    for (const context of contexts) await context.close();
+    await browser.close();
+  }
+}
+
+/**
+ * Repository work from end to end, on the disposable stack: a sponsor offers a multi-file project in the browser, one
+ * participant works through the browser and one through the CLI, and the sponsor reads, compares and integrates the result.
+ * The participants are scripted; their solutions are real and run against the project's tests.
+ */
+export async function verifyWork({ title = "Fix tax rounding on invoices", ...context }) {
+  return stage(context, "work-demonstration", async ({ output, place, open, api, shot, commitAndFund, cliFor, sponsor, a, b }) => {
     // ── The sponsor describes the work and attaches the project ──────────────────────────────────────────────────────
     const compose = await open(sponsor);
     await compose.goto("/workspace?view=compose");
@@ -102,25 +156,7 @@ export async function verifyWork({ origin, accounts, chain, scratch, title = "Fi
     await compose.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
     await shot(compose, "compose-deliverables");
     await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
-    await compose.getByLabel("Submission deadline").fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 16));
-    await compose.getByLabel("Reservation length (minutes)").fill("240");
-    await compose.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
-    await compose.getByLabel(/Reward amount/).fill("40");
-    await compose.getByLabel("Primary independent reviewer").selectOption(primary.id);
-    await compose.getByLabel("Backup independent reviewer").selectOption(backup.id);
-    await compose.getByRole("button", { name: "Commit immutable agreement" }).click();
-    await compose.getByRole("heading", { name: "Commitment & escrow funding" }).waitFor();
-    const { id } = (await api(sponsor, "GET", "marketplace/v2/tasks")).tasks.find(item => item.title === title);
-    const { task } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}`);
-    for (const reviewer of [primary, backup]) await api(reviewer, "POST", `marketplace/v2/appointments/${id}`, { manifestHash: task.manifestHash });
-    const plan = await api(sponsor, "POST", `marketplace/v2/tasks/${id}/funding`, {});
-    for (const step of [plan.approval, plan.funding].filter(Boolean)) await chain.waitForTransactionReceipt({ hash: await sponsor.client.sendTransaction({ to: step.to, data: step.data }) });
-    for (let attempt = 0; ; attempt++) {
-      await chain.request({ method: "evm_mine" });
-      if ((await api(a, "GET", "marketplace/v2/discovery")).tasks.some(item => item.id === id)) break;
-      assert.ok(attempt < 40, "the funded task is listed");
-      await new Promise(done => setTimeout(done, 1000));
-    }
+    const { id, task } = await commitAndFund(compose, title, "40");
 
     // ── A participant understands the task and works in the browser ──────────────────────────────────────────────────
     const work = await open(a);
@@ -155,8 +191,7 @@ export async function verifyWork({ origin, accounts, chain, scratch, title = "Fi
     await work.waitForURL(/view=task/);
 
     // ── Another participant uses the CLI ─────────────────────────────────────────────────────────────────────────────
-    const { token } = await api(b, "POST", "pilot/auth/api-tokens", { name: "Work demonstration", scopes: ["tasks:read", "reservations:write", "submissions:read", "submissions:write"], expiresInDays: 1 });
-    const cli = async (...args) => JSON.parse((await run(process.execPath, ["cli/vector.ts", ...args], { env: { PATH: process.env.PATH, HOME: place, VECTOR_TOKEN: token, VECTOR_API_URL: `${origin}/api/marketplace/v2` } })).stdout);
+    const cli = await cliFor(b);
     const theirs = join(place, "cli");
     await cli("work", "start", id, "--accept", task.manifestHash, "--output", theirs);
     await solve(join(theirs, "repo"), "second");
@@ -202,16 +237,102 @@ export async function verifyWork({ origin, accounts, chain, scratch, title = "Fi
       await review.setViewportSize({ width, height });
       await shot(review, `delivered-${width}`);
     }
-    assert.deepEqual(errors, []);
     process.stdout.write(`Repository work verified: folder upload, file browsing, browser and CLI delivery of ${applied.files} and more changed files, comparison, and integration into the sponsor's repository with passing tests. Screenshots ${output}.\n`);
     return { id, first, other };
-  } catch (error) {
-    if (errors.length) process.stderr.write(`Page errors: ${errors.join(" | ").slice(0, 1200)}\n`);
-    let index = 0;
-    for (const context of contexts) for (const page of context.pages()) await page.screenshot({ path: `${output}/work-failure-${++index}.png`, fullPage: true }).catch(() => undefined);
-    throw error;
-  } finally {
-    for (const context of contexts) await context.close();
-    await browser.close();
-  }
+  });
+}
+
+const HIDDEN_TEST = TESTS.replace("quantity: 1, price: 3 }, { quantity: 1, price: 3 }, { quantity: 1, price: 3 }", "quantity: 1, price: 4 }, { quantity: 2, price: 4 }");
+/** Passes the project's own tests and rounds each amount correctly, but still taxes line by line. */
+const SHALLOW = { "src/money.js": SOLUTIONS.first["src/money.js"] };
+
+/**
+ * A task that decides itself: the sponsor sets up commands, protected paths, a hidden test and a compared output in the
+ * browser. One participant submits a plausible but wrong fix, one a right fix that was checked locally first.
+ */
+export async function verifyChecks({ title = "Make invoice totals follow the rounding rules", ...context }) {
+  return stage(context, "checks-demonstration", async ({ output, place, open, api, shot, commitAndFund, cliFor, sponsor, a, b }) => {
+    const compose = await open(sponsor);
+    await compose.goto("/workspace?view=compose");
+    await compose.getByRole("button", { name: /Code change checked by your tests/ }).click();
+    await compose.getByLabel("Task title").fill(title);
+    await compose.getByLabel("Objective").fill("Invoices with several small lines show too little tax, and credit notes do not cancel their invoice exactly. docs/rounding.md has the rules.");
+    await compose.getByLabel(/Scope/).fill("Change src/ only. Keep the exported functions and their arguments.");
+    await compose.getByRole("button", { name: /Next: Materials/ }).click();
+    await compose.getByRole("button", { name: "Folder on this computer" }).click();
+    const upload = join(place, "ledger-tools");
+    await cp(project, upload, { recursive: true });
+    await compose.getByLabel("Repository folder").setInputFiles(upload);
+    await compose.getByRole("button", { name: "Remove ledger-tools" }).waitFor();
+    for (const [name, content] of [["hidden.test.js", HIDDEN_TEST], ["invoice.json", JSON.stringify({ country: "DE", lines: [{ quantity: 1, price: 3 }, { quantity: 1, price: 3 }, { quantity: 1, price: 3 }] })], ["totals.txt", "Net   0.09\nTax   0.02\nGross 0.11\n"]]) {
+      await compose.getByLabel(/Hide the next file from participants/).check();
+      await compose.getByLabel("Attach input file").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(content) });
+      await compose.getByRole("button", { name: `Remove ${name}` }).waitFor();
+    }
+    await compose.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
+    await compose.getByRole("button", { name: "Add a test file" }).click();
+    await compose.getByLabel("File", { exact: true }).selectOption("hidden.test.js");
+    await compose.getByLabel("Path in the repository").fill("test/hidden.test.js");
+    await compose.getByRole("button", { name: "Add criterion" }).click();
+    await compose.getByLabel("Criterion ID").nth(1).fill("invoice");
+    await compose.getByLabel("Description", { exact: true }).nth(1).fill("The command line tool prints the right totals for an invoice you have not seen.");
+    await compose.getByLabel("Verification method").nth(1).selectOption("program-output@1");
+    await compose.getByLabel("Command", { exact: true }).fill("node bin/invoice.js");
+    await compose.getByLabel("Standard input").selectOption("invoice.json");
+    await compose.getByLabel("Expected output").selectOption("totals.txt");
+    await compose.getByLabel("Compare as").selectOption("text");
+    await shot(compose, "compose-checks");
+    for (const [width, height] of [[820, 1180], [390, 844]]) {
+      await compose.setViewportSize({ width, height });
+      await shot(compose, `compose-checks-${width}`);
+    }
+    await compose.setViewportSize({ width: 1440, height: 1000 });
+    await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
+    const { id, task } = await commitAndFund(compose, title, "55");
+
+    const reader = await open(a);
+    await reader.goto(`/explore?task=${id}`);
+    await reader.getByRole("heading", { name: "How it is checked" }).waitFor();
+    await reader.getByText("Do not change").waitFor();
+    await shot(reader, "task-checks");
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await shot(reader, "task-checks-390");
+
+    const edit = async (directory, solution) => { for (const [path, change] of Object.entries(solution)) await writeFile(join(directory, path), change(await readFile(join(directory, path), "utf8").catch(() => ""))); };
+    const [guess, careful] = [await cliFor(a), await cliFor(b)];
+    const [wrong, right] = [join(place, "wrong"), join(place, "right")];
+    await guess("work", "start", id, "--accept", task.manifestHash, "--output", wrong);
+    await edit(join(wrong, "repo"), SHALLOW);
+    const early = (await guess("work", "submit", wrong)).submission.id;
+    await careful("work", "start", id, "--accept", task.manifestHash, "--output", right);
+    await edit(join(right, "repo"), SOLUTIONS.second);
+    // Both criteria use hidden files here, so a local run says which parts it cannot check.
+    const local = await careful("work", "check", right, "--run");
+    assert.deepEqual([local.ready, local.ran.notChecked.map(item => item.criterion)], [true, ["tests", "invoice"]]);
+    const late = (await careful("work", "submit", right)).submission.id;
+    const settled = async submission => {
+      for (let attempt = 0; attempt < 90; attempt++) {
+        const evidence = await api(sponsor, "GET", `marketplace/v2/submissions/${submission}/evidence`);
+        if (evidence.job.status === "complete") return evidence;
+        assert.notEqual(evidence.job.status, "unresolved", JSON.stringify(evidence.verification));
+        await new Promise(done => setTimeout(done, 1000));
+      }
+      throw new Error("The checks did not finish.");
+    };
+    const outcomes = async submission => (await settled(submission)).receipts[0].results.map(item => [item.criterion, item.status]);
+    assert.deepEqual(await outcomes(early), [["tests", "failed"], ["invoice", "failed"]]);
+    assert.deepEqual(await outcomes(late), [["tests", "passed"], ["invoice", "passed"]]);
+    const seen = JSON.stringify(await api(a, "GET", `marketplace/v2/submissions/${early}/evidence`));
+    assert.ok(!/hidden\.test\.js:|price: 4|0\.11/.test(seen), "the participant learns the result, not the hidden material");
+
+    const review = await open(sponsor);
+    await review.goto(`/workspace?view=task&task=${id}`);
+    await review.getByRole("button", { name: new RegExp(early.slice(0, 8)) }).click();
+    await review.getByText(/hidden from the participant/).first().waitFor();
+    await shot(review, "check-results");
+    await review.setViewportSize({ width: 390, height: 844 });
+    await shot(review, "check-results-390");
+    process.stdout.write(`Automatic repository checks verified: set up in the browser, a plausible wrong fix refused by a hidden test and a compared output, a right fix accepted. Screenshots ${output}.\n`);
+    return { id, early, late };
+  });
 }

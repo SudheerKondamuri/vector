@@ -5,7 +5,7 @@ Results from before the transformation do not count, because the workflows chang
 
 | # | Scenario | Needs | Result |
 |---|---|---|---|
-| 1 | Multi-file repository: pinned baseline, regression tests, external agent, handover | 1.x, 2.1 | partial: everything except automatic regression checks and a real agent |
+| 1 | Multi-file repository: pinned baseline, regression tests, external agent, handover | 1.x, 2.1 | partial: everything except a real agent |
 | 2 | Private repository: cross-account checks, credential revocation | 1.2 | partial: automated tests of access and revocation |
 | 3 | Large dataset: interrupted, resumed, verified transfer | 1.1 | partial: automated tests with a 9 MiB file |
 | 4 | Research report: supporting files, safe preview, hybrid evaluation | 1.4, 2.1 | not run |

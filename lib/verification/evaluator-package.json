@@ -1,7 +1,7 @@
 {
   "id": "vector-evaluators",
-  "version": "1.3.0",
-  "digest": "3180be871fb8c60981abafb4aedb1c7c8d8792012df35f2c2799154c08bb9323",
+  "version": "1.4.0",
+  "digest": "c747423184d687e2bebdfad48e6fcf494fa073a2d33fdc04be154e50957dde84",
   "files": [
     {
       "path": "lib/platform/canonical.ts",
@@ -9,7 +9,7 @@
     },
     {
       "path": "lib/verification/adapters.ts",
-      "sha256": "ac1e47a1a99ac43d187dce70fce8827e5fd469539f9cdcffca12012ae41d933f"
+      "sha256": "6a87085bdba1270401c030070b86bd62ec9439ddf18a67a0e80cc127b96b34d8"
     },
     {
       "path": "lib/verification/csv.ts",
@@ -24,8 +24,12 @@
       "sha256": "2b670d165ae005af6db88ccf66d257666485320b1e52b824e53cc278cde6d4b2"
     },
     {
+      "path": "lib/verification/launcher.ts",
+      "sha256": "d99cd64eb8c89bdbe22966903d7db6f981d33a19b6b8b458b0078495d7ded1cc"
+    },
+    {
       "path": "lib/verification/methods.ts",
-      "sha256": "67459050a8b92baa1d02d8fdcaf875da97d7f86665741e9a7dccfe2a3ad07aca"
+      "sha256": "15372d38af9a6766c0de0915cb8e38f7640ba640c8622c85e8f811c5a8ddd49c"
     },
     {
       "path": "lib/verification/patch.ts",
@@ -33,7 +37,11 @@
     },
     {
       "path": "lib/verification/profile.ts",
-      "sha256": "57d6c8496cf3004d15fbeceaf6042d94acec79c3d1e70ab4c988a2a547113a57"
+      "sha256": "87fd3fe8feb3a1b87d883d63925670951647ede4fa2fd8022dd368c49b56f630"
+    },
+    {
+      "path": "lib/verification/repository.ts",
+      "sha256": "c6f8bfe3c0d94089a6afb17afaa1daa0c8d35cfd6372831ea25c907bf287303b"
     },
     {
       "path": "lib/verification/sandbox-harness.mjs",
@@ -50,6 +58,14 @@
     {
       "path": "lib/verification/sandbox.ts",
       "sha256": "822b15b0a8e5d234ad18c85919efff29eb7f076dee95ade6c582cf2d2ea064fe"
+    },
+    {
+      "path": "lib/work/snapshot.ts",
+      "sha256": "7d7bbd9b4402ccce27ef2e3edd360ea5006786fce7aba9a91630a9ca09b1adc3"
+    },
+    {
+      "path": "lib/work/tar.ts",
+      "sha256": "1cc14bf80456a4a88bd9118b54c584ac501df7be2af305d3f38970495f9bdc52"
     },
     {
       "path": "worker/competitive-evaluate.ts",

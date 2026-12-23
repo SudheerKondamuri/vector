@@ -12,6 +12,7 @@ import {
 import type { ReviewView, SettlementView, SubmissionEvidenceView, VerificationCorrection } from "@/lib/app-data/types";
 import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
+import { CheckOutput } from "./check-terms";
 import { DeliveredWork } from "./delivered-work";
 import { replayCommands } from "@/lib/app-data/cli-commands";
 import {
@@ -408,6 +409,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                                 {outcome?.metric !== undefined && (
                                   <div className="va-hint va-num" style={{ marginTop: 4 }}>Measured metric: <strong>{outcome.metric}</strong></div>
                                 )}
+                                <CheckOutput criterion={criterion} submission={submission} />
                               </div>
                             );
                           })}

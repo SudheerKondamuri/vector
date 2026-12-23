@@ -7,6 +7,8 @@ import type { SandboxProfile } from "../verification/profile.ts";
 import type { ArtifactFormat } from "./types.ts";
 import { isLarge } from "../work/formats.ts";
 import { largeResults } from "../work/large-results.ts";
+import type { Launcher } from "../verification/launcher.ts";
+import { checkNeeds, evaluateCheck, type CheckMaterials, type DeliveredTree } from "../verification/repository.ts";
 
 export { artifactText, decodeArtifact };
 export type { EvaluationInput, CriterionResult };
@@ -22,7 +24,7 @@ export function evaluateCriteria(input: EvaluationInput) { return evaluatePure(i
 type Receipt = Record<string, unknown> & { evidenceHash?: string; version?: number; status?: string; manifestHash?: string; bundleHash?: string;
   inputs?: { name: string; sha256?: string; commitment?: string }[]; results?: CriterionResult[]; evaluator?: EvaluatorIdentity; hiddenMaterials?: { name: string }[];
   restricted?: { digest: string; criteria: string[] } | null; attempt?: number };
-type Bundle = { manifestHash?: unknown; manifest?: { criteria: EvaluationInput["criteria"] }; artifacts?: EvaluationInput["artifacts"]; inputs?: EvaluationInput["inputs"];
+type Bundle = { manifestHash?: unknown; manifest?: { criteria: EvaluationInput["criteria"]; verification?: { environment?: { checks?: { images: Record<string, string> } } } }; artifacts?: EvaluationInput["artifacts"]; inputs?: EvaluationInput["inputs"];
   receipts?: Receipt[]; hiddenSalts?: { name: string; salt: string }[]; restricted?: (Record<string, unknown> & { attempt?: number; digest?: string; results?: CriterionResult[] })[] };
 
 /** A replay that ran but did not reproduce the recorded results. `mismatched` names each criterion and both results. */
@@ -36,6 +38,8 @@ export class ReplayMismatch extends Error {
 
 export interface ReplayOptions {
   sandbox?: { profile: SandboxProfile; runner: SandboxRunner };
+  /** Runs the checks of a repository. They need the delivered files, which the bundle names only by digest. */
+  checks?: { launcher: Launcher; tree?: DeliveredTree; dependencies: CheckMaterials["dependencies"] };
   /** The replaying evaluator; defaults to this build's committed evaluator package. */
   evaluator?: EvaluatorIdentity;
   /** Replay a receipt of another evaluator version anyway; the result then says the evaluators differ. */
@@ -88,7 +92,12 @@ export async function replayCompetitiveEvidence(raw: Record<string, unknown>, ex
   }
   const criteria = bundle.manifest!.criteria;
   const needs = (criterion: EvaluationInput["criteria"][number]) => inputsFor([criterion]);
-  const notReplayed = criteria.filter(criterion => (needsSandbox(criterion.method) && !settings.sandbox) || needs(criterion).some(name => withheld.has(name))).map(item => item.id);
+  const canRun = (criterion: EvaluationInput["criteria"][number]) => {
+    const check = checkNeeds(criterion);
+    if (!check) return !needsSandbox(criterion.method) || settings.sandbox !== undefined;
+    return settings.checks !== undefined && (!check.runsSubmission || settings.checks.tree !== undefined) && check.dependencies.every(name => settings.checks!.dependencies.has(name));
+  };
+  const notReplayed = criteria.filter(criterion => !canRun(criterion) || needs(criterion).some(name => withheld.has(name))).map(item => item.id);
   const replayable = criteria.filter(criterion => !notReplayed.includes(criterion.id));
   const recorded = (body.results ?? []) as CriterionResult[];
   const sealed = new Set(body.restricted?.criteria ?? []);
@@ -101,13 +110,19 @@ export async function replayCompetitiveEvidence(raw: Record<string, unknown>, ex
   // The bundle names change sets and files by digest only. Their criteria are judged by people, so nothing is recomputed.
   const large = artifacts.filter(item => isLarge(item.format));
   const byPeople = largeResults(replayable, large);
-  const computed = replayable.filter(criterion => !byPeople.some(result => result.criterion === criterion.id));
+  const computed = replayable.filter(criterion => !byPeople.some(result => result.criterion === criterion.id) && !checkNeeds(criterion));
   if (computed.length) {
     const input: EvaluationInput = { criteria: computed, artifacts: artifacts.filter(item => !isLarge(item.format)), inputs: bundle.inputs };
     const pure = evaluatePure(input);
     replayed = settings.sandbox ? (await evaluateSubmission(input, pure, settings.sandbox.profile, settings.sandbox.runner)).results : pure;
   }
   replayed.push(...byPeople);
+  for (const criterion of replayable.filter(checkNeeds)) {
+    const artifact = artifacts.find(item => item.name === criterion.deliverable)!;
+    const { result } = await evaluateCheck(criterion, { artifactHash: artifact.sha256, tree: settings.checks!.tree, ...(isLarge(artifact.format) ? {} : { content: Buffer.from(artifact.base64, "base64") }) },
+      { inputs: new Map((bundle.inputs ?? []).map(item => [item.name, Buffer.from(item.base64, "base64")])), dependencies: settings.checks!.dependencies, images: bundle.manifest!.verification?.environment?.checks?.images ?? {} }, settings.checks!.launcher);
+    replayed.push(result);
+  }
   const mismatched: { criterion: string; recorded: CriterionResult | null; replayed: CriterionResult | null }[] = [];
   for (const criterion of replayable) {
     const before = recorded.find(item => item.criterion === criterion.id) ?? null;

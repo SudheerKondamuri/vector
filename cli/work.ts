@@ -17,6 +17,8 @@ import type { Material, SnapshotSource, WorkTerms } from "../lib/work/records.ts
 import { readSnapshot, treeDigest } from "../lib/work/snapshot.ts";
 import { CliError } from "./errors.ts";
 import { download, measure, settled, upload, type Connection } from "./transfer.ts";
+import { checked, checkTerms, protectedProblems, runChecks, sourceTree, type CheckManifest } from "./checks.ts";
+import type { Launcher } from "../lib/verification/launcher.ts";
 import { changeArchive, changesFrom, commitChanges, commitTree, git, spool, treeEntries, workingTree, type SourceTree } from "./tree.ts";
 
 type Json = Record<string, unknown>;
@@ -24,11 +26,13 @@ export interface WorkContext extends Connection {
   request: (path: string, method?: string, body?: unknown) => Promise<Json>;
   /** Runs the committed criteria offline on text deliverables. */
   check: (directory: string, artifacts: { name: string; base64: string }[]) => Promise<Json & { failed: string[] }>;
+  /** Runs committed commands in a local sandbox, for "work check --run". */
+  launcher: () => Promise<Launcher>;
 }
-interface Manifest {
+interface Manifest extends Pick<CheckManifest, "verification"> {
   taskId: string; title: string; objective: string; scope: string; submissionDeadline: string; schemaVersion: number;
-  deliverables: { name: string; format: string }[]; criteria: { id: string; description: string; deliverable: string; method: string }[];
-  selection: { method: string; rules: string }; inputs: { id: string; name: string; sizeBytes: number; sha256: string; visibility?: string }[]; work?: WorkTerms; materials?: Material[];
+  deliverables: { name: string; format: string }[]; criteria: { id: string; description: string; deliverable: string; method: string; config?: unknown }[];
+  selection: { method: string; rules?: string; metric?: string; direction?: "min" | "max" }; inputs: { id: string; name: string; sizeBytes: number; sha256: string; visibility?: string }[]; work?: WorkTerms; materials?: Material[];
 }
 interface Workspace { version: 1; api: string; taskId: string; manifestHash: string; ready: boolean; repository: { materialId: string; name: string; treeDigest: string } | null }
 
@@ -73,6 +77,13 @@ const quote = (text: string) => visible(text).split(/\r\n|[\n\r\u000b\u000c\u008
 const single = (text: string) => visible(text).replace(/[\s\u0085]+/g, " ").trim();
 const place = (deliverable: Manifest["deliverables"][number]) => deliverable.format === "change-set" ? "your edits in `repo/`" : `\`deliverables/${deliverable.name}\``;
 
+/** Only a sponsor's own choice comes with written rules; the other methods are rules in themselves. */
+function selectionLines({ method, rules, metric, direction }: Manifest["selection"]) {
+  if (method === "first-valid") return ["Selection: the earliest submission that passes every criterion wins."];
+  if (method === "best-measured") return [`Selection: among submissions that pass every criterion, the ${direction === "min" ? "lowest" : "highest"} result of **${single(metric ?? "")}** wins. The earlier submission wins a tie.`];
+  return [`Selection: ${method === "sponsor-choice" ? "the sponsor chooses" : single(method)}.`, ...(rules ? ["", quote(rules)] : [])];
+}
+
 /** TASK.md: the agreement in reading order. Everything the sponsor wrote is quoted, and marked as theirs. */
 export function brief(manifest: Manifest, reward: string | null, submitBy: string | null) {
   const work = manifest.work;
@@ -81,8 +92,15 @@ export function brief(manifest: Manifest, reward: string | null, submitBy: strin
     "## Objective", "", quote(manifest.objective), "", "## Scope", "", quote(manifest.scope), "", "## What to deliver", ""];
   for (const item of manifest.deliverables) lines.push(`- **${item.name}** (${item.format}): ${place(item)}`);
   lines.push("", "## How it is judged", "");
-  for (const item of manifest.criteria) lines.push(`- **${item.id}** (${item.method === "sponsor-review@1" ? "a person decides" : `automatic, ${item.method}`}), on ${item.deliverable}:`, `  ${quote(item.description).replaceAll("\n", "\n  ")}`);
-  lines.push("", `Selection: ${manifest.selection.method}.`, "", quote(manifest.selection.rules), "", "## What you have", "");
+  for (const item of manifest.criteria) {
+    lines.push(`- **${item.id}** (${item.method === "sponsor-review@1" ? "a person decides" : `automatic, ${item.method}`}), on ${item.deliverable}:`, `  ${quote(item.description).replaceAll("\n", "\n  ")}`);
+    const terms = checkTerms(item);
+    if (!terms) continue;
+    if (terms.commands.length) lines.push(`  - Runs, in the ${terms.environments[0]} environment without a network, within ${terms.seconds} seconds:`, ...terms.commands.map(command => `    ${quote(command)}`));
+    if (terms.scorer) lines.push("  - The output is scored by the sponsor's scorer, in a sandbox of its own.");
+    if (terms.protected.length) lines.push(`  - Do not change: ${terms.protected.map(path => `\`${path}\``).join(", ")}. A submission that does fails.`);
+  }
+  lines.push("", ...selectionLines(manifest.selection), "", "## What you have", "");
   const repository = manifest.materials?.find(item => item.repository);
   if (repository) lines.push(`- \`repo/\`: ${repository.name}, ${repository.repository!.fileCount} files. Its first Git commit is the version you were given.`);
   for (const item of manifest.materials ?? []) if (!item.repository) lines.push(`- \`materials/${item.name}\` (${item.sizeBytes} bytes)`);
@@ -94,7 +112,7 @@ export function brief(manifest: Manifest, reward: string | null, submitBy: strin
     for (const [label, value] of [["Runtime", work.runtime], ["Setup", work.setup], ["Tests", work.test]]) if (value) lines.push(`${label}:`, "", quote(value), "");
   }
   lines.push("", "## Time and payment", "", ...(submitBy ? [`- Submit by ${submitBy}.`] : []), `- The task closes at ${manifest.submissionDeadline}.`, ...(reward ? [`- Reward: ${reward}, paid from escrow to the wallet you linked.`] : []),
-    "- The full terms are in `manifest.json`.", "", "## Commands", "", "```sh", "vector work status    # your changes and the deadline", "vector work check     # what can be checked before you submit", "vector work submit    # deliver", "```", "");
+    "- The full terms are in `manifest.json`.", "", "## Commands", "", "```sh", "vector work status    # your changes and the deadline", "vector work check     # what can be checked before you submit", ...(checked(manifest).length ? ["vector work check --run  # also runs the checks above, in a local Docker sandbox"] : []), "vector work submit    # deliver", "```", "");
   return lines.join("\n");
 }
 
@@ -219,7 +237,7 @@ async function texts(directory: string, manifest: Manifest) {
 }
 
 async function check(context: WorkContext, args: string[]) {
-  const { rest: [where = "."] } = options(args, {}, [0, 1]);
+  const { flags, rest: [where = "."] } = options(args, { "--run": false }, [0, 1]);
   const directory = resolve(where);
   const state = await workspace(directory, null);
   const manifest = await readManifest(directory, state);
@@ -228,11 +246,20 @@ async function check(context: WorkContext, args: string[]) {
   const change = state.repository && manifest.deliverables.some(item => item.format === "change-set") ? await edits(directory, state) : null;
   if (change && !change.changes.length) problems.push("repo/ has no changes.");
   if (change?.tree.omitted.length) problems.push(`These links or nested repositories cannot be delivered: ${change.tree.omitted.slice(0, 10).join(", ")}.`);
-  const people = manifest.criteria.filter(item => isLarge(manifest.deliverables.find(entry => entry.name === item.deliverable)?.format ?? "")).map(item => item.id);
-  const inline = manifest.criteria.some(item => !people.includes(item.id));
+  if (change) problems.push(...protectedProblems(manifest, change.changes));
+  const running = checked(manifest).map(item => item.id);
+  const people = manifest.criteria.filter(item => item.method === "sponsor-review@1" && isLarge(manifest.deliverables.find(entry => entry.name === item.deliverable)?.format ?? "")).map(item => item.id);
+  const inline = manifest.criteria.some(item => !people.includes(item.id) && !running.includes(item.id));
+  const ran = running.length && flags.has("--run") && !problems.length
+    ? await runChecks(directory, manifest, change && await sourceTree(change.tree, await treeEntries(change.tree), change.changes), await context.launcher()) : null;
+  const failing = ran?.results.filter(item => item.status !== "passed") ?? [];
+  // A sandbox that cannot run says nothing about the work.
+  const broken = failing.find(item => item.status === "execution-error");
+  if (broken) throw new CliError("sandbox_unavailable", `${broken.criterion}: ${broken.summary}${broken.code === "sandbox-unavailable" ? ` Start Docker and run: ${Object.values(manifest.verification?.environment.checks?.images ?? {}).map(image => `docker pull ${image}`).join(" && ")}` : ""}`, 8);
   const result = !missing.length && inline ? await context.check(directory, artifacts) : null;
-  return { ready: !problems.length && !result?.failed.length, problems, ...(change ? { changes: summary(change.changes) } : {}), ...(files.length ? { files: files.map(({ name, sizeBytes }) => ({ name, sizeBytes })) } : {}),
-    ...(result ? { criteria: result } : {}), ...(people.length ? { decidedByPeople: people } : {}), ...(manifest.work?.test ? { testCommand: manifest.work.test, note: "The sponsor's test command was not run." } : {}) };
+  return { ready: !problems.length && !result?.failed.length && !failing.length, problems, ...(change ? { changes: summary(change.changes) } : {}), ...(files.length ? { files: files.map(({ name, sizeBytes }) => ({ name, sizeBytes })) } : {}),
+    ...(result ? { criteria: result } : {}), ...(ran ? { ran: { results: ran.results, output: ran.logs, ...(ran.notChecked.length ? { notChecked: ran.notChecked } : {}) } } : {}),
+    ...(running.length && !ran ? { notRun: running, runThem: "vector work check --run runs these exactly as the verifier will, in a local Docker sandbox without a network." } : {}), ...(people.length ? { decidedByPeople: people } : {}), ...(manifest.work?.test ? { testCommand: manifest.work.test, note: "The sponsor's test command was not run." } : {}) };
 }
 
 /** Fetches a public pull request's commit with Git, into a repository of its own that is never checked out. */
@@ -280,6 +307,8 @@ async function submit(context: WorkContext, args: string[]) {
       }
       changes = await changesFrom(await baseOf(directory, state), tree);
       if (!changes.length) throw new CliError("incomplete_work", "There are no changes compared with the task's repository.");
+      const [problem] = protectedProblems(manifest, changes);
+      if (problem) throw new CliError("protected_files", `${problem} Restore them, then submit.`);
       archive = await spool(join(temporary, "changes.tar"), changeArchive(state.repository!.treeDigest, changes, tree));
     }
     const report = { taskId: state.taskId, deliverables: manifest.deliverables.map(item => item.name), ...(changes ? { changes: summary(changes), ...(tree!.omitted.length ? { leftOut: tree!.omitted } : {}) } : {}) };

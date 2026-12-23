@@ -344,7 +344,7 @@ export const vectorApi = {
   },
 
   // ── Capabilities & Notifications ──────────────────────────────────────────
-  listCapabilities(): Promise<{ adapters: AdapterCapability[] }> {
+  listCapabilities(): Promise<{ adapters: AdapterCapability[]; environments: string[] }> {
     return requestJson("/api/marketplace/v2/capabilities");
   },
 

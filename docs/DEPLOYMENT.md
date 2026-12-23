@@ -40,6 +40,9 @@ sudo install -d -m 0750 -o 1001 -g "$(getent group docker | cut -d: -f3)" /var/l
 # The digest-pinned sandbox image for code-test criteria.
 docker pull node:25-bookworm-slim
 docker image inspect --format '{{index .RepoDigests 0}}' node:25-bookworm-slim   # use as VECTOR_SANDBOX_IMAGE (node@sha256:…)
+# Optional, for repositories in other languages. Repeat for each image and join them with commas:
+docker pull python:3.12-slim
+docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim         # VECTOR_CHECK_ENVIRONMENTS=python-3.12=python@sha256:…
 ```
 
 ## 2. Configure

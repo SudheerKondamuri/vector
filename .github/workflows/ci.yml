@@ -82,6 +82,11 @@ jobs:
         run: |
           docker pull node:25-bookworm-slim
           echo "VECTOR_SANDBOX_TEST_IMAGE=node@$(docker image inspect --format '{{index .RepoDigests 0}}' node:25-bookworm-slim | cut -d@ -f2)" >> "$GITHUB_ENV"
+          # Repository checks are tested in more than one language.
+          docker pull python:3.12-slim
+          docker pull golang:1.25-alpine
+          digest() { docker image inspect --format '{{index .RepoDigests 0}}' "$1" | cut -d@ -f2; }
+          echo "VECTOR_CHECK_TEST_ENVIRONMENTS=python=python@$(digest python:3.12-slim),go=golang@$(digest golang:1.25-alpine)" >> "$GITHUB_ENV"
       - name: Run competitive suites with coverage gate
         run: npm run test:competitive
 

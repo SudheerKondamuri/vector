@@ -79,7 +79,7 @@ describe("competitive configuration report", () => {
       VECTOR_VERIFICATION_SANDBOX: "docker", VECTOR_SANDBOX_IMAGE: "node:latest", VECTOR_COMPETITIVE_SCAN_RANGE: "0" });
     expect(bad.ok).toBe(false);
     expect(bad.problems.map(line => line.split(":")[0])).toEqual(expect.arrayContaining(["VECTOR_COMPETITIVE_RPC_URL", "VECTOR_COMPETITIVE_TOKEN_DISPLAY",
-      "VECTOR_COMPETITIVE_SCAN_RANGE / SCAN_LOOKBACK", "VECTOR_VERIFICATION_SANDBOX / VECTOR_SANDBOX_IMAGE"]));
+      "VECTOR_COMPETITIVE_SCAN_RANGE / SCAN_LOOKBACK", "VECTOR_VERIFICATION_SANDBOX / VECTOR_SANDBOX_IMAGE / VECTOR_CHECK_ENVIRONMENTS"]));
     expect(JSON.stringify(bad)).not.toContain("hunter2");
     expect(JSON.stringify(bad)).not.toContain("rpc.example.com");
     expect(configurationReport({ DATABASE_URL: secret, VECTOR_COMPETITIVE_RPC_URL: "http://127.0.0.1:8545" })).toMatchObject({ ok: true, problems: [] });

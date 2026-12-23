@@ -16,7 +16,7 @@ import { admit, withAdmission, type RateClass } from "./admission.ts";
 import { retryVerification } from "./verification.ts";
 import { listNotifications, markNotificationsRead } from "./notifications.ts";
 import { capabilityList } from "../verification/adapters.ts";
-import { sandboxConfigured } from "../verification/profile.ts";
+import { checkEnvironmentNames, sandboxConfigured } from "../verification/profile.ts";
 import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
 import { PART_BYTES } from "../storage/store.ts";
 import { attachMaterial, createSnapshot, detachMaterial, readMaterial, repositoryTree, taskMaterials, type MaterialRead } from "../work/materials.ts";
@@ -146,7 +146,7 @@ async function route(request: Request, token: string, external: boolean, path: s
       throw new PilotError(404, "Competitive route not found.");
     }
     // Authenticated like every other route: an unknown or revoked token is refused.
-    if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => ({ adapters: capabilityList(sandboxConfigured()) }), "tasks:read"));
+    if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => ({ adapters: capabilityList(sandboxConfigured()), environments: checkEnvironmentNames() }), "tasks:read"));
     if (resource === "notifications" && !action) {
       if (!id && method === "GET") return json(await listNotifications(token, new URL(request.url).searchParams.get("unread") === "true"));
       if (id === "read" && method === "POST") return json(await markNotificationsRead(token, await jsonBody(request)));

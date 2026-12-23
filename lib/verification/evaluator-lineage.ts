@@ -50,6 +50,8 @@ export const EVALUATOR_LINEAGE: readonly EvaluatorRelease[] = [
     rule: ({ method, config }) => method === "output-match@1" && withTolerancePairing(config)
       ? quarantined("output-match@1 in 1.2.0 paired unordered items greedily under a tolerance and could fail a correct submission")
       : compatible(method === "output-match@1" ? "output-match@1 without tolerance pairing is unchanged since 1.2.0" : UNCHANGED) },
+  { version: "1.3.0", digest: "3180be871fb8c60981abafb4aedb1c7c8d8792012df35f2c2799154c08bb9323", summary: "Optimal pairing under tolerances in output-match@1. 1.4.0 adds the methods that run a repository and changes no earlier method.",
+    rule: () => compatible(UNCHANGED) },
 ];
 
 /** The release an agreement committed to: by digest, or the unversioned entry for agreements that commit none. */

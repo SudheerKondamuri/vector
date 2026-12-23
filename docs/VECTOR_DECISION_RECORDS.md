@@ -30,5 +30,16 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 ## DR-05 New terms mean a new manifest schema
 - Decision: work context and new deliverable kinds appear only in manifest schema 5. Schemas 1 to 4, their evaluators and funded agreements are untouched.
 
+## DR-07 Repository checks run committed commands in named, pinned environments
+- Decision: three methods. `repository-tests@1` runs commands that must succeed. `program-output@1` compares printed output outside the sandbox.
+  `score@1` runs the sponsor's scorer in a second sandbox. The operator offers environments by name; the agreement seals the image digest.
+- Why three: tests are what projects already have, but code written to deceive them shares their sandbox. The other two keep the answer or the
+  scorer away from submitted code, so a sponsor can choose the stronger check where it matters. The interface says so when a sponsor picks tests.
+- No network, ever. Packages come as committed archives, so a check gives the same result later. This costs the sponsor an extra step.
+- Exceeding a committed limit is the submission's failure. A missing image, a changed file or a broken scorer is not: the result stays unresolved.
+- A submission must not be able to turn its own failure into the platform's. The process that keeps a sandbox open runs as another user, so submitted
+  code cannot end it; committed tests replace whatever a delivery puts in their place; files that do not fit count against the delivery only if it added to them.
+- Every check goes through one `Launcher` function, so isolation can change without changing what a check means.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

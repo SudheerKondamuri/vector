@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmod, lstat, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -7,10 +7,12 @@ import { pathToFileURL } from "node:url";
 import { EXTERNAL_CREDENTIAL } from "../lib/marketplace-access.ts";
 import { canonicalJson, parseStrictJson, sha256 } from "../lib/vector/canonical.ts";
 import { compareEvidence, EvidenceError, replayEvidenceBundle, validateEvidenceBundle } from "../lib/vector/evidence.ts";
-import { ReplayMismatch, replayCompetitiveEvidence } from "../lib/competitive/evaluation.ts";
+import { ReplayMismatch, replayCompetitiveEvidence, type ReplayOptions } from "../lib/competitive/evaluation.ts";
 import { evaluatePure, evaluateSubmission, inputsFor, needsSandbox, type EncodedFile, type SandboxRunner } from "../lib/verification/engine.ts";
 import { sandboxProfile, type SandboxProfile } from "../lib/verification/profile.ts";
 import { isLarge } from "../lib/work/formats.ts";
+import type { Launcher } from "../lib/verification/launcher.ts";
+import { archivedTree, checked, localDependencies, type CheckManifest } from "./checks.ts";
 import { PilotError } from "../lib/platform/errors.ts";
 import { CliError, type ErrorDetails } from "./errors.ts";
 import { addMaterial, repoPack, workCommand, type WorkContext } from "./work.ts";
@@ -24,7 +26,8 @@ vector work start TASK_ID [--accept MANIFEST_HASH] [--output DIR]
                                                materials and inputs, each verified. Run it again to continue
                                                an interrupted download. Nothing from the task is executed.
 vector work status [DIR]                       Your changes, deliverables and deadline
-vector work check [DIR]                        Check the work offline before submitting
+vector work check [DIR] [--run]                Check the work before submitting; --run also runs the
+                                               agreement's own checks in a local Docker sandbox
 vector work submit [DIR] [--pr URL | --commit REF [--repo DIR]] [--dry-run]
                                                Deliver repo/ and deliverables/. --pr delivers a public GitHub
                                                pull request; --commit a commit of repo/ or of another clone.
@@ -85,6 +88,7 @@ vector submission retry SUBMISSION_ID --reason TEXT
 vector evidence export SUBMISSION_ID --output NEW_FILE|EXISTING_DIRECTORY
                                                A directory receives evidence-SUBMISSION_ID.json
 vector evidence replay-competitive BUNDLE --expected-root SHA256 [--sandbox] [--require-complete] [--allow-evaluator-difference]
+                                               [--repository BASE.tar --changes CHANGES.tar] [--archives DIR]
 vector evidence replay BUNDLE --expected-root sha256:HEX --output NEW_FILE [--development-reference]
 vector evidence compare ORIGINAL_RESULT REPLAYED_RESULT
 vector evidence import SUBMISSION_ID --result REPLAYED_RESULT
@@ -134,7 +138,7 @@ capability and retry commands require the explicit /api/marketplace/v2 API URL.
 A replay that skips executing criteria reports complete:false and exits 0; add
 --require-complete to exit 8 (replay_incomplete) instead. submission check needs no network:
 it reads DIRECTORY as written by task download (manifest.json and inputs/) and exits 1 if any
-criterion fails. Criteria that run code are checked only with --sandbox; criteria that use hidden
+criterion fails. node-test@1 is checked only with --sandbox, and repository checks only with work check --run; criteria that use hidden
 evaluation material are never checked offline. Unchecked criteria are listed in notChecked with
 complete:false and exit 0; add --require-complete to exit 8 (check_incomplete) instead.
 Transaction requests are bounded strict JSON objects. Plans return unsigned wallet actions
@@ -155,6 +159,8 @@ type Options = {
   env?: Record<string, string | undefined>; stdin?: AsyncIterable<Uint8Array | string>; stdout?: (text: string) => void; stderr?: (text: string) => void; fetch?: typeof fetch;
   /** Test seam for `evidence replay-competitive --sandbox`; defaults to the isolated Docker runner. */
   sandboxRunner?: SandboxRunner;
+  /** Test seam for checks that run a repository's commands. */
+  launcher?: Launcher;
 };
 const clean = (text: string, limit: number) => text.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, limit);
 
@@ -196,7 +202,7 @@ function replaySandbox(env: Record<string, string | undefined>): SandboxProfile 
  * reported in `notReplayed` (never trusted). With one, every criterion is recomputed; a sandbox infrastructure
  * failure makes the replay inconclusive (exit 8) rather than a mismatch.
  */
-async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: string, profile: SandboxProfile | null, runner?: SandboxRunner, allowEvaluatorDifference = false) {
+async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: string, profile: SandboxProfile | null, runner?: SandboxRunner, allowEvaluatorDifference = false, checks?: ReplayOptions["checks"]) {
   const infrastructure: string[] = [];
   let sandbox: { profile: SandboxProfile; runner: SandboxRunner } | undefined;
   if (profile) {
@@ -208,8 +214,9 @@ async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: 
     } };
   }
   let result: Awaited<ReturnType<typeof replayCompetitiveEvidence>>;
-  try { result = await replayCompetitiveEvidence(bundle, expectedRoot, { sandbox, allowEvaluatorDifference }); }
+  try { result = await replayCompetitiveEvidence(bundle, expectedRoot, { sandbox, allowEvaluatorDifference, checks }); }
   catch (error) {
+    if (error instanceof CliError) throw error;
     if (infrastructure.length) throw new CliError("replay_inconclusive", `The sandbox could not execute a criterion: ${infrastructure[0]}`, 8);
     // A mismatch names each criterion with the recorded and replayed result, so it can be cited in a replay-mismatch correction.
     const detail = error instanceof ReplayMismatch ? ` ${JSON.stringify(error.mismatched)}` : "";
@@ -219,8 +226,24 @@ async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: 
   const { notReplayed } = result;
   const withheld = "withheld" in result ? result.withheld as string[] : [];
   return { ...result, complete: notReplayed.length === 0, sandbox: profile ? { runtime: profile.runtime, image: profile.image } : null,
-    ...(notReplayed.length ? { notice: `Criteria ${notReplayed.join(", ")} were not replayed: ${withheld.length ? `criteria that use hidden evaluation material (${withheld.join(", ")}) can be replayed only by the sponsor or reviewers, whose bundles carry it; ` : ""}criteria that execute submitted code need --sandbox (Docker and VECTOR_SANDBOX_IMAGE pinned by digest). Their recorded results are not verified by this replay.` } : {}) };
+    ...(notReplayed.length ? { notice: `Criteria ${notReplayed.join(", ")} were not replayed: ${withheld.length ? `criteria that use hidden evaluation material (${withheld.join(", ")}) can be replayed only by the sponsor or reviewers, whose bundles carry it; ` : ""}criteria that execute submitted code need --sandbox (Docker, and VECTOR_SANDBOX_IMAGE pinned by digest for node-test@1); the checks of a repository also need --repository, --changes and, for dependencies, --archives DIRECTORY. Their recorded results are not verified by this replay.` } : {}) };
 }
+/** What replaying a repository's checks needs: the archives are matched against the digests in the agreement and the evidence. */
+async function replayChecks(bundle: Record<string, unknown>, flags: Map<string, string>, launcher?: Launcher) {
+  const manifest = bundle.manifest as CheckManifest | undefined;
+  if (!manifest?.criteria || !checked(manifest).length) return undefined;
+  const [repository, changes, archives] = ["--repository", "--changes", "--archives"].map(name => flags.get(name));
+  if (Boolean(repository) !== Boolean(changes)) throw new CliError("invalid_arguments", "Give both --repository and --changes: the original repository archive and the delivered change set.");
+  const delivered = ((bundle.artifacts ?? []) as { format: string; sha256: string }[]).find(item => item.format === "change-set");
+  const original = manifest.materials?.find(item => item.repository)?.repository;
+  const tree = repository && changes && delivered && original ? await archivedTree(repository, changes, { treeDigest: original.treeDigest, sha256: delivered.sha256 }) : undefined;
+  const files = archives ? (await readdir(archives, { withFileTypes: true })).filter(entry => entry.isFile()).map(entry => join(archives, entry.name)) : [];
+  const run = launcher ?? (await import("../lib/verification/launcher.ts")).dockerLauncher;
+  // A sandbox that cannot run makes the replay inconclusive, not a mismatch.
+  const strict: Launcher = async plan => { const report = await run(plan); if (report.kind === "infrastructure") throw new CliError("replay_inconclusive", `The sandbox could not execute a criterion: ${report.code}: ${report.message}`, 8); return report; };
+  return { launcher: strict, ...(tree ? { tree } : {}), dependencies: await localDependencies(manifest, files) };
+}
+
 /** Per-criterion outcome of the current receipt, so callers need not search receipts for it. */
 function verdictSummary(status: Record<string, unknown>) {
   const verification = (status.verification ?? {}) as { status?: unknown; currentEvidence?: unknown; guidance?: unknown };
@@ -281,7 +304,9 @@ async function checkUpload(requestPath: string | { name: string; base64: string 
     inputs.push({ name: input.name, format: input.format, sha256: input.sha256, base64: bytes.toString("base64") });
   }
   const usesHidden = (criterion: typeof criteria[number]) => inputsFor([criterion]).some(name => hidden.has(name));
-  const checkable = criteria.filter(criterion => !usesHidden(criterion));
+  // These need the delivered repository or a scorer of their own: "vector work check --run" runs them.
+  const inWorkspace = checked({ criteria, inputs: [] }).map(criterion => criterion.id);
+  const checkable = criteria.filter(criterion => !usesHidden(criterion) && !inWorkspace.includes(criterion.id));
   const evaluation = { criteria: checkable, artifacts, inputs };
   let results: Awaited<ReturnType<typeof evaluateSubmission>>["results"] = [];
   try {
@@ -292,8 +317,8 @@ async function checkUpload(requestPath: string | { name: string; base64: string 
   } catch (error) { throw new CliError("invalid_upload", `The upload could not be evaluated: ${(error as Error).message}`); }
   // Criteria that use hidden evaluation material cannot be checked offline; Vector evaluates them after upload.
   const hiddenOnly = criteria.filter(criterion => usesHidden(criterion)).map(criterion => criterion.id);
-  const needsCode = criteria.filter(criterion => !usesHidden(criterion) && !profile && needsSandbox(criterion.method)).map(criterion => criterion.id);
-  const notChecked = criteria.map(criterion => criterion.id).filter(id => hiddenOnly.includes(id) || needsCode.includes(id));
+  const needsCode = criteria.filter(criterion => !usesHidden(criterion) && !profile && !inWorkspace.includes(criterion.id) && needsSandbox(criterion.method)).map(criterion => criterion.id);
+  const notChecked = criteria.map(criterion => criterion.id).filter(id => hiddenOnly.includes(id) || needsCode.includes(id) || inWorkspace.includes(id));
   const shown = results.filter(item => !notChecked.includes(item.criterion));
   return {
     manifestHash, results: shown.map(({ criterion, method, status, summary }) => ({ criterion, method, status, summary })),
@@ -304,6 +329,7 @@ async function checkUpload(requestPath: string | { name: string; base64: string 
     ...(notChecked.length ? { notice: [
       hiddenOnly.length ? `Criteria ${hiddenOnly.join(", ")} use hidden evaluation material, which participants never receive, so they cannot be checked offline; only the verifier runs them.` : "",
       needsCode.length ? `Criteria ${needsCode.join(", ")} run submitted code and were not checked. Add --sandbox (Docker and VECTOR_SANDBOX_IMAGE) to run them.` : "",
+      inWorkspace.some(id => !hiddenOnly.includes(id)) ? `Criteria ${inWorkspace.filter(id => !hiddenOnly.includes(id)).join(", ")} run committed commands. Run them in a workspace with vector work check --run.` : "",
     ].filter(Boolean).join(" ") } : {}),
   };
 }
@@ -380,11 +406,12 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
   const emit = (value: unknown) => out(`${canonicalJson(value)}\n`);
   try {
     if (!args.length || args.includes("--help")) { out(HELP); return 0; }
-    if (args[0] === "repo" && args[1] === "pack") { emit(await repoPack(args.slice(2).filter(arg => arg !== "--json"))); return 0; }
     // These commands read their own options; the connection options are common to all.
-    const own = args[0] === "work" || (args[0] === "material" && args[1] === "add") ? args.slice(2) : null;
+    const packing = args[0] === "repo" && args[1] === "pack";
+    const own = packing || args[0] === "work" || (args[0] === "material" && args[1] === "add") ? args.slice(2) : null;
     const common: string[] = [];
     if (own) for (let at = own.indexOf("--api"); at >= 0; at = own.indexOf("--api")) common.push(...own.splice(at, 2));
+    if (packing) { emit(await repoPack(own!.filter(arg => arg !== "--json"))); return 0; }
     const { positional, flags } = parsedArgs(own ? [...args.slice(0, 2), ...common] : args);
     const [family, action, id, extra] = positional;
     const commands: Record<string, string[]> = {
@@ -397,7 +424,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "task create": ["--request"], "task post": ["--request"], "task consent": ["--manifest-hash"], "task manifest": ["--output"],
       "task list": ["--query", "--mode", "--selection", "--open", "--sort", "--limit", "--cursor"], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
       "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": ["--summary"], "submission upload": ["--request"], "submission retry": ["--reason"], "submission check": ["--request", "--materials", "--sandbox", "--require-complete"], "evidence export": ["--output"],
-      "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root", "--sandbox", "--require-complete", "--allow-evaluator-difference"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id", "--target-submission", "--target-criterion"], "review status": [], "participation list": [],
+      "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root", "--repository", "--changes", "--archives", "--sandbox", "--require-complete", "--allow-evaluator-difference"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id", "--target-submission", "--target-criterion"], "review status": [], "participation list": [],
       "transaction plan": ["--request"], "transaction record": ["--request"],
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
       "submission commit": [], "proposal create": ["--request"], "review attest": ["--request"], "review adjudicate": ["--request"],
@@ -415,8 +442,12 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     if (command === "evidence replay-competitive") {
       const expectedRoot = required("--expected-root");
       if (!/^[a-f0-9]{64}$/.test(expectedRoot)) throw new CliError("invalid_arguments", "--expected-root must be the 64-character lowercase hex evidence digest");
-      const profile = flags.has("--sandbox") ? replaySandbox(env) : null;
-      const replayed = await competitiveReplay(await requestFile(id, 7 * 1024 * 1024), expectedRoot, profile, options.sandboxRunner, flags.has("--allow-evaluator-difference"));
+      const bundle = await requestFile(id, 7 * 1024 * 1024);
+      const checks = flags.has("--sandbox") ? await replayChecks(bundle, flags, options.launcher) : undefined;
+      // The image of node-test@1 comes from the environment; repository checks name their own in the agreement.
+      const nodeTests = ((bundle.manifest as CheckManifest | undefined)?.criteria ?? []).some(item => item.method === "node-test@1");
+      const profile = flags.has("--sandbox") && (nodeTests || !checks) ? replaySandbox(env) : null;
+      const replayed = await competitiveReplay(bundle, expectedRoot, profile, options.sandboxRunner, flags.has("--allow-evaluator-difference"), checks);
       if (flags.has("--require-complete") && !replayed.complete) {
         throw new CliError("replay_incomplete", `Criteria ${replayed.notReplayed.join(", ")} were not replayed. ${replayed.notice ?? "Rerun with --sandbox to reproduce them."}`, 8);
       }
@@ -455,9 +486,10 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       emit(comparison); return comparison.matches ? 0 : 1;
     }
     const checkText: WorkContext["check"] = (directory, artifacts) => checkUpload(artifacts, directory, env.VECTOR_SANDBOX_IMAGE ? replaySandbox(env) : null, options.sandboxRunner);
+    const launcher = async () => options.launcher ?? (await import("../lib/verification/launcher.ts")).dockerLauncher;
     if (command === "work check" || command === "work apply") {
       const offline = () => { throw new CliError("offline", "This command does not use the network."); };
-      const outcome = await workCommand({ api: "", uploadState: "", send: offline, request: offline, check: checkText }, action, own!.filter(arg => arg !== "--json"));
+      const outcome = await workCommand({ api: "", uploadState: "", send: offline, request: offline, check: checkText, launcher }, action, own!.filter(arg => arg !== "--json"));
       emit(outcome);
       return command === "work apply" || outcome.ready ? 0 : 1;
     }
@@ -561,7 +593,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
         try { parsed = parseStrictJson(await response.text()); } catch { parsed = null; }
         throw apiFailure(response, parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null);
       };
-      const context: WorkContext = { api, uploadState: join(dirname(configPath), "uploads.json"), send, request: (path, method, body) => request(path, method, body), check: checkText };
+      const context: WorkContext = { api, uploadState: join(dirname(configPath), "uploads.json"), send, request: (path, method, body) => request(path, method, body), check: checkText, launcher };
       const rest = own.filter(arg => arg !== "--json");
       emit(family === "material" ? await addMaterial(context, rest) : await workCommand(context, action, rest));
       return 0;

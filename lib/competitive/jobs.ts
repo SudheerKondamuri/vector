@@ -11,6 +11,11 @@
  *   immutable and keyed by (submission, attempt), which makes completion idempotent.
  */
 import { largeResults } from "../work/large-results.ts";
+import { checkDependencies, deliveredTree } from "../work/checks.ts";
+import type { ChangeSummary } from "../work/changes.ts";
+import type { Material } from "../work/records.ts";
+import type { Launcher } from "../verification/launcher.ts";
+import { checkNeeds, evaluateCheck, type CheckMaterials, type DeliveredTree } from "../verification/repository.ts";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
@@ -48,6 +53,8 @@ export type Claim = { submissionId: string; attempt: number; round: number; roun
 type Context = { taskId: string; ownerId: string; operatorId: string; reviewers: string[]; manifestHash: string; bundleHash: string; input: EvaluationInput;
   /** Deliverables kept in the object store. */
   large?: { name: string; format: string; sha256: string }[];
+  /** Files for the criteria that run commands. */
+  checks?: { tree?: DeliveredTree; dependencies: CheckMaterials["dependencies"] };
   /** Committed input identities for the receipt: the plain digest, or for schema-4 hidden material only its commitment. */
   inputDigests: ({ name: string; sha256: string } | { name: string; commitment: string })[]; commitment?: VerificationCommitment | null };
 
@@ -127,11 +134,18 @@ export async function loadContext(pool: Pool, submissionId: string): Promise<Con
       s.bundle_hash AS "bundleHash" FROM vector_competitive_submissions s JOIN vector_competitive_manifests m ON m.task_id = s.task_id WHERE s.id = $1`, [submissionId]);
     const manifest = JSON.parse(row.manifest.toString("utf8")) as { criteria: EvaluationInput["criteria"];
       inputs: { id?: string; name: string; sha256?: string; commitment?: string; visibility?: "public" | "hidden" }[];
-      schemaVersion?: number; verification?: VerificationCommitment };
+      schemaVersion?: number; verification?: VerificationCommitment; materials?: Material[] };
     const { rows: artifacts } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
       replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_artifacts WHERE submission_id = $1 AND content IS NOT NULL ORDER BY name COLLATE "C"`, [submissionId]);
     // Change sets and files stay in the object store: the text evaluator never receives them.
-    const { rows: large } = await client.query<{ name: string; format: string; sha256: string }>(`SELECT name, format, digest AS sha256 FROM vector_competitive_artifacts WHERE submission_id = $1 AND content IS NULL`, [submissionId]);
+    const { rows: stored } = await client.query<{ name: string; format: string; sha256: string; snapshotId: string | null; change: ChangeSummary | null }>(`SELECT name, format, digest AS sha256, snapshot_id AS "snapshotId", change FROM vector_competitive_artifacts WHERE submission_id = $1 AND content IS NULL`, [submissionId]);
+    const large = stored.map(({ name, format, sha256 }) => ({ name, format, sha256 }));
+    let checks: Context["checks"];
+    if (manifest.criteria.some(checkNeeds)) {
+      const changes = stored.find(item => item.snapshotId && item.change);
+      checks = { dependencies: await checkDependencies(client, people.taskId, manifest.criteria, manifest.materials ?? []),
+        ...(changes ? { tree: await deliveredTree(client, people.taskId, { snapshotId: changes.snapshotId!, sha256: changes.sha256, change: changes.change! }) } : {}) };
+    }
     const names = inputsFor(manifest.criteria);
     const { rows: inputs } = await client.query<EvaluationInput["artifacts"][number]>(`SELECT name, format, digest AS sha256,
       replace(encode(content, 'base64'), E'\\n', '') AS base64 FROM vector_competitive_inputs WHERE task_id = $1 AND name = ANY($2) ORDER BY name COLLATE "C"`, [people.taskId, names]);
@@ -154,7 +168,7 @@ export async function loadContext(pool: Pool, submissionId: string): Promise<Con
       if (stored.sha256 !== committed.sha256) throw integrity(name);
       return { name, sha256: committed.sha256! };
     });
-    return { ...people, manifestHash: row.manifestHash, bundleHash: row.bundleHash, input: { criteria: manifest.criteria, artifacts, inputs }, large, inputDigests,
+    return { ...people, manifestHash: row.manifestHash, bundleHash: row.bundleHash, input: { criteria: manifest.criteria, artifacts, inputs }, large, checks, inputDigests,
       commitment: commitmentOf(manifest) };
   } finally { client.release(); }
 }
@@ -184,6 +198,8 @@ function pureInChild(input: EvaluationInput, snapshot?: EvaluatorSnapshot) {
 export interface Engine {
   pure: (input: EvaluationInput, snapshot?: EvaluatorSnapshot) => Promise<CriterionResult[]>;
   sandbox: SandboxRunner;
+  /** Runs committed commands on a repository. */
+  launcher?: Launcher;
   profile: () => SandboxProfile | null;
   /** Identity of the evaluator, for engines without snapshots (tests). */
   evaluator?: () => EvaluatorIdentity;
@@ -204,8 +220,9 @@ let loadedEvaluator: MeasuredEvaluator | null = null;
  */
 export const defaultEngine = async (): Promise<Engine> => {
   const { runNodeTests } = await import("../verification/sandbox.ts");
+  const { dockerLauncher } = await import("../verification/launcher.ts");
   loadedEvaluator ??= liveEvaluator();
-  return { pure: pureInChild, sandbox: runNodeTests, profile: () => sandboxProfile(), snapshot: () => snapshotEvaluator(), loaded: loadedEvaluator,
+  return { pure: pureInChild, sandbox: runNodeTests, launcher: dockerLauncher, profile: () => sandboxProfile(), snapshot: () => snapshotEvaluator(), loaded: loadedEvaluator,
     sandboxFrom: snapshot => (profile, files, config, hidden) => runNodeTests(profile, files, config, hidden, {
       harness: snapshot.path("lib/verification/sandbox-harness.mjs"), runner: snapshot.path("lib/verification/sandbox-runner.mjs"),
       reporter: snapshot.path("lib/verification/sandbox-reporter.mjs") }) };
@@ -280,15 +297,17 @@ async function evaluateWith(context: Context, engine: Engine, snapshot: Evaluato
     const problem = checkCommitment(commitment, input.criteria, { ...commitment.evaluator }, profile);
     if (problem) return failAll(problem.code, problem.message);
     // The committed image is the environment; the deployment setting only enables the runtime.
-    if (profile && commitment.environment.sandbox) profile = { runtime: profile.runtime, image: commitment.environment.sandbox.image };
+    if (profile) profile = { runtime: profile.runtime, image: commitment.environment.sandbox?.image ?? profile.image, environments: commitment.environment.checks?.images ?? {} };
     Object.assign(environment, { evaluator: live, committed: commitment.environment });
   }
   if (profile) {
-    environment.sandbox = { image: profile.image, runtime: profile.runtime };
+    if (commitment?.environment.checks) Object.assign(environment, { checks: { runtime: profile.runtime, images: profile.environments! } });
+    // Agreements before schema 5 always name the image; later ones only when a criterion uses it.
+    environment.sandbox = commitment?.environment.checks && !commitment.environment.sandbox ? null : { image: profile.image, runtime: profile.runtime };
     environment.boundary = `bounded child Node process (pure adapters); ${profile.runtime} sandbox (criteria that run submitted code)`;
   }
   const byPeople = largeResults(input.criteria, context.large ?? []);
-  const runnable: EvaluationInput = { ...input, criteria: input.criteria.filter(criterion => !quarantine.has(criterion.id) && !byPeople.some(result => result.criterion === criterion.id)) };
+  const runnable: EvaluationInput = { ...input, criteria: input.criteria.filter(criterion => !quarantine.has(criterion.id) && !byPeople.some(result => result.criterion === criterion.id) && !checkNeeds(criterion)) };
   let results: CriterionResult[] = [];
   let logs: string[] = [];
   if (runnable.criteria.length) {
@@ -298,6 +317,20 @@ async function evaluateWith(context: Context, engine: Engine, snapshot: Evaluato
     ({ results, logs } = await evaluateSubmission(runnable, pure, profile, snapshot && engine.sandboxFrom ? engine.sandboxFrom(snapshot) : engine.sandbox));
   }
   results.push(...byPeople);
+  const inputs = new Map((input.inputs ?? []).map(item => [item.name, Buffer.from(item.base64, "base64")]));
+  for (const criterion of input.criteria.filter(item => checkNeeds(item) && !quarantine.has(item.id) && !byPeople.some(result => result.criterion === item.id))) {
+    const artifact = input.artifacts.find(item => item.name === criterion.deliverable);
+    const subject = { artifactHash: artifact?.sha256 ?? context.large?.find(item => item.name === criterion.deliverable)?.sha256 ?? "", tree: context.checks?.tree, ...(artifact ? { content: Buffer.from(artifact.base64, "base64") } : {}) };
+    try {
+      const checked = await evaluateCheck(criterion, subject, { inputs, dependencies: context.checks?.dependencies ?? new Map(), images: profile?.environments ?? {} }, engine.launcher!);
+      results.push(checked.result);
+      logs.push(...checked.logs);
+    } catch (error) {
+      const summary = (error as Error).message.slice(0, 300);
+      results.push({ criterion: criterion.id, method: criterion.method, status: "execution-error", code: "input-integrity", cause: causeOfCode("input-integrity"), summary });
+      logs.push(`${criterion.id}: input-integrity: ${summary}`);
+    }
+  }
   for (const [id, reason] of quarantine) {
     const criterion = input.criteria.find(item => item.id === id)!;
     const summary = `Not evaluated: the agreement committed an evaluator release whose ${criterion.method} is quarantined (${reason}). It is not re-judged by newer code; see the evaluator compatibility record.`;
@@ -322,7 +355,8 @@ async function evaluateWith(context: Context, engine: Engine, snapshot: Evaluato
  * receipts and their replays stay comparable.
  */
 export function receiptFor(claim: Pick<Claim, "submissionId" | "attempt" | "round">, context: Context, outcome: AttemptOutcome) {
-  const logs = outcome.logs.slice(0, 200).map(line => line.slice(0, 500));
+  // Each check that runs commands limits its own output, so one cannot push out another.
+  const logs = outcome.logs.slice(0, context.commitment?.environment.checks ? 2000 : 200).map(line => line.slice(0, 500));
   const common = { submissionId: claim.submissionId, attempt: claim.attempt, round: claim.round, status: outcome.status,
     bundleHash: context.bundleHash, manifestHash: context.manifestHash, inputs: context.inputDigests };
   const replay = "vector evidence replay-competitive BUNDLE.json --expected-root SHA256 [--sandbox]";

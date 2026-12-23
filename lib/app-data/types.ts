@@ -391,6 +391,8 @@ export interface EvidenceReceipt {
 }
 
 export interface SubmissionEvidenceView {
+  /** Full results of checks that use hidden files. Only the sponsor and the reviewers receive it. */
+  restricted?: { attempt: number; logs?: string[] }[];
   submission: { id: string; taskId: string; createdAt: string; operatorLabel?: string };
   manifestHash: string;
   artifacts: { name: string; format: DeliverableFormat; sha256: string; sizeBytes?: number;

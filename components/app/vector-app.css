@@ -773,6 +773,18 @@
   gap: 10px;
 }
 
+.va-choices { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.va-choices legend { padding: 0; margin-bottom: 6px; }
+.va-choices label, .va-check-toggle { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; overflow-wrap: anywhere; }
+.va-check-toggle { align-self: end; min-height: 36px; }
+.va-check-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 12px; align-items: end; padding-bottom: 10px; border-bottom: 1px solid var(--va-border); }
+.va-check-row > .va-btn { justify-self: start; }
+
+.va-check-terms { margin-top: 8px; }
+.va-check-terms ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--va-ink-secondary); }
+.va-check-terms li { overflow-wrap: anywhere; }
+.va-check-output { max-height: 320px; overflow: auto; }
+
 .va-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

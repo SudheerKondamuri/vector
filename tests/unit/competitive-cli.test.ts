@@ -116,7 +116,7 @@ describe("competitive evidence replay", () => {
     expect(await runCli(["evidence", "replay-competitive", await bundleFile(data.directory, bundle), "--expected-root", evidenceHash, "--sandbox"], { ...data.options, sandboxRunner: runner })).toBe(0);
     expect(runner).toHaveBeenCalledOnce();
     const [profile, tree, config] = runner.mock.calls[0];
-    expect(profile).toEqual({ runtime: "docker", image: pinned });
+    expect(profile).toEqual({ runtime: "docker", image: pinned, environments: { node: pinned } });
     expect(tree.get("lib.mjs")).toBe("export const add = (a, b) => a + b;\n");
     expect(config).toEqual({ files: ["lib.mjs", "lib.test.mjs"], tests: ["lib.test.mjs"], timeoutSeconds: 10 });
     expect(data.output()).toMatchObject({ reproduced: ["applies", "tests"], notReplayed: [], complete: true, sandbox: { runtime: "docker", image: pinned } });

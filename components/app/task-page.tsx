@@ -8,6 +8,7 @@ import { workCommands } from "@/lib/app-data/cli-commands";
 import { formatRelativeTime, formatShortTimestamp } from "@/lib/app-data/selectors";
 import type { AdapterId, DiscoveryTask, ReservationEligibility, ReservationRecord } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
+import { CheckTerms } from "./check-terms";
 import { DeliverForm, formatName } from "./deliver-form";
 import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 import { Feasibility, MaterialList } from "./task-materials";
@@ -18,6 +19,7 @@ const METHOD_NAMES: Record<AdapterId, string> = {
   "sponsor-review@1": "Judged by the sponsor", "artifact-format@1": "Format checked automatically", "json-array-length@1": "Number of entries checked automatically",
   "json-schema@1": "Structure checked automatically (JSON Schema)", "csv-schema@1": "Structure checked automatically (CSV columns and types)", "numeric-metric@1": "Measured automatically",
   "document-structure@1": "Document sections checked automatically", "patch-applies@1": "Checked automatically that the patch applies", "node-test@1": "Tests run automatically in a sandbox",
+  "repository-tests@1": "Commands run automatically on the repository", "program-output@1": "The program's output is compared automatically", "score@1": "Scored automatically",
   "output-match@1": "Compared automatically with the expected output",
 };
 const methodName = (method: AdapterId) => METHOD_NAMES[method] ?? method;
@@ -205,6 +207,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
                 <li key={item.id} style={{ display: "block" }}>
                   <div>{item.description}</div>
                   <div className="va-hint">{methodName(item.method)} · <span className="va-mono">{item.deliverable}</span></div>
+                  <CheckTerms criterion={item} />
                 </li>
               ))}
             </ul>

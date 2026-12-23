@@ -27,6 +27,9 @@ x-app: &app
     # into agreements; the worker runs it. Set VECTOR_VERIFICATION_SANDBOX=none to disable code-test criteria.
     VECTOR_VERIFICATION_SANDBOX: ${VECTOR_VERIFICATION_SANDBOX:-docker}
     VECTOR_SANDBOX_IMAGE: ${VECTOR_SANDBOX_IMAGE:-}
+    # More environments for repository checks, by name: python-3.12=python@sha256:…,go=golang@sha256:…
+    # The image above is always offered as "node". Pull each image on this host first.
+    VECTOR_CHECK_ENVIRONMENTS: ${VECTOR_CHECK_ENVIRONMENTS:-}
     # Caddy replaces any client-supplied X-Forwarded-For with the connecting address, so one hop is trusted.
     VECTOR_TRUSTED_PROXY_HOPS: ${VECTOR_TRUSTED_PROXY_HOPS:-1}
     # Uploaded files: the shared volume by default, or an S3-compatible service (then set VECTOR_OBJECT_STORE_DIR empty).

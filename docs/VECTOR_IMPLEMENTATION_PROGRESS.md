@@ -15,7 +15,8 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 | 1.2 Repository context | done | `work-context.test.ts`: 16 passed; importer also run against two real GitHub repositories |
 | 1.3 Workspace and delivery | done | `work-delivery.test.ts`: 8 passed, using the real CLI against the API on PostgreSQL |
 | 1.4 Reading and handover | done | `competitive-work.mjs` on the full local stack, `work-browser.test.ts`: 4 passed, screens inspected at 1440, 820 and 390 px |
-| 2.1 Repository checks | next | |
+| 2.1 Repository checks | done | `repository-checks.test.ts`: 16 passed in the real sandbox (Node, Python, Go); `work-delivery.test.ts`: 9 passed; browser journey on the full stack |
+| 2.2 Isolation | next | |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
@@ -40,6 +41,20 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 - The coverage gate now also runs the `work-*` suites and measures `lib/work` and `lib/storage`. Its limits are unchanged.
 - Phase 1 gate (Node v26.8.1): `npm run test:competitive` with PostgreSQL, S3 (Garage) and the sandbox image 324 passed, limits met; `forge test` 62 passed; `npm run test:coverage` passed; `npm run test:e2e` 8 passed and 2 skipped in each storage mode (each skips the other mode's test); `competitive-local.mjs --browser-check` all stages passed; `npm run cli:pack` passed. The Compose check has not been repeated since the object store was added.
 - Known limits: people judge repository changes until 2.1; one submission per participant until 3.1; the payment section still shows the current policy's own wording.
+
+## 2.1 Repository checks (2026-12-23)
+- Three methods run committed commands on delivered repositories: tests, compared output, and a sponsor's scorer (DR-07). Evaluator 1.4.0; 1.3.0 agreements keep their meaning.
+- Environments are offered by the operator (`VECTOR_CHECK_ENVIRONMENTS`) and sealed by digest. Limits: 2 GiB memory, 2 CPUs, 512 processes, no network, 10 to 1,800 seconds.
+- The composer has form fields for these methods and two new templates. The task page shows what runs and what must not change. The sponsor sees the output of failing checks.
+- `vector work check --run` runs the same checks locally. Evidence can be replayed with the two archives it was computed from.
+- The worker's heartbeat, deadlines and chain reconciliation no longer wait for a running check.
+- Bugs found and fixed on the way: `vector work start` crashed on every task without written selection rules (all first-valid and best-measured tasks); removing a criterion in the composer gave its settings to the next one; added test files were refused at commitment.
+- Security review finding, reproduced and fixed: a submission could make its own failure look like a platform failure (ending the sandbox, or putting a
+  folder where a committed test or package file belongs), leaving the result unresolved. Six such attacks are now a test.
+- Demonstration: `node scripts/competitive-local.mjs --work-check` (both work journeys only). A plausible but wrong fix is refused by a hidden test and a compared output, a right one is accepted. Participants are scripted.
+- Gate (Node v26.8.1): `npm run check` 760 passed; `npm run test:competitive` 341 passed, limits met; `npm run build`; `competitive-local.mjs --browser-check` with the sandbox passed.
+  Contracts did not change in this step and their tests were not repeated.
+- Known limits: sandboxes still share the host kernel and the worker still holds the Docker socket (2.2); a broken setup is found only after funding (2.3).
 
 ## Working notes
 - `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.

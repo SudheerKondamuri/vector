@@ -33,7 +33,8 @@ evaluator without changing what committed agreements mean.
 | 1.1.0 revision 2 | 22bfba03713f | as 1.0.0 | node-test@1 (prototype pollution could alter the signed result), output-match@1 |
 | 1.1.0 final | 047e1a0dab69 | all methods including node-test@1 | output-match@1 |
 | 1.2.0 | 452d26f46c7e | all methods; output-match@1 except the case below | output-match@1 with `ignoreOrder` and a tolerance (greedy pairing failed valid submissions) |
-| 1.3.0 (current) | 3180be871fb8 | — | — |
+| 1.3.0 | 3180be871fb8 | all methods (1.4.0 adds methods and changes none) | none |
+| 1.4.0 (current; digest in `lib/verification/evaluator-package.json`) | — | adds `repository-tests@1`, `program-output@1` and `score@1` | — |
 
 Releases 1.1.0 revisions 1 and 2 only ever existed in local development stacks; they are listed so no digest is
 unknown.

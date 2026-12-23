@@ -15,6 +15,7 @@ import { CSV_TYPES, csvValue, parseCsv, validateCsv, type CsvSchema } from "./cs
 import { applyPatch, parsePatch } from "./patch.ts";
 
 import { ADAPTER_IDS, ARTIFACT_FORMATS, type AdapterId, type ArtifactFormat } from "./methods.ts";
+import { pathProblem } from "../work/tar.ts";
 
 export { ADAPTER_IDS, ARTIFACT_FORMATS, type AdapterId, type ArtifactFormat };
 
@@ -31,7 +32,8 @@ export interface AdapterResult {
 
 export interface Capabilities {
   category: "human" | "integrity" | "structured-data" | "document" | "metric" | "software";
-  formats: readonly ArtifactFormat[];
+  /** `change-set` is a delivery of repository changes, which only the methods that run a repository accept. */
+  formats: readonly (ArtifactFormat | "change-set")[];
   verdict: boolean;
   metric: string | null;
   usesInputs: boolean;
@@ -57,6 +59,8 @@ export interface AdapterDefinition<C = unknown> {
    * participant builds on. Only evaluation material may be committed as hidden.
    */
   evaluationInputs?(config: C): string[];
+  /** Set by the methods that run committed commands through launcher.ts (repository.ts evaluates them). */
+  check?(config: C): CheckNeeds;
   /** Checks committed evaluation material when the agreement is committed. Throws an Error with a sponsor-facing message. */
   /** Commit-time check of the committed material against the criterion's deliverable format; throws to refuse commitment. */
   checkMaterial?(config: C, inputs: Map<string, string>, format: ArtifactFormat): void;
@@ -630,10 +634,128 @@ const outputMatch: AdapterDefinition<OutputMatchConfig> = {
   },
 };
 
+/** What a method that runs commands needs from the agreement: named images, archives among the task's files, and paths of the repository. */
+export interface CheckNeeds { environments: string[]; dependencies: string[]; protected: string[]; tests: { input: string; path: string }[]; runsSubmission: boolean }
+type RunSettings = { environment: string; timeoutSeconds: number; protected?: string[]; dependencies?: string[] };
+export type RepositoryTestsConfig = RunSettings & { commands: string[]; tests?: { input: string; path: string }[] };
+export type ProgramCase = { command: string; stdin?: string; expected: string };
+export type ProgramOutputConfig = RunSettings & { build?: string; cases: ProgramCase[]; format: "json" | "csv" | "text";
+  ignoreOrder: boolean; absoluteTolerance: number; relativeTolerance: number; trimWhitespace: boolean };
+export type ScoreConfig = RunSettings & { run?: { command: string; stdin?: string }; scorer: { environment: string; command: string; files: string[] }; minimum?: number; maximum?: number };
+
+const RUN_KEYS = ["environment", "timeoutSeconds", "protected", "dependencies"];
+const MAX_CHECK_SECONDS = 1800;
+const inputName = (value: unknown, field: string) => fileList([value], field, 1)[0];
+function command(value: unknown, field: string) {
+  if (typeof value !== "string" || !value.trim() || value.length > 1000 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(value)) throw new Error(`${field} must be a shell command of at most 1,000 characters.`);
+  return value.trim();
+}
+function environmentName(value: unknown, field = "environment") {
+  if (typeof value !== "string" || !/^[a-z][a-z0-9.-]{0,39}$/.test(value)) throw new Error(`${field} must name an environment this deployment offers, for example "node".`);
+  return value;
+}
+/** Files or folders of the repository. A trailing slash is accepted for folders and dropped. */
+function repositoryPath(value: unknown, field: string) {
+  const path = typeof value === "string" ? value.replace(/\/$/, "") : "";
+  const problem = pathProblem(path);
+  if (problem) throw new Error(`${field} has a path that ${problem}.`);
+  return path;
+}
+function runSettings(raw: Record<string, unknown>): RunSettings {
+  const timeoutSeconds = natural(raw.timeoutSeconds ?? 300, "timeoutSeconds", MAX_CHECK_SECONDS)!;
+  if (timeoutSeconds < 10) throw new Error("timeoutSeconds must be at least 10.");
+  if (raw.protected !== undefined && (!Array.isArray(raw.protected) || raw.protected.length > 50)) throw new Error("protected must list at most 50 paths.");
+  const guarded = [...new Set((raw.protected as unknown[] | undefined ?? []).map(path => repositoryPath(path, "protected")))];
+  return { environment: environmentName(raw.environment), timeoutSeconds, ...(guarded.length ? { protected: guarded } : {}),
+    ...(Array.isArray(raw.dependencies) && !raw.dependencies.length || raw.dependencies === undefined ? {} : { dependencies: fileList(raw.dependencies, "dependencies", 4) }) };
+}
+const RUNS = { category: "software", formats: ["change-set"], verdict: true, usesInputs: true, executesSubmission: true, deterministic: true } as const;
+const unique = (names: (string | undefined)[]) => [...new Set(names.filter(name => name !== undefined))];
+
+const repositoryTests: AdapterDefinition<RepositoryTestsConfig> = {
+  id: "repository-tests@1", title: "Repository tests",
+  description: "Applies the delivered changes to the task's repository and runs the committed commands in it, in order, in one isolated sandbox without a network. It passes when every command exits with 0. Committed test files are added after the changes, and a delivery that touches a protected path fails. Tests share a sandbox with the code they test, so code written to deceive them could; use a program-output or score criterion where that matters.",
+  capabilities: { ...RUNS, metric: "passed-commands" },
+  limits: { maxArtifactBytes: MiB, timeoutMs: MAX_CHECK_SECONDS * 1000 },
+  configHelp: '{"environment": "node", "commands": ["npm test"], "timeoutSeconds": 300, "protected": ["test"], "tests": [{"input": "hidden.test.ts", "path": "test/hidden.test.ts"}], "dependencies": ["node_modules.tar.gz"]}',
+  config(raw) {
+    if (!isObject(raw)) throw new Error('Provide {"environment": "node", "commands": ["npm test"]}.');
+    keys(raw, [...RUN_KEYS, "commands", "tests"]);
+    if (!Array.isArray(raw.commands) || !raw.commands.length || raw.commands.length > 8) throw new Error("commands must list 1 to 8 shell commands.");
+    if (raw.tests !== undefined && (!Array.isArray(raw.tests) || raw.tests.length > 16)) throw new Error("tests must list at most 16 files.");
+    const tests = (raw.tests as unknown[] | undefined ?? []).map(item => {
+      if (!isObject(item)) throw new Error('Each test file is {"input": "<committed input file>", "path": "<path in the repository>"}.');
+      keys(item, ["input", "path"]);
+      return { input: inputName(item.input, "tests.input"), path: repositoryPath(item.path, "tests.path") };
+    });
+    if (new Set(tests.map(item => item.path)).size !== tests.length) throw new Error("tests must not repeat a path.");
+    return { ...runSettings(raw), commands: raw.commands.map(item => command(item, "commands")), ...(tests.length ? { tests } : {}) };
+  },
+  inputNames: config => unique((config.tests ?? []).map(item => item.input)),
+  evaluationInputs: config => unique((config.tests ?? []).map(item => item.input)),
+  check: config => ({ environments: [config.environment], dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: config.tests ?? [], runsSubmission: true }),
+};
+
+/** One case as an output-match@1 configuration: the comparison rules are the same. */
+export const caseMatch = (config: ProgramOutputConfig, item: ProgramCase): OutputMatchConfig => ({ expected: item.expected, ignoreOrder: config.ignoreOrder,
+  absoluteTolerance: config.absoluteTolerance, relativeTolerance: config.relativeTolerance, trimWhitespace: config.trimWhitespace });
+
+const programOutput: AdapterDefinition<ProgramOutputConfig> = {
+  id: "program-output@1", title: "Program output",
+  description: "Applies the delivered changes to the task's repository, builds it, and runs one command per case in an isolated sandbox without a network. What each command prints is compared outside the sandbox with a committed expected output, which the submitted code never sees. Comparison follows the output-match rules.",
+  capabilities: { ...RUNS, metric: "passed-cases" },
+  limits: { maxArtifactBytes: MiB, timeoutMs: MAX_CHECK_SECONDS * 1000 },
+  configHelp: '{"environment": "python-3.12", "build": "python -m compileall -q .", "cases": [{"command": "python -m app", "stdin": "case1.csv", "expected": "case1.json"}], "format": "json", "absoluteTolerance": 0.001, "timeoutSeconds": 120, "protected": ["data"]}',
+  config(raw) {
+    if (!isObject(raw)) throw new Error('Provide {"environment": "node", "cases": [{"command": "node main.js", "expected": "<committed input file>"}]}.');
+    keys(raw, [...RUN_KEYS, "build", "cases", "format", "ignoreOrder", "absoluteTolerance", "relativeTolerance", "trimWhitespace"]);
+    if (!Array.isArray(raw.cases) || !raw.cases.length || raw.cases.length > 50) throw new Error("cases must list 1 to 50 cases.");
+    const cases = raw.cases.map(item => {
+      if (!isObject(item)) throw new Error('Each case is {"command": "...", "stdin": "<input file>", "expected": "<input file>"}.');
+      keys(item, ["command", "stdin", "expected"]);
+      return { command: command(item.command, "cases.command"), ...(item.stdin === undefined ? {} : { stdin: inputName(item.stdin, "cases.stdin") }), expected: inputName(item.expected, "cases.expected") };
+    });
+    const format = raw.format ?? "text";
+    if (format !== "json" && format !== "csv" && format !== "text") throw new Error("format must be json, csv or text.");
+    const { expected: _expected, ...match } = outputMatch.config({ expected: cases[0].expected, ignoreOrder: raw.ignoreOrder, absoluteTolerance: raw.absoluteTolerance, relativeTolerance: raw.relativeTolerance, trimWhitespace: raw.trimWhitespace });
+    return { ...runSettings(raw), ...(raw.build === undefined ? {} : { build: command(raw.build, "build") }), cases, format, ...match };
+  },
+  inputNames: config => unique(config.cases.flatMap(item => [item.stdin, item.expected])),
+  evaluationInputs: config => unique(config.cases.flatMap(item => [item.stdin, item.expected])),
+  checkMaterial(config, inputs) { for (const item of config.cases) outputMatch.checkMaterial!(caseMatch(config, item), inputs, config.format); },
+  check: config => ({ environments: [config.environment], dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: [], runsSubmission: true }),
+};
+
+const score: AdapterDefinition<ScoreConfig> = {
+  id: "score@1", title: "Score",
+  description: "Scores a deliverable with the sponsor's own scorer. For repository changes, a committed command first produces the output in a sandbox. The scorer then runs in a second sandbox that holds only its committed files and that output, never the submitted code, and prints a number. Exit 0 gives the score, exit 1 rejects the output, and anything else is a defect of the scorer, which leaves the criterion unresolved.",
+  capabilities: { ...RUNS, category: "metric", formats: ["change-set", "json", "csv", "text"], metric: "score" },
+  limits: { maxArtifactBytes: MiB, timeoutMs: MAX_CHECK_SECONDS * 1000 },
+  configHelp: '{"environment": "python-3.12", "run": {"command": "python -m solver", "stdin": "instances.json"}, "scorer": {"environment": "python-3.12", "command": "python score.py output", "files": ["score.py", "answers.json"]}, "minimum": 0.8, "timeoutSeconds": 300}. Leave out "run" when the deliverable itself is scored. The scorer finds what it scores in the file named output.',
+  config(raw) {
+    if (!isObject(raw)) throw new Error('Provide {"environment": "...", "scorer": {"command": "...", "files": ["..."]}}.');
+    keys(raw, [...RUN_KEYS, "run", "scorer", "minimum", "maximum"]);
+    if (!isObject(raw.scorer)) throw new Error('scorer must be {"command": "...", "files": ["<committed input file>"]}.');
+    keys(raw.scorer, ["environment", "command", "files"]);
+    if (raw.run !== undefined) { if (!isObject(raw.run)) throw new Error('run must be {"command": "...", "stdin": "<input file>"}.'); keys(raw.run, ["command", "stdin"]); }
+    const run = raw.run as Record<string, unknown> | undefined;
+    const [minimum, maximum] = [finite(raw.minimum, "minimum"), finite(raw.maximum, "maximum")];
+    if (minimum !== undefined && maximum !== undefined && minimum > maximum) throw new Error("minimum must not exceed maximum.");
+    const files = fileList(raw.scorer.files, "scorer.files", 16);
+    if (files.includes("output")) throw new Error("A scorer file cannot be named output: that is the file it scores.");
+    return { ...runSettings(raw), ...(run ? { run: { command: command(run.command, "run.command"), ...(run.stdin === undefined ? {} : { stdin: inputName(run.stdin, "run.stdin") }) } } : {}),
+      scorer: { environment: environmentName(raw.scorer.environment ?? raw.environment, "scorer.environment"), command: command(raw.scorer.command, "scorer.command"), files },
+      ...(minimum === undefined ? {} : { minimum }), ...(maximum === undefined ? {} : { maximum }) };
+  },
+  inputNames: config => unique([config.run?.stdin, ...config.scorer.files]),
+  evaluationInputs: config => unique([config.run?.stdin, ...config.scorer.files]),
+  check: config => ({ environments: unique([config.run ? config.environment : undefined, config.scorer.environment]), dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: [], runsSubmission: config.run !== undefined }),
+};
+
 export const ADAPTERS: Record<AdapterId, AdapterDefinition<any>> = {
   "sponsor-review@1": humanReview, "artifact-format@1": artifactFormat, "json-array-length@1": arrayLength, "json-schema@1": jsonSchema,
   "csv-schema@1": csvSchema, "numeric-metric@1": numericMetric, "document-structure@1": documentStructure, "patch-applies@1": patchApplies, "node-test@1": nodeTest,
-  "output-match@1": outputMatch,
+  "output-match@1": outputMatch, "repository-tests@1": repositoryTests, "program-output@1": programOutput, "score@1": score,
 };
 
 export function adapter(id: string) {
@@ -652,7 +774,7 @@ export function artifactText(content: Buffer) {
 export function runPureAdapter(id: string, format: ArtifactFormat, content: Buffer, config: unknown, inputs = new Map<string, string>()): AdapterResult {
   const definition = adapter(id);
   if (!definition.evaluate) throw new Error(`${id} is not a pure adapter.`);
-  if (!definition.capabilities.formats.includes(format)) return fail(`${id} does not accept ${format} artifacts.`);
+  if (!(definition.capabilities.formats as readonly string[]).includes(format)) return fail(`${id} does not accept ${format} artifacts.`);
   if (content.length > definition.limits.maxArtifactBytes) return fail(`The artifact exceeds the ${definition.limits.maxArtifactBytes}-byte limit of ${id}.`);
   let text: string;
   try { text = artifactText(content); } catch { return fail(`The bytes do not satisfy the declared ${format} structure.`); }

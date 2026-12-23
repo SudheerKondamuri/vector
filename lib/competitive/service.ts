@@ -9,6 +9,7 @@ import { checkCriterionInputs, completeDraft, draftInput, settlementProfile } fr
 import { agreementPolicies } from "./policies.ts";
 import { buildCommitment, HIDDEN_SALT_BYTES, hiddenCommitment, MANIFEST_SCHEMA } from "./commitment.ts";
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
+import { checkImages, checksProblem } from "../work/checks.ts";
 import { materialList } from "../work/records.ts";
 import { deliverableProblem } from "../work/deliver.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
@@ -269,8 +270,12 @@ export function commitDraft(id: string, revision: number, token?: string) {
     let sandbox: SandboxProfile | null;
     try { sandbox = sandboxProfile(); } catch (error) { throw new PilotError(503, (error as Error).message); }
     // Schema 3 and later bind the evaluator, environment, configuration digests and hidden material (lib/competitive/commitment.ts).
+    const blocked = await checksProblem(client, id, agreement.criteria, agreement.deliverables, materials);
+    if (blocked) throw new PilotError(400, blocked);
+    let images: Record<string, string>;
+    try { images = checkImages(agreement.criteria, sandbox); } catch (error) { throw new PilotError(400, (error as Error).message); }
     const verification = buildCommitment(agreement.criteria, inputs, sandbox, name => texts.find(row => row.name === name)?.content.toString("utf8"),
-      agreement.deliverables ?? []);
+      agreement.deliverables ?? [], images);
     const manifest = canonicalJson({
       schemaVersion: MANIFEST_SCHEMA,
       taskId: id,

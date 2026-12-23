@@ -18,7 +18,7 @@ import { createHmac } from "node:crypto";
 import { PilotError } from "../platform/errors.ts";
 import { adapter, artifactText } from "../verification/adapters.ts";
 import { committedEvaluator, configDigest, type EvaluatorIdentity } from "../verification/evaluator.ts";
-import { SANDBOX_LIMITS, type SandboxProfile } from "../verification/profile.ts";
+import { CHECK_LIMITS, SANDBOX_LIMITS, type SandboxProfile } from "../verification/profile.ts";
 import type { CriterionResult } from "../verification/engine.ts";
 import type { ArtifactFormat } from "../verification/methods.ts";
 import type { AgreementDraft, DeliverableFormat, InputDescriptor } from "./types.ts";
@@ -41,6 +41,8 @@ export interface VerificationCommitment {
   environment: {
     pure: typeof PURE_BOUNDARY;
     sandbox: null | { runtime: "docker"; image: string; network: "none"; limits: typeof SANDBOX_LIMITS };
+    /** Schema 5: the pinned image of every environment that committed commands run in. */
+    checks?: { runtime: "docker"; images: Record<string, string>; network: "none"; limits: typeof CHECK_LIMITS };
   };
   dependencyPolicy: typeof DEPENDENCY_POLICY;
   criteria: { id: string; method: string; configDigest: string; materials: string[]; hidden: string[] }[];
@@ -61,7 +63,7 @@ const conflict = (message: string) => new PilotError(409, message, undefined, un
  * input, for adapters that check their evaluation material before commitment.
  */
 export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox: SandboxProfile | null, contents: (name: string) => string | undefined,
-  deliverables: { name: string; format: DeliverableFormat }[]): VerificationCommitment {
+  deliverables: { name: string; format: DeliverableFormat }[], images: Record<string, string> = {}): VerificationCommitment {
   const hiddenNames = new Set(inputs.filter(input => input.visibility === "hidden").map(input => input.name));
   const usedHidden = new Set<string>();
   const committedCriteria = criteria.map(criterion => {
@@ -72,7 +74,7 @@ export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox:
     const hidden = materials.filter(name => hiddenNames.has(name));
     for (const name of hidden) {
       if (!evaluation.has(name)) throw conflict(`Criterion ${criterion.id} uses ${name} as working material, which participants need. Only evaluation material (tests, expected outputs) may be hidden.`);
-      if (definition.capabilities.executesSubmission && !name.endsWith(".mjs")) throw conflict(`Hidden test file ${name} must be an ES module (.mjs).`);
+      if (criterion.method === "node-test@1" && !name.endsWith(".mjs")) throw conflict(`Hidden test file ${name} must be an ES module (.mjs).`);
       usedHidden.add(name);
     }
     if (definition.checkMaterial) {
@@ -89,11 +91,12 @@ export function buildCommitment(criteria: Criterion[], inputs: Input[], sandbox:
   });
   const unused = [...hiddenNames].filter(name => !usedHidden.has(name));
   if (unused.length) throw conflict(`Hidden input ${unused[0]} is not used by any criterion. Remove it or make it public.`);
-  const executes = criteria.some(criterion => adapter(criterion.method).capabilities.executesSubmission);
+  const executes = criteria.some(criterion => adapter(criterion.method).capabilities.executesSubmission && !adapter(criterion.method).check);
   if (executes && !sandbox) throw conflict("A criterion runs submitted code, but this deployment has no digest-pinned sandbox image to commit. An operator must configure VECTOR_VERIFICATION_SANDBOX and VECTOR_SANDBOX_IMAGE.");
   return {
     evaluator: committedEvaluator(),
-    environment: { pure: PURE_BOUNDARY, sandbox: executes && sandbox ? { runtime: sandbox.runtime, image: sandbox.image, network: "none", limits: SANDBOX_LIMITS } : null },
+    environment: { pure: PURE_BOUNDARY, sandbox: executes && sandbox ? { runtime: sandbox.runtime, image: sandbox.image, network: "none", limits: SANDBOX_LIMITS } : null,
+      ...(Object.keys(images).length ? { checks: { runtime: "docker", images, network: "none", limits: CHECK_LIMITS } } : {}) },
     dependencyPolicy: DEPENDENCY_POLICY,
     criteria: committedCriteria,
     hiddenMaterials: inputs.filter(input => input.visibility === "hidden")
@@ -128,6 +131,9 @@ export function checkCommitment(commitment: VerificationCommitment | null, crite
   }
   if (commitment.environment.sandbox && (!sandbox || sandbox.runtime !== commitment.environment.sandbox.runtime)) {
     return { code: "environment-mismatch", message: `The agreement commits the ${commitment.environment.sandbox.runtime} sandbox image ${commitment.environment.sandbox.image}, but this worker has no ${commitment.environment.sandbox.runtime} sandbox enabled. An operator must enable it, then retry verification.` };
+  }
+  if (commitment.environment.checks && (!sandbox || sandbox.runtime !== commitment.environment.checks.runtime)) {
+    return { code: "environment-mismatch", message: `The agreement commits checks that run in the ${commitment.environment.checks.runtime} sandbox, but this worker has none enabled. An operator must enable it, then retry verification.` };
   }
   return null;
 }

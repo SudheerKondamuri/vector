@@ -180,7 +180,7 @@ A retry is allowed only when the job is `unresolved`, a further round is permitt
 
 | Method and path | Scope | Class | Notes |
 |---|---|---|---|
-| `GET /capabilities` | `tasks:read` | read | `{ adapters: [{ id, name, version, title, description, capabilities, limits, configHelp, available, unavailableReason? }] }`. Execution methods such as `node-test@1` show `available: false` unless the deployment has a valid sandbox profile. Requires a valid human session or a credential with `tasks:read`; unknown, expired or revoked tokens are refused. |
+| `GET /capabilities` | `tasks:read` | read | `{ adapters: [{ id, name, version, title, description, capabilities, limits, configHelp, available, unavailableReason? }], environments: [name] }`. `environments` are the names repository checks can use here. Execution methods such as `node-test@1` show `available: false` unless the deployment has a valid sandbox profile. Requires a valid human session or a credential with `tasks:read`; unknown, expired or revoked tokens are refused. |
 | `GET /notifications` | `submissions:read` | read | `{ notifications: [{ id, taskId, taskTitle, kind, message, detail, createdAt, readAt }] }`, newest first, at most 100. Add `?unread=true` to list only unread ones. |
 | `POST /notifications/read` | `submissions:read` | write | Body `{ ids: ["12", …] }`: 1 to 100 decimal ID strings. Response: `{ marked: n }`. Only the caller's own unread notifications change. |
 

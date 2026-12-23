@@ -52,9 +52,11 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Evidence: `components/app/task-workbench.tsx` lists artifacts with one Download button. No diff, preview, comparison or integration path.
 - Accept: the sponsor reads a diff, downloads a verified change, and applies it to their repository with digests that match.
 
-### VG-08 Evaluation is Node-only and flat — critical — open (Phase 2)
+### VG-08 Evaluation is Node-only and flat — critical — fixed in 2.1
 - Evidence: `node-test@1` is the only adapter that runs code; the harness writes flat `.mjs` files (`sandbox-harness.mjs`), 384 MiB, one image.
 - Accept: a repository with directories and dependencies is built and tested in at least two languages.
+- Verified: `repository-checks.test.ts` runs Node, Python and Go repositories and a dependency archive in the real sandbox; `work-delivery.test.ts` and
+  `competitive-work.mjs` cover the path from the composer to the verdict and its replay.
 
 ### VG-09 The worker holds the host's Docker socket — high — open (Phase 2)
 - Evidence: `docker-compose.yml` mounts `/var/run/docker.sock`. Sandboxes share the host kernel (`runc`).
