@@ -224,6 +224,21 @@ describe.skipIf(!testDatabaseUrl)("participation on PostgreSQL", () => {
     expect(await used()).toBe(1);
   });
 
+  it("starts the time to replace failed work when it can be replaced, not while it is still checked", async () => {
+    const task = await listed({ ...claim, maxRevisions: 2 }, { criteria: [automatic, human] });
+    await reserve(task, a);
+    const { submission } = await send(task, a, { total: 1 });
+    await sponsorAssessment(task.id, sponsor.session, { submissionId: submission.id, criterion: "quality", outcome: "failed", reason: "It does not answer the question." });
+    await elapse(task, 90);
+    expect((await view(task, a)).entry).toMatchObject({ canRevise: false, reason: "still-checking", lapsed: false });
+    await check();
+    expect((await view(task, a)).entry).toMatchObject({ canRevise: true, lapsed: false });
+    await expect(reserve(task, b)).rejects.toMatchObject(code("full"));
+    await elapse(task, 61);
+    expect((await view(task, a)).entry).toMatchObject({ canRevise: true, lapsed: true });
+    await reserve(task, b);
+  });
+
   it("keeps the place of work that waits for the sponsor, and frees it when the sponsor finds that it fails", async () => {
     const task = await listed(claim, { criteria: [human] });
     await reserve(task, a);

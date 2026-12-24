@@ -41,12 +41,12 @@ CREATE TRIGGER proposal_immutable BEFORE DELETE ON vector_proposals FOR EACH ROW
 ALTER TABLE vector_competitive_reservations ADD COLUMN proposal_id uuid UNIQUE REFERENCES vector_proposals (id);
 
 -- With one participant at a time, work that failed must not keep everybody else out. A failed entry lets go when no submission
--- is left, or one reservation length after the first failed result. A later result never
--- extends that time, so only a new submission takes the task back. Work that is being checked, or that nobody could check, keeps
--- its place. Commitment requires reservationMinutes for these modes.
+-- is left, or one reservation length after its first failed result. That time starts when its checks are done, because only then
+-- can it be replaced, and a later result never extends it: only a new submission takes the task back. Work that is being checked,
+-- or that nobody could check, keeps its place. Commitment requires reservationMinutes for these modes.
 CREATE FUNCTION vector_competitive_entry_lapsed(entry_reservation uuid) RETURNS boolean LANGUAGE sql AS $$
   SELECT coalesce(bool_or(s.revision >= coalesce((t.draft->'participation'->>'maxRevisions')::integer, 1)
-      OR failure.at + make_interval(mins => (t.draft->'participation'->>'reservationMinutes')::integer) <= clock_timestamp()), false)
+      OR greatest(failure.at, evidence.created_at) + make_interval(mins => (t.draft->'participation'->>'reservationMinutes')::integer) <= clock_timestamp()), false)
   FROM vector_competitive_entries s
   JOIN vector_competitive_tasks t ON t.id = s.task_id
   JOIN vector_competitive_jobs j ON j.submission_id = s.id AND j.status = 'complete'
