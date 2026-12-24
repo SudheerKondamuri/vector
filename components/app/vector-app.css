@@ -1464,6 +1464,8 @@
   height: 6px;
   accent-color: var(--va-accent);
 }
+/* Terms and messages can contain addresses, digests and paths. */
+.va-details, .va-callout { overflow-wrap: anywhere; }
 .va-details > summary {
   cursor: pointer;
   font-weight: 500;

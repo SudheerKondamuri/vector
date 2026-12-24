@@ -51,7 +51,7 @@ function Terms({ task }: { task: DiscoveryTask }) {
           <p className="va-prose">{policies.settlement.summary}{policies.selection ? ` ${policies.selection.summary}` : ""}</p>
           <div className="va-callout" data-tone="warn">
             <div>
-              <div className="va-callout-title">When a valid winner could go unpaid</div>
+              <div className="va-callout-title">What can go wrong</div>
               <div>{policies.fallback.summary}</div>
               {policies.fallback.limitations.length > 0 && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{policies.fallback.limitations.map(item => <li key={item}>{item}</li>)}</ul>}
             </div>
