@@ -12,6 +12,8 @@ import { keccak256, toHex } from "viem";
 import { runCli } from "../../cli/vector";
 import { applyChange, ChangeError, changeDocument, compareTrees, parseChangeDocument, type TreeEntry } from "../../lib/work/changes";
 import { replayCompetitiveEvidence } from "../../lib/competitive/evaluation";
+import { handleMcpRequest } from "../../lib/agents/mcp-http";
+import { META, MODERN_VERSION } from "../../lib/agents/mcp";
 import { handleCompetitiveRequest } from "../../lib/competitive/http";
 import { defaultEngine, runCompetitiveJob } from "../../lib/competitive/jobs";
 import { DirectoryStore } from "../../lib/storage/store";
@@ -64,8 +66,8 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
   let database = "";
   let root = "";
   const chain = new StubChain();
-  const [sponsor, primary, backup, alice, bob, carol] = ["sponsor", "primary", "backup", "worker-alice", "worker-bob", "worker-carol"].map(name => person(`delivery-${name}`, name === "primary" || name === "backup")) as Person[];
-  const people = [sponsor, primary, backup, alice, bob, carol];
+  const [sponsor, primary, backup, alice, bob, carol, dana] = ["sponsor", "primary", "backup", "worker-alice", "worker-bob", "worker-carol", "worker-dana"].map(name => person(`delivery-${name}`, name === "primary" || name === "backup")) as Person[];
+  const people = [sponsor, primary, backup, alice, bob, carol, dana];
   const api = "http://localhost/api/marketplace/v2";
   const dataset = randomBytes(9 * 1024 * 1024 + 17);
   /** Changes how the next requests behave: a test uses it to break connections. */
@@ -112,7 +114,7 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     for (const [name, value] of Object.entries({ DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_OBJECT_STORE_DIR: join(root, "objects"), VECTOR_COMPETITIVE_RATE_LIMITS: '{"write":10000,"read":10000}', VECTOR_COMPETITIVE_RPC_URL: await chain.start(),
       VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ id: stubProfileV4.id, version: stubProfileV4.version, chainId: 31337, contractAddress: stubProfileV4.contractAddress, tokenAddress: stubProfileV4.tokenAddress }) })) vi.stubEnv(name, value);
     await seedPeople(people, ["tasks:read", "reservations:write", "submissions:read", "submissions:write"]);
-    for (const [index, who] of [alice, bob, carol].entries()) await pool.query("INSERT INTO vector_competitive_wallets (user_id, address) VALUES ($1, $2)", [who.id, `0x${String(index + 1).repeat(40)}`]);
+    for (const [index, who] of [alice, bob, carol, dana].entries()) await pool.query("INSERT INTO vector_competitive_wallets (user_id, address) VALUES ($1, $2)", [who.id, `0x${String(index + 1).repeat(40)}`]);
     origin = join(root, "ledger");
     await put(origin, source);
     await chmod(join(origin, "bin/run.sh"), 0o755);
@@ -314,6 +316,61 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect((await send(sponsor, "GET", `submissions/${id}/artifacts/changes`)).status).toBe(200);
     await expect(pool.query("UPDATE vector_competitive_artifacts SET change = '{}' WHERE name = 'changes'")).rejects.toThrow();
   }, 60_000);
+
+  it("does repository work through the web address alone", async () => {
+    const { body } = await call(sponsor, "POST", "tasks", { ...terms([{ name: "changes", format: "change-set" }, { name: "results.bin", format: "file" }], [human("changes"), human("results.bin", "results")], { access: "participants", summary: "A small ledger library." }),
+      title: "Round over MCP", participation: { mode: "open", reservationMinutes: 60, maxRevisions: 2 } });
+    expect((await cli(sponsor, ["material", "add", body.task.id, "--repo", origin], true)).error).toBeNull();
+    expect((await cli(sponsor, ["material", "add", body.task.id, "--file", join(root, "dataset.bin")], true)).error).toBeNull();
+    const { id: taskId, manifestHash } = await commitAndFund(body.task.id);
+    let next = 0;
+    const tool = async (who: Person, name: string, args: object = {}) => {
+      const response = await handleMcpRequest(new Request("http://localhost/api/mcp", { method: "POST", headers: { authorization: `Bearer ${who.credential}`, "content-type": "application/json", "mcp-protocol-version": MODERN_VERSION, "mcp-method": "tools/call", "mcp-name": name },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++next, method: "tools/call", params: { name, arguments: args, _meta: { [META.version]: MODERN_VERSION, [META.capabilities]: {} } } }) }));
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { result: { isError: boolean; structuredContent: Record<string, never> } }).result;
+    };
+    const ok = async (...args: Parameters<typeof tool>) => { const result = await tool(...args); expect(result.isError, JSON.stringify(result.structuredContent)).toBe(false); return result.structuredContent as Record<string, any>; };
+    expect((await ok(dana, "list_tasks", { query: "Round over MCP" })).tasks).toHaveLength(1);
+    expect(await tool(dana, "list_materials", { taskId }), "only participants see them").toMatchObject({ isError: true, structuredContent: { status: 404 } });
+    await ok(dana, "reserve", { taskId, manifestHash });
+    const { materials } = await ok(dana, "list_materials", { taskId });
+    const [repository, data] = ["ledger", "dataset.bin"].map(name => materials.find((item: { name: string }) => item.name === name).id as string);
+    const listed = await ok(dana, "list_files", { taskId, materialId: repository });
+    expect(listed.files.map((file: { path: string }) => file.path)).toEqual(Object.keys(source).sort());
+    expect(listed.files.find((file: { path: string }) => file.path === "bin/run.sh")).toMatchObject({ executable: true });
+    expect((await ok(dana, "list_files", { taskId, materialId: repository, under: "src" })).files).toHaveLength(3);
+    for (const path of ["src/money.ts", "docs/it's (new).md"] as const) expect(await ok(dana, "read_file", { taskId, materialId: repository, path })).toMatchObject({ path, content: source[path], notice: expect.any(String) });
+    expect(await tool(dana, "read_file", { taskId, materialId: data })).toMatchObject({ isError: true, structuredContent: { code: "response-too-large" } });
+    expect(await tool(dana, "read_file", { taskId, materialId: repository, path: "../secret" })).toMatchObject({ isError: true, structuredContent: { status: 404 } });
+
+    const results = { name: "results.bin", base64: randomBytes(3000).toString("base64") };
+    const uploads = async () => (await pool.query("SELECT FROM vector_uploads WHERE owner_id = $1", [dana.id])).rowCount;
+    const before = await uploads();
+    for (const [changes, code, problem] of [
+      [{ files: [{ path: "src/money.ts", content: source["src/money.ts"] }] }, "invalid-arguments", /no changes/],
+      [{ deleted: ["src/none.ts"] }, "invalid-arguments", /cannot be deleted: src\/none\.ts/],
+      [{ files: [{ path: "src/money.ts", content: "1" }], deleted: ["src/money.ts"] }, "invalid-arguments", /each path once/],
+      [{ files: [{ path: "../outside.ts", content: "1" }] }, "invalid-arguments", /outside\.ts/],
+      [{ files: [{ path: ".git/hooks/post-checkout", content: "1" }] }, "invalid-arguments", /\.git/],
+      [{ files: [{ path: "a.ts" }] }, "invalid-arguments", /either content or base64/],
+      [{ content: "all of it" }, "invalid-arguments", /is a change set/],
+    ] as const) expect((await tool(dana, "submit", { taskId, manifestHash, artifacts: [{ name: "changes", ...changes }, results] })).structuredContent, JSON.stringify(changes)).toMatchObject({ code, error: expect.stringMatching(problem) });
+    expect(await uploads(), "a mistake uploads nothing").toBe(before);
+
+    const changes = { name: "changes", files: [{ path: "src/money.ts", content: "export const round = Math.round;\n" }, { path: "bin/run.sh", content: "#!/bin/sh\nexit 0\n" }, { path: "src/logo.png", base64: Buffer.from([137, 80, 78, 71]).toString("base64") }, { path: "package.json", content: source["package.json"] }], deleted: ["src/old.ts"] };
+    const { submission } = await ok(dana, "submit", { taskId, manifestHash, artifacts: [changes, results] });
+    const { body: view } = await call(sponsor, "GET", `submissions/${submission.id}/artifacts/changes?view=changes`);
+    expect(view.files.map((file: { path: string; change: string; after: { mode: string } | null }) => [file.path, file.change, file.after?.mode])).toEqual([["bin/run.sh", "modified", "755"], ["src/logo.png", "added", "644"], ["src/money.ts", "modified", "644"], ["src/old.ts", "deleted", undefined]]);
+    const delivered = await send(sponsor, "GET", `submissions/${submission.id}/artifacts/results.bin`);
+    expect(Buffer.from(await delivered.arrayBuffer()).toString("base64")).toBe(results.base64);
+    // A second, corrected delivery replaces the first, and somebody else sees neither.
+    while (await runCompetitiveJob(database, { workerId: "delivery-test" })) { /* drain */ }
+    const again = await ok(dana, "submit", { taskId, manifestHash, replaces: submission.id, artifacts: [{ ...changes, deleted: [] }, results] });
+    expect(again.submission.id).not.toBe(submission.id);
+    expect((await ok(dana, "get_submission", { submissionId: again.submission.id })).revisions).toHaveLength(2);
+    expect(await tool(bob, "get_submission", { submissionId: submission.id })).toMatchObject({ isError: true, structuredContent: { status: 404 } });
+  });
 
   it("delivers a commit of another clone, and a public pull request, with their origin", async () => {
     const directory = await begin(bob, "bob");

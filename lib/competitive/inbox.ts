@@ -223,5 +223,6 @@ export function inbox(token: string, human: boolean) {
     // What is expected first, and there what ends soonest. Without an end: last.
     items.sort((a, b) => Number(b.expected) - Number(a.expected) || (a.due ?? "~").localeCompare(b.due ?? "~") || a.taskId.localeCompare(b.taskId));
     return { items, /** More than ${TASKS} tasks are running; only the newest were looked at. */ incomplete: rows.length > TASKS };
-  }, "tasks:read");
+  // It says how submissions were judged and where the reward is, as reviews and settlements do.
+  }, "submissions:read");
 }

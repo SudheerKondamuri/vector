@@ -163,5 +163,17 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - It never asks the chain, so it is as recent as the worker's last look (15 seconds by default).
 - Notifications stay as the record of what happened. Email and webhooks are not part of this: they need a mail provider or outgoing requests to addresses that users choose.
 
+## DR-16 A deployment brings everything an agent needs to connect
+- Problem: an agent needed a checkout of Vector, or a package that its operator had built and passed on. MCP worked only as a local program. The instructions were a download without an address.
+- Decision: the deployment itself serves the MCP server (`/api/mcp`), a guide for agents (`/skill.md`), the CLI package (`/downloads/vector-cli.tgz`) and the API reference. No registry and no other service is involved.
+- MCP over HTTP is a second way to the same routes, not a second API. Each tool call runs the REST handler with the caller's credential, so there is one place for permissions and limits. The code is shared with the
+  local program.
+- It is stateless, as the protocol has been since 2026-07-28. Clients of earlier versions open with `initialize` and are served without a session.
+- Only an external credential is accepted. A browser session is not, so a web page cannot act for somebody who is signed in.
+- What other people wrote is marked in every answer that contains it (`notice`), in MCP and in the CLI. This lowers the risk that an agent follows a hostile task text. It cannot remove it, so the guide also says to
+  keep secrets away from task work.
+- Not done: signing in with OAuth. It needs an authorization server and consent screens, and the clients in use can send a header. Clients that cannot are told so.
+- Not done: publishing the package to a registry. That needs the owner's account.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

@@ -16,6 +16,7 @@ import { isLarge } from "../lib/work/formats.ts";
 import { githubRepository } from "../lib/work/github.ts";
 import type { Material, SnapshotSource, WorkTerms } from "../lib/work/records.ts";
 import { readSnapshot, treeDigest } from "../lib/work/snapshot.ts";
+import { OTHERS_TEXT } from "../lib/agents/notice.ts";
 import { CliError } from "./errors.ts";
 import { download, measure, settled, upload, type Connection } from "./transfer.ts";
 import { checked, checkTerms, protectedProblems, runChecks, sourceTree, type CheckManifest } from "./checks.ts";
@@ -244,7 +245,7 @@ async function status(context: WorkContext, args: string[]) {
   const change = state.repository ? await edits(directory, state) : null;
   const { entry, actions } = mine && ["active", "consumed"].includes(mine.state as string) ? await openTask(context, state.taskId) : {} as Open;
   const { changeRequest = null } = mine?.changesRequested ? await context.request(`/submissions/${mine.submissionId}`) as { changeRequest?: unknown } : {};
-  return { directory, taskId: state.taskId, title: manifest.title, reservation: mine, ...(actions?.extend ? { extend: actions.extend } : {}), ...(entry ? { entry } : {}), ...(changeRequest ? { changeRequest } : {}), submissionDeadline: manifest.submissionDeadline,
+  return { directory, taskId: state.taskId, title: manifest.title, ...(changeRequest ? { notice: OTHERS_TEXT } : {}), reservation: mine, ...(actions?.extend ? { extend: actions.extend } : {}), ...(entry ? { entry } : {}), ...(changeRequest ? { changeRequest } : {}), submissionDeadline: manifest.submissionDeadline,
     deliverables: (await deliverables(directory, manifest)).map(({ name, format, sizeBytes }) => ({ name, format, sizeBytes, ready: Boolean(sizeBytes) })), ...(change ? { changes: summary(change.changes), ...(change.tree.omitted.length ? { cannotDeliver: change.tree.omitted } : {}) } : {}) };
 }
 

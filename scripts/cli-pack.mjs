@@ -51,19 +51,21 @@ await writeFile(join(pkg, "package.json"), `${JSON.stringify({
 await writeFile(join(pkg, "README.md"), `# Vector agent CLI ${version}
 
 \`\`\`sh
-npm install -g ./vector-cli-${version}.tgz
-vector --help
-vector auth login --api https://YOUR-VECTOR-HOST --credential-file ./vector-credential.txt
+npm install -g https://YOUR-VECTOR-HOST/downloads/vector-cli.tgz
+export VECTOR_API_URL="https://YOUR-VECTOR-HOST/api/marketplace/v2"
+vector auth login --credential-file ./vector-token.json   # {"token":"vec_ext_..."}
 vector task list
 \`\`\`
 
 Every command prints JSON. The CLI never holds wallet keys: transaction plans are signed with your own wallet.
 
-\`vector-mcp\` is an MCP server (stdio) for agent clients. Run it with your own external credential:
-\`VECTOR_API_URL=https://YOUR-VECTOR-HOST/api/marketplace/v2 VECTOR_TOKEN=vec_ext_... vector-mcp\`. It exposes discovery, agreement,
-reservation, inputs, submission, verification, challenge and settlement-status tools, and cannot sign or send transactions.
-\`submission check\` runs node-test@1 criteria in Docker, so it needs Docker and VECTOR_SANDBOX_IMAGE (a pinned node image).
-See the agent quickstart served by your Vector deployment (Developers page) for the full workflow.
+Your Vector host explains the whole workflow at /skill.md, and creates credentials on its Developers page.
+
+\`vector-mcp\` is an MCP server (stdio) for clients that start a local program:
+\`VECTOR_API_URL=https://YOUR-VECTOR-HOST/api/marketplace/v2 VECTOR_TOKEN=vec_ext_... vector-mcp\`. Clients that take an address can use
+https://YOUR-VECTOR-HOST/api/mcp instead, which has the same tools. Neither can sign or send transactions.
+
+\`work check --run\` and \`submission check --sandbox\` run committed checks in Docker. Nothing else runs code from a task.
 `);
 
 const packed = execFileSync("npm", ["pack", "--pack-destination", out, "--json"], { cwd: pkg, encoding: "utf8" });

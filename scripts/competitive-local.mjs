@@ -21,7 +21,7 @@ import { rpcProxy } from "../tests/support/rpc-proxy.mjs";
 
 const run = promisify(execFile);
 const mode = process.argv[2] || "--serve";
-if (!["--serve", "--check", "--browser-check", "--work-check", "--payment-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check|--payment-check]");
+if (!["--serve", "--check", "--browser-check", "--work-check", "--payment-check", "--agent-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check|--payment-check|--agent-check]");
 const scratch = await mkdtemp(join(tmpdir(), "vector-competitive-"));
 const children = [];
 const proxies = [];
@@ -136,6 +136,10 @@ try {
     if (mode === "--payment-check") {
       await verifyPayments(context);
       await verifyStanding(context);
+    } else if (mode === "--agent-check") {
+      // Only what the deployment offers to external agents: MCP both ways, the guide and the package.
+      const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
+      await verifyMcp({ ...context, tokenAddress });
     } else if (mode !== "--work-check") {
       const verified = await verifyMarketplace(context);
       await verifyConcurrency({ ...context, proxies });

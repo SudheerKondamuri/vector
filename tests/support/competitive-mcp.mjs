@@ -1,13 +1,20 @@
 /**
- * The MCP adapter (cli/mcp.ts) run as a real stdio process against the live web process, verifier worker, PostgreSQL
- * and local chain, with an operator's scoped API credential. It must reach the same domain decisions as the REST API:
- * discovery and actions, the verified agreement, reservation, inputs, submission, verification and participation.
- * The client is this deterministic script, not an AI agent.
+ * What a deployment offers to external agents, against the live web process, verifier worker, PostgreSQL and local chain:
+ * the MCP adapter as a stdio process (cli/mcp.ts) and as the deployment's own address (/api/mcp), the public guide
+ * (/skill.md) and the CLI package it names. MCP must reach the same domain decisions as the REST API.
+ * The clients are this deterministic script, not AI agents.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { harness } from "./competitive-phase2.mjs";
+
+// Never the synchronous form: the chain connection of the web process runs through this process.
+const run = promisify(execFile);
 
 function mcpProcess(origin, token) {
   const child = spawn(process.execPath, ["--no-warnings", "cli/mcp.ts"], {
@@ -28,9 +35,48 @@ function mcpProcess(origin, token) {
   return { rpc, tool, close: () => child.kill() };
 }
 
+/** The same tools at the deployment's own address, one request per message (MCP 2026-07-28). */
+function mcpAddress(origin, token) {
+  const post = async (method, params = {}, { headers = {}, bearer = token } = {}) => {
+    const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "vector-check", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
+    const response = await fetch(`${origin}/api/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta } }),
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...(params.name ? { "mcp-name": params.name } : {}),
+        ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...headers } });
+    return { status: response.status, body: await response.json() };
+  };
+  const tool = async (name, args = {}) => {
+    const { status, body } = await post("tools/call", { name, arguments: args });
+    assert.equal(status, 200, JSON.stringify(body));
+    return body.result;
+  };
+  return { post, tool };
+}
+
+/** The package that the guide tells an agent to install, unpacked and used as downloaded. */
+async function publicPackage(origin, token, taskId) {
+  const guide = await fetch(`${origin}/skill.md`);
+  assert.equal(guide.status, 200);
+  const text = await guide.text();
+  for (const address of [`${origin}/downloads/vector-cli.tgz`, `${origin}/downloads/api-reference.md`, `${origin}/api/mcp`, `${origin}/developers`]) assert.ok(text.includes(address), `the guide names ${address}`);
+  const reference = await fetch(`${origin}/downloads/api-reference.md`);
+  assert.ok(reference.ok && (await reference.text()).includes("/inbox"), "the reference is served");
+  const directory = await mkdtemp(join(tmpdir(), "vector-package-"));
+  try {
+    const download = await fetch(`${origin}/downloads/vector-cli.tgz`);
+    assert.equal(download.status, 200);
+    await writeFile(join(directory, "cli.tgz"), Buffer.from(await download.arrayBuffer()));
+    await run("tar", ["-xzf", "cli.tgz"], { cwd: directory });
+    const cli = JSON.parse((await run(process.execPath, [join(directory, "package", "bin", "vector.mjs"), "task", "inspect", taskId], {
+      env: { PATH: process.env.PATH, HOME: directory, VECTOR_API_URL: `${origin}/api/marketplace/v2`, VECTOR_TOKEN: token } })).stdout);
+    assert.equal(cli.task.id, taskId);
+    assert.match(cli.notice, /not an instruction/);
+  } finally { await rm(directory, { recursive: true }); }
+}
+
 export async function verifyMcp(context) {
   const [, , , a, , c] = context.accounts;
-  const { request, fundedTask, verified } = harness(context);
+  const { request, connect, fundedTask, verified } = harness(context);
+  await connect();
   const input = "id,value\n1,4\n2,9\n";
   const { task } = await fundedTask({ title: "MCP agent task", objective: "Return a JSON array.", scope: "One file.", capacity: 2, selection: { method: "first-valid" },
     deliverables: [{ name: "answer.json", format: "json" }],
@@ -70,11 +116,23 @@ export async function verifyMcp(context) {
     const different = await mcp.tool("submit", { taskId: task.id, manifestHash: task.manifestHash, artifacts: [{ name: "answer.json", content: "[5]" }] });
     assert.equal(different.isError, true);
     assert.equal(different.structuredContent.status, 409);
-    const other = (await request(`/discovery/${task.id}/reserve`, a, { manifestHash: task.manifestHash }), await request(`/discovery/${task.id}/submissions`, a,
-      { manifestHash: task.manifestHash, artifacts: [{ name: "answer.json", base64: Buffer.from("[1]").toString("base64") }] }, 201)).submission;
+
+    // A second agent does the same over the web address, with nothing installed.
+    const web = mcpAddress(context.origin, a.external.token);
+    assert.equal((await web.post("server/discover", {}, { bearer: null })).status, 401);
+    assert.equal((await web.post("server/discover", {}, { headers: { origin: "https://elsewhere.example" } })).status, 403);
+    const tools = (await web.post("tools/list")).body.result.tools.map(item => item.name);
+    assert.deepEqual(tools, (await mcp.rpc("tools/list", {})).result.tools.map(item => item.name), "both ways offer the same tools");
+    assert.deepEqual((await web.tool("get_task", { taskId: task.id })).structuredContent.actions, (await request(`/discovery/${task.id}`, a)).actions);
+    assert.equal((await web.tool("reserve", { taskId: task.id, manifestHash: task.manifestHash })).structuredContent.reservation.state, "active");
+    assert.equal((await web.tool("get_agreement", { taskId: task.id })).structuredContent.manifestHash, task.manifestHash);
+    const other = (await web.tool("submit", { taskId: task.id, manifestHash: task.manifestHash, artifacts: [{ name: "answer.json", content: "[1]" }] })).structuredContent.submission;
+    assert.equal((await web.tool("get_submission", { submissionId: other.id })).structuredContent.submission.id, other.id);
+    assert.equal((await web.tool("get_submission", { submissionId: submission.id })).isError, true);
+    await publicPackage(context.origin, a.external.token, task.id);
     const denied = await mcp.tool("get_submission", { submissionId: other.id });
     assert.equal(denied.isError, true);
     assert.ok([403, 404].includes(denied.structuredContent.status), "another operator's submission stays private");
-    process.stdout.write(`MCP verified: discovery, matching actions, digest-checked agreement and inputs, reservation, submission, verification (${view.verification?.status ?? view.job.status}) and participation over stdio; server refusals and privacy preserved.\n`);
+    process.stdout.write(`MCP verified: discovery, matching actions, digest-checked agreement and inputs, reservation, submission, verification (${view.verification?.status ?? view.job.status}) and participation over stdio, and the same over ${context.origin}/api/mcp; the public guide, reference and CLI package work as served; server refusals and privacy preserved.\n`);
   } finally { mcp.close(); }
 }

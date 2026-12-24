@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
-    "build": "next build",
+    "build": "node scripts/public-files.mjs && next build",
     "start": "next start --hostname 127.0.0.1",
     "start:container": "next start --hostname 0.0.0.0",
     "lint": "eslint .",
@@ -61,6 +61,7 @@
     "@types/react-dom": "19.1.9",
     "@types/three": "^0.187.0",
     "@vitest/coverage-v8": "4.0.18",
+    "esbuild": "0.28.2",
     "eslint": "9.39.5",
     "eslint-config-next": "15.5.27",
     "typescript": "5.9.2",

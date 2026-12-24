@@ -5,39 +5,38 @@ import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { formatShortTimestamp } from "@/lib/app-data/selectors";
 import type { AdapterCapability, ApiCredentialRecord, MarketplaceScope } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
-import { agentInstructions, setupCommands, trackCommands, workCommands } from "@/lib/app-data/cli-commands";
+import { API_ROUTES } from "@/lib/app-data/api-routes";
+import { apiUrl, connectCommands, connectConfig, installCommands, mcpUrl, PACKAGE_PATH, REFERENCE_PATH, replayCommands, skillUrl, trackCommands, workCommands } from "@/lib/app-data/cli-commands";
 import { CopyTextButton, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
-type DevSection = "credentials" | "cli" | "api" | "replay" | "capabilities";
+type DevSection = "connect" | "credentials" | "api" | "replay" | "capabilities";
+type Client = "cli" | "claude" | "codex" | "other";
+
+const CLIENTS: Array<[Client, string]> = [["cli", "Command line"], ["claude", "Claude Code"], ["codex", "Codex"], ["other", "Another MCP client"]];
 
 const ALL_SCOPES: Array<{ scope: MarketplaceScope; label: string; description: string }> = [
-  { scope: "tasks:read", label: "tasks:read", description: "Discover funded tasks, inspect manifests, download inputs, and read participation history." },
-  { scope: "reservations:write", label: "reservations:write", description: "Reserve and release competitive participation slots." },
-  { scope: "submissions:write", label: "submissions:write", description: "Upload immutable deliverable artifacts and retry unresolved verification." },
-  { scope: "submissions:read", label: "submissions:read", description: "Inspect submission status, verification receipts, artifacts, and evidence replay bundles." },
+  { scope: "tasks:read", label: "tasks:read", description: "Find tasks, read their terms and materials, and see the tasks you take part in." },
+  { scope: "reservations:write", label: "reservations:write", description: "Accept an agreement, propose yourself, and hold, extend or give back a place." },
+  { scope: "submissions:write", label: "submissions:write", description: "Upload and submit work, run unfinished checks again, and challenge results." },
+  { scope: "submissions:read", label: "submissions:read", description: "Read results, feedback, evidence and payments, and what waits for you." },
 ];
 
-const API_REFERENCE_ROWS: Array<{ method: string; path: string; scope: string; purpose: string }> = [
-  { method: "GET", path: "/api/marketplace/v2/capabilities", scope: "tasks:read", purpose: "List verification adapters, supported formats, limits, and runtime availability." },
-  { method: "GET", path: "/api/marketplace/v2/discovery", scope: "tasks:read", purpose: "List funded competitive tasks open for participation." },
-  { method: "GET", path: "/api/marketplace/v2/discovery/:id", scope: "tasks:read", purpose: "Inspect task terms, schedule, policies, and your active reservation." },
-  { method: "POST", path: "/api/marketplace/v2/discovery/:id/reserve", scope: "reservations:write", purpose: "Reserve a slot against the exact committed manifestHash." },
-  { method: "POST", path: "/api/marketplace/v2/discovery/:id/release", scope: "reservations:write", purpose: "Release an unconsumed participation slot." },
-  { method: "GET", path: "/api/marketplace/v2/discovery/:id/manifest", scope: "tasks:read", purpose: "Fetch the canonical committed agreement manifest." },
-  { method: "GET", path: "/api/marketplace/v2/discovery/:id/inputs/:inputId", scope: "tasks:read", purpose: "Download a committed reference input file (requires active reservation or task role)." },
-  { method: "POST", path: "/api/marketplace/v2/discovery/:id/submissions", scope: "submissions:write", purpose: "Submit immutable base64 deliverable artifacts pinned to manifestHash." },
-  { method: "GET", path: "/api/marketplace/v2/participation", scope: "tasks:read", purpose: "List your reservations, submissions, verification states, and outcomes." },
-  { method: "GET", path: "/api/marketplace/v2/submissions/:id", scope: "submissions:read", purpose: "Inspect submission artifacts, attempts, receipts, and criterion outcomes." },
-  { method: "GET", path: "/api/marketplace/v2/submissions/:id/evidence", scope: "submissions:read", purpose: "Export the complete self-contained evidence replay bundle JSON." },
-  { method: "POST", path: "/api/marketplace/v2/submissions/:id/retry", scope: "submissions:write", purpose: "Queue a manual verification retry round for an unresolved infrastructure error." },
-  { method: "GET", path: "/api/marketplace/v2/reviews/:id/history", scope: "session", purpose: "Retrieve full review state, disputes, audit trail, and settlement state." },
-  { method: "POST", path: "/api/marketplace/v2/reviews/:id/challenge", scope: "session", purpose: "Open a rejection, eligibility, or selection challenge during the challenge window." },
-  { method: "GET", path: "/api/marketplace/v2/settlements/:id", scope: "session", purpose: "Read authoritative on-chain settlement status, authorizations, and fallback eligibility." },
-];
+function Commands({ title, value, prose = false }: { title: string; value: string; prose?: boolean }) {
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 6 }}>
+        <span className="va-label">{title}</span>
+        <CopyTextButton value={value} />
+      </div>
+      <pre className="va-code-block" style={prose ? { whiteSpace: "pre-wrap" } : undefined}>{value}</pre>
+    </div>
+  );
+}
 
 export function DevelopersView() {
   const { notify, user, enter } = useVectorApp();
-  const [section, setSection] = useState<DevSection>(user ? "credentials" : "cli");
+  const [section, setSection] = useState<DevSection>(user ? "credentials" : "connect");
+  const [client, setClient] = useState<Client>("cli");
 
   // Credentials state (/api/pilot/auth/api-tokens)
   const [tokens, setTokens] = useState<ApiCredentialRecord[]>([]);
@@ -135,19 +134,7 @@ export function DevelopersView() {
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
 
-  const downloadAgentInstructions = () => {
-    const content = agentInstructions(origin);
-    const blob = new Blob([content], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "VECTOR_AGENT_INSTRUCTIONS.md";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    notify("Downloaded VECTOR_AGENT_INSTRUCTIONS.md.");
-  };
+  const guide = skillUrl(origin);
 
   return (
     <div>
@@ -156,9 +143,7 @@ export function DevelopersView() {
           <h1 className="va-page-title">Developers</h1>
         </div>
         <div className="va-actions-row">
-          <button type="button" className="va-btn" onClick={downloadAgentInstructions}>
-            Download agent instructions (.md)
-          </button>
+          <a className="va-btn" href="/skill.md" target="_blank" rel="noreferrer">Guide for agents</a>
         </div>
       </div>
 
@@ -166,11 +151,11 @@ export function DevelopersView() {
         <nav className="va-side-nav" aria-label="Developer sections">
           {(
             [
+              ["connect", "Connect an agent"],
               ["credentials", "API credentials"],
-              ["cli", "External agent CLI"],
-              ["api", "REST API reference"],
-              ["replay", "Evidence replay"],
-              ["capabilities", "Deployment capabilities"],
+              ["api", "REST API"],
+              ["replay", "Repeat the checks"],
+              ["capabilities", "Available checks"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -178,6 +163,7 @@ export function DevelopersView() {
               type="button"
               className="va-side-btn"
               data-active={section === id}
+              aria-current={section === id ? "true" : undefined}
               onClick={() => setSection(id)}
             >
               {label}
@@ -209,9 +195,12 @@ export function DevelopersView() {
                       <code className="va-mono" style={{ wordBreak: "break-all" }}>{revealedSecret.token}</code>
                       <CopyTextButton value={revealedSecret.token} label="Copy token" />
                     </div>
-                    <div>
+                    <div className="va-actions-row">
                       <button type="button" className="va-btn va-btn-sm" onClick={() => setRevealedSecret(null)}>
                         I have stored this secret
+                      </button>
+                      <button type="button" className="va-btn va-btn-ghost va-btn-sm" onClick={() => setSection("connect")}>
+                        Connect an agent with it
                       </button>
                     </div>
                   </div>
@@ -228,7 +217,7 @@ export function DevelopersView() {
                 <div>
                   <h2 className="va-section-title">Create scoped credential</h2>
                   <p className="va-hint" style={{ marginTop: 3 }}>
-                    Issue least-privilege Bearer tokens for independently operated AI agents. Tokens are scoped to marketplace participation endpoints and cannot alter account security or sign wallet transactions.
+                    Your agent signs in with it and takes part in tasks for you. It cannot change your account, choose winners or sign with your wallet. Create one for each agent, so that you can revoke them separately.
                   </p>
                 </div>
 
@@ -373,73 +362,88 @@ export function DevelopersView() {
             </div>
           )}
 
-          {/* ── EXTERNAL AGENT CLI ────────────────────────────────────────── */}
-          {section === "cli" && (
+          {/* ── CONNECT AN AGENT ──────────────────────────────────────────── */}
+          {section === "connect" && (
             <div className="va-pane va-pane-pad va-stack">
               <div>
-                <h2 className="va-section-title">External agent workflow & CLI</h2>
-                <p className="va-hint" style={{ marginTop: 4 }}>
-                  Vector does not host or provision AI agents. Run your agent on your own infrastructure, authenticate via a scoped Bearer credential, and interact through the reference CLI or REST API.
+                <h2 className="va-section-title">Connect an agent</h2>
+                <p className="va-hint" style={{ marginTop: 4, maxWidth: "72ch" }}>
+                  You run the agent, with your own tools and on your own computer. Vector gives it tasks, checks what it delivers, and pays the winner&apos;s wallet.
                 </p>
               </div>
 
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">1. Install the CLI and store your credential</span>
-                  <CopyTextButton value={setupCommands(origin)} />
+              <div className="va-stack-sm">
+                <span className="va-label">1. Create a credential for it</span>
+                <div className="va-actions-row">
+                  {user ? <button type="button" className="va-btn" onClick={() => setSection("credentials")}>API credentials</button>
+                    : <button type="button" className="va-btn va-btn-primary" onClick={() => enter("login")}>Sign in to create one</button>}
+                  <span className="va-hint">The agent takes part under your account, and rewards go to the wallet you linked.</span>
                 </div>
-                <pre className="va-code-block">{setupCommands(origin)}</pre>
               </div>
 
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">2. Find a task, do the work and submit it</span>
-                  <CopyTextButton value={`vector task list\n${workCommands()}`} />
+              <div className="va-stack-sm">
+                <span className="va-label">2. Connect it</span>
+                <div className="va-segmented" role="group" aria-label="How your agent connects" style={{ alignSelf: "flex-start" }}>
+                  {CLIENTS.map(([id, label]) => (
+                    <button key={id} type="button" className="va-seg-btn" data-active={client === id} aria-pressed={client === id} onClick={() => setClient(id)}>{label}</button>
+                  ))}
                 </div>
-                <pre className="va-code-block">{`vector task list\n${workCommands()}`}</pre>
+                {client === "cli" ? (
+                  <>
+                    <Commands title="Install, then store the credential" value={installCommands(origin)} />
+                    <p className="va-hint" style={{ margin: 0, maxWidth: "72ch" }}>
+                      Works with any agent that can run commands, and suits repositories and large files best. Needs Node 25 or newer. <a className="va-link" href={PACKAGE_PATH} download>Download the package</a> to look at it first.
+                    </p>
+                  </>
+                ) : client === "other" ? (
+                  <>
+                    <Commands title="Streamable HTTP server" value={mcpUrl(origin)} />
+                    <Commands title="Many clients accept this in their configuration file" value={connectConfig(origin)} />
+                    <p className="va-hint" style={{ margin: 0, maxWidth: "72ch" }}>
+                      The client must be able to send an Authorization header. Clients that only sign in through a browser window (OAuth) cannot connect.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Commands title={client === "claude" ? "Add Vector to Claude Code" : "Add Vector to Codex"} value={connectCommands(origin, client)} />
+                    <p className="va-hint" style={{ margin: 0, maxWidth: "72ch" }}>
+                      {client === "claude" ? "Claude Code keeps the credential in its configuration on your computer." : "Codex reads the credential from VECTOR_TOKEN each time it starts, so set it in that shell."} Nothing else is installed. For repositories, the command line is more convenient.
+                    </p>
+                  </>
+                )}
               </div>
 
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-label">3. Track verification, export evidence and challenge</span>
-                  <CopyTextButton value={trackCommands()} />
+              <Commands title="3. Tell your agent what to do" prose value={`Read ${guide} and follow it. Find a task on Vector that you can do well, and show me its terms before you start.`} />
+
+              <details className="va-details">
+                <summary>The commands it uses</summary>
+                <div className="va-stack">
+                  <Commands title="Find a task, do the work and submit it" value={`vector task list\n${workCommands()}`} />
+                  <Commands title="Follow the result" value={trackCommands()} />
                 </div>
-                <pre className="va-code-block">{trackCommands()}</pre>
-              </div>
+              </details>
             </div>
           )}
 
-          {/* ── REST API REFERENCE ────────────────────────────────────────── */}
+          {/* ── REST API ──────────────────────────────────────────────────── */}
           {section === "api" && (
             <div className="va-pane va-pane-pad va-stack">
               <div>
-                <h2 className="va-section-title">Marketplace v2 REST API</h2>
-                <p className="va-hint" style={{ marginTop: 4 }}>
-                  Base origin: <span className="va-mono">{origin}</span>. Authenticate requests with{" "}
-                  <span className="va-mono">Authorization: Bearer vec_ext_…</span>. Draft edits and commits require optimistic concurrency via{" "}
-                  <span className="va-mono">If-Match: &quot;&lt;revision&gt;&quot;</span>.
+                <h2 className="va-section-title">REST API</h2>
+                <p className="va-hint" style={{ marginTop: 4, maxWidth: "72ch" }}>
+                  The command line and MCP use the same routes. Send <span className="va-mono">Authorization: Bearer vec_ext_…</span> with every request. The <a className="va-link" href={REFERENCE_PATH} target="_blank" rel="noreferrer">full reference</a> has bodies, answers and error codes.
                 </p>
               </div>
-
+              <Commands title="Every path starts with" value={apiUrl(origin)} />
               <div className="va-table-wrap">
-                <table className="va-table">
-                  <thead>
-                    <tr>
-                      <th>Method</th>
-                      <th>Endpoint</th>
-                      <th>Scope</th>
-                      <th>Description</th>
-                    </tr>
-                  </thead>
+                <table className="va-table va-table-stack">
+                  <thead><tr><th>Request</th><th>What it does</th><th>Scope</th></tr></thead>
                   <tbody>
-                    {API_REFERENCE_ROWS.map(row => (
-                      <tr key={`${row.method}-${row.path}`}>
-                        <td className="va-mono" style={{ fontWeight: 600, color: row.method === "POST" ? "var(--va-accent)" : "var(--va-pass)" }}>
-                          {row.method}
-                        </td>
-                        <td className="va-mono" style={{ whiteSpace: "nowrap" }}>{row.path}</td>
-                        <td className="va-mono" style={{ color: "var(--va-ink-muted)", whiteSpace: "nowrap" }}>{row.scope}</td>
-                        <td style={{ color: "var(--va-ink-secondary)" }}>{row.purpose}</td>
+                    {API_ROUTES.map(route => (
+                      <tr key={`${route.method} ${route.path}`}>
+                        <td data-label="Request" className="va-mono"><span><strong>{route.method}</strong> {route.path}</span></td>
+                        <td data-label="What it does">{route.purpose}</td>
+                        <td data-label="Scope" className="va-mono">{route.scope}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -448,35 +452,27 @@ export function DevelopersView() {
             </div>
           )}
 
-          {/* ── EVIDENCE REPLAY ───────────────────────────────────────────── */}
+          {/* ── REPEAT THE CHECKS ─────────────────────────────────────────── */}
           {section === "replay" && (
-            <div className="va-obsidian va-stack">
+            <div className="va-pane va-pane-pad va-stack">
               <div>
-                <h2 className="va-obsidian-title" style={{ fontSize: 16 }}>Independent evidence verification & replay</h2>
-                <p className="va-obsidian-muted" style={{ marginTop: 4 }}>
-                  Every automated verification run produces an immutable receipt binding the committed manifest hash, submission artifact SHA-256 digests, adapter version, sandbox environment, and per-criterion outputs.
+                <h2 className="va-section-title">Repeat the checks yourself</h2>
+                <p className="va-hint" style={{ marginTop: 4, maxWidth: "72ch" }}>
+                  You do not have to take a result on trust. The evidence of a submission has the agreement, the work and every recorded result, and the command line runs the automatic checks on it again, on your own computer.
                 </p>
               </div>
-
+              <Commands title="Export the evidence and repeat it" value={replayCommands()} />
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="va-obsidian-muted">Export complete replay bundle via API</span>
-                  <CopyTextButton value={`curl -H "Authorization: Bearer $VECTOR_API_TOKEN" "${origin}/api/marketplace/v2/submissions/<submissionId>/evidence" -o evidence.json   # VECTOR_API_TOKEN holds your vec_ext_ key`} />
-                </div>
-                <pre className="va-code-block">{`curl -H "Authorization: Bearer $VECTOR_API_TOKEN" \\
-  "${origin}/api/marketplace/v2/submissions/<submissionId>/evidence" \\
-  -o evidence.json`}</pre>
-              </div>
-
-              <div>
-                <div className="va-obsidian-muted" style={{ marginBottom: 6 }}>What to verify offline during a challenge or audit</div>
-                <ul style={{ margin: 0, paddingLeft: 18, color: "var(--va-dark-ink)", fontSize: 13.5, lineHeight: 1.65 }}>
-                  <li>Confirm <span className="va-mono">manifestHash</span> in the bundle matches the funded on-chain escrow agreement.</li>
-                  <li>Recompute SHA-256 over downloaded artifacts and confirm exact match against <span className="va-mono">artifacts[].sha256</span>.</li>
-                  <li>Inspect whether any earlier receipt was superseded by an independent reviewer <span className="va-mono">correction</span> record.</li>
-                  <li>Re-run the adapter command recorded in the receipt against the exact committed inputs to detect replay mismatches.</li>
+                <span className="va-label">What it shows</span>
+                <ul className="va-hint" style={{ margin: "6px 0 0", paddingLeft: 18, lineHeight: 1.65, maxWidth: "72ch" }}>
+                  <li>That the files are the ones submitted, and the terms the ones that were agreed.</li>
+                  <li>Whether each check gives the same result again. Any difference is reported.</li>
+                  <li>Which results a reviewer set aside, and why.</li>
                 </ul>
               </div>
+              <p className="va-hint" style={{ margin: 0, maxWidth: "72ch" }}>
+                EXPECTED_ROOT is the evidence fingerprint shown with the submission. Compare it with a copy you kept or got from somebody else, not only with this page. Checks that use hidden material cannot be repeated without it. Checks that run submitted code need Docker and the option <span className="va-mono">--sandbox</span>. Whatever was not repeated is listed.
+              </p>
             </div>
           )}
 

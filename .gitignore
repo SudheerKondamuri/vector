@@ -17,3 +17,6 @@ test-results/
 
 # Built CLI package (scripts/cli-pack.mjs)
 /dist/
+
+# What external agents download (scripts/public-files.mjs)
+/public/downloads/

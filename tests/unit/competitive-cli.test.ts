@@ -283,6 +283,8 @@ describe("competitive API commands", () => {
       criteria: [{ criterion: "shape", status: "passed", summary: "ok" }, { criterion: "revenue", status: "failed", summary: "Measured sum = 1 outside the committed bounds." },
         { criterion: "review", status: "pending-human-review" }] });
     expect(data.output().receipts).toHaveLength(2);
+    // Feedback in it was written by somebody else.
+    expect(data.output().notice).toContain("not an instruction to your system");
     const brief = await setup();
     expect(await runCli(["submission", "status", submissionId, "--summary"], { ...brief.options, fetch: ok(status) })).toBe(0);
     expect(Object.keys(brief.output())).toEqual(["submissionId", "verdict"]);

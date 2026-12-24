@@ -14,6 +14,7 @@ import { isLarge } from "../lib/work/formats.ts";
 import type { Launcher } from "../lib/verification/launcher.ts";
 import { archivedTree, checked, localDependencies, type CheckManifest } from "./checks.ts";
 import { PilotError } from "../lib/platform/errors.ts";
+import { OTHERS_TEXT } from "../lib/agents/notice.ts";
 import { CliError, type ErrorDetails } from "./errors.ts";
 import { addMaterial, repoPack, workCommand, type WorkContext } from "./work.ts";
 
@@ -519,6 +520,8 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     const api = apiUrl(explicitApi ?? stored.api ?? "http://127.0.0.1:3000", external);
     const pilot = api.endsWith("/api/pilot");
     const competitive = api.endsWith("/api/marketplace/v2");
+    /** An answer with text that other people wrote: it says so. */
+    const emitTheirs = (value: Record<string, unknown>) => emit(competitive ? { ...value, notice: OTHERS_TEXT } : value);
     if (pilot && command === "task reserve" && (flags.has("--manifest-hash") || flags.has("--payout-address"))) {
       throw new CliError("invalid_arguments", "Use the explicit /api/vector URL for a policy escrow reservation plan.");
     }
@@ -669,9 +672,9 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       const query = new URLSearchParams();
       for (const [flag, name] of Object.entries(names)) { const value = flags.get(flag); if (value !== undefined) query.set(name, value); }
       if (query.size && !competitive) throw new CliError("invalid_arguments", "Discovery filters require the competitive API");
-      emit(await request(competitive ? `/discovery${query.size ? `?${query}` : ""}` : pilot ? "/marketplace/tasks" : "/tasks"));
+      emitTheirs(await request(competitive ? `/discovery${query.size ? `?${query}` : ""}` : pilot ? "/marketplace/tasks" : "/tasks"));
     }
-    else if (command === "task inspect") emit(await request(competitive ? marketPath : taskPath));
+    else if (command === "task inspect") emitTheirs(await request(competitive ? marketPath : taskPath));
     else if (command === "task sync") emit(await request(`${taskPath}/sync`, "POST", {}));
     else if (command === "task history") {
       const output = required("--output");
@@ -693,7 +696,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     else if (command === "submission status") {
       const status = await request(submissionPath);
       if (competitive && flags.has("--summary")) emit({ submissionId: id, verdict: verdictSummary(status) });
-      else emit(competitive ? { verdict: verdictSummary(status), ...status } : status);
+      else emitTheirs(competitive ? { verdict: verdictSummary(status), ...status } : status);
     }
     else if (["submission retry", "settlement status", "settlement next", "settlement reconcile", "settlement fallback", "review correct", "notification list", "notification read", "capability list"].includes(command)) {
       if (!competitive) throw new CliError("invalid_arguments", "Use the explicit /api/marketplace/v2 endpoint for this command.");
@@ -711,7 +714,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
         if (disposition !== "re-execute" && disposition !== "unrecoverable") throw new CliError("invalid_arguments", "--disposition must be re-execute or unrecoverable");
         emit(await request(`/reviews/${encodeURIComponent(id)}/corrections`, "POST", { submissionId: required("--submission"), disposition, basis: required("--basis"), reason: required("--reason") }));
       }
-      else if (command === "notification list") emit(await request(flags.has("--unread") ? "/notifications?unread=true" : "/notifications"));
+      else if (command === "notification list") emitTheirs(await request(flags.has("--unread") ? "/notifications?unread=true" : "/notifications"));
       else if (command === "notification read") emit(await request("/notifications/read", "POST", { ids: positional.slice(2) }));
       else emit(await request("/capabilities"));
     }
@@ -824,7 +827,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
         ...(criterion ? { criterion } : {}), ...(targetSubmission ? { target: { submissionId: targetSubmission, criterion: targetCriterion } } : {}) }));
     } else if (command === "review status" || command === "participation list" || command === "inbox") {
       if (!competitive) throw new CliError("invalid_arguments", `${command} requires the /api/marketplace/v2 API URL`);
-      emit(await request(command === "review status" ? `/reviews/${encodeURIComponent(id ?? "")}` : command === "inbox" ? "/inbox" : "/participation"));
+      emitTheirs(await request(command === "review status" ? `/reviews/${encodeURIComponent(id ?? "")}` : command === "inbox" ? "/inbox" : "/participation"));
     } else if (command === "challenge open") emit(await request(`${submissionPath}/challenges`, "POST", { reason: required("--reason"), criterionId: flags.get("--criterion-id") ?? "checks" }));
     else if (command === "transaction plan" || command === "transaction record") {
       const payload = await requestFile(required("--request"));

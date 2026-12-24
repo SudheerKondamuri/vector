@@ -303,6 +303,10 @@ describe.skipIf(!testDatabaseUrl)("the inbox", () => {
     expect((await get(sponsor.credential)).body).toEqual({ items: [], incomplete: false });
     const { status, body } = await get(primary.credential);
     expect([status, body.items]).toEqual([200, []]);
+    // What it says about results and payments needs the permission that reviews and settlements need.
+    const narrow = person("in-narrow");
+    await seedPeople([narrow], ["tasks:read", "reservations:write", "submissions:write"]);
+    expect(await get(narrow.credential)).toMatchObject({ status: 403 });
     const { items } = await inbox(sponsor.session, true);
     const order = items.map(item => `${item.expected ? 0 : 1}${item.due ?? "~"}`);
     expect(order).toEqual([...order].sort());

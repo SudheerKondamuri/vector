@@ -21,13 +21,13 @@ if (missing.length) throw new Error(`The competitive coverage gate needs ${missi
 
 export default defineConfig({
   test: {
-    include: ["tests/unit/competitive-*.test.ts", "tests/unit/work-*.test.ts", "tests/unit/repository-checks.test.ts", "tests/unit/setup-check.test.ts", "tests/unit/sandbox-service.test.ts", "tests/unit/verification*.test.ts", "tests/unit/auth-throttle.test.ts"],
+    include: ["tests/unit/competitive-*.test.ts", "tests/unit/work-*.test.ts", "tests/unit/mcp-*.test.ts", "tests/unit/repository-checks.test.ts", "tests/unit/setup-check.test.ts", "tests/unit/sandbox-service.test.ts", "tests/unit/verification*.test.ts", "tests/unit/auth-throttle.test.ts"],
     // As in vitest.config.ts: databases, archives and sandboxes next to each other, measured, on a busy machine.
     testTimeout: 30_000,
     coverage: {
       provider: "v8",
       reporter: ["text", "json"],
-      include: ["lib/competitive/**/*.ts", "lib/verification/**/*.ts", "lib/platform/**/*.ts", "lib/work/**/*.ts", "lib/storage/**/*.ts"],
+      include: ["lib/agents/**/*.ts", "lib/competitive/**/*.ts", "lib/verification/**/*.ts", "lib/platform/**/*.ts", "lib/work/**/*.ts", "lib/storage/**/*.ts"],
       thresholds: {
         lines: 95, functions: 91, branches: 84, statements: 88,
         "lib/competitive/marketplace.ts": { lines: 99, functions: 100, branches: 95, statements: 98 },

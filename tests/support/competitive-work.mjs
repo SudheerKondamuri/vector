@@ -204,7 +204,18 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
     await visitor.setViewportSize({ width: 1440, height: 1000 });
     await visitor.getByRole("link", { name: "Developers", exact: true }).first().click();
     await visitor.getByRole("heading", { name: "Developers", exact: true }).waitFor();
-    await shot(visitor, "visitor-developers");
+    for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
+      await visitor.setViewportSize({ width, height });
+      await shot(visitor, `visitor-developers-${width}`);
+    }
+    await visitor.setViewportSize({ width: 1440, height: 1000 });
+    await visitor.getByRole("button", { name: "Codex", exact: true }).click();
+    await visitor.getByText("codex mcp add vector", { exact: false }).waitFor();
+    await visitor.getByRole("button", { name: "REST API", exact: true }).click();
+    await visitor.getByRole("cell", { name: "GET /inbox" }).waitFor();
+    await shot(visitor, "visitor-developers-api");
+    await visitor.getByRole("button", { name: "Repeat the checks" }).click();
+    await shot(visitor, "visitor-developers-replay");
     await visitor.goBack();
     await visitor.getByRole("button", { name: "Sign in to take part" }).click();
     await visitor.getByRole("button", { name: "Keep reading without an account" }).waitFor();

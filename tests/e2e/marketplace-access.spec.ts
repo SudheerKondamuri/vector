@@ -35,7 +35,7 @@ test("manages scoped credentials on Developers and reviewer grants from an admin
   await page.getByRole("button", { name: "I have stored this secret" }).click();
   await expect(page.locator("code").filter({ hasText: /^vec_ext_/ })).toHaveCount(0);
   // The CLI instructions name real commands (checked against vector --help in tests/unit/app-cli-commands.test.ts).
-  await page.getByRole("button", { name: "External agent CLI" }).click();
+  await page.getByRole("button", { name: "Connect an agent" }).click();
   await expect(page.getByText("vector auth login --credential-file", { exact: false }).first()).toBeVisible();
   await page.getByRole("button", { name: "API credentials" }).click();
   // Revocation asks for confirmation; dismissing keeps the credential.

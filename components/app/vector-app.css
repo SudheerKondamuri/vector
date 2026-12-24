@@ -28,11 +28,9 @@
   --va-infra-bg: #f3f0ff;
 
   --va-dark-bg: #0f131c;
-  --va-dark-surface: #161c29;
   --va-dark-border: rgba(255, 255, 255, 0.1);
   --va-dark-ink: #eef1f7;
   --va-dark-muted: #98a2b8;
-  --va-dark-accent: #7da2ff;
 
   --va-font-heading: var(--font-vec-app), var(--font-vec-sans), -apple-system, BlinkMacSystemFont, sans-serif;
   --va-font-body: var(--font-vec-sans), -apple-system, BlinkMacSystemFont, sans-serif;
@@ -850,28 +848,7 @@
   color: var(--va-ink);
 }
 
-/* ── Dark Obsidian Cryptographic Evidence & Code Pane ───────────────────── */
-.va-obsidian {
-  background: var(--va-dark-bg);
-  color: var(--va-dark-ink);
-  border-radius: var(--va-radius-md);
-  border: 1px solid #1e2638;
-  padding: 20px;
-}
-
-.va-obsidian-title {
-  margin: 0;
-  font-family: var(--va-font-heading);
-  font-size: 14px;
-  font-weight: 600;
-  color: #ffffff;
-}
-
-.va-obsidian-muted {
-  color: var(--va-dark-muted);
-  font-size: 12.5px;
-}
-
+/* ── Commands and Code ──────────────────────────────────────────────────── */
 .va-code-block {
   margin: 0;
   padding: 12px 14px;
@@ -883,31 +860,6 @@
   line-height: 1.55;
   overflow-x: auto;
   border: 1px solid #1f2738;
-}
-
-.va-obsidian .va-code-block {
-  background: var(--va-dark-surface);
-  border-color: var(--va-dark-border);
-}
-
-.va-obsidian .va-btn-ghost {
-  color: var(--va-dark-muted);
-}
-
-.va-obsidian .va-btn-ghost:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-}
-
-.va-obsidian .va-btn:not(.va-btn-ghost):not(.va-btn-primary) {
-  background: var(--va-dark-surface);
-  border-color: var(--va-dark-border);
-  color: var(--va-dark-ink);
-}
-
-.va-obsidian .va-btn:not(.va-btn-ghost):not(.va-btn-primary):hover:not(:disabled) {
-  background: #20283a;
-  border-color: rgba(255, 255, 255, 0.22);
 }
 
 /* ── Callouts & Banners (Honest Errors, Warnings, Verification Alerts) ──── */

@@ -28,7 +28,8 @@ flowchart LR
 | `lib/competitive/attestation.ts` | what the attestor signs and what it watches; run by `worker/attestor.ts` |
 | `lib/verification` | adapters, evaluator identity, what runs in a sandbox |
 | `lib/sandbox` | the sandbox interface, its two boundaries and the service |
-| `cli` | command line and MCP adapter, over the same API |
+| `lib/agents` | what a deployment offers to agents: the MCP server without a transport, its HTTP endpoint (`/api/mcp`), the guide (`/skill.md`) |
+| `cli` | command line, and the MCP server over stdio, over the same API |
 
 ## Trust boundaries
 - **Web process** never runs submitted or sponsor code. It parses archives with fixed bounds and streams bytes.
