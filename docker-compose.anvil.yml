@@ -19,6 +19,7 @@ services:
     restart: unless-stopped
     environment:
       ANVIL_MNEMONIC: ${ANVIL_MNEMONIC:?set ANVIL_MNEMONIC (a private, newly generated mnemonic; see the runbook)}
+      VECTOR_ATTESTOR_ADDRESS: ${VECTOR_ATTESTOR_ADDRESS:-}   # gets test ETH for gas
     volumes: [vector-anvil:/data]
     stop_grace_period: 30s
     healthcheck:   # ready once Anvil answers and the contracts are deployed
@@ -47,6 +48,7 @@ services:
     entrypoint: ["node", "scripts/anvil-chain.mjs"]
     environment:
       ANVIL_MNEMONIC: ${ANVIL_MNEMONIC}
+      VECTOR_ATTESTOR_ADDRESS: ${VECTOR_ATTESTOR_ADDRESS:-}
       VECTOR_COMPETITIVE_RPC_URL: http://anvil:8545
     depends_on:
       anvil: { condition: service_healthy }
@@ -58,6 +60,11 @@ services:
       anvil: { condition: service_healthy }
 
   worker:
+    environment: *chain-env
+    depends_on:
+      anvil: { condition: service_healthy }
+
+  attestor:
     environment: *chain-env
     depends_on:
       anvil: { condition: service_healthy }

@@ -23,7 +23,7 @@ const DAY = 24 * HOUR;
 
 export async function verifyPolicies(context) {
   const [sponsor, primary, backup, a, b, c] = context.accounts;
-  const { request, cli, send, advance, balance, fundedTask, enter, verified } = harness(context);
+  const { request, cli, send, advance, balance, fundedTask, enter, verified, outcome } = harness(context);
   const json = [{ name: "answer.json", format: "json" }];
   const schema = { id: "shape", method: "json-schema@1", deliverable: "answer.json", description: "A non-empty array.", config: { schema: { type: "array", minItems: 1 } } };
   const terms = (title, extra = {}) => ({ title, objective: "Return a JSON array.", scope: "One file.", capacity: 3, selection: { method: "first-valid" },
@@ -34,7 +34,7 @@ export async function verifyPolicies(context) {
     const { task, accept } = await fundedTask(terms("Limited re-entry", { participation: { maxReservationsPerAccount: 2 } }));
     const { task: offer } = await request(`/discovery/${task.id}`, a);
     assert.equal(offer.policies.participation.maxReservationsPerAccount, 2);
-    assert.match(offer.policies.fallback.summary, /anyone may return the full reward to the sponsor/);
+    assert.match(offer.policies.fallback.summary, /anyone can return the full reward to the sponsor/i);
     await request(`/discovery/${task.id}/reserve`, a, accept);
     await request(`/discovery/${task.id}/release`, a, {});
     // The second reservation uses the same account's browser session instead of its API credential.
@@ -59,8 +59,9 @@ export async function verifyPolicies(context) {
     await verified(second, b);
     const corrections = `/reviews/${task.id}/corrections`;
     const correction = { submissionId: first.id, disposition: "re-execute", basis: "infrastructure-defect", reason: "Demonstration: re-run on the same bytes to confirm the receipt." };
-    await request(corrections, primary, correction, 403); // not before the reviewer's window
-    await advance(end + 2 * HOUR + 1);
+    await request(corrections, primary, correction, 403); // not while submissions are open
+    // The primary reviewer can correct evidence from the start of the challenge window, before the rules decide the outcome.
+    await advance(end + HOUR + 1);
     await request(corrections, sponsor, correction, 403);
     await request(corrections, primary, { ...correction, outcome: "passed" }, 400); // a correction cannot carry a result
     assert.equal((await request(corrections, primary, correction)).correction.effect, "re-execution-queued");
@@ -76,7 +77,8 @@ export async function verifyPolicies(context) {
     assert.equal(unresolved.verification.unrecoverable, true);
     assert.equal(unresolved.verification.currentEvidence, null);
     assert.equal((await request(`/submissions/${second.id}/retry`, b, { reason: "Please retry the verification again." }, 409)).code, "verification-unrecoverable");
-    const { resolution } = await request(`/reviews/${task.id}/finalize`, primary, { reason: "First valid entry after its re-executed verification." });
+    await advance(end + 2 * HOUR + 1);
+    const { resolution } = await outcome(task);
     assert.equal(resolution.winner, first.id);
     const endpoint = `/settlements/${task.id}`;
     const { typedData } = await request(`${endpoint}/plan`, primary, {});
@@ -97,15 +99,15 @@ export async function verifyPolicies(context) {
     process.stdout.write("Policies P2-7 and U-2 verified: re-execution with the original receipt kept, unrecoverable verification left unresolved, reviewer signature recorded and executed by the winner.\n");
   }
 
-  // U-1 (policy set @3, escrow generation 3): nobody executes. The objective-lane authorization stays live through the
-  // 72-hour recovery period; after the terminal deadline it is refused on chain and only the timeout refund remains.
+  // U-1: a reviewer signs, but nobody sends it, and nobody runs the attestor. The authorization stays live for five days after the
+  // challenge window. After that it is refused on chain, and only the timeout refund remains.
   {
     const { task, accept, end } = await fundedTask(terms("Reviewer nonresponse"));
     const entry = await enter(task, accept, a, [["answer.json", "[3]"]]);
     await verified(entry, a);
     const challengeEnd = end + 2 * HOUR;
     await advance(challengeEnd + 1);
-    await request(`/reviews/${task.id}/finalize`, primary, { reason: "Valid entry; the reviewer signs but nobody executes." });
+    await outcome(task);
     const endpoint = `/settlements/${task.id}`;
     const { typedData } = await request(`${endpoint}/plan`, primary, {});
     const { transaction: stale } = await request(`${endpoint}/plan`, primary, { signature: await primary.key.signTypedData(typedData) });

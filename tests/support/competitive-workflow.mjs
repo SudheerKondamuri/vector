@@ -9,7 +9,7 @@ import pg from "pg";
 
 const run = promisify(execFile);
 
-export async function verifyMarketplace({ origin, secondary, accounts, chain, scratch, database }) {
+export async function verifyMarketplace({ origin, secondary, accounts, chain, scratch, database, pass }) {
   const [sponsor, primary, backup, a, b, c] = accounts;
   const prefix = "/api/marketplace/v2";
   const options = (account, body, method = "POST") => ({ method: body === undefined ? "GET" : method, headers: {
@@ -165,11 +165,13 @@ export async function verifyMarketplace({ origin, secondary, accounts, chain, sc
   await request(`${review}/finalize`, primary, { reason: "All disputes were handled and eligibility recalculated." }, 409);
   await request(`${review}/rule`, backup, { disputeId, outcome: "upheld", reason: "Review confirms all three observations meet the criteria." }, 403);
   await request(`${review}/rule`, primary, { disputeId, outcome: "upheld", reason: "Review confirms all three observations meet the criteria." });
-  const { resolution, resolutionHash } = await request(`${review}/finalize`, primary, { reason: "The first entry now satisfies every criterion and has the highest measured count." });
+  // Nothing is left to decide, so the worker records the outcome that follows from the ruling and the rule of the agreement.
+  await pass();
+  const { resolution, resolutionHash } = await request(review, primary);
   assert.equal(resolution.winner, first.id);
   assert.equal(resolution.artifactHash, first.bundleHash);
   assert.equal((await request(review, a.external)).disputes[0].outcome, "upheld");
-  await request(`${review}/finalize`, primary, { reason: "This second finalization must be rejected by the server." }, 409);
+  await request(`${review}/finalize`, primary, { reason: "This finalization must be rejected, because the outcome is recorded." }, 409);
   process.stdout.write("M5 verified: challenge deadline, private evidence, independent adjudication, restored eligibility and recomputed measured winner.\n");
 
   const { erc20Abi } = await import("viem");
@@ -225,7 +227,8 @@ export async function verifyMarketplace({ origin, secondary, accounts, chain, sc
   await request(`/tasks/${refundTask.id}/assessments`, sponsor, { submissionId: report.id, criterion: "clarity", outcome: "failed",
     reason: "This unrelated Markdown report does not address the agreed topic." });
   await advance(secondEnd + 7201 + 86400);
-  const refunded = await request(`/reviews/${refundTask.id}/finalize`, backup, { reason: "The only report failed the frozen clarity criterion and its challenge window expired." });
+  await pass();
+  const refunded = await request(`/reviews/${refundTask.id}`, backup);
   assert.equal(refunded.resolution.decision, "refund");
   const sponsorBalance = await balance(sponsor.key.address);
   await settle(refundTask.id, backup, 2);

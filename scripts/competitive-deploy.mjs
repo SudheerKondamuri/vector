@@ -18,15 +18,15 @@ import { createPublicClient, createWalletClient, encodeDeployData, formatEther, 
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia, foundry } from "viem/chains";
 import { estimateL1Fee } from "viem/op-stack";
-import { competitionAbi, profileSetting } from "../lib/competitive/funding.ts";
+import { competitionAbiV4, profileSetting } from "../lib/competitive/funding.ts";
 import { confirmationDepth, SETTLEMENT_PROFILES } from "../lib/competitive/policies.ts";
 import { configurationReport } from "../lib/competitive/config.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SOURCE = "src/VectorCompetitionEscrow.sol";
 const ARTIFACT = "contracts/out/VectorCompetitionEscrow.sol/VectorCompetitionEscrow.json";
-const CONTRACT_VERSION = "vector-competition-escrow/3";
-const PROFILE_VERSION = 3;
+const CONTRACT_VERSION = "vector-competition-escrow/4";
+const PROFILE_VERSION = 4;
 /** Circle's USDC on Base Sepolia (https://developers.circle.com/stablecoins/usdc-contract-addresses). */
 const BASE_SEPOLIA_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
 const ALLOWED_CHAINS = new Set([31337, 84532]);
@@ -47,6 +47,8 @@ const HELP = `Usage:
 
   --rpc URL           JSON-RPC endpoint (or VECTOR_DEPLOY_RPC_URL). https, or http on loopback. Chain 31337 needs loopback.
   --token ADDRESS     ERC-20 the escrow holds. Required to deploy. Base Sepolia USDC (Circle): ${BASE_SEPOLIA_USDC}
+  --attestor ADDRESS  Named in the printed settings. New agreements then name it as the account that signs settled outcomes.
+                      Create its key with: node worker/attestor.ts --new-key FILE. Without one, every task needs two reviewers.
   --confirmations N   Blocks to wait after the deployment transaction (default: the settlement profile's depth).
   --dry-run           Preflight and print the unsigned deployment transaction. Sends nothing and needs no key.
   --check ADDRESS     Verify an existing deployment only. Sends nothing and needs no key.
@@ -56,8 +58,8 @@ The deployer key is read only from the environment variable VECTOR_DEPLOYER_PRIV
 Only chains 31337 (local Anvil) and 84532 (Base Sepolia testnet) are accepted.`;
 
 function parseArgs(argv) {
-  const options = { rpc: process.env.VECTOR_DEPLOY_RPC_URL, token: undefined, confirmations: undefined, dryRun: false, check: undefined, yes: false };
-  const valued = { "--rpc": "rpc", "--token": "token", "--confirmations": "confirmations", "--check": "check" };
+  const options = { rpc: process.env.VECTOR_DEPLOY_RPC_URL, token: undefined, attestor: undefined, confirmations: undefined, dryRun: false, check: undefined, yes: false };
+  const valued = { "--rpc": "rpc", "--token": "token", "--confirmations": "confirmations", "--check": "check", "--attestor": "attestor" };
   for (let index = 0; index < argv.length; index++) {
     const raw = argv[index];
     // Never echo an argument that might be a secret: a bare 32-byte hex value (or --flag=value) is refused unseen.
@@ -82,7 +84,7 @@ function parseArgs(argv) {
   if (!options.rpc) throw usage("Provide --rpc URL or set VECTOR_DEPLOY_RPC_URL.");
   if (options.dryRun && options.check) throw usage("Use either --dry-run or --check, not both.");
   if (!options.check && !options.token) throw usage("Provide --token ADDRESS (the ERC-20 the escrow will hold).");
-  for (const name of ["token", "check"]) {
+  for (const name of ["token", "check", "attestor"]) {
     if (options[name] !== undefined) {
       if (!isAddress(options[name], { strict: false }) || /^0x0{40}$/i.test(options[name])) throw usage(`--${name} must be a non-zero 0x address.`);
       options[name] = getAddress(options[name]);
@@ -179,8 +181,8 @@ async function verifyDeployment(client, artifact, address, token) {
   const code = await client.getCode({ address });
   if (!code || code === "0x") throw new Failure(`No contract code at ${address}.`);
   const [version, asset] = await Promise.all([
-    client.readContract({ address, abi: competitionAbi, functionName: "VERSION" }),
-    client.readContract({ address, abi: competitionAbi, functionName: "token" }),
+    client.readContract({ address, abi: competitionAbiV4, functionName: "VERSION" }),
+    client.readContract({ address, abi: competitionAbiV4, functionName: "token" }),
   ]).catch(() => { throw new Failure(`${address} does not answer VERSION() and token(); it is not a VectorCompetitionEscrow.`); });
   const checks = [
     ["code present", true],
@@ -198,8 +200,8 @@ async function verifyDeployment(client, artifact, address, token) {
 const CHAIN_SETTINGS = ["VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", "VECTOR_COMPETITIVE_RPC_URL", "VECTOR_COMPETITIVE_TOKEN_DISPLAY", "VECTOR_COMPETITIVE_CONFIRMATIONS"];
 
 /** Prints the settings for the deployment and validates them with the app's own report. Returns false on chain-setting problems. */
-function printSettings(profile, contract, token, display, decimals, rpcHref) {
-  const setting = profileSetting(profile, contract, token);
+function printSettings(profile, contract, token, display, decimals, rpcHref, attestor) {
+  const setting = profileSetting(profile, contract, token, attestor);
   const tokenDisplay = JSON.stringify({ symbol: display, decimals });
   say("\nSet these in the app and worker environment (private file, never committed):");
   say(`VECTOR_COMPETITIVE_SETTLEMENT_PROFILE=${setting}`);
@@ -259,7 +261,7 @@ async function main() {
     const { decimals, display } = await inspectToken(client, token, chainId);
     const block = await client.getBlockNumber();
     say(`Checked at block ${block}.`);
-    return printSettings(profile, options.check, token, display, decimals, rpc.href) ? 0 : 1;
+    return printSettings(profile, options.check, token, display, decimals, rpc.href, options.attestor) ? 0 : 1;
   }
 
   const { decimals, display } = await inspectToken(client, options.token, chainId);
@@ -320,7 +322,7 @@ async function main() {
   if (chainId === 84532 && !rpc.local) say(`  explorer:     https://sepolia.basescan.org/address/${address}`);
   say("\nOn-chain verification:");
   await verifyDeployment(client, artifact, address, options.token);
-  return printSettings(profile, address, options.token, display, decimals, rpc.href) ? 0 : 1;
+  return printSettings(profile, address, options.token, display, decimals, rpc.href, options.attestor) ? 0 : 1;
 }
 
 try {

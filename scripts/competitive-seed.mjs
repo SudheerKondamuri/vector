@@ -6,9 +6,10 @@
  *   node scripts/competitive-seed.mjs ACCESS_JSON              Links wallets, funds the demo tasks and issues
  *                                                               operator credentials for operator-a and operator-b.
  *   node scripts/competitive-seed.mjs ACCESS_JSON --settle ID  Moves the disposable chain past the task's review and
- *                                                               challenge windows, finalizes it as the primary reviewer,
- *                                                               signs the settlement authorization (U-2) and executes it
- *                                                               from the winner's wallet (the sponsor's for a refund).
+ *                                                               challenge windows, signs the outcome as the primary reviewer
+ *                                                               and sends it from the winner's wallet (the sponsor's for a refund).
+ *   node scripts/competitive-seed.mjs ACCESS_JSON --stand ID   Nobody reviews: the attestor announces the outcome, and
+ *                                                               the winner sends the payment 48 hours later (chain time).
  *   node scripts/competitive-seed.mjs ACCESS_JSON --timeout ID Moves the disposable chain past the authorization and recovery periods
  *                                                               without settling, so the authorization-timeout refund (U-1)
  *                                                               can be tried in the workspace or with the CLI.
@@ -18,13 +19,14 @@
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { createPublicClient, createWalletClient, http } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 
 const [accessPath, flag, settleId] = process.argv.slice(2);
-if (!accessPath || (flag && (!["--settle", "--timeout"].includes(flag) || !settleId))) {
-  process.stderr.write("Usage: node scripts/competitive-seed.mjs ACCESS_JSON [--settle TASK_ID | --timeout TASK_ID]\n");
+if (!accessPath || (flag && (!["--settle", "--stand", "--timeout"].includes(flag) || !settleId))) {
+  process.stderr.write("Usage: node scripts/competitive-seed.mjs ACCESS_JSON [--settle TASK_ID | --stand TASK_ID | --timeout TASK_ID]\n");
   process.exit(2);
 }
 const access = JSON.parse(await readFile(accessPath, "utf8"));
@@ -105,25 +107,40 @@ if (flag === "--timeout") {
   process.exit(0);
 }
 
-if (flag === "--settle") {
-  const { data: review } = await call(`/reviews/${settleId}`, { session: primary.session });
-  const closes = Math.max(...review.schedule.map(stage => Date.parse(stage.endsAt) / 1000).filter(Number.isFinite).slice(0, 3));
-  const now = Number((await chain.getBlock()).timestamp);
-  if (now <= closes) {
-    await chain.request({ method: "evm_setNextBlockTimestamp", params: [`0x${(Math.ceil(closes) + 1).toString(16)}`] });
-    await chain.request({ method: "evm_mine" });
-    await chain.request({ method: "evm_mine" });
+/** The worker records outcomes and the attestor announces them, each within seconds. */
+async function until(what, read) {
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const value = await read();
+    if (value) return value;
+    await delay(1000);
   }
-  const { data: { resolution } } = await call(`/reviews/${settleId}/finalize`, { session: primary.session,
-    body: { reason: "Review and challenge windows closed; the committed selection rule decides the outcome." } });
+  throw new Error(`Timed out waiting for ${what}. Are the worker and the attestor running?`);
+}
+
+if (flag === "--settle" || flag === "--stand") {
+  const { data: review } = await call(`/reviews/${settleId}`, { session: sponsor.session });
+  await advanceTo(Date.parse(review.schedule.find(stage => stage.stage === "challenge").endsAt) / 1000);
   const endpoint = `/settlements/${settleId}`;
-  const { data: { typedData } } = await call(`${endpoint}/plan`, { session: primary.session, body: {} });
-  // U-2 (reviewer-signature@1): the reviewer only signs; the sponsor's wallet executes the recorded authorization.
-  await call(`${endpoint}/plan`, { session: primary.session, body: { signature: await primary.key.signTypedData(typedData) } });
-  const { data: { authorization } } = await call(endpoint, { session: sponsor.session });
+  const settlement = async () => (await call(endpoint, { session: sponsor.session })).data;
+  const recorded = async () => (await call(`/reviews/${settleId}`, { session: primary.session })).data.resolution;
+  const resolution = await until("the outcome", async () => {
+    const found = await recorded();
+    if (found || flag === "--stand") return found;
+    // Something is left for a reviewer to decide, or the worker has not come round yet.
+    await call(`/reviews/${settleId}/finalize`, { session: primary.session, body: { reason: "The review and challenge windows closed. The rule of the agreement decides." } }).catch(() => null);
+    return recorded();
+  });
   const winner = access.accounts.find(item => item.wallet.toLowerCase() === String(resolution.recipient).toLowerCase() && item.email !== "sponsor@example.test");
   const executor = winner ? await signIn(winner.email.split("@")[0]) : sponsor;
-  await send(executor, authorization.transaction);
+  if (flag === "--settle") {
+    const { data: { typedData } } = await call(`${endpoint}/plan`, { session: primary.session, body: {} });
+    await call(`${endpoint}/plan`, { session: primary.session, body: { signature: await primary.key.signTypedData(typedData) } });
+    await send(executor, (await settlement()).authorization.transaction);
+  } else {
+    const { readyAt } = await until("the announcement", async () => (await settlement()).standing.announced);
+    await advanceTo(Date.parse(readyAt) / 1000);
+    await send(executor, (await until("the wait to end", async () => (await settlement()).standing.transactions.execute)));
+  }
   await chain.request({ method: "evm_mine" });
   const { data: settled } = await call(`${endpoint}/reconcile`, { session: sponsor.session, body: {} });
   process.stdout.write(`${JSON.stringify({ task: settleId, decision: resolution.decision, winner: resolution.winner ?? null, executedBy: executor.name, settlement: settled.status }, null, 2)}\n`);

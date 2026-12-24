@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { connectWallet } from "./fixture-wallet.mjs";
 import { chromium } from "@playwright/test";
 
 /**
@@ -22,22 +23,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     if (account) await context.addCookies([{ name: "vector_pilot_session", value: account.session, url: origin }]);
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));
-    if (inject) {
-      await page.exposeFunction("broadcastFixtureWallet", async transaction => {
-        assert.equal(transaction.from.toLowerCase(), account.key.address.toLowerCase());
-        return account.client.sendTransaction({ to: transaction.to, data: transaction.data });
-      });
-      await page.exposeFunction("fixtureTransactionReceipt", hash => chain.request({ method: "eth_getTransactionReceipt", params: [hash] }));
-      await page.addInitScript(address => {
-        window.ethereum = { request: ({ method, params }) => {
-          if (method === "eth_requestAccounts" || method === "eth_accounts") return Promise.resolve([address]);
-          if (method === "eth_chainId") return Promise.resolve("0x7a69");
-          if (method === "eth_sendTransaction") return window.broadcastFixtureWallet(params[0]);
-          if (method === "eth_getTransactionReceipt") return window.fixtureTransactionReceipt(params[0]);
-          throw new Error(`Unhandled wallet fixture method ${method}`);
-        } };
-      }, account.key.address);
-    }
+    if (inject) await connectWallet(page, account, chain);
     return page;
   }
   const noOverflow = async (page, label) =>
@@ -78,11 +64,12 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await page.getByLabel("Sponsor review window (hours)").fill("1");
     await page.getByLabel("Challenge window (hours)").fill("1");
     await page.getByLabel("Time to submit", { exact: true }).fill("45");
-    await page.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
+    await page.getByRole("button", { name: /Next: Reward and reviewers/ }).click();
     await page.getByLabel(/Reward amount/).fill("0.25");
-    await page.getByLabel("Primary independent reviewer").selectOption(primary.id);
-    await page.getByLabel("Backup independent reviewer").selectOption(backup.id);
-    await page.getByRole("button", { name: "Commit immutable agreement" }).click();
+    await page.getByLabel("Two reviewers").check();
+    await page.getByLabel("First reviewer").selectOption(primary.id);
+    await page.getByLabel("Second reviewer, if the first does not act").selectOption(backup.id);
+    await page.getByRole("button", { name: "Commit the agreement" }).click();
     await page.getByRole("heading", { name: "Commitment & escrow funding" }).waitFor();
     const { tasks } = await (await page.request.get("/api/marketplace/v2/tasks")).json();
     const id = tasks.find(item => item.title === title).id;
@@ -115,11 +102,12 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await participant.getByText("cleaned.csv", { exact: true }).first().waitFor();
     // The verifier worker evaluates the committed CSV schema and the receipt shows the criterion as passed.
     await until(participant, `/workspace?view=task&task=${id}`, () => participant.getByText("Passed", { exact: true }).first().waitFor({ timeout: 2000 }), "the verification receipt");
-    await participant.getByRole("button", { name: "Export bundle" }).waitFor();
+    await participant.getByText("Evidence, and how to repeat the checks yourself").click();
+    await participant.getByRole("button", { name: "Download the bundle" }).waitFor();
 
     const audit = await createPage(primary);
     await audit.goto(`/workspace?view=task&task=${task.id}`);
-    await audit.getByRole("tab", { name: "Settlement" }).click();
+    await audit.getByRole("tab", { name: "Payment" }).click();
     await audit.getByText("Paid", { exact: true }).first().waitFor();
     await audit.screenshot({ path: `${output}/review.png`, fullPage: true, animations: "disabled" });
     for (const width of [390, 768]) {

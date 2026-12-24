@@ -10,17 +10,18 @@ import { promisify } from "node:util";
 import { createPublicClient, createWalletClient, http, parseAbi } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { profileSetting, testPolicyV3 } from "../lib/competitive/funding.ts";
-import { compile, seed } from "./local-fixtures.mjs";
+import { profileSetting, testPolicyV4 } from "../lib/competitive/funding.ts";
+import { compile, demoAttestor, seed } from "./local-fixtures.mjs";
 import { verifyMarketplace } from "../tests/support/competitive-workflow.mjs";
 import { verifyConcurrency } from "../tests/support/competitive-concurrency.mjs";
 import { verifyPhase2 } from "../tests/support/competitive-phase2.mjs";
 import { verifyPolicies } from "../tests/support/competitive-policies.mjs";
+import { verifyStanding } from "../tests/support/competitive-standing.mjs";
 import { rpcProxy } from "../tests/support/rpc-proxy.mjs";
 
 const run = promisify(execFile);
 const mode = process.argv[2] || "--serve";
-if (!["--serve", "--check", "--browser-check", "--work-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check]");
+if (!["--serve", "--check", "--browser-check", "--work-check", "--payment-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check|--payment-check]");
 const scratch = await mkdtemp(join(tmpdir(), "vector-competitive-"));
 const children = [];
 const proxies = [];
@@ -95,9 +96,13 @@ try {
     functionName: "mint", args: [accounts[0].key.address, 1_000_000_000n] });
   await chain.waitForTransactionReceipt({ hash: mint });
 
+  // Only the attestor process gets the name of this file.
+  const attestor = demoAttestor(mnemonic);
+  const attestorKey = join(scratch, "attestor.key");
+  await writeFile(attestorKey, attestor.key, { mode: 0o600 });
   const environment = { ...process.env, DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_APP_ORIGIN: origin,
     SESSION_SECRET: randomBytes(32).toString("hex"), VECTOR_E2E_MODE: "true", VECTOR_ALLOW_JSON_TEST_STORAGE: "false",
-    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicyV3, contractAddress, tokenAddress),
+    VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicyV4, contractAddress, tokenAddress, attestor.address),
     VECTOR_COMPETITIVE_RPC_URL: rpcUrl, NEXT_TELEMETRY_DISABLED: "1", VECTOR_OBJECT_STORE_DIR: join(scratch, "objects"),
     // node-test@1 runs submitted code only inside the isolated Docker sandbox. Pass a locally available image pinned by
     // digest (VECTOR_SANDBOX_IMAGE=name@sha256:…) to enable it; without one, that criterion is unavailable.
@@ -109,18 +114,34 @@ try {
   if (mode !== "--serve") proxies.push(await rpcProxy(rpcUrl), await rpcProxy(rpcUrl));
   await startWeb(webPort, origin, proxies[0]?.url);
   await launch(process.execPath, ["worker/competitive.ts"], environment);
+  const attestorEnvironment = { ...environment, VECTOR_ATTESTOR_KEY_FILE: attestorKey };
+  // The checks call the attestor when a scenario needs it, so that they can also show what happens without it.
+  if (mode === "--serve") await launch(process.execPath, ["worker/attestor.ts"], attestorEnvironment);
+  /** What the worker does on its own every 15 seconds, now. */
+  const pass = async () => { await run(process.execPath, ["worker/competitive.ts", "--once"], { env: environment }); };
+  /** One round of the attestor. Returns what it did. */
+  const attest = async () => {
+    const { stdout: lines } = await run(process.execPath, ["worker/attestor.ts", "--once"], { env: attestorEnvironment });
+    return lines.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line));
+  };
   await ready("the built Vector app", async () => (await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
   if (mode !== "--serve") {
     const otherPort = await port();
     const secondary = `http://127.0.0.1:${otherPort}`;
     await startWeb(otherPort, secondary, proxies[1].url);
     await ready("second Vector process", async () => (await fetch(`${secondary}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
-    const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database };
-    if (mode !== "--work-check") {
+    const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database, tokenAddress, contractAddress, attestor, pass, attest };
+    const { verifyChecks, verifyFollowUp, verifyParticipation, verifyPayments, verifyWork } = await import("../tests/support/competitive-work.mjs");
+    // Only what happens after the work is done: outcomes that stand without a response, and the payment screens.
+    if (mode === "--payment-check") {
+      await verifyPayments(context);
+      await verifyStanding(context);
+    } else if (mode !== "--work-check") {
       const verified = await verifyMarketplace(context);
       await verifyConcurrency({ ...context, proxies });
       await verifyPhase2({ ...context, tokenAddress });
       await verifyPolicies({ ...context, tokenAddress });
+      await verifyStanding(context);
       const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
       await verifyMcp({ ...context, tokenAddress });
       if (mode === "--browser-check") {
@@ -128,14 +149,14 @@ try {
         await verifyBrowser({ ...context, ...verified, password });
       }
     }
-    if (mode !== "--check") {
-      const { verifyChecks, verifyFollowUp, verifyParticipation, verifyWork } = await import("../tests/support/competitive-work.mjs");
+    if (mode === "--work-check" || mode === "--browser-check") {
       const done = await verifyWork(context);
       await verifyParticipation(context);
       if (environment.VECTOR_VERIFICATION_SANDBOX === "docker") await verifyChecks(context);
       else process.stdout.write("Automatic repository checks skipped: set VECTOR_SANDBOX_IMAGE to an image pinned by digest.\n");
-      // Last: it moves the chain's clock past the deadlines of the first task.
+      // Last: these move the chain's clock past the deadlines of the tasks before them.
       await verifyFollowUp({ ...context, done });
+      await verifyPayments(context);
     }
   } else {
     const access = { origin, rpcUrl, chainId: 31337, tokenAddress, contractAddress,

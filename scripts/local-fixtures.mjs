@@ -4,12 +4,20 @@ import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import pg from "pg";
 import solc from "solc";
+import { toHex } from "viem";
+import { mnemonicToAccount } from "viem/accounts";
 
 export const ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
 export const DEMO_ACCOUNTS = ["sponsor", "primary", "backup", "operator-a", "operator-b", "operator-c", "admin"];
 
+/** The attestor of the local stack: the account after the demo accounts. Its key is as public as the test mnemonic. */
+export function demoAttestor(mnemonic = ANVIL_MNEMONIC) {
+  const account = mnemonicToAccount(mnemonic, { addressIndex: DEMO_ACCOUNTS.length });
+  return { address: account.address, key: toHex(account.getHdKey().privateKey), account };
+}
+
 export async function compile() {
-  // The current escrow (generation 3) and the test token defined beside the generation 2 tests, which import the
+  // The current escrow (generation 4) and the test token defined beside the generation 2 tests, which import the
   // generation 2 source.
   const paths = ["src/VectorCompetitionEscrow.sol", "test/VectorCompetitionEscrowV2.t.sol", "legacy/VectorCompetitionEscrowV2.sol"];
   const sources = Object.fromEntries(await Promise.all(paths.map(async path => [path, { content: await readFile(`contracts/${path}`, "utf8") }])));

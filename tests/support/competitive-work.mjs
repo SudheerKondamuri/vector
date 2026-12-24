@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { connectWallet } from "./fixture-wallet.mjs";
 import { chromium } from "@playwright/test";
 import pg from "pg";
 
@@ -55,12 +56,13 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
   const contexts = [];
   const errors = [];
   const [sponsor, primary, backup, a, b] = accounts;
-  async function open(account, viewport = { width: 1440, height: 1000 }) {
+  async function open(account, viewport = { width: 1440, height: 1000 }, wallet = false) {
     const context = await browser.newContext({ viewport, baseURL: origin, acceptDownloads: true, timezoneId: "UTC" });
     contexts.push(context);
     await context.addCookies([{ name: "vector_pilot_session", value: account.session, url: origin }]);
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));
+    if (wallet) await connectWallet(page, account, chain);
     return page;
   }
   const api = async (account, method, path, body, headers = {}) => {
@@ -75,18 +77,23 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
     await page.screenshot({ path: `${output}/${name}.png`, fullPage, animations: "disabled" });
   };
   /** Finishes the last two steps of the composer, commits in the browser, and funds from the sponsor's wallet. */
-  async function commitAndFund(compose, title, reward, time = "240") {
+  async function commitAndFund(compose, title, reward, time = "240", reviewed = true) {
     await compose.getByLabel("Submission deadline").fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 16));
     if (time) await compose.getByLabel("Time to submit", { exact: true }).fill(time);
-    await compose.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
+    await compose.getByRole("button", { name: /Next: Reward and reviewers/ }).click();
     await compose.getByLabel(/Reward amount/).fill(reward);
-    await compose.getByLabel("Primary independent reviewer").selectOption(primary.id);
-    await compose.getByLabel("Backup independent reviewer").selectOption(backup.id);
-    await compose.getByRole("button", { name: "Commit immutable agreement" }).click();
+    if (reviewed) {
+      // Where automatic checks decide everything, reviewers are a choice; otherwise the fields are simply there.
+      const choice = compose.getByLabel("Two reviewers");
+      if (await choice.count()) await choice.check();
+      await compose.getByLabel("First reviewer").selectOption(primary.id);
+      await compose.getByLabel("Second reviewer, if the first does not act").selectOption(backup.id);
+    }
+    await compose.getByRole("button", { name: "Commit the agreement" }).click();
     await compose.getByRole("heading", { name: "Commitment & escrow funding" }).waitFor();
     const { id } = (await api(sponsor, "GET", "marketplace/v2/tasks")).tasks.find(item => item.title === title);
     const { task } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}`);
-    for (const reviewer of [primary, backup]) await api(reviewer, "POST", `marketplace/v2/appointments/${id}`, { manifestHash: task.manifestHash });
+    if (reviewed) for (const reviewer of [primary, backup]) await api(reviewer, "POST", `marketplace/v2/appointments/${id}`, { manifestHash: task.manifestHash });
     const plan = await api(sponsor, "POST", `marketplace/v2/tasks/${id}/funding`, {});
     for (const step of [plan.approval, plan.funding].filter(Boolean)) await chain.waitForTransactionReceipt({ hash: await sponsor.client.sendTransaction({ to: step.to, data: step.data }) });
     for (let attempt = 0; ; attempt++) {
@@ -508,7 +515,7 @@ export async function verifyParticipation({ title = "Explain the March outage to
  * start of a new task that another participant can work on. `done` is the task that verifyWork left open.
  */
 export async function verifyFollowUp({ done, title = "Add discounts to the corrected invoices", ...context }) {
-  const { chain } = context;
+  const { chain, pass } = context;
   return stage(context, "follow-up-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, primary, b }) => {
     const { id, first, other } = done;
     const view = account => api(account, "GET", `marketplace/v2/reviews/${id}`);
@@ -557,18 +564,18 @@ export async function verifyFollowUp({ done, title = "Add discounts to the corre
     await review.getByRole("button", { name: "Record your choice" }).click();
     await review.getByRole("button", { name: "Record your choice" }).waitFor({ state: "detached" });
     await advance(await ends("challenge"));
-    const confirm = await open(primary);
-    await confirm.goto(`/workspace?view=task&task=${id}`);
-    await confirm.getByRole("tab", { name: "Review & disputes" }).click();
-    await confirm.getByText(/the winner is Participant \d/).waitFor();
-    await shot(confirm, "reviewer-confirms");
-    await api(primary, "POST", `marketplace/v2/reviews/${id}/finalize`, { reason: "The sponsor chose the only submission that meets every requirement." });
-    const { typedData } = await api(primary, "POST", `marketplace/v2/settlements/${id}/plan`, {});
-    const { transaction } = await api(primary, "POST", `marketplace/v2/settlements/${id}/plan`, { signature: await primary.key.signTypedData(typedData) });
+    await pass();
     assert.equal((await fetch(`${context.origin}/api/marketplace/v2/tasks/${id}/follow-up`, { method: "POST", body: "{}", headers: { cookie: `vector_pilot_session=${sponsor.session}`, origin: context.origin, "content-type": "application/json" } })).status, 409, "work that is not paid starts nothing");
-    await chain.waitForTransactionReceipt({ hash: await sponsor.client.sendTransaction(transaction) });
-    for (let block = 0; block < 3; block++) await chain.request({ method: "evm_mine" });
-    assert.equal((await api(sponsor, "POST", `marketplace/v2/settlements/${id}/reconcile`, {})).status, "paid");
+    const confirm = await open(primary, undefined, true);
+    await confirm.goto(`/workspace?view=task&task=${id}`);
+    await confirm.getByText(/The outcome is final/).waitFor();
+    await confirm.getByText(/^Participant \d/).first().waitFor();
+    await shot(confirm, "payment-reviewer-signs");
+    await confirm.getByRole("button", { name: "Sign the payment as reviewer" }).click();
+    await confirm.getByRole("button", { name: "Send the payment" }).click();
+    await confirm.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
+    await shot(confirm, "payment-paid");
+    assert.equal((await api(sponsor, "GET", `marketplace/v2/settlements/${id}`)).status, "paid");
 
     // ── The accepted repository starts the next task ────────────────────────────────────────────────────────────────
     await review.goto(`/workspace?view=task&task=${id}`);
@@ -607,5 +614,109 @@ export async function verifyFollowUp({ done, title = "Add discounts to the corre
     assert.match(await readFile(join(theirs, "repo/test/rounding.test.js"), "utf8"), /a credit note cancels its invoice/, "the winner's tests are part of the new start");
     process.stdout.write(`Comparison and follow-up verified: requirements decided next to the work, submissions compared, one chosen and paid on the chain, and its repository made the start of a new funded task that another participant prepared. Screenshots ${output}\n`);
     return { id: next.id };
+  });
+}
+
+/**
+ * The money, on screen. A sponsor who relies on automatic checks appoints nobody; the outcome is recorded, announced and paid while
+ * the sponsor does nothing. Then a sponsor pays accepted work at once. Every signature and transaction comes from the page.
+ */
+export async function verifyPayments(context) {
+  const { attest, chain, pass } = context;
+  return stage(context, "payment-demonstration", async ({ output, open, api, shot, commitAndFund, sponsor, a }) => {
+    const sizes = [[820, 1180], [390, 844]];
+    const everySize = async (page, name) => {
+      await shot(page, name);
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height });
+        await shot(page, `${name}-${width}`);
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+    };
+    const advance = async at => {
+      await chain.request({ method: "evm_setNextBlockTimestamp", params: [`0x${BigInt(Math.floor(Date.parse(at) / 1000) + 1).toString(16)}`] });
+      for (let block = 0; block < 3; block++) await chain.request({ method: "evm_mine" });
+    };
+    const compose = await open(sponsor);
+    /** From a template to a funded task, in the composer. */
+    async function published(template, title, mode, picture) {
+      await compose.goto("/workspace?view=compose");
+      await compose.getByRole("button", { name: template }).click();
+      await compose.getByLabel("Task title").fill(title);
+      await compose.getByRole("button", { name: /Next: Materials/ }).click();
+      await compose.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
+      await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
+      if (mode) await compose.getByLabel(mode).check();
+      if (!picture) return commitAndFund(compose, title, "12.50", null);
+      await compose.getByLabel("Submission deadline").fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 16));
+      await compose.getByRole("button", { name: /Next: Reward and reviewers/ }).click();
+      await compose.getByLabel(/Reward amount/).fill("12.50");
+      await compose.getByText("What the agreement will say about payment").click();
+      await compose.getByText(/The escrow cannot check that a signed outcome is right/).waitFor();
+      assert.equal(await compose.getByLabel("No reviewers").isChecked(), true, "reviewers are optional where automatic checks decide");
+      await everySize(compose, picture);
+      await compose.getByRole("button", { name: "← Back" }).click();
+      return commitAndFund(compose, title, "12.50", "60", false);
+    }
+    async function submit(task, name, content) {
+      const accept = { manifestHash: task.manifestHash };
+      await api(a, "POST", `marketplace/v2/discovery/${task.id}/reserve`, accept);
+      return (await api(a, "POST", `marketplace/v2/discovery/${task.id}/submissions`, { ...accept, artifacts: [{ name, base64: Buffer.from(content).toString("base64") }] })).submission;
+    }
+    const checked = async submission => {
+      for (let attempt = 0; attempt < 60; attempt++) {
+        if ((await api(a, "GET", `marketplace/v2/submissions/${submission.id}`)).job?.status === "complete") return;
+        await new Promise(done => setTimeout(done, 1000));
+      }
+      throw new Error("the submission was not checked");
+    };
+
+    // ── Nobody has to act ───────────────────────────────────────────────────────────────────────────────────────────
+    const { task } = await published(/Cleaned dataset/, "Clean the visitor counts", null, "compose-no-reviewers");
+    const entry = await submit(task, "cleaned.csv", "id,score\n1,4\n2,7\n");
+    await checked(entry);
+    const schedule = (await api(sponsor, "GET", `marketplace/v2/reviews/${task.id}`)).schedule;
+    const winner = await open(a, undefined, true);
+    const payment = async (page, state) => {
+      await page.goto(`/workspace?view=task&task=${task.id}`);
+      await page.getByRole("tab", { name: "Payment" }).click();
+      await page.getByText(state).waitFor();
+    };
+    await payment(winner, /The reward is held in escrow/);
+    await shot(winner, "payment-held");
+    await advance(schedule.find(item => item.stage === "challenge").endsAt);
+    await pass();
+    await payment(winner, /The attestor checks it and signs/);
+    await attest();
+    await chain.request({ method: "evm_mine" });
+    await payment(winner, /^The payment is announced on chain/);
+    await everySize(winner, "payment-announced");
+    const { standing } = await api(a, "GET", `marketplace/v2/settlements/${task.id}`);
+    await advance(standing.announced.readyAt);
+    await payment(winner, /has waited long enough/);
+    await winner.getByRole("button", { name: "Send the payment" }).click();
+    await winner.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
+    await everySize(winner, "payment-paid-standing");
+
+    // ── The sponsor does not want to wait ───────────────────────────────────────────────────────────────────────────
+    const { task: early } = await published(/Written report/, "Report on the visitor counts", /One at a time, first come/);
+    const report = await submit(early, early.draft.deliverables[0].name, `# Summary\n${"The counts rose in spring and fell in winter. ".repeat(40)}\n\n# Cause\nThe museum closed two rooms.\n\n# Follow-up\nCount again in spring.\n`);
+    await checked(report);
+    assert.equal((await api(a, "GET", `marketplace/v2/submissions/${report.id}`)).receipts[0].results.find(item => item.criterion === "structure").status, "passed", "the report has the structure the template asks for");
+    for (const item of early.draft.criteria.filter(item => item.method === "sponsor-review@1")) {
+      await api(sponsor, "POST", `marketplace/v2/tasks/${early.id}/assessments`, { submissionId: report.id, criterion: item.id, outcome: "passed", reason: "It answers the question with the numbers we gave." });
+    }
+    const payer = await open(sponsor, undefined, true);
+    await payer.goto(`/workspace?view=task&task=${early.id}`);
+    await payer.getByRole("button", { name: /^Pay Participant 1 without waiting/ }).waitFor();
+    await everySize(payer, "payment-at-once");
+    await payer.getByRole("button", { name: /^Pay Participant 1 without waiting/ }).click();
+    await payer.getByText(/The sponsor signed to pay at once/).waitFor();
+    await attest();
+    await payer.reload();
+    await payer.getByRole("tab", { name: "Payment" }).click();
+    await payer.getByRole("button", { name: "Send the payment" }).click();
+    await payer.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
+    process.stdout.write(`Payments verified in the browser: a task without reviewers paid by its winner after the wait, and accepted work paid at once by the sponsor. Screenshots ${output}\n`);
   });
 }

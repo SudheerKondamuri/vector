@@ -27,12 +27,12 @@ const prefix = "/api/marketplace/v2";
 const HOUR = 3600;
 
 /** Shared helpers for the end-to-end scenarios (also used by competitive-policies.mjs). */
-export function harness({ origin, accounts, chain, scratch, tokenAddress }) {
+export function harness({ origin, accounts, chain, scratch, tokenAddress, pass }) {
   const [sponsor, primary, backup, a] = accounts;
 
   async function request(path, account, body, status = 200, extras = {}) {
     const external = account?.external?.token && /^\/(discovery|submissions)/.test(path) && !extras.human;
-    const response = await fetch(`${origin}${prefix}${path}`, {
+    const response = await fetch(`${origin}${path.startsWith("/api/") ? "" : prefix}${path}`, {
       method: extras.method ?? (body === undefined ? "GET" : "POST"),
       headers: { origin, "content-type": "application/json", ...(external ? { authorization: `Bearer ${account.external.token}` } : { cookie: `vector_pilot_session=${account.session}` }), ...extras.headers },
       ...(extras.raw ? { body: extras.raw } : body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20_000),
@@ -40,6 +40,17 @@ export function harness({ origin, accounts, chain, scratch, tokenAddress }) {
     const result = await response.json();
     assert.equal(response.status, status, `${path}: ${result.error ?? response.statusText} (${result.code ?? "no code"})`);
     return result;
+  }
+  /** Links the wallets and issues the agents' credentials, unless an earlier scenario did. */
+  async function connect() {
+    for (const account of accounts) {
+      if (!(await request("/wallet", account)).address) {
+        const { message } = await request("/wallet/challenge", account, { address: account.key.address });
+        await request("/wallet/link", account, { signature: await account.key.signMessage({ message }) });
+      }
+      if (![sponsor, primary, backup].includes(account)) account.external ??= await request("/api/pilot/auth/api-tokens", account,
+        { name: "External demo client", scopes: ["tasks:read", "reservations:write", "submissions:read", "submissions:write"] }, 201);
+    }
   }
   const cli = async (account, args) => {
     const { stdout } = await run(process.execPath, ["cli/vector.ts", ...args], {
@@ -59,18 +70,18 @@ export function harness({ origin, accounts, chain, scratch, tokenAddress }) {
   const balance = address => chain.readContract({ address: tokenAddress, abi: erc20Abi, functionName: "balanceOf", args: [address] });
   const encode = text => Buffer.from(text).toString("base64");
 
-  /** Drafts, commits, appoints both reviewers and funds a task; returns it with its chain deadline. */
-  async function fundedTask(terms, inputs = []) {
+  /** Drafts, commits, appoints both reviewers (or none) and funds a task; returns it with its chain deadline. */
+  async function fundedTask(terms, inputs = [], { reviewed = true } = {}) {
     const end = Number((await chain.getBlock()).timestamp) + 900;
     let { task } = await request("/tasks", sponsor, { ...terms, submissionDeadline: new Date(end * 1000).toISOString(), reviewHours: 1, challengeHours: 1,
-      rewardAtomic: "1000000", primaryReviewerId: primary.id, backupReviewerId: backup.id }, 201);
+      rewardAtomic: "1000000", ...(reviewed ? { primaryReviewerId: primary.id, backupReviewerId: backup.id } : {}) }, 201);
     for (const input of inputs) {
       ({ task } = await request(`/tasks/${task.id}/inputs`, sponsor, undefined, 201, { method: "POST", raw: Buffer.from(input.content),
         headers: { "content-type": "application/octet-stream", "if-match": `"${task.revision}"`, "x-vector-input-name": input.name, "x-vector-input-format": input.format } }));
     }
     ({ task } = await request(`/tasks/${task.id}/commit`, sponsor, {}, 200, { headers: { "if-match": `"${task.revision}"` } }));
     const accept = { manifestHash: task.manifestHash };
-    for (const reviewer of [primary, backup]) await request(`/appointments/${task.id}`, reviewer, accept);
+    if (reviewed) for (const reviewer of [primary, backup]) await request(`/appointments/${task.id}`, reviewer, accept);
     const plan = await request(`/tasks/${task.id}/funding`, sponsor, {});
     if (plan.approval) await send(sponsor, plan.approval);
     await send(sponsor, plan.funding);
@@ -91,6 +102,13 @@ export function harness({ origin, accounts, chain, scratch, tokenAddress }) {
       await delay(500);
     }
     throw new Error(`verification of ${submission.id} did not finish`);
+  }
+  /** The outcome that the worker recorded by the rules, without a reviewer making it final. `pass` saves waiting for its next round. */
+  async function outcome(task, account = primary) {
+    await pass();
+    const review = await request(`/reviews/${task.id}`, account);
+    assert.ok(review.resolution, `the outcome of ${task.id} is not recorded (stage ${review.stage})`);
+    return review;
   }
   /** U-2: the reviewer authorizes by signing; a separate party (default: the sponsor) executes the recorded authorization. */
   async function settle(taskId, reviewer, outcome, executor = sponsor) {
@@ -115,12 +133,12 @@ export function harness({ origin, accounts, chain, scratch, tokenAddress }) {
     assert.ok(result.reproduced.length > 0, "the replay reproduced at least one criterion");
     return result;
   }
-  return { request, cli, send, advance, balance, encode, fundedTask, enter, verified, settle, replay };
+  return { request, connect, cli, send, advance, balance, encode, fundedTask, enter, verified, outcome, settle, replay };
 }
 
 export async function verifyPhase2(context) {
   const [sponsor, primary, , a, b, c] = context.accounts;
-  const { request, advance, balance, fundedTask, enter, verified, settle, replay } = harness(context);
+  const { request, advance, balance, fundedTask, enter, verified, outcome, settle, replay } = harness(context);
 
   // A. CSV dataset, first valid entry, dismissed challenge to an automated result.
   {
@@ -152,7 +170,7 @@ export async function verifyPhase2(context) {
     await request(`${review}/rule`, primary, { disputeId: challenge.id, outcome: "upheld", reason: "Upholding needs a stated basis for invalid evidence." }, 400);
     assert.equal((await request(`${review}/rule`, primary, { disputeId: challenge.id, outcome: "dismissed",
       reason: "The committed schema requires non-negative scores; the evidence shows a negative value." })).effect, "none");
-    const { resolution } = await request(`${review}/finalize`, primary, { reason: "First valid entry under the committed rule after the challenge was dismissed." });
+    const { resolution } = await outcome(task);
     assert.equal(resolution.winner, valid.id);
     const before = await balance(b.key.address);
     await settle(task.id, primary, 1);
@@ -184,7 +202,7 @@ export async function verifyPhase2(context) {
     await advance(end + 2 * HOUR + 1);
     await request(`/reviews/${task.id}/rule`, primary, { disputeId: challenge.id, outcome: "dismissed",
       reason: "The committed rule is clarity; the nomination gives a reason consistent with it." });
-    const { resolution } = await request(`/reviews/${task.id}/finalize`, primary, { reason: "Sponsor nomination stands after the dismissed selection challenge." });
+    const { resolution } = await outcome(task);
     assert.equal(resolution.winner, chosen.id);
     const before = await balance(c.key.address);
     await settle(task.id, primary, 1);
@@ -207,7 +225,7 @@ export async function verifyPhase2(context) {
     assert.equal((await verified(wrong, a)).receipts[0].results[0].status, "failed");
     assert.equal((await verified(right, b)).receipts[0].results[0].status, "passed");
     await advance(end + 2 * HOUR + 1);
-    const { resolution } = await request(`/reviews/${task.id}/finalize`, primary, { reason: "The only patch that passes the committed tests." });
+    const { resolution } = await outcome(task);
     assert.equal(resolution.winner, right.id);
     await settle(task.id, primary, 1);
     const replayed = await replay(right, b, ["--sandbox"]);

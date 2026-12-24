@@ -93,7 +93,15 @@ try {
     await run("docker", ["volume", "create", imagesVolume]);
     await run("scripts/sandbox-images.sh", ["--to", imagesVolume, sandboxImage]);
   });
-  const profile = await step("hosted chain setup deploys the test token and escrow generation 3", async () => {
+  await step("the attestor creates its key in its own volume and prints only the address", async () => {
+    const newKey = () => compose("run", "--rm", "--no-deps", "attestor", "--new-key", "/var/lib/vector/attestor/key");
+    const { stdout } = await newKey();
+    settings.VECTOR_ATTESTOR_ADDRESS = /^VECTOR_ATTESTOR_ADDRESS=(0x[0-9a-fA-F]{40})\s*$/.exec(stdout)?.[1];
+    if (!settings.VECTOR_ATTESTOR_ADDRESS) throw new Error("The attestor did not print its address, and nothing else.");
+    if (await newKey().then(() => true, () => false)) throw new Error("A second run replaced the attestor's key.");
+    await writeSettings(settings);
+  });
+  const profile = await step("hosted chain setup deploys the test token and escrow generation 4", async () => {
     const { stdout } = await compose("run", "--rm", "chain", "setup");
     const line = stdout.trim().split("\n").find(item => item.startsWith("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE="));
     const again = (await compose("run", "--rm", "chain", "setup")).stdout;
@@ -102,8 +110,8 @@ try {
   });
   const { tokenAddress, contractAddress } = profile;
   await writeSettings({ ...settings, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify(profile) });
-  await step("docker compose start (db, migrate, web, sandbox, worker, anvil, rpc-gateway)", () =>
-    compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "db", "migrate", "web", "sandbox", "worker", "sandbox-image", "anvil", "rpc-gateway"));
+  await step("docker compose start (db, migrate, web, sandbox, worker, attestor, anvil, rpc-gateway)", () =>
+    compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "db", "migrate", "web", "sandbox", "worker", "attestor", "sandbox-image", "anvil", "rpc-gateway"));
   const database = `postgresql://vector:${settings.POSTGRES_PASSWORD}@127.0.0.1:${dbPort}/vector`;
   const accounts = DEMO_ACCOUNTS.map((name, addressIndex) => ({ id: `fixture-${name}`, name, email: `${name}@example.test`,
     session: randomBytes(32).toString("base64url"), key: mnemonicToAccount(ANVIL_MNEMONIC, { addressIndex }) }));
@@ -176,10 +184,21 @@ try {
     if (held) throw new Error(`The sandbox service holds ${held}.`);
     if (microvm && await inside("sandbox", "console.log(require('fs').existsSync('/var/run/docker.sock'))") !== "false") throw new Error("The sandbox service still reaches Docker.");
   });
+  await step("no service but the attestor can read its key", async () => {
+    for (const service of ["web", "worker", "sandbox"]) {
+      const { stdout } = await compose("exec", "-T", service, "node", "-e", "console.log(require('fs').existsSync('/var/lib/vector/attestor/key'), 'VECTOR_ATTESTOR_KEY_FILE' in process.env)");
+      if (stdout.trim() !== "false false") throw new Error(`${service} reaches the attestor's key.`);
+    }
+  });
   await step("review, reviewer-signed settlement, payout on chain and reconciliation", async () => {
     const { stdout } = await run(process.execPath, ["scripts/competitive-seed.mjs", accessPath, "--settle", orders.taskId], { maxBuffer: 8 * 1024 * 1024 });
     const settled = JSON.parse(stdout.slice(stdout.indexOf("{")));
     if (settled.settlement !== "paid" || settled.decision !== "pay") throw new Error(`Settlement did not complete: ${stdout.slice(0, 400)}`);
+  });
+  await step("with nobody acting, the attestor announces the outcome and the winner is paid after the wait", async () => {
+    const { stdout } = await run(process.execPath, ["scripts/competitive-seed.mjs", accessPath, "--stand", code.taskId], { maxBuffer: 8 * 1024 * 1024 });
+    const settled = JSON.parse(stdout.slice(stdout.indexOf("{")));
+    if (settled.settlement !== "paid" || settled.executedBy !== "operator-a") throw new Error(`The outcome did not stand: ${stdout.slice(0, 400)}`);
   });
   await step("wallet RPC gateway passes wallet calls and refuses chain control and account signing", async () => {
     const call = async body => (await fetch(`http://127.0.0.1:${gatewayPort}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
@@ -196,17 +215,17 @@ try {
     await until("Anvil after restart", async () => await chain.getChainId() === 31337, 60);
     if (await chain.getBlockNumber() < height || ((await chain.getCode({ address: contractAddress })) ?? "0x") === "0x") throw new Error("The chain state was lost on restart.");
   });
-  const { stdout: logs } = await compose("logs", "--no-color", "worker");
-  if (/Configuration problem|could not process a job/.test(logs)) throw new Error(`The worker reported problems:\n${logs.slice(-2000)}`);
+  const { stdout: logs } = await compose("logs", "--no-color", "worker", "attestor");
+  if (/Configuration problem|could not process a job|"action":"(refused|failed)"/.test(logs)) throw new Error(`The worker or the attestor reported problems:\n${logs.slice(-2000)}`);
   say(`\nThe production compose stack passed every check (project ${project}).`);
   if (keep) say(`Left running: ${origin}/workspace (password ${password}). Stop: docker compose -p ${project} --env-file ${envFile} ${files.join(" ")} down -v`);
 } catch (error) {
   process.stderr.write(`\nFAILED: ${error.message}\n`);
-  try { process.stderr.write((await compose("logs", "--no-color", "--tail", "60", "web", "worker", "sandbox", "migrate")).stdout.slice(-6000)); } catch { /* no stack */ }
+  try { process.stderr.write((await compose("logs", "--no-color", "--tail", "60", "web", "worker", "attestor", "sandbox", "migrate")).stdout.slice(-6000)); } catch { /* no stack */ }
   process.exitCode = 1;
 } finally {
   if (!keep || process.exitCode) {
-    await compose("down", "-v", "--remove-orphans").catch(() => undefined);
+    await compose("--profile", "attestor", "down", "-v", "--remove-orphans").catch(() => undefined);
     if (microvm) await run("docker", ["volume", "rm", "-f", imagesVolume]).catch(() => undefined);
     await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
   }

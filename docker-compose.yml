@@ -4,6 +4,7 @@
 #   docker compose up -d --build                 start or upgrade everything
 #   docker compose run --rm admin                create the first administrator (one-time, see the runbook)
 #   docker compose logs -f worker                follow verification and chain reconciliation
+#   docker compose run --rm --no-deps attestor --new-key /var/lib/vector/attestor/key   create the attestor's key (one-time)
 #
 # Chains: either a hosted disposable test chain (add docker-compose.anvil.yml: Anvil 31337, test value only) or
 # Base Sepolia (84532) through an https RPC. See docs/DEPLOYMENT.md.
@@ -134,6 +135,19 @@ services:
       migrate: { condition: service_completed_successfully }
       sandbox: { condition: service_healthy }
 
+  # Signs settled outcomes, so that a winner is paid when no reviewer or sponsor responds. Optional: COMPOSE_PROFILES=attestor in .env.
+  # Its key is in a volume of its own that no other service mounts. What the key can and cannot do: docs/VECTOR_SETTLEMENT_DESIGN.md.
+  attestor:
+    <<: *app
+    profiles: [attestor]
+    entrypoint: ["node", "worker/attestor.ts"]
+    environment:
+      <<: *app-env
+      VECTOR_ATTESTOR_KEY_FILE: /var/lib/vector/attestor/key
+    volumes: [vector-attestor:/var/lib/vector/attestor]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
   # One-time bootstrap of the first administrator: VECTOR_ADMIN_EMAIL, _NAME and _PASSWORD passed with -e.
   admin:
     <<: *app
@@ -166,6 +180,7 @@ volumes:
   vector-postgres:
   vector-objects:
   vector-sandbox:
+  vector-attestor:
   vector-caddy-data:
   vector-caddy-config:
 

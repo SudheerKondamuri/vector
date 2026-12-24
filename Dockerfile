@@ -26,8 +26,9 @@ COPY --from=builder --chown=root:root /app/worker ./worker
 COPY --from=builder --chown=root:root /app/db ./db
 COPY --from=builder --chown=root:root /app/scripts ./scripts
 # Application files are owned by root and read-only to the service user; Next.js writes only its cache.
-# /var/lib/vector/objects is where Compose mounts the shared file-storage volume.
-RUN mkdir -p .next/cache /var/lib/vector/objects && chown vector:vector .next/cache /var/lib/vector/objects && chmod 700 /var/lib/vector/objects
+# Compose mounts the shared file storage at /var/lib/vector/objects, and the attestor's key, for that service only, at /var/lib/vector/attestor.
+RUN mkdir -p .next/cache /var/lib/vector/objects /var/lib/vector/attestor \
+  && chown vector:vector .next/cache /var/lib/vector/objects /var/lib/vector/attestor && chmod 700 /var/lib/vector/objects /var/lib/vector/attestor
 USER vector
 EXPOSE 3000
 CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
