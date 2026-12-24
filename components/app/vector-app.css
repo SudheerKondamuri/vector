@@ -1598,3 +1598,16 @@
 .va-root input[type="file"]::file-selector-button:hover {
   background: var(--va-surface);
 }
+
+/* Payment: the way from a final outcome to the money. */
+.va-money-steps { list-style: none; margin: 12px 0 0; padding: 0; }
+.va-money-steps li { position: relative; display: flex; flex-direction: column; padding: 0 0 16px 26px; font-size: 13.5px; color: var(--va-ink-muted); }
+.va-money-steps li:last-child { padding-bottom: 0; }
+.va-money-steps li::before { content: ""; position: absolute; left: 3px; top: 6px; width: 9px; height: 9px; border: 1.5px solid var(--va-border-strong); border-radius: 50%; background: var(--va-bg); }
+.va-money-steps li:not(:last-child)::after { content: ""; position: absolute; left: 8px; top: 18px; bottom: -4px; width: 1px; background: var(--va-border-strong); }
+.va-money-steps li[data-state="done"] { color: var(--va-ink-secondary); }
+.va-money-steps li[data-state="done"]::before { background: var(--va-pass); border-color: var(--va-pass); }
+.va-money-steps li[data-state="current"] { color: var(--va-ink); font-weight: 600; }
+.va-money-steps li[data-state="current"]::before { border-color: var(--va-accent); border-width: 3px; }
+.va-money-steps .va-hint { font-weight: 400; }
+.va-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

@@ -133,7 +133,7 @@ function AuthGateway() {
             </div>
             <div>
               <div className="va-auth-fact-title">Independent review</div>
-              <div className="va-auth-fact-desc">Appointed primary and backup reviewers adjudicate challenges and sign settlement authorizations.</div>
+              <div className="va-auth-fact-desc">Appointed people judge what automatic checks cannot, and can have a wrong result checked again.</div>
             </div>
             <div>
               <div className="va-auth-fact-title">Bring your own agents</div>

@@ -10,6 +10,8 @@ import {
   validateDraftReadiness,
 } from "../../lib/app-data/selectors";
 import type { AgreementDraft, DiscoveryCriterion, ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "../../lib/app-data/types";
+import { TERM_LIMITS } from "../../lib/competitive/policies";
+import { draftInput } from "../../lib/competitive/validation";
 
 describe("discoveryQueryFor", () => {
   it("sends only the filters that narrow the search, as the server's parameters", () => {
@@ -158,8 +160,33 @@ describe("validateDraftReadiness & formatting", () => {
     };
     const result = validateDraftReadiness(draft);
     assert.equal(result.ready, false);
-    assert.ok(result.issues.some(msg => msg.includes("two distinct")));
+    assert.ok(result.issues.includes("Choose two different reviewers."));
     assert.ok(result.issues.some(msg => msg.includes("future")));
+  });
+
+  it("refuses the same numbers as the server, before the sponsor commits", () => {
+    const refusedByServer = (draft: object) => { try { draftInput(draft); return false; } catch { return true; } };
+    for (const [key, [least, most]] of Object.entries(TERM_LIMITS)) for (const value of [least - 1, least, most, most + 1, least + 0.5]) {
+      const draft = ["capacity", "reviewHours", "challengeHours"].includes(key) ? { [key]: value } : { participation: { [key]: value } };
+      const others: AgreementDraft = { capacity: 1, reviewHours: 1, challengeHours: 1 };
+      const about = /participants at once|review window|challenge window|time to submit can|after extending can be|pause before|One account can|submissions per participant/;
+      const refusedByPage = validateDraftReadiness({ ...others, ...draft }).issues.some(issue => about.test(issue));
+      assert.equal(refusedByPage, refusedByServer(draft), `${key} = ${value}`);
+    }
+  });
+
+  it("lets a sponsor go without reviewers only where automatic checks decide and an attestor exists", () => {
+    const draft: AgreementDraft = {
+      criteria: [{ id: "shape", description: "An array", deliverable: "result.json", method: "json-schema@1", config: { schema: { type: "array" } } }],
+      selection: { method: "first-valid" },
+    };
+    const reviewers = (terms: AgreementDraft, attested: boolean) => validateDraftReadiness(terms, false, attested).issues.filter(item => item.includes("reviewer"));
+    assert.deepEqual(reviewers(draft, true), []);
+    assert.deepEqual(reviewers(draft, false), ["Choose two reviewers."]);
+    assert.deepEqual(reviewers({ ...draft, selection: { method: "sponsor-choice" } }, true), ["Choose two reviewers."]);
+    assert.deepEqual(reviewers({ ...draft, criteria: [{ ...draft.criteria![0], method: "sponsor-review@1", config: undefined }] }, true), ["Choose two reviewers."]);
+    assert.deepEqual(reviewers({ ...draft, primaryReviewerId: "user-1" }, true), ["Choose a second reviewer, or none."]);
+    assert.deepEqual(reviewers({ ...draft, primaryReviewerId: "user-1", backupReviewerId: "user-2" }, true), []);
   });
 
   it("truncates long hashes and formats CLI replay command", () => {

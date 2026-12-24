@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { TERM_LIMITS } from "@/lib/competitive/policies";
 import { formatAmount, parseAmount } from "@/lib/competitive/lifecycle";
 import { formatChainLabel, isServiceUnavailableError, vectorApi, VectorApiError } from "@/lib/app-data/client";
 import { formatShortTimestamp, validateDraftReadiness } from "@/lib/app-data/selectors";
@@ -19,6 +20,7 @@ import { useVectorApp } from "./app-provider";
 import { ComposerMaterials } from "./composer-materials";
 import { CheckFields, hasCheckFields, startingConfig } from "./check-fields";
 import { ModeField, TimeAndTries, withMode } from "./participation-fields";
+import { PaymentTerms, SettlingFields } from "./settling-fields";
 import { SetupPanel, setupIssue, useSetupCheck } from "./setup-check";
 import { availableTemplates, TASK_TEMPLATES, type TaskTemplate } from "@/lib/app-data/templates";
 import { CopyTextButton, HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
@@ -133,6 +135,7 @@ export function TaskComposer({
   };
   const [tokenConfig, setTokenConfig] = useState<TokenDisplayConfig>({ symbol: "TOKEN", decimals: 6 });
   const [settlementReady, setSettlementReady] = useState<boolean>(false);
+  const [attestor, setAttestor] = useState<string | null>(null);
   const [fundingStatus, setFundingStatus] = useState<FundingStatusView | null>(null);
 
   const [saving, setSaving] = useState(false);
@@ -156,6 +159,7 @@ export function TaskComposer({
       setReviewers(metaRes.reviewers);
       setTokenConfig(metaRes.token);
       setSettlementReady(metaRes.settlementReady);
+      setAttestor(metaRes.attestor);
       reportTokenConfig(metaRes.token);
       setAdapters(capRes.adapters);
       setEnvironments(capRes.environments);
@@ -209,10 +213,10 @@ export function TaskComposer({
   const { setup, error: setupError, setSetup } = useSetupCheck(task);
   const runsCommands = (draft.criteria ?? []).some(item => hasCheckFields(item.method));
   const readiness = useMemo(() => {
-    const { issues } = validateDraftReadiness(draft, hasRepository);
+    const { issues } = validateDraftReadiness(draft, hasRepository, attestor !== null);
     const untried = runsCommands ? setupIssue(setup) : null;
     return { issues: untried ? [...issues, untried] : issues, ready: !issues.length && !untried };
-  }, [draft, hasRepository, runsCommands, setup]);
+  }, [draft, hasRepository, attestor, runsCommands, setup]);
 
   const parseCriteriaConfigs = (): AgreementDraft | null => {
     const nextCriteria = (draft.criteria ?? []).map((crit, idx) => {
@@ -475,7 +479,7 @@ export function TaskComposer({
             [2, "Materials"],
             [3, "Deliverables & checks"],
             [4, "Selection & schedule"],
-            [5, "Reviewers, reward & commit"],
+            [5, "Reward and reviewers"],
           ] as const
         ).map(([num, label]) => (
           <button
@@ -839,7 +843,7 @@ export function TaskComposer({
                 id="draft-capacity"
                 type="number"
                 min={1}
-                max={50}
+                max={TERM_LIMITS.capacity[1]}
                 className="va-input va-num"
                 disabled={isLocked}
                 value={draft.capacity ?? 5}
@@ -919,7 +923,7 @@ export function TaskComposer({
                 id="draft-review-hours"
                 type="number"
                 min={1}
-                max={336}
+                max={TERM_LIMITS.reviewHours[1]}
                 className="va-input va-num"
                 disabled={isLocked}
                 value={draft.reviewHours ?? 24}
@@ -933,7 +937,7 @@ export function TaskComposer({
                 id="draft-challenge-hours"
                 type="number"
                 min={1}
-                max={336}
+                max={TERM_LIMITS.challengeHours[1]}
                 className="va-input va-num"
                 disabled={isLocked}
                 value={draft.challengeHours ?? 24}
@@ -952,7 +956,7 @@ export function TaskComposer({
 
           <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <button type="button" className="va-btn" onClick={() => setStep(3)}>← Back</button>
-            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(5)}>Next: Reviewers, reward & commit →</button>
+            <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(5)}>Next: Reward and reviewers →</button>
           </div>
         </div>
       )}
@@ -961,7 +965,7 @@ export function TaskComposer({
       {step === 5 && (
         <div className="va-split-wide">
           <div className="va-pane va-pane-pad va-stack">
-            <h2 className="va-section-title">Escrow reward & independent reviewers</h2>
+            <h2 className="va-section-title">Reward and reviewers</h2>
 
             <div className="va-field" style={{ maxWidth: 300 }}>
               <label className="va-label" htmlFor="draft-reward">
@@ -980,54 +984,14 @@ export function TaskComposer({
               )}
             </div>
 
-            <div className="va-grid-2">
-              <div className="va-field">
-                <label className="va-label" htmlFor="draft-primary">Primary independent reviewer</label>
-                <select
-                  id="draft-primary"
-                  className="va-select"
-                  disabled={isLocked}
-                  value={draft.primaryReviewerId ?? ""}
-                  onChange={e => setDraft(prev => ({ ...prev, primaryReviewerId: e.target.value }))}
-                >
-                  <option value="">Select primary reviewer…</option>
-                  {reviewers.map(r => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}{r.walletLinked ? "" : " (has not linked a wallet yet)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="va-field">
-                <label className="va-label" htmlFor="draft-backup">Backup independent reviewer</label>
-                <select
-                  id="draft-backup"
-                  className="va-select"
-                  disabled={isLocked}
-                  value={draft.backupReviewerId ?? ""}
-                  onChange={e => setDraft(prev => ({ ...prev, backupReviewerId: e.target.value }))}
-                >
-                  <option value="">Select backup reviewer…</option>
-                  {reviewers.map(r => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}{r.walletLinked ? "" : " (has not linked a wallet yet)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {reviewers.length < 2 && (
-              <div className="va-callout" data-tone="warn">
-                <div>At least two distinct eligible independent reviewers with linked wallets are required before committing an agreement.</div>
-              </div>
-            )}
+            <SettlingFields draft={draft} reviewers={reviewers} attestor={attestor} disabled={isLocked} onChange={value => setDraft(prev => ({ ...prev, ...value }))} />
+            {!isLocked && <PaymentTerms draft={draft} attestor={attestor} />}
 
             {!isLocked && (
               <div className="va-stack-sm" style={{ paddingTop: 14, borderTop: "1px solid var(--va-border)" }}>
-                <div className="va-label">Commitment readiness</div>
+                <div className="va-label">Before you commit</div>
                 {readiness.ready ? (
-                  <StatusIndicator label="Ready to commit immutable manifest" tone="pass" />
+                  <p style={{ margin: 0, color: "var(--va-pass)", fontSize: 13 }}>Everything is there. After this, the terms cannot change.</p>
                 ) : (
                   <ul style={{ margin: 0, paddingLeft: 18, color: "var(--va-warn)", fontSize: 13 }}>
                     {readiness.issues.map(issue => (
@@ -1043,7 +1007,7 @@ export function TaskComposer({
                     disabled={saving || !readiness.ready}
                     onClick={() => void handleCommit()}
                   >
-                    {saving ? "Committing…" : "Commit immutable agreement"}
+                    {saving ? "Committing…" : "Commit the agreement"}
                   </button>
                 </div>
               </div>
@@ -1065,10 +1029,10 @@ export function TaskComposer({
                       const acceptedAt = task.reviewerAcceptance![stage];
                       return (
                         <div key={stage} className="va-pane-soft" style={{ padding: 12 }}>
-                          <div className="va-kv-label">{stage === "primary" ? "Primary reviewer" : "Backup reviewer"}</div>
+                          <div className="va-kv-label">{stage === "primary" ? "First reviewer" : "Second reviewer"}</div>
                           <div style={{ fontWeight: 600 }}>{reviewers.find(item => item.id === id)?.name ?? id}</div>
                           <div style={{ marginTop: 4 }}>
-                            <StatusIndicator label={acceptedAt ? `Accepted ${formatShortTimestamp(acceptedAt)}` : "Pending acceptance"} tone={acceptedAt ? "pass" : "warn"} />
+                            <StatusIndicator label={acceptedAt ? `Accepted ${formatShortTimestamp(acceptedAt)}` : "Not accepted yet"} tone={acceptedAt ? "pass" : "warn"} />
                           </div>
                         </div>
                       );
@@ -1076,7 +1040,7 @@ export function TaskComposer({
                   </div>
                 )}
                 {task.reviewerAcceptance && (!task.reviewerAcceptance.primary || !task.reviewerAcceptance.backup) && (
-                  <div className="va-hint">Funding opens once both reviewers accept the appointment from their Account & wallet page.</div>
+                  <div className="va-hint">You can fund the task when both reviewers have accepted. They do that on their account page.</div>
                 )}
 
                 <div className="va-pane-soft va-stack-sm" style={{ padding: 14 }}>

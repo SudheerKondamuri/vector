@@ -16,6 +16,8 @@ import { useVectorApp } from "./app-provider";
 import { CheckOutput } from "./check-terms";
 import { CompareSubmissions, DecisionHistory, EligibilityLabel, Judgment, mayJudge } from "./compare-submissions";
 import { DeliveredWork } from "./delivered-work";
+import { EvidencePanel } from "./evidence-panel";
+import { PaymentPanel } from "./payment-panel";
 import { ProposalList } from "./proposals";
 import { Revisions } from "./revisions";
 import { replayCommands } from "@/lib/app-data/cli-commands";
@@ -43,11 +45,12 @@ const STAGE_LABELS: Record<ReviewView["stage"], string> = {
 /** The review stage is time-based; once the escrow has a terminal receipt the settlement outcome is what matters. */
 function stageDisplay(review: ReviewView, settlement: SettlementView) {
   if (settlement.status === "paid") return "Paid";
-  if (settlement.status === "refunded") return "Refunded: no eligible submission";
-  if (settlement.status === "unresolved-refunded") return "Refunded: verification unresolved";
-  if (settlement.status === "timeout-refunded") return "Refunded after the settlement timeout";
-  if (settlement.status === "awaiting-reconciliation") return "Settled on chain, awaiting reconciliation";
+  if (settlement.status === "refunded") return "Refunded: nothing met every requirement";
+  if (settlement.status === "unresolved-refunded") return "Refunded: a check could not be completed";
+  if (settlement.status === "timeout-refunded") return "Refunded: not settled in time";
+  if (settlement.status === "awaiting-reconciliation") return "Settled on chain";
   if (settlement.status === "unrecognized-chain-record") return "Chain record needs attention";
+  if (review.resolution) return "Outcome final";
   return STAGE_LABELS[review.stage] ?? review.stage;
 }
 
@@ -92,7 +95,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
         tabChosen.current = true;
         const a = res.review.actions;
         const terminal = ["paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(res.settlement.status);
-        if (a.sign || (!terminal && (res.settlement.authorization || res.settlement.fallback.available))) setTab("settlement");
+        if (a.sign || a.release || (!terminal && ["ready", "signed", "unsigned", "refundable", "contradicted"].includes(res.settlement.progress.state))) setTab("settlement");
         else if (res.review.choosesParticipant && res.review.stage === "submission" && res.review.candidates.length === 0) setTab("proposals");
         else if (a.finalize || a.nominate || a.rule || a.counter || a.challenge) setTab("review");
         // Judging starts with reading the work, so it opens on the submissions.
@@ -280,7 +283,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
           </div>
         </div>
         <div className="va-actions-row">
-          {review.reward && <div className="va-num" style={{ fontWeight: 600, fontSize: 16, marginRight: 8 }}>{review.reward.display}</div>}
+          <div className="va-num" style={{ fontWeight: 600, fontSize: 16, marginRight: 8 }}>{settlement.reward.display}</div>
           <button type="button" className="va-btn" onClick={() => void loadHistory()} disabled={busy}>
             Refresh
           </button>
@@ -308,7 +311,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
           {review.disputes.length > 0 && <span className="va-tab-count">{review.disputes.length}</span>}
         </button>
         <button type="button" role="tab" className="va-tab" data-active={tab === "settlement"} onClick={() => setTab("settlement")}>
-          Settlement
+          Payment
         </button>
       </div>
 
@@ -373,8 +376,6 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                     <a className="va-btn va-btn-sm" href="#decide">Go to the decision</a>
                   </div>
                 )}
-                <div className="va-split-wide">
-                  {/* Left: Automated vs Human Criteria + Artifacts */}
                   <div className="va-stack">
                     {hasInfraFault && (
                       <div className="va-callout" data-tone="infra" role="alert">
@@ -424,16 +425,9 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                       </div>
                     )}
 
-                    {/* Automated Verification Checks */}
-                    <section className="va-pane va-pane-pad va-stack-sm">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <h2 className="va-section-title">Automated verification checks</h2>
-                        <span className="va-hint">{criteriaSplit.automated.length} automated</span>
-                      </div>
-
-                      {criteriaSplit.automated.length === 0 ? (
-                        <div className="va-hint">This agreement has no automated criteria.</div>
-                      ) : (
+                    {criteriaSplit.automated.length > 0 && (
+                      <section className="va-pane va-pane-pad va-stack-sm">
+                        <h2 className="va-section-title">Checked automatically</h2>
                         <div className="va-stack-sm">
                           {criteriaSplit.automated.map(({ criterion, outcome }) => {
                             const receiptResult = submission.receipts
@@ -460,19 +454,12 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                             );
                           })}
                         </div>
-                      )}
-                    </section>
+                      </section>
+                    )}
 
-                    {/* Human Review Criteria */}
-                    <section id="decide" className="va-pane va-pane-pad va-stack-sm" style={{ scrollMarginTop: 80 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <h2 className="va-section-title">Human review criteria</h2>
-                        <span className="va-hint">{criteriaSplit.human.length} human-assessed</span>
-                      </div>
-
-                      {criteriaSplit.human.length === 0 ? (
-                        <div className="va-hint">All acceptance criteria on this agreement are automated.</div>
-                      ) : (
+                    {criteriaSplit.human.length > 0 && (
+                      <section id="decide" className="va-pane va-pane-pad va-stack-sm" style={{ scrollMarginTop: 80 }}>
+                        <h2 className="va-section-title">Decided by people</h2>
                         <div className="va-stack-sm">
                           {criteriaSplit.human.map(({ criterion, outcome }) => {
                             const sponsorNote = submission.assessments.find(a => a.criterion === criterion.id);
@@ -501,93 +488,11 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                             );
                           })}
                         </div>
-                      )}
-                    </section>
+                      </section>
+                    )}
 
+                    <EvidencePanel submission={submission} onExport={() => void handleExportEvidence()} />
                   </div>
-
-                  {/* Right: Dark Obsidian Cryptographic Provenance & Replay Pane */}
-                  <aside className="va-obsidian va-stack va-sticky">
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <h2 className="va-obsidian-title">Cryptographic provenance & replay</h2>
-                      <button type="button" className="va-btn va-btn-sm" onClick={() => void handleExportEvidence()}>
-                        Export bundle
-                      </button>
-                    </div>
-
-                    <div className="va-stack-sm" style={{ fontSize: 12.5 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                        <span className="va-obsidian-muted">Submission ID</span>
-                        <span className="va-mono">{truncateHash(submission.submission.id, 10, 6)}</span>
-                      </div>
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                        <span className="va-obsidian-muted">Manifest digest</span>
-                        <span className="va-mono">{truncateHash(submission.manifestHash, 10, 6)}</span>
-                      </div>
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                        <span className="va-obsidian-muted">Current evidence hash</span>
-                        <span className="va-mono">{truncateHash(submission.verification?.currentEvidence, 10, 6)}</span>
-                      </div>
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                        <span className="va-obsidian-muted">Verification job</span>
-                        <span className="va-mono">{submission.verification?.status ?? submission.job.status}</span>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                        <span className="va-obsidian-muted">Offline CLI replay</span>
-                        <CopyTextButton value={replayCommands(submission.submission.id)} label="Copy" />
-                      </div>
-                      <pre className="va-code-block">{replayCommands(submission.submission.id)}</pre>
-                    </div>
-
-                    {submission.verification?.attempts && submission.verification.attempts.length > 0 && (
-                      <div className="va-stack-sm">
-                        <div className="va-obsidian-muted">Verification attempts & receipts</div>
-                        {submission.verification.attempts.map((att, idx) => (
-                          <div
-                            key={`${att.round}-${att.attempt}-${idx}`}
-                            style={{
-                              padding: "9px 11px",
-                              borderRadius: 6,
-                              background: "var(--va-dark-surface)",
-                              border: "1px solid var(--va-dark-border)",
-                              fontSize: 12,
-                            }}
-                          >
-                            <div style={{ display: "flex", justifyContent: "space-between" }}>
-                              <span className="va-mono">Round {att.round} · Attempt {att.attempt}</span>
-                              <span style={{ color: att.invalidated ? "#f28b96" : att.current ? "#6be0b2" : "var(--va-dark-muted)" }}>
-                                {att.invalidated ? "invalidated" : att.current ? "current" : att.outcome}
-                              </span>
-                            </div>
-                            {att.evidenceHash && (
-                              <div className="va-mono va-obsidian-muted" style={{ marginTop: 3 }}>
-                                {truncateHash(att.evidenceHash, 12, 8)}
-                              </div>
-                            )}
-                            {att.diagnostic && (
-                              <div style={{ color: "#f6c978", marginTop: 4 }}>{att.diagnostic}</div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {submission.verification?.corrections && submission.verification.corrections.length > 0 && (
-                      <div className="va-stack-sm">
-                        <div className="va-obsidian-muted">Evidence corrections</div>
-                        {submission.verification.corrections.map(corr => (
-                          <div key={corr.sequence} style={{ padding: "8px 10px", background: "var(--va-dark-surface)", borderRadius: 6, fontSize: 12 }}>
-                            <div style={{ fontWeight: 600 }}>#{corr.sequence} · {corr.disposition} ({corr.basis})</div>
-                            <div className="va-obsidian-muted" style={{ marginTop: 2 }}>{corr.reason}</div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </aside>
-                </div>
                 </>
               )}
             </>
@@ -647,26 +552,28 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                           reason: challengeReason,
                         })
                         .then(() => setChallengeReason("")),
-                    "Challenge filed for independent review.",
+                    review.reviewed ? "Contested. A reviewer decides." : "Contested. The check runs again.",
                   );
                 }}
               >
-                <h3 className="va-section-title">File challenge</h3>
-                <select className="va-select" value={challengeCriterion} onChange={e => setChallengeCriterion(e.target.value)}>
-                  <option value="">Selection outcome challenge</option>
-                  {review.criteria.map(c => (
-                    <option key={c.id} value={c.id}>Criterion: {c.id} ({c.method})</option>
+                <h3 className="va-section-title">Contest a result</h3>
+                {!review.reviewed && <div className="va-hint">This agreement has no reviewers. The check runs once more on the same files, and that result stands.</div>}
+                <select className="va-select" aria-label="What you contest" required={!review.reviewed} value={challengeCriterion} onChange={e => setChallengeCriterion(e.target.value)}>
+                  {review.reviewed ? <option value="">The choice of the winner</option> : <option value="">Choose a result…</option>}
+                  {review.criteria.filter(c => review.reviewed || c.method !== "sponsor-review@1").map(c => (
+                    <option key={c.id} value={c.id}>{c.description || c.id}</option>
                   ))}
                 </select>
                 <textarea
                   className="va-textarea"
                   rows={2}
                   required
-                  placeholder="Cite specific evidence or criteria errors supporting this challenge…"
+                  aria-label="Why it is wrong"
+                  placeholder="Say what is wrong and where the evidence shows it."
                   value={challengeReason}
                   onChange={e => setChallengeReason(e.target.value)}
                 />
-                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Open challenge</button>
+                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Contest</button>
               </form>
             )}
 
@@ -736,28 +643,24 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                           selection: finalizeSelection || undefined,
                         })
                         .then(() => setFinalizeReason("")),
-                    "Resolution finalized and frozen.",
+                    "The outcome is final.",
                   );
                 }}
               >
-                <h3 className="va-section-title">Finalize resolution</h3>
+                <h3 className="va-section-title">Make the outcome final</h3>
                 <div className="va-hint">
                   {review.current?.winner
-                    ? <>Computed from the committed rule ({review.selection.method}): the winner is {name(review.current.winner)}. Freezing records this outcome for settlement.</>
+                    ? <>By the rules of the agreement the winner is {name(review.current.winner)}.</>
                     : review.current?.status === "pending"
-                      ? "Verification that could change the outcome was declared unrecoverable. Freezing records an unresolved-verification refund to the sponsor, kept separate from a no-winner refund."
-                      : "No eligible submission: the frozen resolution refunds the sponsor."}
+                      ? "A check that decides the outcome could not be completed, so the reward goes back to the sponsor."
+                      : "No submission meets every requirement, so the reward goes back to the sponsor."}
                 </div>
-                {review.lane === "objective" && (
-                  <div className="va-hint">
-                    Objective lane: the outcome follows mechanically from the evidence. You freeze it as the reviewer holding authority now; afterwards either appointed reviewer may sign it, until the terminal deadline.
-                  </div>
-                )}
+                {review.lane === "objective" && <div className="va-hint">It follows from the automatic checks. After this, either reviewer can sign it.</div>}
                 {review.selection.method === "sponsor-choice" && (!review.nomination || review.nomination.superseded) && (
                   <>
-                    <label className="va-label" htmlFor="finalize-selection">Winner (no valid sponsor nomination stands)</label>
+                    <label className="va-label" htmlFor="finalize-selection">Winner. The sponsor made no choice that stands.</label>
                     <select id="finalize-selection" className="va-select" value={finalizeSelection} onChange={e => setFinalizeSelection(e.target.value)}>
-                      <option value="">Use computed outcome</option>
+                      <option value="">Choose…</option>
                       {review.candidates.filter(c => c.eligibility === "eligible").map(c => (
                         <option key={c.id} value={c.id}>{name(c.id)}</option>
                       ))}
@@ -769,11 +672,11 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                   rows={2}
                   required={review.lane !== "objective"}
                   aria-label={review.lane === "objective" ? "Note (optional)" : "Resolution rationale"}
-                  placeholder={review.lane === "objective" ? "Optional note for the participants (not part of the resolution)…" : "Final adjudication rationale…"}
+                  placeholder={review.lane === "objective" ? "A note for the participants. It is optional." : "Why this outcome follows from the agreement and the evidence."}
                   value={finalizeReason}
                   onChange={e => setFinalizeReason(e.target.value)}
                 />
-                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Freeze resolution</button>
+                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Make it final</button>
               </form>
             )}
           </div>
@@ -797,8 +700,8 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                           </span>
                         </div>
                         <StatusIndicator
-                          label={d.outcome ? d.outcome : "Open"}
-                          tone={d.outcome === "upheld" ? "pass" : d.outcome === "dismissed" ? "neutral" : "warn"}
+                          label={d.outcome ?? (d.lapsed ? "Lapsed without a ruling" : "Open")}
+                          tone={d.outcome === "upheld" ? "pass" : d.outcome === "dismissed" || d.lapsed ? "neutral" : "warn"}
                         />
                       </div>
                       <div style={{ fontSize: 13.5 }}>{d.reason}</div>
@@ -813,7 +716,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                         </div>
                       )}
 
-                      {review.actions.counter && !d.counterargument && !d.outcome && (
+                      {review.actions.counter && !d.counterargument && !d.outcome && !d.lapsed && (
                         <form
                           style={{ display: "flex", gap: 8 }}
                           onSubmit={e => {
@@ -834,7 +737,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                         </form>
                       )}
 
-                      {review.actions.rule && !d.outcome && (
+                      {review.actions.rule && !d.outcome && !d.lapsed && (
                         <form
                           className="va-stack-sm"
                           style={{ paddingTop: 8, borderTop: "1px solid var(--va-border)" }}
@@ -896,186 +799,8 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
         </div>
       )}
 
-      {/* ── TAB 3: PURPOSE-BUILT 3-STAGE SETTLEMENT CONSOLE ───────────────── */}
       {tab === "settlement" && (
-        <div className="va-stack">
-          <div className="va-grid-3">
-            {/* Stage 1: Outcome Determination */}
-            <section className="va-pane va-pane-pad va-stack-sm">
-              <div className="va-kv-label">Stage 1 · Outcome determination</div>
-              <h2 className="va-section-title">
-                {review.resolution
-                  ? review.resolution.winner
-                    ? `Winner: ${name(review.resolution.winner)}`
-                    : review.resolution.status === "unresolved"
-                      ? "Verification unresolved (sponsor refund)"
-                      : "No eligible winner (refund)"
-                  : "Awaiting final resolution"}
-              </h2>
-              {review.lane === "objective" && <div className="va-hint">Objective lane: either appointed reviewer may authorize this resolution until the terminal deadline.</div>}
-              <div className="va-hint">
-                Resolution digest: <HashDigest hash={settlement.resolutionHash} leading={10} trailing={6} />
-              </div>
-              <div className="va-hint">Policy: <span className="va-mono">{settlement.policy}</span></div>
-            </section>
-
-            {/* Stage 2: Reviewer EIP-712 Authorization */}
-            <section className="va-pane va-pane-pad va-stack-sm">
-              <div className="va-kv-label">Stage 2 · Reviewer EIP-712 authorization</div>
-              {settlement.authorization ? (
-                <>
-                  <StatusIndicator label={`Signed by ${settlement.authorization.stage} reviewer`} tone="pass" />
-                  <div className="va-hint">Signer: <HashDigest hash={settlement.authorization.signer} leading={8} trailing={6} /></div>
-                  <div className="va-hint va-num">Valid until {formatShortTimestamp(settlement.authorization.validUntil)}</div>
-                </>
-              ) : settlement.authorizations.length > 0 ? (
-                <>
-                  <StatusIndicator
-                    label={`Signed by ${settlement.authorizations[settlement.authorizations.length - 1].stage} reviewer${escrowSettled ? " · executed" : " · expired"}`}
-                    tone={escrowSettled ? "pass" : "neutral"}
-                  />
-                  <div className="va-hint">Signer: <HashDigest hash={settlement.authorizations[settlement.authorizations.length - 1].signer} leading={8} trailing={6} /></div>
-                  <div className="va-hint va-num">Recorded {formatShortTimestamp(settlement.authorizations[settlement.authorizations.length - 1].recordedAt)}</div>
-                </>
-              ) : escrowSettled ? (
-                <>
-                  <StatusIndicator label="No reviewer authorization" tone="neutral" />
-                  <div className="va-hint">The escrow settled without a recorded reviewer signature{settlement.status === "timeout-refunded" ? ": the reward was returned to the sponsor by the timeout refund, which makes no eligibility ruling." : "."}</div>
-                </>
-              ) : (
-                <>
-                  <StatusIndicator label="Awaiting reviewer signature" tone="warn" />
-                  <div className="va-hint">The active reviewer signs an EIP-712 settlement digest matching the frozen resolution hash.</div>
-                </>
-              )}
-              {review.actions.sign && (
-                <div style={{ marginTop: 6 }}>
-                  <button
-                    type="button"
-                    className="va-btn va-btn-primary va-btn-sm"
-                    disabled={busy}
-                    onClick={() => void runAction(() => vectorApi.signSettlementAuthorization(taskId), "Settlement authorization signed and recorded.")}
-                  >
-                    Sign EIP-712 authorization
-                  </button>
-                </div>
-              )}
-            </section>
-
-            {/* Stage 3: On-Chain Execution & Reconciliation */}
-            <section className="va-pane va-pane-pad va-stack-sm">
-              <div className="va-kv-label">Stage 3 · On-chain settlement</div>
-              <StatusIndicator
-                label={settlement.status}
-                tone={
-                  settlement.status === "paid"
-                    ? "pass"
-                    : settlement.status === "unrecognized-chain-record"
-                      ? "fail"
-                      : settlement.status === "refunded" || settlement.status === "unresolved-refunded" || settlement.status === "timeout-refunded"
-                        ? "neutral"
-                        : "warn"
-                }
-              />
-              <div className="va-hint">
-                {formatChainLabel(settlement.chainId)} · {settlement.confirmations} required confirmation{settlement.confirmations === 1 ? "" : "s"}
-              </div>
-              <div className="va-actions-row" style={{ marginTop: 6 }}>
-                {settlement.authorization && !["paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(settlement.status) && (
-                  <button
-                    type="button"
-                    className="va-btn va-btn-primary va-btn-sm"
-                    disabled={busy}
-                    onClick={() =>
-                      void runAction(
-                        () => vectorApi.executeSettlement(taskId, settlement.chainId).then(() => undefined),
-                        "Settlement transaction executed and reconciled.",
-                      )
-                    }
-                  >
-                    Execute settlement
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="va-btn va-btn-sm"
-                  disabled={busy}
-                  onClick={() => void runAction(() => vectorApi.reconcileSettlement(taskId).then(() => undefined), "Chain state reconciled.")}
-                >
-                  Reconcile chain
-                </button>
-              </div>
-            </section>
-          </div>
-
-          {/* Timeout fallback refund (reviewer timeout, or authorization timeout on policy set @3) */}
-          <section className="va-pane-soft va-pane-pad va-stack-sm">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-              <div>
-                <h3 className="va-section-title">Timeout fallback refund</h3>
-                <div className="va-hint">
-                  Policy <span className="va-mono">{settlement.fallback.policy}</span> ·{" "}
-                  {escrowSettled ? (
-                    settlement.status === "timeout-refunded" ? "Executed: the reward was returned to the sponsor." : "Not applicable: the escrow has already settled."
-                  ) : (
-                    <>
-                      Eligible <span className="va-num">{formatShortTimestamp(settlement.fallback.availableAt)}</span> ({formatRelativeTime(settlement.fallback.availableAt)})
-                    </>
-                  )}
-                </div>
-              </div>
-              {!escrowSettled && (
-              <button
-                type="button"
-                className="va-btn"
-                disabled={busy || !settlement.fallback.available}
-                onClick={() =>
-                  void runAction(
-                    () => vectorApi.executeTimeoutFallback(taskId, settlement.chainId).then(() => undefined),
-                    "Timeout fallback refund executed.",
-                  )
-                }
-              >
-                {settlement.fallback.available ? "Execute timeout refund" : "Not yet eligible"}
-              </button>
-              )}
-            </div>
-            {!escrowSettled && review.policies?.fallback.limitations && review.policies.fallback.limitations.length > 0 && (
-              <div className="va-hint">{review.policies.fallback.limitations.join(" ")}</div>
-            )}
-          </section>
-
-          {/* On-chain event log */}
-          <section className="va-pane va-pane-pad va-stack-sm">
-            <h3 className="va-section-title">Observed on-chain events</h3>
-            {settlement.events.length === 0 ? (
-              <div className="va-hint">No confirmed escrow events recorded for this agreement yet.</div>
-            ) : (
-              <div className="va-table-wrap">
-                <table className="va-table">
-                  <thead>
-                    <tr>
-                      <th>Event</th>
-                      <th>Transaction hash</th>
-                      <th>Block</th>
-                      <th>Observed</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {settlement.events.map((ev, idx) => (
-                      <tr key={`${ev.txHash}-${idx}`}>
-                        <td style={{ fontWeight: 500 }}>{ev.event}</td>
-                        <td><HashDigest hash={ev.txHash} leading={12} trailing={8} /></td>
-                        <td className="va-num">{ev.blockNumber}</td>
-                        <td className="va-num" style={{ color: "var(--va-ink-muted)" }}>{formatShortTimestamp(ev.observedAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
+        <PaymentPanel taskId={taskId} review={review} settlement={settlement} busy={busy} name={name} run={(action, done) => void runAction(() => action().then(() => undefined), done)} />
       )}
     </div>
   );

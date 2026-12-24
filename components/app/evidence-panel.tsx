@@ -1,0 +1,49 @@
+"use client";
+
+import React from "react";
+import type { SubmissionEvidenceView } from "@/lib/app-data/types";
+import { replayCommands } from "@/lib/app-data/cli-commands";
+import { CopyTextButton, HashDigest } from "./status-primitives";
+
+/** How the automatic results came about, for whoever wants to check them. The results themselves are shown with the requirements. */
+export function EvidencePanel({ submission, onExport }: { submission: SubmissionEvidenceView; onExport: () => void }) {
+  const { verification } = submission;
+  const fact = (label: string, value: React.ReactNode) => <div><dt className="va-kv-label">{label}</dt><dd className="va-kv-val" style={{ margin: 0 }}>{value}</dd></div>;
+  return (
+    <details className="va-details va-pane va-pane-pad">
+      <summary>Evidence, and how to repeat the checks yourself</summary>
+      <div className="va-stack-sm">
+        <p className="va-hint" style={{ margin: 0, maxWidth: "72ch" }}>The bundle has the agreement, the work and every recorded result. With it, the command line repeats the automatic checks on your own computer.</p>
+        <pre className="va-code-block">{replayCommands(submission.submission.id)}</pre>
+        <div className="va-actions-row">
+          <button type="button" className="va-btn va-btn-sm" onClick={onExport}>Download the bundle</button>
+          <CopyTextButton value={replayCommands(submission.submission.id)} label="Copy the commands" />
+        </div>
+        <dl className="va-kv-list" style={{ margin: 0 }}>
+          {fact("Submission", <HashDigest hash={submission.submission.id} leading={8} trailing={6} />)}
+          {fact("Agreement fingerprint", <HashDigest hash={submission.manifestHash} leading={8} trailing={6} />)}
+          {fact("Evidence fingerprint", <HashDigest hash={verification?.currentEvidence ?? null} leading={8} trailing={6} />)}
+        </dl>
+        {Boolean(verification?.attempts?.length) && (
+          <div className="va-table-wrap">
+            <table className="va-table">
+              <thead><tr><th>Check run</th><th>Result</th><th>Evidence</th></tr></thead>
+              <tbody>
+                {verification!.attempts!.map((item, index) => (
+                  <tr key={`${item.round}-${item.attempt}-${index}`}>
+                    <td className="va-num">{item.round}.{item.attempt}</td>
+                    <td>{item.invalidated ? "Set aside" : item.current ? "Counts" : item.outcome}{item.diagnostic && <span className="va-hint" style={{ display: "block" }}>{item.diagnostic}</span>}</td>
+                    <td>{item.evidenceHash ? <HashDigest hash={item.evidenceHash} leading={8} trailing={6} /> : "None"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {verification?.corrections?.map(item => (
+          <p key={item.sequence} className="va-hint" style={{ margin: 0 }}>Correction {item.sequence}: {item.disposition}, because of {item.basis.replaceAll("-", " ")}. {item.reason}</p>
+        ))}
+      </div>
+    </details>
+  );
+}

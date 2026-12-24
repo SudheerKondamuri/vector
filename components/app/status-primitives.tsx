@@ -12,6 +12,7 @@ export function phaseTone(phase: Phase): StatusTone {
       return "pass";
     case "open":
     case "resolved":
+    case "announced":
       return "accent";
     case "awaiting-funding":
     case "funding-unconfirmed":

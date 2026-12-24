@@ -82,11 +82,12 @@ Pass an expected root you trust (your own \`evidence export\` or \`submission st
 ${trackCommands()}
 \`\`\`
 
-## 6. Settlement
-The appointed reviewer signs the settlement authorization; any party, including you, can execute it with their own wallet.
+## 6. Payment
+\`progress.text\` says where the reward is. \`settlement next\` gives the transaction that anybody, including you, can send now with their
+own wallet. The escrow pays only the wallet in the recorded outcome.
 \`\`\`sh
 vector settlement status TASK_ID
-vector settlement fallback TASK_ID   # reviewer-timeout refund to the sponsor, once both reviewer windows ended
+vector settlement next TASK_ID       # the transaction to send now, or what is still missing
 \`\`\`
 `;
 }

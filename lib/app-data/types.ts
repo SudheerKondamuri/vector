@@ -41,7 +41,9 @@ export interface CommittedPolicies {
   set: string;
   provisional: boolean;
   /** `lane` and `recoveryHours` from policy set @3. */
-  settlement: { id: string; summary: string; lane?: "objective" | "judgment"; recoveryHours?: number };
+  settlement: { id: string; summary: string; lane?: "objective" | "judgment"; recoveryHours?: number;
+    /** From policy set @4: who signs an outcome that nobody else settled, and whether there are reviewers. */
+    attestor?: string | null; reviewed?: boolean; silenceAccepts?: boolean; release?: boolean };
   fallback: { id: string; availableAt: string; summary: string; limitations: string[] };
   /** From policy set @3: unresolved results block only when they could change the outcome. */
   selection?: { id: string; unresolvedRefund: boolean; summary: string };
@@ -302,7 +304,8 @@ export interface CriterionOutcomeView {
   criterion: string;
   status: CriterionOutcomeStatus;
   metric?: number;
-  source?: "automated" | "sponsor" | "reviewer" | null;
+  /** `silence`: the sponsor did not decide in time, and the agreement then counts the work as accepted. */
+  source?: "automated" | "sponsor" | "reviewer" | "silence" | null;
   supersedes?: { source: "sponsor"; outcome: string };
   escalated?: boolean;
 }
@@ -336,6 +339,8 @@ export interface DisputeRecord {
   at: string;
   counterargument: string | null;
   outcome: "upheld" | "dismissed" | null;
+  /** Nobody ruled in time, so the contested result stands. */
+  lapsed?: boolean;
   ruling: string | null;
   ruledAt: string | null;
 }
@@ -364,12 +369,15 @@ export interface AuditDecision {
 }
 
 export interface ReviewView {
-  taskId: string;
   title: string;
   stage: ReviewStage;
   chainStatus: number;
   chainTime: string;
   schedule: { stage: ReviewStage; endsAt: string }[];
+  /** Whether the agreement has reviewers. */
+  reviewed: boolean;
+  /** Set when reviewers got more time because an announced outcome was cancelled. */
+  reviewersActUntil?: string;
   role: "participant" | "sponsor" | "reviewer";
   manifestHash: string;
   activeReviewer: boolean;
@@ -397,6 +405,7 @@ export interface ReviewView {
     finalize: boolean;
     sign: boolean;
     correct: boolean;
+    release: boolean;
   };
   nomination: { id: string; reason: string; superseded: boolean; supersededBy: string | null } | null;
   selection: {
@@ -414,8 +423,7 @@ export interface ReviewView {
   disputes: DisputeRecord[];
   audit?: { decisions: AuditDecision[] };
   corrections: VerificationCorrection[];
-  policies: CommittedPolicies | null;
-  reward?: RewardDisplay;
+  policies: Pick<CommittedPolicies, "settlement" | "fallback" | "selection" | "correction"> | null;
 }
 
 export interface VerificationAttempt {
@@ -499,6 +507,24 @@ export interface SettlementTransaction {
   data: string;
 }
 
+/** Where an outcome that stands without anybody responding is on its way to being executed (policy set @4). */
+export interface StandingSettlement {
+  lane: "objective" | "judgment";
+  attestor: string | null;
+  reviewed: boolean;
+  proposer: { role: "attestor" | "sponsor"; address: string } | null;
+  attestorWithdrawn: boolean;
+  signed: boolean;
+  /** `matches` is false when the outcome announced on chain is not the recorded one. */
+  announced: { readyAt: string; executable: boolean; matches: boolean } | null;
+  releaseRequested: boolean;
+  releaseAgreed: boolean;
+  sponsorCanAnnounce: boolean;
+  /** What anybody can send now. */
+  transactions: Partial<Record<StandingTransaction, SettlementTransaction>>;
+}
+export type StandingTransaction = "announce" | "execute" | "release" | "withdrawAttestor";
+
 export interface SettlementView {
   status:
     | "awaiting-confirmation"
@@ -509,8 +535,15 @@ export interface SettlementView {
     | "unresolved-refunded"
     | "timeout-refunded"
     | "unrecognized-chain-record";
+  reward: RewardDisplay;
+  /** Where the reward is, in one sentence. `until` is when that changes by itself. */
+  progress: { state: "unconfirmed" | "held" | "undecided" | "unsigned" | "signed" | "announced" | "contradicted" | "release-requested" | "ready" | "refundable" | "settled" | "unread"; text: string; until?: string };
+  /** The one transaction that moves the money on from here, or null. */
+  next: { action: "withdraw-attestor" | "settle" | "release" | "execute" | "announce" | "timeout-refund"; transaction: { to: string; data: string } } | null;
   resolutionHash: string | null;
   events: { txHash: string; event: string; blockNumber: string; observedAt?: string }[];
+  /** Every escrow event that Vector has read, in order. */
+  history: { txHash: string; event: string; blockNumber: string; logIndex: number; observedAt: string }[];
   confirmations: number;
   chainId: number;
   policy: string;
@@ -537,6 +570,8 @@ export interface SettlementView {
     recipient?: string;
     transaction?: SettlementTransaction;
   };
+  /** Null for agreements before policy set @4. */
+  standing: StandingSettlement | null;
   reconciliation?: {
     scannedThrough: string;
     complete: boolean;

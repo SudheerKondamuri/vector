@@ -23,6 +23,7 @@ import type {
   ReviewerGrantRecord,
   ReviewerOption,
   ReviewView,
+  SettlementTransaction,
   SettlementView,
   SetupCheck,
   SponsoredTaskDetail,
@@ -219,6 +220,29 @@ async function downloadBinary(url: string, fallbackFilename: string): Promise<vo
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(objectUrl);
+}
+
+/** Asks for what to sign, has the wallet sign it, and hands the signature in. The server names the wallet that must sign. */
+async function signOutcome(taskId: string, action: "plan" | "announce" | "release"): Promise<void> {
+  const path = `/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/${action}`;
+  const plan = await requestJson<{ typedData: Record<string, unknown>; from: string }>(path, { method: "POST", body: "{}" });
+  const ethereum = getEthereumProvider();
+  const account = await requestWalletAccount(ethereum);
+  if (account.toLowerCase() !== plan.from.toLowerCase()) {
+    throw new VectorApiError(400, `Your wallet is on ${account}, but the agreement needs a signature from ${plan.from}. Switch accounts in your wallet and try again.`);
+  }
+  const signature = (await ethereum.request({ method: "eth_signTypedData_v4", params: [account, JSON.stringify(plan.typedData)] })) as string;
+  await requestJson(path, { method: "POST", body: JSON.stringify({ signature }) });
+}
+
+async function sendSettlementTransaction(taskId: string, chainId: number, transaction: SettlementTransaction): Promise<{ txHash: string }> {
+  const ethereum = getEthereumProvider();
+  const from = await requestWalletAccount(ethereum);
+  await ensureWalletChain(ethereum, chainId);
+  const txHash = (await ethereum.request({ method: "eth_sendTransaction", params: [{ from, to: transaction.to, data: transaction.data }] })) as string;
+  await waitForTransactionReceipt(ethereum, txHash);
+  await requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/reconcile`, { method: "POST", body: "{}" });
+  return { txHash };
 }
 
 export const vectorApi = {
@@ -440,6 +464,8 @@ export const vectorApi = {
   listSponsoredTasks(): Promise<{
     tasks: SponsoredTaskSummary[];
     settlementReady: boolean;
+    /** Signs settled outcomes of new agreements. With one, a task that automatic checks decide needs no reviewers. */
+    attestor: string | null;
     token: TokenDisplayConfig;
     reviewers: ReviewerOption[];
   }> {
@@ -725,87 +751,26 @@ export const vectorApi = {
     });
   },
 
-  async signSettlementAuthorization(taskId: string): Promise<void> {
-    // The API names the expected signer (the active appointed reviewer's wallet) `from`.
-    const plan = await requestJson<{
-      typedData: Record<string, unknown>;
-      from: string;
-    }>(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/plan`, {
-      method: "POST",
-      body: "{}",
-    });
-
-    const ethereum = getEthereumProvider();
-    const account = await requestWalletAccount(ethereum);
-    if (account.toLowerCase() !== plan.from.toLowerCase()) {
-      throw new VectorApiError(
-        400,
-        `Connected wallet ${account} does not match the active reviewer wallet ${plan.from}. Switch accounts in your wallet and try again.`,
-      );
-    }
-
-    const signature = (await ethereum.request({
-      method: "eth_signTypedData_v4",
-      params: [account, JSON.stringify(plan.typedData)],
-    })) as string;
-
-    await requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/plan`, {
-      method: "POST",
-      body: JSON.stringify({ signature }),
-    });
+  /** A reviewer signs the final outcome with the wallet named in the agreement. */
+  signSettlementAuthorization(taskId: string): Promise<void> {
+    return signOutcome(taskId, "plan");
   },
 
-  async executeSettlement(taskId: string, chainId: number): Promise<{ txHash: string }> {
-    const settlement = await requestJson<SettlementView>(
-      `/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}`,
-    );
-    const tx = settlement.authorization?.transaction;
-    if (!tx) {
-      throw new VectorApiError(409, "No active reviewer settlement authorization is available to execute.");
-    }
-
-    const ethereum = getEthereumProvider();
-    const from = await requestWalletAccount(ethereum);
-    await ensureWalletChain(ethereum, settlement.chainId || chainId);
-
-    const txHash = (await ethereum.request({
-      method: "eth_sendTransaction",
-      params: [{ from, to: tx.to, data: tx.data }],
-    })) as string;
-    await waitForTransactionReceipt(ethereum, txHash);
-    await requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/reconcile`, {
-      method: "POST",
-      body: "{}",
-    });
-    return { txHash };
+  /** The sponsor signs the final outcome so that it can be announced, where no attestor does. */
+  signAnnouncement(taskId: string): Promise<void> {
+    return signOutcome(taskId, "announce");
   },
 
-  async executeTimeoutFallback(taskId: string, chainId: number): Promise<{ txHash: string }> {
-    const plan = await requestJson<{
-      available: boolean;
-      transaction?: { to: string; data: string };
-    }>(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/fallback`, {
-      method: "POST",
-      body: "{}",
-    });
-    if (!plan.available || !plan.transaction) {
-      throw new VectorApiError(409, "Reviewer-timeout fallback refund is not yet available for this agreement.");
-    }
+  /** The sponsor has accepted work paid at once. This makes the outcome final. */
+  releasePayment(taskId: string): Promise<void> {
+    return signOutcome(taskId, "release");
+  },
 
-    const ethereum = getEthereumProvider();
-    const from = await requestWalletAccount(ethereum);
-    await ensureWalletChain(ethereum, chainId);
-
-    const txHash = (await ethereum.request({
-      method: "eth_sendTransaction",
-      params: [{ from, to: plan.transaction.to, data: plan.transaction.data }],
-    })) as string;
-    await waitForTransactionReceipt(ethereum, txHash);
-    await requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/reconcile`, {
-      method: "POST",
-      body: "{}",
-    });
-    return { txHash };
+  /** Sends the transaction that the server offers now, if it is still the one the person saw. */
+  async sendSettlement(taskId: string, action: NonNullable<SettlementView["next"]>["action"]): Promise<{ txHash: string }> {
+    const { next, chainId } = await requestJson<SettlementView>(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}`);
+    if (next?.action !== action) throw new VectorApiError(409, "This step is not available any more. Refresh to see where the payment stands.");
+    return sendSettlementTransaction(taskId, chainId, next.transaction);
   },
 
   reconcileSettlement(taskId: string): Promise<SettlementView> {

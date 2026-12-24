@@ -1,3 +1,4 @@
+import { settlementLane, TERM_LIMITS } from "../competitive/policies.ts";
 import type {
   AgreementDraft,
   CriterionOutcomeStatus,
@@ -59,11 +60,11 @@ export function mergeUnifiedWorkspaceTasks(input: {
     if (task.actions.fund && task.lifecycle.phase === "awaiting-funding") return "Fund escrow";
     if (task.lifecycle.phase === "funding-unconfirmed") return "Confirming escrow deposit";
     if (task.proposals > 0) return task.proposals === 1 ? "Answer a proposal" : `Choose from ${task.proposals} proposals`;
-    if (task.lifecycle.phase === "sponsor-review") return "Assess & nominate winner";
-    if (task.lifecycle.phase === "challenge") return "Monitor challenge window";
+    if (task.lifecycle.phase === "sponsor-review") return "Review the submissions";
+    if (task.lifecycle.phase === "challenge") return "Answer challenges";
     if (["primary-review", "backup-review", "recovery-review"].includes(task.lifecycle.phase)) return "Respond in review";
-    if (task.lifecycle.phase === "resolution-overdue") return "Timeout refund available";
-    if (task.lifecycle.phase === "resolved") return "Execute settlement";
+    if (task.lifecycle.phase === "resolution-overdue") return "Refund available";
+    if (task.lifecycle.phase === "resolved") return "See the payment";
     return null;
   };
 
@@ -146,9 +147,9 @@ export function mergeUnifiedWorkspaceTasks(input: {
     const reviewerAction = !appt.accepted
       ? "Review & accept appointment"
       : ["primary-review", "backup-review", "recovery-review"].includes(appt.lifecycle.phase)
-        ? "Adjudicate & finalize"
+        ? "Decide what is open"
         : appt.lifecycle.phase === "resolved"
-          ? "Sign settlement authorization"
+          ? "Check and sign the outcome"
           : null;
 
     if (existing) {
@@ -249,7 +250,8 @@ export function splitCriteriaByVerificationType(
   return { automated, human };
 }
 
-export function validateDraftReadiness(draft: AgreementDraft, hasRepository = false): { ready: boolean; issues: string[] } {
+/** `attested`: the deployment has an attestor, so a task that automatic checks decide can do without reviewers. */
+export function validateDraftReadiness(draft: AgreementDraft, hasRepository = false, attested = false): { ready: boolean; issues: string[] } {
   const issues: string[] = [];
   if (!draft.title?.trim() || draft.title.trim().length < 4) issues.push("Add a clear task title (at least 4 characters).");
   if (!draft.objective?.trim() || draft.objective.trim().length < 10) issues.push("Describe the objective clearly.");
@@ -279,24 +281,25 @@ export function validateDraftReadiness(draft: AgreementDraft, hasRepository = fa
   if (!draft.rewardAtomic || !/^\d+$/.test(draft.rewardAtomic) || BigInt(draft.rewardAtomic) <= BigInt(0)) {
     issues.push("Enter a positive escrow reward amount.");
   }
-  if (!draft.capacity || draft.capacity < 1 || draft.capacity > 50) {
-    issues.push("Participant slot capacity must be between 1 and 50.");
-  }
-  const { mode = "open", reservationMinutes, maxHoldMinutes, maxReservationsPerAccount } = draft.participation ?? {};
+  const outside = (key: keyof typeof TERM_LIMITS, value: number | undefined) => value !== undefined && !(Number.isInteger(value) && value >= TERM_LIMITS[key][0] && value <= TERM_LIMITS[key][1]);
+  if (!draft.capacity || outside("capacity", draft.capacity)) issues.push("Allow 1 to 1,000 participants at once.");
+  const { mode = "open", reservationMinutes, maxHoldMinutes, maxReservationsPerAccount, cooldownMinutes, maxRevisions } = draft.participation ?? {};
   if (mode !== "open" && !reservationMinutes) issues.push("Say how long the participant has to submit.");
   if (mode === "claim" && !maxReservationsPerAccount) issues.push("Say how often one account may claim the task.");
+  if (outside("reservationMinutes", reservationMinutes)) issues.push("The time to submit can be 5 minutes to 7 days.");
+  if (outside("maxHoldMinutes", maxHoldMinutes)) issues.push("The time after extending can be up to 30 days.");
+  if (outside("cooldownMinutes", cooldownMinutes)) issues.push("The pause before trying again can be up to 1 day.");
+  if (outside("maxReservationsPerAccount", maxReservationsPerAccount)) issues.push("One account can be allowed 1 to 1,000 attempts.");
+  if (outside("maxRevisions", maxRevisions)) issues.push("Allow 1 to 10 submissions per participant.");
   if (maxHoldMinutes && maxHoldMinutes < (reservationMinutes ?? 30)) issues.push("The time after extending cannot be shorter than the time to submit.");
-  if (!draft.reviewHours || draft.reviewHours < 1) {
-    issues.push("Specify sponsor review window hours (at least 1 hour).");
-  }
-  if (!draft.challengeHours || draft.challengeHours < 1) {
-    issues.push("Specify challenge window hours (at least 1 hour).");
-  }
-  if (!draft.primaryReviewerId || !draft.backupReviewerId) {
-    issues.push("Assign both a primary and backup independent reviewer.");
-  } else if (draft.primaryReviewerId === draft.backupReviewerId) {
-    issues.push("Primary and backup reviewers must be two distinct accounts.");
-  }
+  if (!draft.reviewHours || outside("reviewHours", draft.reviewHours)) issues.push("The review window can be 1 to 720 hours.");
+  if (!draft.challengeHours || outside("challengeHours", draft.challengeHours)) issues.push("The challenge window can be 1 to 720 hours.");
+  const { primaryReviewerId: primary, backupReviewerId: backup } = draft;
+  // The server enforces the same rule when the agreement is committed.
+  const optional = attested && settlementLane(draft as Parameters<typeof settlementLane>[0]) === "objective";
+  if (primary && primary === backup) issues.push("Choose two different reviewers.");
+  else if (!optional && !(primary && backup)) issues.push("Choose two reviewers.");
+  else if (Boolean(primary) !== Boolean(backup)) issues.push("Choose a second reviewer, or none.");
   const deadlineMs = draft.submissionDeadline ? Date.parse(draft.submissionDeadline) : NaN;
   if (!Number.isFinite(deadlineMs) || deadlineMs <= Date.now()) {
     issues.push("Submission deadline must be in the future.");
