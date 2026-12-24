@@ -1,5 +1,5 @@
 import React from "react";
-import type { DiscoveryCriterion, SubmissionEvidenceView } from "@/lib/app-data/types";
+import type { DiscoveryCriterion, OriginalResult, SubmissionEvidenceView } from "@/lib/app-data/types";
 import { hasCheckFields } from "./check-fields";
 
 type Settings = { environment?: string; timeoutSeconds?: number; protected?: string[]; dependencies?: string[]; commands?: string[]; tests?: { path: string }[]; build?: string; cases?: { command: string }[];
@@ -8,7 +8,7 @@ type Settings = { environment?: string; timeoutSeconds?: number; protected?: str
 const duration = (seconds: number) => seconds % 60 ? `${seconds} seconds` : seconds === 60 ? "1 minute" : `${seconds / 60} minutes`;
 
 /** What a check runs and what it does not allow, for whoever has to pass it. */
-export function CheckTerms({ criterion }: { criterion: DiscoveryCriterion }) {
+export function CheckTerms({ criterion, original }: { criterion: DiscoveryCriterion; original?: OriginalResult }) {
   if (!hasCheckFields(criterion.method)) return null;
   const check = (criterion.config ?? {}) as Settings;
   const commands = check.commands ?? (check.cases ? [...(check.build ? [check.build] : []), ...new Set(check.cases.map(item => item.command))] : check.run ? [check.run.command] : []);
@@ -22,6 +22,7 @@ export function CheckTerms({ criterion }: { criterion: DiscoveryCriterion }) {
         {check.scorer && <li>{check.run ? "What it prints is" : "Your deliverable is"} scored by the sponsor&apos;s scorer, which runs separately.{ends ? ` It must score ${ends}.` : ""}</li>}
         {check.tests?.length ? <li>Added before the commands run: {check.tests.map(item => item.path).join(", ")}.</li> : null}
         {check.protected?.length ? <li>Do not change <span className="va-mono">{check.protected.join(", ")}</span>. A submission that does fails.</li> : null}
+        {original && <li>{original.score !== undefined ? `The original repository scores ${original.score}${original.status === "passed" ? "." : ", which is not enough."}` : original.status === "passed" ? "The original repository passes this. Keep it that way." : "The original repository fails this."}</li>}
         {check.dependencies?.length ? <li>Unpacked first: <span className="va-mono">{check.dependencies.join(", ")}</span>.</li> : null}
       </ul>
     </div>

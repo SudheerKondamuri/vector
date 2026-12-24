@@ -2,6 +2,7 @@ import type { AdapterId, ArtifactFormat } from "@/lib/verification/methods";
 import type { AgreementDraft, DeliverableFormat, InputDescriptor } from "@/lib/competitive/types";
 import type { ChangeSummary } from "@/lib/work/changes";
 import type { Material, WorkTerms } from "@/lib/work/records";
+import type { SetupCheck, SetupOutcome } from "@/lib/work/setup";
 import type { Lifecycle, Phase, ReviewStage } from "@/lib/competitive/lifecycle";
 import type { MarketplaceScope } from "@/lib/marketplace-access";
 import type { MarketplaceProfile, PilotUser } from "@/lib/pilot-types";
@@ -14,6 +15,8 @@ export type {
   InputDescriptor,
   Material,
   WorkTerms,
+  SetupCheck,
+  SetupOutcome,
   Lifecycle,
   Phase,
   ReviewStage,
@@ -98,7 +101,11 @@ export interface DiscoveryQuery {
   cursor?: string;
 }
 
+/** How the original repository did in the checks before the agreement was committed. */
+export interface OriginalResult { criterion: string; status: "passed" | "failed"; score?: number }
+
 export interface DiscoveryTask {
+  setupCheck?: { finishedAt: string; results: OriginalResult[] } | null;
   id: string;
   title: string;
   objective: string;

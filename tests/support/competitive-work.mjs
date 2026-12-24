@@ -281,6 +281,18 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     await compose.getByLabel("Standard input").selectOption("invoice.json");
     await compose.getByLabel("Expected output").selectOption("totals.txt");
     await compose.getByLabel("Compare as").selectOption("text");
+    // Commitment waits for the setup check. A wrong program name is found here, not by the participants.
+    const commands = compose.getByLabel("Commands", { exact: true });
+    const intended = await commands.inputValue();
+    await commands.fill("jest --ci");
+    await compose.getByRole("button", { name: "Run setup check" }).click();
+    await compose.getByText("no program called jest").waitFor({ timeout: 90_000 });
+    await shot(compose, "compose-setup-problem");
+    await commands.fill(intended);
+    await compose.getByRole("button", { name: "Run again" }).or(compose.getByRole("button", { name: "Run setup check" })).click();
+    await compose.getByText("no program called jest").waitFor({ state: "detached" });
+    await compose.getByText(/^The checks work/).waitFor({ timeout: 90_000 });
+    assert.equal(await compose.getByText(/^Fails on the original repository/).count(), 2);
     await shot(compose, "compose-checks");
     for (const [width, height] of [[820, 1180], [390, 844]]) {
       await compose.setViewportSize({ width, height });
@@ -294,6 +306,7 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     await reader.goto(`/explore?task=${id}`);
     await reader.getByRole("heading", { name: "How it is checked" }).waitFor();
     await reader.getByText("Do not change").waitFor();
+    assert.equal(await reader.getByText("The original repository fails this.").count(), 2);
     await shot(reader, "task-checks");
     await reader.setViewportSize({ width: 390, height: 844 });
     await shot(reader, "task-checks-390");

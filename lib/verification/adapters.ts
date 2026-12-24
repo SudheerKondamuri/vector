@@ -635,7 +635,9 @@ const outputMatch: AdapterDefinition<OutputMatchConfig> = {
 };
 
 /** What a method that runs commands needs from the agreement: named images, archives among the task's files, and paths of the repository. */
-export interface CheckNeeds { environments: string[]; dependencies: string[]; protected: string[]; tests: { input: string; path: string }[]; runsSubmission: boolean }
+export interface CheckNeeds { environments: string[]; dependencies: string[]; protected: string[]; tests: { input: string; path: string }[]; runsSubmission: boolean;
+  /** The longest its commands may take together. */
+  seconds: number }
 type RunSettings = { environment: string; timeoutSeconds: number; protected?: string[]; dependencies?: string[] };
 export type RepositoryTestsConfig = RunSettings & { commands: string[]; tests?: { input: string; path: string }[] };
 export type ProgramCase = { command: string; stdin?: string; expected: string };
@@ -693,7 +695,7 @@ const repositoryTests: AdapterDefinition<RepositoryTestsConfig> = {
   },
   inputNames: config => unique((config.tests ?? []).map(item => item.input)),
   evaluationInputs: config => unique((config.tests ?? []).map(item => item.input)),
-  check: config => ({ environments: [config.environment], dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: config.tests ?? [], runsSubmission: true }),
+  check: config => ({ environments: [config.environment], dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: config.tests ?? [], runsSubmission: true, seconds: config.timeoutSeconds }),
 };
 
 /** One case as an output-match@1 configuration: the comparison rules are the same. */
@@ -723,7 +725,7 @@ const programOutput: AdapterDefinition<ProgramOutputConfig> = {
   inputNames: config => unique(config.cases.flatMap(item => [item.stdin, item.expected])),
   evaluationInputs: config => unique(config.cases.flatMap(item => [item.stdin, item.expected])),
   checkMaterial(config, inputs) { for (const item of config.cases) outputMatch.checkMaterial!(caseMatch(config, item), inputs, config.format); },
-  check: config => ({ environments: [config.environment], dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: [], runsSubmission: true }),
+  check: config => ({ environments: [config.environment], dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: [], runsSubmission: true, seconds: config.timeoutSeconds }),
 };
 
 const score: AdapterDefinition<ScoreConfig> = {
@@ -750,7 +752,9 @@ const score: AdapterDefinition<ScoreConfig> = {
   },
   inputNames: config => unique([config.run?.stdin, ...config.scorer.files, config.scorer.example]),
   evaluationInputs: config => unique([config.run?.stdin, ...config.scorer.files, config.scorer.example]),
-  check: config => ({ environments: unique([config.run ? config.environment : undefined, config.scorer.environment]), dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: [], runsSubmission: config.run !== undefined }),
+  check: config => ({ environments: unique([config.run ? config.environment : undefined, config.scorer.environment]), dependencies: config.dependencies ?? [], protected: config.protected ?? [], tests: [], runsSubmission: config.run !== undefined,
+    // The scorer may run a second time, on its example.
+    seconds: config.timeoutSeconds * (config.run ? 3 : 2) }),
 };
 
 export const ADAPTERS: Record<AdapterId, AdapterDefinition<any>> = {

@@ -13,9 +13,12 @@ import { runCli } from "../../cli/vector";
 import { applyChange, ChangeError, changeDocument, compareTrees, parseChangeDocument, type TreeEntry } from "../../lib/work/changes";
 import { replayCompetitiveEvidence } from "../../lib/competitive/evaluation";
 import { handleCompetitiveRequest } from "../../lib/competitive/http";
-import { runCompetitiveJob } from "../../lib/competitive/jobs";
+import { defaultEngine, runCompetitiveJob } from "../../lib/competitive/jobs";
 import { DirectoryStore } from "../../lib/storage/store";
 import { sweepStorage } from "../../lib/storage/uploads";
+import type { Launcher, RunPlan } from "../../lib/verification/launcher";
+import { sandboxProfile } from "../../lib/verification/profile";
+import { runSetupCheck } from "../../lib/work/setup";
 import { readSnapshot, treeDigest } from "../../lib/work/snapshot";
 import { orderedTree } from "../../lib/work/tar";
 import { changeSetBlob } from "../../lib/app-data/work";
@@ -392,10 +395,17 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     };
     const refusal = async (config: object) => { const id = await draft(automatic(config)); const { body: { task: now } } = await call(sponsor, "GET", `tasks/${id}`); return (await call(sponsor, "POST", `tasks/${id}/commit`, {}, { "if-match": `"${now.revision}"` })).body.error; };
     expect(await refusal({ environment: "cobol" })).toContain("does not offer the environment cobol. Choose from node.");
-    expect(await refusal({ protected: ["spec"] })).toContain("the repository has no spec to protect");
     expect(await refusal({ tests: [{ input: "values.json", path: "src/main.js/x" }] })).toContain("the added test files do not fit the repository");
     expect(await refusal({ dependencies: ["deps.tar"] })).toContain("deps.tar is not among the task's files");
-    const agreed = await commitAndFund(await draft(automatic({ tests: [{ input: "fixture.json", path: "data/fixture.json" }] })), 1);
+    const id = await draft(automatic({ tests: [{ input: "fixture.json", path: "data/fixture.json" }] }));
+    const { body: { task: ready } } = await call(sponsor, "GET", `tasks/${id}`);
+    expect((await call(sponsor, "POST", `tasks/${id}/setup-check`, {}, { "if-match": `"${ready.revision}"` })).body.setup).toMatchObject({ state: "queued" });
+    const engine = await defaultEngine();
+    expect(await runSetupCheck(pool, { launcher: engine.launcher!, profile: engine.profile(), leaseSeconds: 60 })).toBe(true);
+    const { body: { setup } } = await call(sponsor, "GET", `tasks/${id}/setup-check`);
+    expect(setup, JSON.stringify(setup)).toMatchObject({ state: "done", problems: [], notices: [], results: [{ criterion: "tests", baseline: { status: "failed", exit: 1 } }, { criterion: "output", baseline: { status: "failed" } }] });
+    const agreed = await commitAndFund(id, 1);
+    expect((await call(alice, "GET", `discovery/${id}`)).body.task.setupCheck.results).toEqual([{ criterion: "tests", status: "failed" }, { criterion: "output", status: "failed" }]);
     const { body: { task: sealed } } = await call(sponsor, "GET", `tasks/${agreed.id}`);
     expect(sealed.state).toBe("committed");
 
@@ -437,6 +447,118 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect(replayed.out, JSON.stringify(replayed.error)).toMatchObject({ complete: true, reproduced: ["tests", "output"], restrictedVerified: true });
     expect((await replay("--repository", base, "--changes", base)).error.code).toBe("evidence_mismatch");
   }, 180_000);
+
+  it("commits checks that run commands only after trying them on the original repository", async () => {
+    vi.stubEnv("VECTOR_VERIFICATION_SANDBOX", "docker");
+    vi.stubEnv("VECTOR_SANDBOX_IMAGE", `node@sha256:${"a".repeat(64)}`);
+    const project = join(root, "tried");
+    await put(project, { "package.json": "{}\n", "test/a.test.js": "// fails\n" });
+    git(project, "init", "-q", "-b", "main"); git(project, "add", "-A"); git(project, "commit", "-qm", "first");
+    const tests = (config: object = {}) => ({ id: "tests", description: "The tests pass.", deliverable: "changes", method: "repository-tests@1", config: { environment: "node", commands: ["node --test"], protected: ["test"], ...config } });
+    const body = (criteria: object[] = [tests()], more: object = {}) => ({ ...terms([{ name: "changes", format: "change-set" }], criteria), selection: { method: "first-valid" }, ...more });
+    const now = async (id: string) => (await call(sponsor, "GET", `tasks/${id}`)).body.task as { revision: number };
+    const act = async (id: string, action: string, who = sponsor) => call(who, "POST", `tasks/${id}/${action}`, {}, { "if-match": `"${who === sponsor ? (await now(id)).revision : 1}"` });
+    const draft = async (criteria?: object[]) => {
+      const { body: { task: created } } = await call(sponsor, "POST", "tasks", body(criteria));
+      expect((await cli(sponsor, ["material", "add", created.id, "--repo", project], true)).error).toBeNull();
+      return created.id as string;
+    };
+    const state = async (id: string) => (await call(sponsor, "GET", `tasks/${id}/setup-check`)).body.setup;
+    let exit = 1;
+    let during = async () => {};
+    let plans: RunPlan[] = [];
+    const launcher: Launcher = async plan => {
+      plans.push(plan);
+      for (const archive of plan.archives) for await (const chunk of await archive.open()) void chunk;
+      await during();
+      const step = { exit, stdout: Buffer.from("1\n"), stderr: Buffer.alloc(0), truncated: false };
+      return exit < 0 ? { kind: "infrastructure", code: "sandbox-unavailable", message: "No sandbox." } : { kind: "ran", ended: "completed", steps: [step] };
+    };
+    const work = (leaseSeconds = 60) => runSetupCheck(pool, { launcher, profile: sandboxProfile(), leaseSeconds });
+
+    const guarded = tests({ protected: ["test", "vitest.config.js"] });
+    const id = await draft([guarded]);
+    expect(await state(id)).toMatchObject({ state: "needed", results: [] });
+    expect((await act(id, "commit")).body).toMatchObject({ code: "setup-check-required" });
+    expect([(await act(id, "setup-check", alice)).status, (await call(alice, "GET", `tasks/${id}/setup-check`)).status]).toEqual([404, 404]);
+    expect((await call(sponsor, "POST", `tasks/${id}/setup-check`, {}, { "if-match": "\"99\"" })).status).toBe(409);
+
+    // Already solved: refused with the reason, and still refused after asking again.
+    exit = 0;
+    expect((await act(id, "setup-check")).status).toBe(202);
+    expect((await act(id, "setup-check")).body.setup.state).toBe("queued");
+    expect((await act(id, "commit")).body).toMatchObject({ code: "setup-check-required", error: expect.stringContaining("not finished") });
+    expect([await work(), await work()]).toEqual([true, false]);
+    expect(plans).toHaveLength(1);
+    expect((await state(id)).notices).toEqual([expect.stringContaining("has no vitest.config.js. Protecting a path that does not exist")]);
+    expect((await act(id, "commit")).body).toMatchObject({ code: "setup-check-failed", error: expect.stringContaining("already passes") });
+
+    // The brief does not affect the result; the checks and the files do.
+    const change = async (criteria: object[], more: object = {}) => expect((await call(sponsor, "PATCH", `tasks/${id}`, body(criteria, more), { "if-match": `"${(await now(id)).revision}"` })).status).toBe(200);
+    await change([guarded], { title: "Another title" });
+    expect(await state(id)).toMatchObject({ state: "done" });
+    await change([tests({ timeoutSeconds: 200 })]);
+    expect(await state(id)).toMatchObject({ state: "needed", problems: [] });
+
+    // A sandbox that is not there is nobody's fault: the sponsor can only try again.
+    exit = -1;
+    await act(id, "setup-check"); await work();
+    expect(await state(id)).toMatchObject({ state: "done", problems: [expect.stringContaining("Run the setup check again")] });
+    expect((await act(id, "commit")).body.code).toBe("setup-check-failed");
+
+    // A draft that changes while its check runs needs another one.
+    exit = 1;
+    await act(id, "setup-check");
+    during = async () => { during = async () => {}; await change([tests({ timeoutSeconds: 100 })]); await act(id, "setup-check"); };
+    await work();
+    expect(await state(id)).toMatchObject({ state: "queued" });
+    await change([tests({ timeoutSeconds: 90 })]);
+    expect(await work()).toBe(true);
+    expect(await state(id)).toMatchObject({ state: "needed" });
+
+    // Workers that disappear give the check to another one, three times at most.
+    await act(id, "setup-check");
+    const expire = () => pool.query("UPDATE vector_setup_checks SET lease_until = clock_timestamp() - interval '1 second' WHERE status = 'running'");
+    plans = [];
+    during = async () => { await expire(); if (plans.length < 3) await work(); };
+    await work();
+    expect(plans).toHaveLength(3);
+    during = async () => {};
+    expect(await state(id)).toMatchObject({ state: "done", problems: [] });
+    await act(id, "setup-check");
+    await pool.query("UPDATE vector_setup_checks SET status = 'running', attempt = 3, lease_id = gen_random_uuid(), lease_until = clock_timestamp() - interval '1 second' WHERE status = 'queued'");
+    expect(await work()).toBe(false);
+    expect(await state(id)).toMatchObject({ state: "done", problems: [expect.stringContaining("The worker stopped")] });
+
+    // Two at a time for an account.
+    const others = [await draft(), await draft()];
+    await act(id, "setup-check");
+    expect((await act(others[0], "setup-check")).status).toBe(202);
+    expect(await act(others[1], "setup-check")).toMatchObject({ status: 429, body: { error: expect.stringContaining("Two of your setup checks") } });
+    while (await work()) { /* drain */ }
+    const committed = await act(id, "commit");
+    expect(committed.status, JSON.stringify(committed.body)).toBe(200);
+    const { manifest } = JSON.parse(`{"manifest":${await (await send(sponsor, "GET", `tasks/${id}/manifest`)).text()}}`);
+    expect(manifest.setupCheck).toEqual({ finishedAt: expect.any(String), results: [{ criterion: "tests", status: "failed" }] });
+    expect((await act(id, "setup-check")).status).toBe(409);
+
+    // A scorer has to work on its own example, and everything together has to end in reasonable time.
+    const scorer = { id: "score", description: "Fast.", deliverable: "changes", method: "score@1", config: { environment: "node", run: { command: "node main.js" }, scorer: { command: "node score.js", files: ["score.js"], example: "example.txt" }, timeoutSeconds: 1800 } };
+    const measured = await draft([scorer]);
+    for (const name of ["score.js", "example.txt"]) {
+      expect((await handleCompetitiveRequest(new Request(`${api}/tasks/${measured}/inputs`, { method: "POST", body: "text", headers: { cookie: `vector_pilot_session=${sponsor.session}`, origin: "http://localhost", host: "localhost", "if-match": `"${(await now(measured)).revision}"`,
+        "content-type": "application/octet-stream", "x-vector-input-name": name, "x-vector-input-format": "text" } }))).status).toBe(201);
+    }
+    exit = 1;
+    await act(measured, "setup-check"); await work();
+    expect(await state(measured)).toMatchObject({ results: [{ criterion: "score", baseline: { status: "failed", exit: 1 }, example: { status: "failed" } }], problems: [expect.stringContaining("does not accept its own example")] });
+    expect((await call(sponsor, "PATCH", `tasks/${measured}`, body([scorer, { ...tests({ timeoutSeconds: 1801 - 1 }), id: "slow" }, tests({ timeoutSeconds: 10 })]), { "if-match": `"${(await now(measured)).revision}"` })).status).toBe(200);
+    expect((await act(measured, "setup-check")).body.error).toContain("could take 121 minutes");
+
+    const plain = (await call(sponsor, "POST", "tasks", terms([{ name: "report.md", format: "markdown" }], [human("report.md")]))).body.task.id;
+    expect(await state(plain)).toBeNull();
+    expect((await act(plain, "setup-check")).status).toBe(409);
+  }, 60_000);
 
   it("refuses agreements whose deliverables cannot be produced or checked", async () => {
     const commit = async (body: object) => { const { body: { task: draft } } = await call(sponsor, "POST", "tasks", body); return call(sponsor, "POST", `tasks/${draft.id}/commit`, {}, { "if-match": `"${draft.revision}"` }); };

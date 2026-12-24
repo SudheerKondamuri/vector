@@ -21,6 +21,7 @@ import type {
   ReviewerOption,
   ReviewView,
   SettlementView,
+  SetupCheck,
   SponsoredTaskDetail,
   SponsoredTaskSummary,
   SubmissionEvidenceView,
@@ -497,6 +498,14 @@ export const vectorApi = {
       headers: { "If-Match": `"${revision}"` },
       body: "{}",
     });
+  },
+
+  getSetupCheck(taskId: string): Promise<{ setup: SetupCheck | null }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/setup-check`);
+  },
+
+  requestSetupCheck(taskId: string, revision: number): Promise<{ setup: SetupCheck }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/setup-check`, { method: "POST", headers: { "If-Match": `"${revision}"` }, body: "{}" });
   },
 
   abandonTask(taskId: string): Promise<{ task: SponsoredTaskDetail }> {

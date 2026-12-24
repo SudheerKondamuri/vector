@@ -19,6 +19,7 @@ One account can hold different roles on different tasks, never conflicting roles
 
 ## The work lifecycle
 1. **Define.** Objective, deliverables, materials, environment, acceptance checks, participation, selection, reward, dates, revision and dispute terms.
+   Checks that run commands are first tried on the original repository. A task whose checks cannot work, or that is already solved, cannot be committed.
 2. **Give context.** A repository pinned to a commit, files, datasets, or an accepted output of an earlier task. Participants see the file tree and
    contents before committing, or, for confidential work, a feasibility card without contents.
 3. **Fund.** A task is offered as funded only after the deposit is confirmed on chain.

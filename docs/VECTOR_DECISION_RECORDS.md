@@ -74,5 +74,19 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - What it does not do: a virtual machine protects this host, not a secret inside the machine. Hidden tests that share a machine with submitted code can be read by
   it (DR-07). It is also not absolute: a flaw in KVM, QEMU or the processor could still let code out.
 
+## DR-09 A task's checks run on the original repository before it can be committed
+- Problem: a check that cannot work, or that already passes, was found only after funding, when neither side could change it.
+- Decision: the sponsor runs a setup check on the draft. The worker evaluates the same criteria with the same code and sandbox as for submissions, on the
+  repository as attached, and runs each scorer on its example. `commitDraft()` requires a finished check whose digest covers the criteria that run commands,
+  their files, the repository, the packages and the images. Editing the brief does not need another run.
+- Refused: a check that cannot run, a missing program, packages that share a folder with the repository, a scorer that rejects its own example, and a
+  first-valid task whose every check already passes.
+- Only pointed out, because only the sponsor can tell: a missing package or script (the work may be to add it), a limit that was reached, checks that already
+  pass while something else decides, a protected path that does not exist, and a `package.json` or `Makefile` that decides what a command does but is not protected.
+- The agreement seals the result (`setupCheck`), so participants see which checks fail today and what the original scores.
+- Bounds: two at a time and forty a day for an account, three attempts if workers stop, and two hours for all checks of one submission. Setup checks run in
+  a loop of their own, so a sponsor cannot hold up the evaluation of submissions.
+- Not done: running a sponsor's reference solution, which would show that the checks can be passed. Few sponsors have one, and asking for it adds a step to every task.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

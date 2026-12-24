@@ -161,7 +161,7 @@ async function projection(client: PoolClient, task: MarketTask) {
     schedule: stageSchedule(task.draft), mode: taskMode(criteria!),
     chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: capacity! - used, status: "funded",
     // The committed policy terms, disclosed before reservation exactly as sealed in the manifest (null: committed before policies).
-    policies: task.policies };
+    policies: task.policies, setupCheck: task.setupCheck };
 }
 
 /**

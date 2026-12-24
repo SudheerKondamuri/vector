@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { defaultEngine, runCompetitiveJob, workerIdentity } from "../lib/competitive/jobs.ts";
+import { defaultEngine, jobSettings, runCompetitiveJob, workerIdentity } from "../lib/competitive/jobs.ts";
 import { sweepDeadlines } from "../lib/competitive/deadlines.ts";
 import { reconcileChain } from "../lib/competitive/reconcile.ts";
 import { poolFor } from "../lib/platform/database.ts";
@@ -7,6 +7,7 @@ import { committedEvaluator } from "../lib/verification/evaluator.ts";
 import { sandboxSource } from "../lib/sandbox/select.ts";
 import { storeFromEnv } from "../lib/storage/store.ts";
 import { sweepStorage } from "../lib/storage/uploads.ts";
+import { runSetupCheck } from "../lib/work/setup.ts";
 
 import { configurationReport } from "../lib/competitive/config.ts";
 
@@ -18,7 +19,7 @@ if (process.argv.includes("--check-config") || !report.ok) {
   process.exit(report.ok ? 0 : 1);
 }
 // Measure the evaluator modules this process has loaded, so later attempts can refuse if the files change under it.
-await defaultEngine();
+const engine = await defaultEngine();
 const database = process.env.DATABASE_URL!;
 const workerId = workerIdentity();
 let stopping = false;
@@ -50,11 +51,11 @@ async function housekeeping() {
   }
 }
 const once = process.argv.includes("--once");
-async function evaluate() {
+async function repeat(what: string, work: () => Promise<boolean>) {
   do {
-    try { if (!(await runCompetitiveJob(database, { workerId }))) await delay(750); }
+    try { if (!(await work())) await delay(750); }
     catch (error) {
-      process.stderr.write(`Competitive worker ${workerId} could not process a job (${(error as Error).message.slice(0, 200)}). Its lease will expire and the attempt will be recorded as interrupted.\n`);
+      process.stderr.write(`Competitive worker ${workerId} could not process a ${what} (${(error as Error).message.slice(0, 200)}). Its lease will expire and the attempt will be recorded as interrupted.\n`);
       if (once) process.exitCode = 1;
       else await delay(1500);
     }
@@ -64,7 +65,11 @@ try {
   await housekeeping();
   let evaluating = !once;
   const upkeep = (async () => { while (evaluating) { for (let waited = 0; waited < 15_000 && evaluating; waited += 500) await delay(500); if (evaluating) await housekeeping(); } })();
-  await evaluate();
+  await Promise.all([
+    repeat("job", () => runCompetitiveJob(database, { workerId })),
+    // In a loop of their own, so that a sponsor's long check never holds up a submission.
+    ...(report.sandbox ? [repeat("setup check", () => runSetupCheck(poolFor(database), { launcher: engine.launcher!, profile: engine.profile(), leaseSeconds: jobSettings().leaseSeconds }))] : []),
+  ]);
   evaluating = false;
   await upkeep;
 } finally { await poolFor(database).end(); }

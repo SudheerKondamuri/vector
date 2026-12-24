@@ -77,9 +77,11 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Evidence: `reserveSlot()`; a reservation has a fixed length (30 minutes by default, 5 minutes to 7 days) and cannot be renewed.
 - Accept: exclusive claim and proposal assignment work end to end; a long task survives an interrupted agent through bounded renewal.
 
-### VG-12 No check that a task is solvable before funding — high — open (Phase 2)
+### VG-12 No check that a task is solvable before funding — high — fixed in 2.3, limit documented
 - Evidence: `commitDraft()` validates structure, and `checkMaterial` parses expected outputs, but nothing runs the checks on the baseline.
 - Accept: a repository task whose checks already pass, or whose environment does not start, is stopped before funding with a reason.
+- Fixed: the setup check (DR-09). Commitment is refused until the task's own checks have run on the original repository exactly as they are now.
+- Remains: it cannot show that a task can be solved, only that its checks work and that the work is not already done.
 
 ### VG-13 Two reviewers are compulsory for every task — high — open (Phase 4)
 - Evidence: `completeDraft()` requires `primaryReviewerId` and `backupReviewerId`, and `planFunding()` requires both to accept.
@@ -114,6 +116,6 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 | G-11, G-05: authorizations do not bind manifest, submission and evidence | They do. `escrowId` hashes the sponsor and manifest, `artifactHash` is the bundle hash, and `resolutionHash` covers the frozen resolution (`lib/competitive/settlement.ts`). |
 | G-16: reorganizations and RPC outages untested | Tested in `competitive-reconcile`, `competitive-observations` and `competitive-settlement`. Live testnet behaviour is unverified. |
 | G-20: session flags, CSRF and locking unknown | Cookies are `HttpOnly; SameSite=Lax` and `Secure` in production (`lib/pilot-server/auth.ts`); mutations require the same origin (`requireSameOrigin`); chain reads stay outside locks (`chainTransaction`). |
-| G-07: containers are plain Docker | Shared kernel is right, but they run with no network, no capabilities, a read-only root, an unprivileged user and resource limits (`ISOLATION_FLAGS`). |
+| G-07: containers are plain Docker | Shared kernel was right, and is now true only on hosts without KVM (VG-09). They already ran with no network, no capabilities, a read-only root, an unprivileged user and resource limits (`ISOLATION_FLAGS`). |
 | G-18: hidden results can be forged or leak through logs | Forgery was closed with an authenticated reporter, and participant results are sealed. In-process reading remains (VG-10). |
 | G-12: no machine-readable next actions | Partly present: `eligibility` and `actions` in discovery. Not aggregated (VG-16). |

@@ -21,9 +21,14 @@ export function checkImages(criteria: CommittedCriterion[], profile: SandboxProf
   return images;
 }
 
+/** One submission occupies a sandbox for at most this long. */
+const CHECK_TOTAL_SECONDS = 2 * 3600;
+
 /** What is wrong with the checks of an agreement, given the task's files, or null. */
 export async function checksProblem(client: PoolClient, taskId: string, criteria: CommittedCriterion[], deliverables: { name: string; format: string }[], materials: Material[]): Promise<string | null> {
   let files: TreeEntry[] | null = null;
+  const seconds = criteria.reduce((sum, criterion) => sum + (checkNeeds(criterion)?.seconds ?? 0), 0);
+  if (seconds > CHECK_TOTAL_SECONDS) return `Together, the checks of one submission could take ${Math.ceil(seconds / 60)} minutes. Lower their time limits to ${CHECK_TOTAL_SECONDS / 60} minutes in total. A scorer counts once more for its example.`;
   for (const criterion of criteria) {
     const needs = checkNeeds(criterion);
     if (!needs) continue;
@@ -40,8 +45,6 @@ export async function checksProblem(client: PoolClient, taskId: string, criteria
     files ??= (await baseTree(client, taskId))?.files ?? [];
     bytes += files.reduce((sum, file) => sum + file.sizeBytes, 0);
     if (bytes > CHECK_TREE_BYTES) return problem(`the repository and its dependencies are larger than the ${CHECK_TREE_BYTES / 1024 / 1024} MiB that can be checked automatically.`);
-    const absent = needs.protected.find(guard => !files!.some(file => file.path === guard || file.path.startsWith(`${guard}/`)));
-    if (absent) return problem(`the repository has no ${absent} to protect.`);
     const accept = treeChecker();
     try { for (const path of [...new Set([...files.map(file => file.path), ...needs.tests.map(item => item.path)])].sort(comparePaths)) accept(path); }
     catch (error) { return problem(`the added test files do not fit the repository: ${(error as Error).message}`); }

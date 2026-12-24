@@ -1,6 +1,7 @@
 import { createPublicClient, encodeAbiParameters, http, keccak256, parseAbi, type Address, type Hex } from "viem";
 import { baseSepolia, foundry } from "viem/chains";
 import { PilotError } from "../platform/errors.ts";
+import type { sealedBaseline } from "../work/setup.ts";
 import { LEGACY_SETTLEMENT_PROFILES, registeredProfile, rpcProblem, SETTLEMENT_PROFILES, type Policies } from "./policies.ts";
 import type { AgreementDraft } from "./types.ts";
 
@@ -76,6 +77,8 @@ export interface MarketTask {
   profile: Profile;
   /** Committed provisional policies; null for agreements committed before policies were recorded. */
   policies: Policies | null;
+  /** How the original repository did in the agreement's own checks; null when none of them runs commands. */
+  setupCheck?: ReturnType<typeof sealedBaseline> | null;
   state: "committed" | "abandoned";
   sponsor: Address | null;
   primary: Address | null;
@@ -92,6 +95,7 @@ export const committedDraft = (t = "t") => `(${t}.draft || coalesce((SELECT json
 
 export const marketColumns = `t.id, t.owner_id AS "ownerId", ${committedDraft()} AS draft, m.digest, t.state,
   convert_from(m.content, 'UTF8')::jsonb->'settlement' AS profile, convert_from(m.content, 'UTF8')::jsonb->'policies' AS policies,
+  convert_from(m.content, 'UTF8')::jsonb->'setupCheck' AS "setupCheck",
   f.sponsor, f.primary_wallet AS "primary", f.backup_wallet AS backup, f.escrow_key AS "escrowKey"`;
 export const marketTables = `vector_competitive_tasks t JOIN vector_competitive_manifests m ON m.task_id = t.id
   LEFT JOIN vector_competitive_funding f ON f.task_id = t.id`;

@@ -6,9 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
-FROM node:25-bookworm-slim AS builder
-WORKDIR /app
-COPY --from=dependencies /app/node_modules ./node_modules
+FROM dependencies AS builder
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build \

@@ -18,6 +18,7 @@ import { isLarge } from "@/lib/work/formats";
 import { useVectorApp } from "./app-provider";
 import { ComposerMaterials } from "./composer-materials";
 import { CheckFields, hasCheckFields, startingConfig } from "./check-fields";
+import { SetupPanel, setupIssue, useSetupCheck } from "./setup-check";
 import { availableTemplates, type TaskTemplate } from "@/lib/app-data/templates";
 import { CopyTextButton, HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
@@ -191,7 +192,13 @@ export function TaskComposer({
   };
 
   const hasRepository = task?.materials.some(item => item.kind === "repository") ?? false;
-  const readiness = useMemo(() => validateDraftReadiness(draft, hasRepository), [draft, hasRepository]);
+  const { setup, error: setupError, setSetup } = useSetupCheck(task);
+  const runsCommands = (draft.criteria ?? []).some(item => hasCheckFields(item.method));
+  const readiness = useMemo(() => {
+    const { issues } = validateDraftReadiness(draft, hasRepository);
+    const untried = runsCommands ? setupIssue(setup) : null;
+    return { issues: untried ? [...issues, untried] : issues, ready: !issues.length && !untried };
+  }, [draft, hasRepository, runsCommands, setup]);
 
   const parseCriteriaConfigs = (): AgreementDraft | null => {
     const nextCriteria = (draft.criteria ?? []).map((crit, idx) => {
@@ -246,6 +253,15 @@ export function TaskComposer({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSetupCheck = async () => {
+    const saved = await handleSaveDraft();
+    if (!saved) return;
+    setSaving(true);
+    try { setSetup((await vectorApi.requestSetupCheck(saved.id, saved.revision)).setup); }
+    catch (err) { setActionError(err instanceof Error ? err.message : "The setup check could not be started."); }
+    finally { setSaving(false); }
   };
 
   const handleCommit = async () => {
@@ -762,6 +778,8 @@ export function TaskComposer({
               );
             })}
           </div>
+
+          {runsCommands && <SetupPanel setup={setup} error={setupError} locked={isLocked} busy={saving} onRun={() => void handleSetupCheck()} />}
 
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             <button type="button" className="va-btn" onClick={() => setStep(2)}>← Back</button>

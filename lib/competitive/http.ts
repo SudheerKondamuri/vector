@@ -6,6 +6,7 @@ import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
 import { parseStrictJson } from "../platform/canonical.ts";
 import { MAX_INPUT_BYTES } from "./types.ts";
 import { draftInput, inputMetadata, validateInputContent } from "./validation.ts";
+import { getSetupCheck, requestSetupCheck } from "./setup.ts";
 import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
 import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
@@ -270,6 +271,10 @@ async function route(request: Request, token: string, external: boolean, path: s
       return json(await taskSubmissions(id, token));
     } else if (action === "assessments" && !inputId && method === "POST") {
       return json(await sponsorAssessment(id, token, await jsonBody(request)));
+    } else if (action === "setup-check" && !inputId && (method === "GET" || method === "POST")) {
+      if (method === "GET") return json({ setup: await getSetupCheck(id, token) });
+      onlyKeys(await jsonBody(request), []);
+      return json({ setup: await requestSetupCheck(id, revision(request), token) }, 202);
     } else if (!inputId && method === "POST" && ["commit", "abandon"].includes(action)) {
       onlyKeys(await jsonBody(request), []);
       const task = action === "commit" ? await commitDraft(id, revision(request), token) : await abandonCommitment(id, token);

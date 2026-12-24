@@ -207,7 +207,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
                 <li key={item.id} style={{ display: "block" }}>
                   <div>{item.description}</div>
                   <div className="va-hint">{methodName(item.method)} · <span className="va-mono">{item.deliverable}</span></div>
-                  <CheckTerms criterion={item} />
+                  <CheckTerms criterion={item} original={task.setupCheck?.results.find(result => result.criterion === item.id)} />
                 </li>
               ))}
             </ul>

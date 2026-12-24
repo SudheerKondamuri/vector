@@ -113,7 +113,7 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
   const failed = (summary: string, extra: Partial<AdapterResult> = {}): Outcome => ({ result: { status: "failed", summary, ...extra } });
 
   const blocked = (report: { kind: "no-space" } | { kind: "refused"; path: string } | { kind: "infrastructure"; code: string; message: string }): Outcome => report.kind === "infrastructure" ? report
-    : report.kind === "refused" ? failed(`The delivery adds files at ${report.path}, which comes with the task's packages. Packages cannot be changed or added to.`)
+    : report.kind === "refused" ? failed(`The delivery adds files at ${report.path}, which comes with the task's packages. Packages cannot be changed or added to.`, { details: { refused: report.path } })
     : failed(`With these changes, the repository and its packages do not fit in the ${CHECK_LIMITS.workMiB} MiB of the sandbox.`, { cause: "resource-limit" });
 
   let archives: RunPlan["archives"] = [];
@@ -170,13 +170,13 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
     const limit = exceeded(report, config.timeoutSeconds);
     const total = config.cases.length;
     if (build.length && report.steps[0]?.exit !== 0) {
-      return failed(`The build ${limit ?? `exited with ${report.steps[0].exit}`}.`, { metric: 0, details: { tests: total, passed: 0, failed: total }, ...(limit ? { cause: "resource-limit" as const } : {}) });
+      return failed(`The build ${limit ?? `exited with ${report.steps[0].exit}`}.`, { metric: 0, details: { tests: total, passed: 0, failed: total, ...(limit ? {} : { exit: report.steps[0].exit }) }, ...(limit ? { cause: "resource-limit" as const } : {}) });
     }
     const outputs = report.steps.slice(build.length);
     const cases = config.cases.map((item, index) => {
       const output = outputs[index];
       if (!output) return { case: index + 1, matched: false, reason: "not finished" };
-      if (output.exit !== 0) return { case: index + 1, matched: false, reason: `exited with ${output.exit}` };
+      if (output.exit !== 0) return { case: index + 1, matched: false, exit: output.exit, reason: `exited with ${output.exit}` };
       if (output.truncated) return { case: index + 1, matched: false, reason: `printed more than ${OUTPUT_BYTES / 1024 / 1024} MiB` };
       const compared = runPureAdapter("output-match@1", config.format, output.stdout, caseMatch(config, item), new Map([[item.expected, input(item.expected).toString("utf8")]]));
       if (compared.status === "passed") return { case: index + 1, matched: true };
@@ -197,7 +197,7 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
     const limit = exceeded(report, config.timeoutSeconds);
     if (limit) return failed(`The program ${limit}.`, { cause: "resource-limit" });
     const [step] = report.steps;
-    if (step.exit !== 0) return failed(`The program exited with ${step.exit}, so there is nothing to score.`);
+    if (step.exit !== 0) return failed(`The program exited with ${step.exit}, so there is nothing to score.`, { details: { exit: step.exit } });
     if (step.truncated) return failed(`The program printed more than ${OUTPUT_BYTES / 1024 / 1024} MiB, so its output cannot be scored.`, { cause: "resource-limit" });
     output = step.stdout;
   }

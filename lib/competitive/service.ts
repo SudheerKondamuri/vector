@@ -10,6 +10,7 @@ import { agreementPolicies } from "./policies.ts";
 import { buildCommitment, HIDDEN_SALT_BYTES, hiddenCommitment, MANIFEST_SCHEMA } from "./commitment.ts";
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
 import { checkImages, checksProblem } from "../work/checks.ts";
+import { sealedBaseline, setupPlan, setupState } from "../work/setup.ts";
 import { materialList } from "../work/records.ts";
 import { deliverableProblem } from "../work/deliver.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
@@ -154,7 +155,16 @@ function editable(task: TaskRow, revision: number) {
 
 /** Locks the owner's draft at the revision they last read. */
 export async function editableTask(client: PoolClient, id: string, owner: string, revision: number) {
-  editable(await taskFor(client, id, owner, true), revision);
+  const task = await taskFor(client, id, owner, true);
+  editable(task, revision);
+  return task;
+}
+
+/** The owner's task as it is now, without changing it. */
+export const draftFor = (client: PoolClient, id: string, owner: string) => taskFor(client, id, owner);
+
+export function deploymentSandbox(): SandboxProfile | null {
+  try { return sandboxProfile(); } catch (error) { throw new PilotError(503, (error as Error).message); }
 }
 
 export function listTasks(token?: string) {
@@ -267,8 +277,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
       const { id: inputId, name, format, visibility } = input;
       return { id: inputId, name, format, visibility, commitment: hiddenCommitment(salt, texts.find(row => row.name === name)!.content) };
     });
-    let sandbox: SandboxProfile | null;
-    try { sandbox = sandboxProfile(); } catch (error) { throw new PilotError(503, (error as Error).message); }
+    const sandbox = deploymentSandbox();
     // Schema 3 and later bind the evaluator, environment, configuration digests and hidden material (lib/competitive/commitment.ts).
     const blocked = await checksProblem(client, id, agreement.criteria, agreement.deliverables, materials);
     if (blocked) throw new PilotError(400, blocked);
@@ -276,6 +285,10 @@ export function commitDraft(id: string, revision: number, token?: string) {
     try { images = checkImages(agreement.criteria, sandbox); } catch (error) { throw new PilotError(400, (error as Error).message); }
     const verification = buildCommitment(agreement.criteria, inputs, sandbox, name => texts.find(row => row.name === name)?.content.toString("utf8"),
       agreement.deliverables ?? [], images);
+    const plan = await setupPlan(client, id, task.draft, sandbox);
+    const setup = plan && await setupState(client, id, task.draft, plan.configuration);
+    if (setup && setup.state !== "done") throw new PilotError(409, setup.state === "needed" ? "Run the setup check first. It tries these checks on the original repository." : "The setup check has not finished yet.", undefined, undefined, "setup-check-required");
+    if (setup?.problems.length) throw new PilotError(409, setup.problems.join(" "), undefined, undefined, "setup-check-failed");
     const manifest = canonicalJson({
       schemaVersion: MANIFEST_SCHEMA,
       taskId: id,
@@ -290,6 +303,8 @@ export function commitDraft(id: string, revision: number, token?: string) {
       verification,
       // Provisional MVP policies, fixed with the agreement. See lib/competitive/policies.ts.
       policies: agreementPolicies(terms, settlement),
+      // What these checks say about the original repository, for participants to judge the work from.
+      ...(setup ? { setupCheck: sealedBaseline(agreement.criteria, setup) } : {}),
     });
     await client.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest, "utf8")]);
     for (const [inputId, salt] of salts) await client.query("INSERT INTO vector_competitive_hidden_salts (input_id, salt) VALUES ($1, $2)", [inputId, salt]);

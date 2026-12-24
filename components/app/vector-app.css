@@ -784,6 +784,13 @@
 .va-check-terms ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--va-ink-secondary); }
 .va-check-terms li { overflow-wrap: anywhere; }
 .va-check-output { max-height: 320px; overflow: auto; }
+.va-setup { padding-top: 18px; border-top: 1px solid var(--va-border); }
+.va-setup-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.va-setup-head .va-hint { max-width: 62ch; }
+.va-setup-head .va-btn { flex: none; }
+.va-setup .va-callout p { margin: 0; overflow-wrap: anywhere; }
+.va-setup .va-callout p + p { margin-top: 6px; }
+@media (max-width: 640px) { .va-setup-head { flex-direction: column; } }
 
 .va-grid-2 {
   display: grid;
