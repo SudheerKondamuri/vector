@@ -79,6 +79,16 @@ describe.skipIf(!testDatabaseUrl)("on PostgreSQL", () => {
     expect((await get("capabilities")).body).toMatchObject({ publicBrowsing: true, adapters: expect.any(Array) });
   });
 
+  it("names the files, and gives nothing away that could confirm a guess about their content", async () => {
+    const task = await listed({ inputs: [{ name: "prices.csv", format: "csv", content: "a,b\n1,2\n" }], work: { access: "open" } });
+    const visitor = (await get(`discovery/${task.id}`)).body.task;
+    const signedIn = (await get(`discovery/${task.id}`, { authorization: `Bearer ${a.credential}` })).body.task;
+    const { sha256, ...rest } = signedIn.materials[0];
+    expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(visitor.materials).toEqual([{ id: rest.id, kind: rest.kind, name: "prices.csv", sizeBytes: 8 }]);
+    expect(JSON.stringify([visitor, (await get("discovery")).body])).not.toContain(sha256);
+  });
+
   it("never names the sponsor or a participant", async () => {
     const task = await listed();
     const text = JSON.stringify([(await get("discovery")).body, (await get(`discovery/${task.id}`)).body]);

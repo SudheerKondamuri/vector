@@ -147,6 +147,7 @@ export interface DiscoveryTask {
   /** How the work is done, as the sponsor states it. Null for agreements made before manifest schema 5. */
   work?: WorkTerms | null;
   /** What the work starts from; null when the sponsor shows it only to participants and the caller is not one. */
+  /** Without an account only names, sizes and the number of files are sent. */
   materials?: Material[] | null;
   /** What anyone can know about the materials before reserving. */
   feasibility?: { count: number; sizeBytes: number; hiddenChecks: number; repository?: { fileCount: number; contentBytes: number; types: { type: string; files: number; bytes: number }[] } | null };

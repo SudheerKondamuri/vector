@@ -27,6 +27,16 @@ export async function browseCapabilities(source: string | null) {
 }
 
 type Row = MarketTask & LifecycleRow;
+
+/**
+ * The materials by name, size and number of files. A digest or a source would let a visitor confirm a guess about files that need
+ * an account, so neither is sent.
+ */
+async function visitorView(client: PoolClient, task: Row) {
+  const { materials, ...rest } = await projection(client, task);
+  return { ...rest, continues: null, materials: materials && materials.map(({ id, kind, name, sizeBytes, repository }) =>
+    ({ id, kind, name, sizeBytes, repository: repository && { fileCount: repository.fileCount } })) };
+}
 const recordedOpen = "(SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1";
 const unavailable = () => new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
 const isOpen = (row: Row) => lifecycleOf(row).phase === "open";
@@ -52,7 +62,7 @@ export async function browseTasks(source: string | null, query: DiscoveryQuery) 
     const { rows } = await client.query<Row>(`SELECT ${marketColumns}, ${lifecycleColumns} FROM ${marketTables} WHERE ${[...where, recordedOpen].join(" AND ")}
       ORDER BY ${discoveryOrder[query.sort]} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, query.limit + 1, query.offset]);
     const tasks = [];
-    for (const row of rows.slice(0, query.limit)) if (isOpen(row)) tasks.push({ ...(await projection(client, row)), role: null });
+    for (const row of rows.slice(0, query.limit)) if (isOpen(row)) tasks.push({ ...(await visitorView(client, row)), role: null });
     return { tasks, nextCursor: rows.length > query.limit && query.offset + query.limit <= 9999 ? `o${query.offset + query.limit}` : null };
   });
 }
@@ -64,6 +74,6 @@ export async function browseTask(source: string | null, id: string) {
     if (!row || !isOpen(row)) throw new PilotError(404, "This task is not open, or does not exist. Sign in to see the tasks you take part in.");
     const assigned = participationLimits(row.policies).mode === "assigned";
     const eligibility: ReservationEligibility = { role: "participant", canReserve: false, reason: "sign-in", message: assigned ? "Sign in to send the sponsor a proposal." : "Sign in to take part." };
-    return { task: await projection(client, row), reservation: null as Reservation | null, eligibility, actions: participantActions(row, null, eligibility) };
+    return { task: await visitorView(client, row), reservation: null as Reservation | null, eligibility, actions: participantActions(row, null, eligibility) };
   });
 }

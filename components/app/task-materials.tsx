@@ -85,7 +85,7 @@ export function MaterialList({ taskId, materials, continues }: { taskId: string;
 }
 
 /** The materials by name, for somebody who has to sign in to open them. */
-export function MaterialNames({ materials, summary }: { materials: Material[]; summary?: string }) {
+export function MaterialNames({ materials, summary }: { materials: (Pick<Material, "id" | "name" | "sizeBytes"> & { repository?: { fileCount: number } | null })[]; summary?: string }) {
   return (
     <div className="va-stack-sm">
       {summary && <p className="va-prose">{summary}</p>}

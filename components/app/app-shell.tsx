@@ -449,7 +449,8 @@ export function AppShell({ children, readable = false }: { children: React.React
             </div>
           </div>
         </header>
-        <main className="va-main">{children}</main>
+        {/* The key starts a page afresh for whoever reads it next, so that nothing of one account is left after signing out. */}
+        <main key="visitor" className="va-main">{children}</main>
       </div>
     );
   }
@@ -560,7 +561,7 @@ export function AppShell({ children, readable = false }: { children: React.React
         </div>
       </header>
 
-      <main className="va-main">{children}</main>
+      <main key={user.id} className="va-main">{children}</main>
     </div>
   );
 }

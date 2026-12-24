@@ -64,6 +64,7 @@ export interface SeedOptions {
   rewardAtomic?: string;
   /** Agreement title (default: "Fixture" and the id prefix). */
   title?: string;
+  work?: Record<string, unknown>;
   /** Committed policies (default: the current provisional set). `null` seals a manifest committed before policies existed. */
   policies?: null;
   participation?: AgreementDraft["participation"];
@@ -77,7 +78,7 @@ export async function seedTask(pool: pg.Pool, options: SeedOptions) {
     submissionDeadline: options.deadline ?? "2030-01-01T00:00:00.000Z", reviewHours: options.reviewHours ?? 1, challengeHours: options.challengeHours ?? 1,
     primaryReviewerId: options.primary === undefined ? "reviewer-primary" : options.primary, backupReviewerId: options.backup === undefined ? "reviewer-backup" : options.backup, rewardAtomic: options.rewardAtomic ?? "1000000",
     deliverables: options.deliverables, criteria: options.criteria.map(item => ({ description: `Criterion ${item.id}.`, ...item })),
-    selection: options.selection ?? { method: "first-valid" }, ...(options.participation ? { participation: options.participation } : {}) };
+    selection: options.selection ?? { method: "first-valid" }, ...(options.participation ? { participation: options.participation } : {}), ...(options.work ? { work: options.work } : {}) };
   await pool.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3)", [id, owner, JSON.stringify(draft)]);
   for (const input of options.inputs ?? []) {
     await pool.query("INSERT INTO vector_competitive_inputs (id, task_id, name, format, content, visibility) VALUES ($1,$2,$3,$4,$5,$6)",
