@@ -1,6 +1,6 @@
 # Deploying Vector with Docker Compose (EC2 or any Linux host)
 
-One host runs PostgreSQL, the web app, the verification worker and Caddy (automatic HTTPS). Settlement runs on one
+One host runs PostgreSQL, the web app, the verification worker, a separate service that runs submitted code in sandboxes, and Caddy (automatic HTTPS). Settlement runs on one
 of two chains:
 
 - **Hosted test chain (current default).** A private Anvil chain (31337) runs beside Vector
@@ -33,9 +33,6 @@ sudo usermod -aG docker "$USER" && newgrp docker
 docker compose version                    # v2.24 or later
 
 git clone git@github.com:SudheerKondamuri/vector.git && cd vector
-
-# Evaluator snapshot directory: written by the worker (uid 1001), mounted into sandboxes by the host's Docker.
-sudo install -d -m 0750 -o 1001 -g "$(getent group docker | cut -d: -f3)" /var/lib/vector/evaluator-snapshots
 
 # The digest-pinned sandbox image for code-test criteria.
 docker pull node:25-bookworm-slim
@@ -78,13 +75,14 @@ that no longer exist, so reset both together.
 
 ```sh
 scripts/deploy-host.sh "$(git rev-parse HEAD)"   # builds the image, migrates, starts everything
-docker compose ps                       # web healthy, worker running, migrate and sandbox-image exited 0
+docker compose ps                       # web and sandbox healthy, worker running, migrate and sandbox-image exited 0
 curl -s https://vector.example.com/api/ready
 # {"status":"ready","checks":{"configuration":true,"database":true,"worker":true},...}
 ```
 
 If `ready` is false, `checks` names the failing part. `docker compose logs worker` prints configuration problems
-by setting name, never their values.
+by setting name, never their values. If `sandbox` stays unhealthy, `docker compose exec sandbox node worker/sandbox.ts --health` says why
+(usually a wrong `DOCKER_GID`).
 
 ## 5. Create the first administrator
 
@@ -198,10 +196,10 @@ cannot move. Finish or refund them first, or start Base Sepolia with a fresh dat
 - **The hosted test chain is not neutral.** The operator holds its mnemonic and can mint tokens, move the chain's
   clock or replace the chain; the escrow's rules hold only as long as the operator does not. That is acceptable for
   test value. Base Sepolia removes it.
-- **The worker can control the host's Docker.** It starts verification sandboxes through `/var/run/docker.sock`,
-  which is root-equivalent on the host. Sandboxes themselves run without network, read-only, non-root, with
-  CPU, memory and process limits. For anything beyond a testnet pilot, run the worker on a separate host, or use a
-  rootless Docker daemon or a dedicated sandbox host for the socket.
+- **The sandbox service can control the host's Docker**, unless it uses virtual machines. It starts a container per check through
+  `/var/run/docker.sock`, which is root-equivalent on the host. It has no network, no database access and no secrets, and accepts only
+  pinned images with bounded limits; the web app and the worker do not reach the socket. Containers share the host's kernel, so a kernel
+  flaw could let submitted code out. For anything beyond a pilot use a host with KVM and the next section.
 - **One host, one database.** No replication. Back up regularly (above).
 - **Secrets live in `.env`** on the host (mode 600). Use AWS Secrets Manager or SSM Parameter Store to provision it
   if more than one person administers the server.
@@ -209,11 +207,29 @@ cannot move. Finish or refund them first, or start Base Sepolia with a fresh dat
 - **No platform signing key.** Settlement is signed by appointed reviewers in their own wallets; the server cannot
   move funds.
 
+## Virtual machines for submitted code
+
+On a host with `/dev/kvm`, each check can run in a virtual machine of its own, and then no service reaches Docker. Bare-metal servers and many
+VPS providers offer KVM; on EC2 it takes a bare-metal instance or one that supports nested virtualization. Check with `ls -l /dev/kvm`.
+
+```sh
+# In .env: add docker-compose.microvm.yml to COMPOSE_FILE after docker-compose.yml, and set KVM_GID to `stat -c %g /dev/kvm`.
+docker compose build sandbox
+docker volume create vector-sandbox-images
+scripts/sandbox-images.sh              # converts VECTOR_SANDBOX_IMAGE and VECTOR_CHECK_ENVIRONMENTS, about 10 s each; reads .env
+docker compose up -d
+```
+
+Repeat the conversion after changing either image setting, then `docker compose restart sandbox`: it reads and checks the images when it starts. Each machine
+takes up to 2.2 GiB of memory while a check runs; `VECTOR_SANDBOX_CONCURRENCY` (2) bounds how many run at once. The evidence of every check
+names the boundary that was used. Reasons and measurements: DR-08 in [VECTOR_DECISION_RECORDS.md](VECTOR_DECISION_RECORDS.md).
+
 ## Verifying the stack locally
 
 ```sh
 PATH="$HOME/.foundry/bin:$PATH" node scripts/compose-verify.mjs          # build, check end to end, remove everything
 PATH="$HOME/.foundry/bin:$PATH" node scripts/compose-verify.mjs --keep   # leave it running to look around
+PATH="$HOME/.foundry/bin:$PATH" node scripts/compose-verify.mjs --microvm  # submitted code in virtual machines; needs /dev/kvm
 ```
 
 It builds the same image and starts `docker-compose.yml` with `docker-compose.anvil.yml`, plus
@@ -222,8 +238,8 @@ It builds the same image and starts `docker-compose.yml` with `docker-compose.an
 - the one-time chain setup deploys the token and escrow, and running it again changes nothing;
 - readiness of configuration, database and worker;
 - sponsor commitment and funding through the API;
-- an agent submission verified by the containerized worker, and a `node-test@1` submission run in a sandbox started
-  from the worker container through the host's Docker;
+- an agent submission verified by the containerized worker, and a `node-test@1` submission run by the sandbox service;
+- from inside the containers: the worker reaches neither Docker nor KVM, and the sandbox service has no network and no secret;
 - reviewer-signed settlement paid on chain and reconciled;
 - the wallet RPC gateway passes wallet calls and refuses Anvil's control and signing methods;
 - the faucet funds a new address;

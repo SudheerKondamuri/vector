@@ -3,18 +3,19 @@
  * Builds and runs the production Docker Compose stack with its hosted test chain (docker-compose.yml +
  * docker-compose.anvil.yml) and checks it end to end, the way an operator deploys it: one-time chain setup, readiness,
  * sign-in, task commitment and funding, an agent submission verified by the containerized worker (including
- * node-test@1 in a sandbox started through the host's Docker), reviewer-signed settlement paid on chain and
+ * node-test@1 in a sandbox of the separate sandbox service), reviewer-signed settlement paid on chain and
  * reconciled, the public wallet RPC gateway, the faucet, and chain state surviving a restart. Everything is removed
  * afterwards (containers, volumes, scratch files).
  *
  *   node scripts/compose-verify.mjs            build, verify, tear down
  *   node scripts/compose-verify.mjs --keep     leave the stack running and print how to stop it
+ *   node scripts/compose-verify.mjs --microvm  run submitted code in virtual machines (docker-compose.microvm.yml; needs /dev/kvm)
  *
  * Needs Docker with Compose v2.24+. The sandbox image is node:25-bookworm-slim pinned to the digest present locally.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +28,7 @@ import { ANVIL_MNEMONIC, DEMO_ACCOUNTS, seed } from "./local-fixtures.mjs";
 
 const run = promisify(execFile);
 const keep = process.argv.includes("--keep");
+const microvm = process.argv.includes("--microvm");
 const project = `vector-verify-${randomBytes(3).toString("hex")}`;
 const scratch = await mkdtemp(join(tmpdir(), "vector-compose-"));
 const say = line => process.stdout.write(`${line}\n`);
@@ -51,7 +53,8 @@ const [webPort, dbPort, rpcPort, gatewayPort] = [await port(), await port(), awa
 const origin = `http://127.0.0.1:${webPort}`;
 const rpcUrl = `http://127.0.0.1:${rpcPort}`;
 const envFile = join(scratch, "compose.env");
-const files = ["-f", "docker-compose.yml", "-f", "docker-compose.anvil.yml", "-f", "docker-compose.verify.yml"];
+const imagesVolume = `${project}-sandbox-images`;
+const files = ["-f", "docker-compose.yml", ...(microvm ? ["-f", "docker-compose.microvm.yml"] : []), "-f", "docker-compose.anvil.yml", "-f", "docker-compose.verify.yml"];
 const compose = (...args) => run("docker", ["compose", "-p", project, "--env-file", envFile, ...files, ...args], { maxBuffer: 64 * 1024 * 1024 });
 const writeSettings = settings => writeFile(envFile, Object.entries(settings).map(([key, value]) => `${key}='${value}'`).join("\n") + "\n", { mode: 0o600 });
 
@@ -62,10 +65,7 @@ try {
     const { stdout } = await run("docker", ["image", "inspect", "--format", "{{index .RepoDigests 0}}", "node:25-bookworm-slim"]);
     return `node@${stdout.trim().split("@")[1]}`;
   });
-  const snapshots = join(scratch, "evaluator-snapshots");
-  await mkdir(snapshots);
-  await chmod(snapshots, 0o1777); // the worker runs as uid 1001 inside its container
-  const { stdout: dockerGroup } = await run("stat", ["-c", "%g", "/var/run/docker.sock"]);
+  const groupOf = async path => (await run("stat", ["-c", "%g", path])).stdout.trim();
   const password = randomBytes(18).toString("hex");
   // As in the runbook: the settlement profile is unknown until the chain is set up.
   const settings = {
@@ -73,13 +73,18 @@ try {
     VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: "pending-chain-setup", VECTOR_COMPETITIVE_RPC_URL: "http://anvil:8545",
     // The seed script signs as the demo accounts, so this disposable check uses the public test mnemonic.
     ANVIL_MNEMONIC, VECTOR_COMPETITIVE_TOKEN_DISPLAY: JSON.stringify({ symbol: "TEST", decimals: 6 }), VECTOR_SANDBOX_IMAGE: sandboxImage,
-    VECTOR_EVALUATOR_SNAPSHOT_DIR: snapshots, DOCKER_GID: dockerGroup.trim(), VECTOR_DOMAIN: "verify.invalid", EMAIL_PROVIDER: "log",
+    ...(microvm ? { KVM_GID: await groupOf("/dev/kvm"), VECTOR_SANDBOX_IMAGES_VOLUME: imagesVolume } : { DOCKER_GID: await groupOf("/var/run/docker.sock") }), VECTOR_DOMAIN: "verify.invalid", EMAIL_PROVIDER: "log",
     VERIFY_DB_PORT: String(dbPort), VERIFY_WEB_PORT: String(webPort), VERIFY_CHAIN_PORT: String(rpcPort), VERIFY_GATEWAY_PORT: String(gatewayPort),
   };
   await writeSettings(settings);
 
   await step("image build", () => run("docker", ["build", "-q", "-t", "vector-app:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
   await step("chain image build", () => run("docker", ["build", "-q", "-f", "Dockerfile.chain", "-t", "vector-chain:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
+  await step("sandbox service image build", () => run("docker", ["build", "-q", "-f", "Dockerfile.sandbox", "-t", "vector-sandbox:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
+  if (microvm) await step("images converted for virtual machines", async () => {
+    await run("docker", ["volume", "create", imagesVolume]);
+    await run("scripts/sandbox-images.sh", ["--to", imagesVolume, sandboxImage]);
+  });
   const profile = await step("hosted chain setup deploys the test token and escrow generation 3", async () => {
     const { stdout } = await compose("run", "--rm", "chain", "setup");
     const line = stdout.trim().split("\n").find(item => item.startsWith("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE="));
@@ -89,8 +94,8 @@ try {
   });
   const { tokenAddress, contractAddress } = profile;
   await writeSettings({ ...settings, VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify(profile) });
-  await step("docker compose start (db, migrate, web, worker, anvil, rpc-gateway)", () =>
-    compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "db", "migrate", "web", "worker", "sandbox-image", "anvil", "rpc-gateway"));
+  await step("docker compose start (db, migrate, web, sandbox, worker, anvil, rpc-gateway)", () =>
+    compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "db", "migrate", "web", "sandbox", "worker", "sandbox-image", "anvil", "rpc-gateway"));
   const database = `postgresql://vector:${settings.POSTGRES_PASSWORD}@127.0.0.1:${dbPort}/vector`;
   const accounts = DEMO_ACCOUNTS.map((name, addressIndex) => ({ id: `fixture-${name}`, name, email: `${name}@example.test`,
     session: randomBytes(32).toString("base64url"), key: mnemonicToAccount(ANVIL_MNEMONIC, { addressIndex }) }));
@@ -149,12 +154,20 @@ try {
   const patch = ["--- a/slugify.mjs", "+++ b/slugify.mjs", "@@ -1,4 +1,4 @@", " /** Converts a title into a URL slug. */", " export function slugify(text) {",
     "-  return text.toLowerCase().replace(\" \", \"-\");", "+  return text.toLowerCase().replace(/[^a-z0-9\\s-]/g, \"\").trim().split(/\\s+/).join(\"-\");", " }", ""].join("\n");
   const code = await submit("Fix slugify", [{ name: "fix.patch", content: patch }]);
-  const codeView = await step("node-test@1 ran in a sandbox started by the worker container through the host's Docker", () => verified(code));
+  const codeView = await step(`node-test@1 ran in a ${microvm ? "virtual machine" : "container"} of the sandbox service`, () => verified(code));
   const codeReceipt = codeView.receipts.find(item => item.evidenceHash === codeView.verification.currentEvidence);
-  if (codeReceipt.results[0]?.status !== "passed" || !JSON.stringify(codeReceipt.environment).includes("docker sandbox")) {
+  if (codeReceipt.results[0]?.status !== "passed" || codeReceipt.environment?.isolation !== (microvm ? "microvm" : "container")) {
     throw new Error(`Expected the sandboxed tests to pass: ${JSON.stringify(codeReceipt.results)}`);
   }
 
+  await step("the worker reaches neither Docker nor KVM, and the sandbox service neither a network nor a secret", async () => {
+    const inside = async (service, script) => (await compose("exec", "-T", service, "node", "-e", script)).stdout.trim();
+    const reach = await inside("worker", "const fs=require('fs');console.log(['/var/run/docker.sock','/dev/kvm','/usr/local/bin/docker'].filter(p=>fs.existsSync(p)).join())");
+    if (reach) throw new Error(`The worker reaches ${reach}.`);
+    const held = await inside("sandbox", "console.log(Object.keys(require('os').networkInterfaces()).filter(n=>n!=='lo').concat(Object.keys(process.env).filter(n=>/DATABASE|SECRET|PASSWORD|RPC|MNEMONIC/.test(n))).join())");
+    if (held) throw new Error(`The sandbox service holds ${held}.`);
+    if (microvm && await inside("sandbox", "console.log(require('fs').existsSync('/var/run/docker.sock'))") !== "false") throw new Error("The sandbox service still reaches Docker.");
+  });
   await step("review, reviewer-signed settlement, payout on chain and reconciliation", async () => {
     const { stdout } = await run(process.execPath, ["scripts/competitive-seed.mjs", accessPath, "--settle", orders.taskId], { maxBuffer: 8 * 1024 * 1024 });
     const settled = JSON.parse(stdout.slice(stdout.indexOf("{")));
@@ -181,11 +194,12 @@ try {
   if (keep) say(`Left running: ${origin}/workspace (password ${password}). Stop: docker compose -p ${project} --env-file ${envFile} ${files.join(" ")} down -v`);
 } catch (error) {
   process.stderr.write(`\nFAILED: ${error.message}\n`);
-  try { process.stderr.write((await compose("logs", "--no-color", "--tail", "60", "web", "worker", "migrate")).stdout.slice(-6000)); } catch { /* no stack */ }
+  try { process.stderr.write((await compose("logs", "--no-color", "--tail", "60", "web", "worker", "sandbox", "migrate")).stdout.slice(-6000)); } catch { /* no stack */ }
   process.exitCode = 1;
 } finally {
   if (!keep || process.exitCode) {
     await compose("down", "-v", "--remove-orphans").catch(() => undefined);
+    if (microvm) await run("docker", ["volume", "rm", "-f", imagesVolume]).catch(() => undefined);
     await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
   }
 }

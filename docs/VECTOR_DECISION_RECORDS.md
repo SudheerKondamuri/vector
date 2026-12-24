@@ -42,5 +42,37 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
   code cannot end it; committed tests replace whatever a delivery puts in their place; files that do not fit count against the delivery only if it added to them.
 - Every check goes through one `Launcher` function, so isolation can change without changing what a check means.
 
+## DR-08 One sandbox interface, two boundaries, one service that starts them
+- Decision: `lib/sandbox` defines a sandbox as "start from a pinned image, run commands one at a time, throw it away". Behind it is either a QEMU/KVM
+  virtual machine per check or a hardened container. A separate service (`worker/sandbox.ts`) starts them for the worker over a local socket. That
+  service has no network, no database access and no secrets, and accepts only pinned images and limits up to the committed ones.
+- Why a service: the worker holds the database password and used to hold the Docker socket, which is root on the host. Now taking over the worker gives
+  sandboxes but not the host, and escaping a sandbox gives neither the database nor the chain.
+- Why QEMU's `microvm`: it is in the distribution's packages, needs `/dev/kvm` but no root, and the device model is small. Firecracker has the same
+  needs plus its own image, network and jailer tooling. gVisor needs root on the host and a Docker configuration change. Managed providers cost money and would
+  receive sponsors' private code.
+- Why containers stay the default: ordinary cloud instances offer no KVM (on EC2 it takes a bare-metal instance or one with nested virtualization). Each
+  evidence record names the boundary that was used, so nobody has to guess.
+- With virtual machines nothing reaches Docker while checks run. The operator converts the images once, beforehand (`scripts/sandbox-images.sh`).
+- Nothing inside a sandbox decides about a result. The worker holds the signing key, the boundary measures the time, and the exit code is read from outside.
+  A test harness inside, running as the same user as the submission, could be killed by it, which turned a failure into an unresolved result.
+- Measured on the development machine (Linux 7.2, 2 CPUs and 2 GiB per sandbox, Node image, 2026-12-24):
+
+  | | Container | Virtual machine |
+  |---|---|---|
+  | Ready for the first command | 0.63 to 0.70 s | 0.91 to 0.97 s |
+  | Starting a command | 114 to 127 ms | 15 to 20 ms |
+  | Removing it | 490 to 630 ms | 1 ms |
+  | One billion loop steps in Node | 26.9 s | 27.2 s |
+  | Copying 25 MiB in | 0.18 to 0.21 s | 0.27 to 0.28 s |
+  | Vetting and testing a Go module, whole check | 25 s | 28 s |
+  | Extra memory per sandbox | little | 192 MiB for the guest, plus QEMU |
+
+  Both suites that attack the sandbox (33 tests) take 89 s in virtual machines and 114 s in containers, because a check starts many commands.
+- Found while building it: without a PCI bus the `microvm` machine type loses disk interrupts under load, and a read then hangs. `pcie=on` fixed it (0 of 8
+  runs hung, against 4 to 6 of 8).
+- What it does not do: a virtual machine protects this host, not a secret inside the machine. Hidden tests that share a machine with submitted code can be read by
+  it (DR-07). It is also not absolute: a flaw in KVM, QEMU or the processor could still let code out.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

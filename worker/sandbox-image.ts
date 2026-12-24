@@ -2,7 +2,7 @@
  * Converts an image for virtual machines. Runs inside the sandbox image, as root in a container without a network, with the image's
  * file system on standard input:
  *   docker export CONTAINER | docker run -i --rm --network none -v DIR:/images vector-sandbox node worker/sandbox-image.ts IMAGE@sha256:… ENV_JSON
- * `npm run sandbox:images` does this for every configured image.
+ * `scripts/sandbox-images.sh` does this for every configured image.
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";

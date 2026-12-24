@@ -1,0 +1,22 @@
+# Runs every check of submitted code in a virtual machine of its own, for hosts with KVM (/dev/kvm). With it, no service reaches the
+# host's Docker. Add it to COMPOSE_FILE after docker-compose.yml, and convert the images once before the first start and after every
+# change of VECTOR_SANDBOX_IMAGE or VECTOR_CHECK_ENVIRONMENTS:
+#
+#   docker compose build sandbox && scripts/sandbox-images.sh && docker compose up -d
+#
+# See "Virtual machines for submitted code" in docs/DEPLOYMENT.md. Needs Docker Compose v2.24.4 or later (!override).
+
+services:
+  sandbox:
+    environment:
+      VECTOR_SANDBOX_BOUNDARY: microvm
+    devices: ["/dev/kvm:/dev/kvm"]
+    group_add: !override ["${KVM_GID:?set KVM_GID to the group id of /dev/kvm (stat -c %g /dev/kvm)}"]
+    volumes: !override
+      - vector-sandbox:/run/vector
+      - vector-sandbox-images:/images:ro
+
+volumes:
+  vector-sandbox-images:
+    name: ${VECTOR_SANDBOX_IMAGES_VOLUME:-vector-sandbox-images}
+    external: true

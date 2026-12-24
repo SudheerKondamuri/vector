@@ -71,7 +71,7 @@ agreement says.
 ## Fingerprint integrity
 
 Each attempt reads every evaluator file once, hashes those bytes, and writes them to a private read-only snapshot
-directory (`VECTOR_EVALUATOR_SNAPSHOT_DIR`, else the system temp directory). The bounded evaluator process and the
+directory in the worker (`VECTOR_EVALUATOR_SNAPSHOT_DIR`, else the system temp directory). The bounded evaluator process and the
 sandbox entry files (harness, runner, reporter) run from that snapshot, so a change to the source tree after
 measuring cannot change the code that runs. Code loaded into the worker process itself (adapters, engine) is
 measured once at start; every attempt compares it with the files on disk. The remaining window is the moment

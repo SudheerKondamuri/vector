@@ -30,5 +30,7 @@ COPY package.json ./
 COPY lib/sandbox/ lib/sandbox/
 COPY lib/verification/profile.ts lib/verification/
 COPY worker/sandbox.ts worker/sandbox-image.ts worker/
+# The socket's directory. A new volume mounted here takes its owner and mode; the worker joins the group.
+RUN mkdir -p /run/vector && chown 65532:65532 /run/vector && chmod 750 /run/vector
 USER 65532:65532
 CMD ["node", "worker/sandbox.ts"]

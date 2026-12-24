@@ -4,6 +4,7 @@ import { sweepDeadlines } from "../lib/competitive/deadlines.ts";
 import { reconcileChain } from "../lib/competitive/reconcile.ts";
 import { poolFor } from "../lib/platform/database.ts";
 import { committedEvaluator } from "../lib/verification/evaluator.ts";
+import { sandboxSource } from "../lib/sandbox/select.ts";
 import { storeFromEnv } from "../lib/storage/store.ts";
 import { sweepStorage } from "../lib/storage/uploads.ts";
 
@@ -24,9 +25,11 @@ let stopping = false;
 let lastStorageSweep = 0;
 // Readiness (/api/ready) needs a recent heartbeat; account emails (invitations, verification, password reset) are
 // queued by the web process and delivered here (EMAIL_PROVIDER log records them without content).
-const beat = () => poolFor(database).query(`INSERT INTO vector_worker_heartbeats (worker_id, version, last_seen_at, capabilities) VALUES ($1, $2, NOW(), $3::jsonb)
+const boundary = sandboxSource().boundary;
+const beat = async () => poolFor(database).query(`INSERT INTO vector_worker_heartbeats (worker_id, version, last_seen_at, capabilities) VALUES ($1, $2, NOW(), $3::jsonb)
   ON CONFLICT (worker_id) DO UPDATE SET version = EXCLUDED.version, last_seen_at = NOW(), capabilities = EXCLUDED.capabilities`,
-  [workerId, `competitive/${committedEvaluator().version}`, JSON.stringify({ kind: "competitive", sandbox: process.env.VECTOR_VERIFICATION_SANDBOX || "none" })]);
+  [workerId, `competitive/${committedEvaluator().version}`, JSON.stringify({ kind: "competitive", sandbox: process.env.VECTOR_VERIFICATION_SANDBOX || "none",
+    ...(report.sandbox ? { boundary: await boundary() } : {}) })]);
 const deliverEmail = async () => {
   if (!process.env.EMAIL_PROVIDER) return;
   const { drainOneOutbox } = await import("../lib/production/email.ts");

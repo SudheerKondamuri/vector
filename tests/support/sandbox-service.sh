@@ -9,7 +9,7 @@ docker build -q -f Dockerfile.sandbox -t vector-sandbox:local . >&2
 set -- "$VECTOR_SANDBOX_TEST_IMAGE" $(printf %s "${VECTOR_CHECK_TEST_ENVIRONMENTS:-}" | tr ',' '\n' | sed 's/^[^=]*=//')
 missing=""
 for image in "$@"; do [ -f "$dir/images/${image##*:}.json" ] || missing="$missing $image"; done
-[ -z "$missing" ] || node scripts/sandbox-images.mjs --to "$dir/images" $missing >&2
+[ -z "$missing" ] || scripts/sandbox-images.sh --to "$dir/images" $missing >&2
 docker rm -f vector-test-sandbox >/dev/null 2>&1 || true
 docker run -d --name vector-test-sandbox --network none --read-only --cap-drop ALL --security-opt no-new-privileges --device /dev/kvm \
   --user "$(id -u):$(stat -c %g /dev/kvm)" -v "$dir/images:/images:ro" -v "$dir/run:/run/vector" \

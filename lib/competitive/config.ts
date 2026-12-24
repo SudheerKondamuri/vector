@@ -39,8 +39,9 @@ export function configurationReport(env: Record<string, string | undefined> = pr
   const sandbox = check("VECTOR_VERIFICATION_SANDBOX / VECTOR_SANDBOX_IMAGE / VECTOR_CHECK_ENVIRONMENTS", () => sandboxProfile(env));
   if (sandbox === null) notes.push("No execution sandbox: criteria that run submitted code or commands cannot be committed.");
   else if (sandbox) notes.push(`Environments for repository checks: ${Object.keys((sandbox as { environments?: object }).environments ?? {}).join(", ")}.`);
+  if (sandbox) notes.push(env.VECTOR_SANDBOX_SOCKET ? `Sandboxes come from the service at ${env.VECTOR_SANDBOX_SOCKET}.` : "Sandboxes are containers this worker starts itself, which needs the Docker daemon. Set VECTOR_SANDBOX_SOCKET to use the sandbox service instead.");
   const store = check("VECTOR_OBJECT_STORE_DIR / VECTOR_S3_*", () => storeFromEnv(env));
   if (store === null) notes.push("No file storage: repositories, large files and change sets cannot be uploaded.");
   check("VECTOR_MAX_UPLOAD_MIB / VECTOR_ACCOUNT_STORAGE_MIB", () => storageLimits(env));
-  return { ok: problems.length === 0, problems, notes };
+  return { ok: problems.length === 0, problems, notes, sandbox: Boolean(sandbox) };
 }

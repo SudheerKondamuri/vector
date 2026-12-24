@@ -58,15 +58,20 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Verified: `repository-checks.test.ts` runs Node, Python and Go repositories and a dependency archive in the real sandbox; `work-delivery.test.ts` and
   `competitive-work.mjs` cover the path from the composer to the verdict and its replay.
 
-### VG-09 The worker holds the host's Docker socket — high — open (Phase 2)
+### VG-09 The worker holds the host's Docker socket — high — fixed in 2.2
 - Evidence: `docker-compose.yml` mounts `/var/run/docker.sock`. Sandboxes share the host kernel (`runc`).
 - Note: the development machine has a usable `/dev/kvm`; `runsc` is not installed.
 - Accept: untrusted code runs behind a stronger boundary, and the component that starts sandboxes is separate from the one with database access.
+- Fixed: a separate sandbox service, and virtual machines where the host has KVM (DR-08). `compose-verify.mjs` checks from inside the containers that the
+  worker reaches neither Docker nor KVM and that the service has no network and no secret; with `--microvm` nothing reaches Docker.
+- Remains: on a host without KVM the service still holds the Docker socket, and submitted code shares the host's kernel.
 
-### VG-10 Hidden tests share a process with the code they test — high — open (Phase 2)
+### VG-10 Hidden tests share a process with the code they test — high — reduced in 2.1 and 2.2, limit documented
 - Evidence: `sandbox-harness.mjs` passes hidden tests to a runner that imports the candidate's modules in the same process. Results are
   authenticated, but confidentiality is not enforced. Documented in `docs/HIDDEN_EVALUATION.md`.
 - Accept: where the interface allows, the candidate runs in a separate process that never receives the hidden material; the limit is documented elsewhere.
+- `program-output@1` and `score@1` keep expected outputs and the scorer out of the sandbox that runs submitted code. The composer recommends them where secrecy
+  matters. Tests that import submitted code (`node-test@1`, `repository-tests@1`) cannot be hidden from it: the interface says so.
 
 ### VG-11 Open competition is the only participation model — high — open (Phase 3)
 - Evidence: `reserveSlot()`; a reservation has a fixed length (30 minutes by default, 5 minutes to 7 days) and cannot be renewed.

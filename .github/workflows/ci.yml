@@ -89,6 +89,13 @@ jobs:
           echo "VECTOR_CHECK_TEST_ENVIRONMENTS=python=python@$(digest python:3.12-slim),go=golang@$(digest golang:1.25-alpine)" >> "$GITHUB_ENV"
       - name: Run competitive suites with coverage gate
         run: npm run test:competitive
+      # The suites above ran submitted code in containers. The same attacks again, in virtual machines.
+      - name: Attack the sandbox in virtual machines
+        run: |
+          sudo chmod 666 /dev/kvm
+          export VECTOR_SANDBOX_TEST_DIR="$RUNNER_TEMP/sandbox"
+          eval "$(tests/support/sandbox-service.sh)"
+          npx vitest run tests/unit/verification-sandbox.test.ts tests/unit/repository-checks.test.ts
 
   # End-to-end run of the competitive stack: disposable PostgreSQL and Anvil, the app, the verifier worker with the
   # Docker sandbox, the CLI, the Phase 2 scenarios and a Chromium journey. Local chain 31337 only.
@@ -145,3 +152,7 @@ jobs:
         run: npm ci
       - name: Build and verify the compose stack
         run: node scripts/compose-verify.mjs
+      - name: Verify it again with submitted code in virtual machines
+        run: |
+          sudo chmod 666 /dev/kvm
+          node scripts/compose-verify.mjs --microvm

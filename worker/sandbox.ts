@@ -6,16 +6,24 @@
  *                               container: a container per check; needs the Docker daemon
  *   VECTOR_SANDBOX_IMAGES_DIR   converted images (microvm)
  *   VECTOR_SANDBOX_CONCURRENCY  sandboxes at the same time, 2 by default
+ *
+ * With --health it asks the running service for its state, and exits with 0 if sandboxes can start or are turned off.
  */
 import { chmod, rm } from "node:fs/promises";
 import { dockerProblem, dockerSandbox } from "../lib/sandbox/docker.ts";
 import { microvmProblem, microvmSandbox, preparedImages, type PreparedImage } from "../lib/sandbox/microvm.ts";
+import { serviceState } from "../lib/sandbox/remote.ts";
 import { sandboxService } from "../lib/sandbox/service.ts";
 
 const socket = process.env.VECTOR_SANDBOX_SOCKET;
 const boundary = process.env.VECTOR_SANDBOX_BOUNDARY;
 const concurrency = Number(process.env.VECTOR_SANDBOX_CONCURRENCY || 2);
 if (!socket) throw new Error("VECTOR_SANDBOX_SOCKET must name the socket to create.");
+if (process.argv.includes("--health")) {
+  const problem = process.env.VECTOR_VERIFICATION_SANDBOX === "none" ? null : await serviceState(socket).then(state => state.problem, (error: Error) => error.message);
+  if (problem) console.log(problem);
+  process.exit(problem ? 1 : 0);
+}
 if (boundary !== "microvm" && boundary !== "container") throw new Error("VECTOR_SANDBOX_BOUNDARY must be microvm or container.");
 if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64) throw new Error("VECTOR_SANDBOX_CONCURRENCY must be 1 to 64.");
 for (const name of ["DATABASE_URL", "SESSION_SECRET", "VECTOR_S3_SECRET_ACCESS_KEY"]) if (process.env[name]) throw new Error(`${name} must not be given to the sandbox service. It has no use for it.`);

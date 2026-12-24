@@ -15,13 +15,9 @@ RUN npm run build \
   && node scripts/evaluator-digest.mjs --check \
   && npm prune --omit=dev
 
-# Only the Docker command-line client: the worker starts verification sandboxes through the host's daemon.
-FROM docker:27-cli AS docker-cli
-
 FROM node:25-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
-COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 RUN groupadd --system --gid 1001 vector && useradd --system --uid 1001 --gid vector --home-dir /app vector
 COPY --from=builder --chown=root:root /app/package.json /app/package-lock.json /app/next.config.mjs ./
 COPY --from=builder --chown=root:root /app/node_modules ./node_modules
