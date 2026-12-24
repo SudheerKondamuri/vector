@@ -272,6 +272,25 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       expect(await events(unattested)).toEqual([]);
     });
 
+    it("watches every agreement, whatever the worker recorded and however many wait before it", async () => {
+      // By the server clock these ended an hour ago. Nobody entered, so the rules decide a refund.
+      const deadline = new Date(Date.now() - 3 * 3600_000).toISOString();
+      const waiting = [await listed({ deadline }), await listed({ deadline }), await listed({ deadline })];
+      const task = await listed({ deadline });
+      await reach(task, task.challengeEnd + SECOND);
+      announceOutcome(chain, task.escrow, keys.attestor.address, `0x${"66".repeat(32)}`, task.challengeEnd + BigInt(2) * DAY, block(), { recipient: keys.stranger.address });
+      // The worker stopped long ago: its chain time is old, and the last status it recorded is not a confirmed deposit.
+      await pool.query("UPDATE vector_competitive_chain_clock SET head_timestamp = 1 WHERE chain_id = 31337");
+      await pool.query("INSERT INTO vector_competitive_chain_observations (task_id, status, block_number, block_hash) VALUES ($1, 0, 11, $2)", [task.id, `0x${"ab".repeat(32)}`]);
+      const done = await attest(pool, keys.attestor, { limit: 1 });
+      expect(done.filter(item => item.taskId === task.id)).toEqual([{ taskId: task.id, action: "withdrew", detail: expect.stringMatching(/did not sign/) }]);
+      // One call per task is enough to reach each of them, although some can never be recorded by the rules alone.
+      const { rows: [{ open }] } = await pool.query("SELECT count(*)::int AS open FROM vector_competitive_tasks");
+      const reached = new Set<string>();
+      for (let call = 0; call < open; call++) for (const id of await freezeEstablished(pool, 1)) reached.add(id);
+      for (const item of waiting) expect(reached).toContain(item.id);
+    });
+
     it("withdraws when an outcome was announced that it did not sign, and reviewers get 48 hours more", async () => {
       const { task } = await decided();
       await freeze(task);

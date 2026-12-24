@@ -25,7 +25,8 @@ import { challengeClosed, establishedOutcome, readResolution, reviewClock, type 
 import { processTransaction } from "./service.ts";
 import { outcomeSignatures, outcomeTypedData, retirementTypedData, standingCalls, storeSignature, tellEverybody } from "./settlement.ts";
 
-export type AttestorEvent = { taskId: string; action: "signed" | "agreed" | "withdrew" | "refused"; detail?: string };
+/** `refused`: the records do not support signing. `failed`: this pass could not handle the agreement, and the next one tries again. */
+export type AttestorEvent = { taskId: string; action: "signed" | "agreed" | "withdrew" | "refused" | "failed"; detail?: string };
 type Transaction = { to: string; data: Hex };
 
 /** The parts of an outcome that decide who receives the reward. The evidence of others may still have changed since it was frozen. */
@@ -44,30 +45,48 @@ async function objection(client: PoolClient, task: MarketTask, clock: Awaited<Re
   }
 }
 
-/** One pass over the open agreements that name this attestor. `send`: whether to send its own transactions, which needs test ether. */
+/**
+ * One pass over every open agreement that names this attestor, `limit` at a time. `send`: whether to send its own transactions, which
+ * needs test ether. The watch for foreign announcements must not depend on another process or on how much there is to do. So the
+ * selection leaves out only what cannot be announced or signed yet and what is settled; the live chain decides the rest.
+ */
 export async function attest(pool: Pool, account: LocalAccount, options: { send?: boolean; limit?: number } = {}): Promise<AttestorEvent[]> {
-  const address = account.address.toLowerCase();
-  const { rows: tasks } = await pool.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables}
+  const events: AttestorEvent[] = [];
+  const limit = options.limit ?? 200;
+  for (let after = "00000000-0000-0000-0000-000000000000"; ;) {
+    const tasks = await openAgreements(pool, account.address.toLowerCase(), after, limit);
+    if (!tasks.length) return events;
+    after = tasks.at(-1)!.id;
+    const observed = await inspectTasks(tasks, performance.now());
+    const live = tasks.flatMap(({ id, resolved, profile }) => {
+      const observation = observed.get(id);
+      if (!observation || observation instanceof PilotError) {
+        events.push({ taskId: id, action: "failed", detail: "the chain did not answer" });
+        return [];
+      }
+      return observation.status === 1 && !observation.attestorRetired && (observation.readyAt || resolved) ? [{ id, profile, announced: Boolean(observation.readyAt) }] : [];
+    });
+    // An announcement that must be cancelled has a deadline, so those come first.
+    for (const { id, profile } of live.sort((a, b) => Number(b.announced) - Number(a.announced))) {
+      try {
+        const result = await processTransaction(id, (client, chain) => attestTask(client, id, account, chain));
+        events.push(...result.events);
+        if (options.send && result.transaction) await sendOnce(account, profile, result.transaction);
+      } catch (error) { events.push({ taskId: id, action: "failed", detail: (error as Error).message.split("\n")[0].slice(0, 160) }); }
+    }
+  }
+}
+
+async function openAgreements(pool: Pool, address: string, after: string, limit: number) {
+  const { rows } = await pool.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables}
     WHERE t.state = 'committed' AND f.task_id IS NOT NULL AND convert_from(m.content, 'UTF8')::jsonb->'policies'->'settlement'->>'id' = $1
       AND convert_from(m.content, 'UTF8')::jsonb->'settlement'->>'attestor' = $2
-      AND (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1
+      AND NOT EXISTS (SELECT FROM vector_competitive_chain_cursors c WHERE c.task_id = t.id AND c.complete)
       -- Nothing can be announced before, and only a payment that the sponsor released can be signed before.
       AND (EXISTS (SELECT FROM vector_competitive_resolutions r WHERE r.task_id = t.id) OR ${challengeClosed})
-    ORDER BY (t.draft->>'submissionDeadline')::timestamptz, t.id LIMIT $3`, [STANDING_SETTLEMENT_POLICY, address, options.limit ?? 500]);
-  if (!tasks.length) return [];
-  const events: AttestorEvent[] = [];
-  const observed = await inspectTasks(tasks, performance.now());
-  for (const { id, ...task } of tasks) {
-    const observation = observed.get(id);
-    if (!observation || observation instanceof PilotError || observation.status !== 1 || observation.attestorRetired) continue;
-    if (!observation.readyAt && !task.resolved) continue;
-    const result = await processTransaction(id, (client, chain) => attestTask(client, id, account, chain));
-    events.push(...result.events);
-    if (options.send && result.transaction) await sendOnce(account, task.profile, result.transaction).catch((error: unknown) => {
-      events.push({ taskId: id, action: "refused", detail: `the transaction could not be sent (${(error as Error).message.split("\n")[0].slice(0, 160)})` });
-    });
-  }
-  return events;
+      AND t.id > $3::uuid
+    ORDER BY t.id LIMIT $4`, [STANDING_SETTLEMENT_POLICY, address, after, limit]);
+  return rows;
 }
 
 async function attestTask(client: PoolClient, id: string, account: LocalAccount, chain: Parameters<typeof reviewClock>[2]): Promise<{ events: AttestorEvent[]; transaction?: Transaction }> {

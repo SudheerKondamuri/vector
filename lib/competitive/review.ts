@@ -717,15 +717,19 @@ export function finalizeResolution(taskId: string, token: string, value: unknown
 }
 
 /**
- * SQL: whether the challenge window of task `t` with manifest `m` has closed by the recorded chain head, or by the server clock
- * where none is recorded. It only preselects tasks. What follows is decided by the chain itself.
+ * SQL: whether the challenge window of task `t` with manifest `m` may have closed: by the last recorded chain head or by the server
+ * clock, whichever is later, so that an old record never hides a task. It only preselects. What follows is decided by the chain itself.
  */
 export const challengeClosed = `extract(epoch FROM (t.draft->>'submissionDeadline')::timestamptz) + ((t.draft->>'reviewHours')::int + (t.draft->>'challengeHours')::int) * 3600
-  <= coalesce((SELECT c.head_timestamp FROM vector_competitive_chain_clock c WHERE c.chain_id = (convert_from(m.content, 'UTF8')::jsonb->'settlement'->>'chainId')::integer), extract(epoch FROM statement_timestamp()))`;
+  <= greatest((SELECT c.head_timestamp FROM vector_competitive_chain_clock c WHERE c.chain_id = (convert_from(m.content, 'UTF8')::jsonb->'settlement'->>'chainId')::integer), extract(epoch FROM statement_timestamp()))`;
+
+const FIRST = "00000000-0000-0000-0000-000000000000";
+let freezeCursor = FIRST;
 
 /**
  * Freezes every outcome that the committed rules have decided by themselves (@4). The worker runs it. Tasks where somebody still
- * has to act are left alone; reviewers can act on them until the time for that ends. Returns the tasks frozen.
+ * has to act are left alone; reviewers can act on them until the time for that ends. Each call continues after the last task of the
+ * call before and starts over at the end, so tasks that wait for somebody never keep others from their turn. Returns the tasks frozen.
  */
 export async function freezeEstablished(pool: Pool, limit = 100) {
   const { rows } = await pool.query<{ id: string }>(`SELECT t.id FROM vector_competitive_tasks t JOIN vector_competitive_manifests m ON m.task_id = t.id
@@ -733,8 +737,10 @@ export async function freezeEstablished(pool: Pool, limit = 100) {
       AND NOT EXISTS (SELECT FROM vector_competitive_resolutions r WHERE r.task_id = t.id)
       AND (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1
       AND ${challengeClosed}
-    ORDER BY (t.draft->>'submissionDeadline')::timestamptz DESC LIMIT $2`, [STANDING_SETTLEMENT_POLICY, limit]);
+    ORDER BY t.id <= $3::uuid, t.id LIMIT $2`, [STANDING_SETTLEMENT_POLICY, limit, freezeCursor]);
+  freezeCursor = rows.at(-1)?.id ?? FIRST;
   const frozenTasks: string[] = [];
+  let failure: unknown;
   for (const { id } of rows) {
     try {
       await processTransaction(id, async (client, chain) => {
@@ -748,8 +754,10 @@ export async function freezeEstablished(pool: Pool, limit = 100) {
       });
     } catch (error) {
       // 409: something is still open. 503: the chain is unavailable; the next pass tries again.
-      if (!(error instanceof PilotError) || ![409, 503].includes(error.status)) throw error;
+      // Anything else is a defect: report it, but only after the other tasks had their turn.
+      if (!(error instanceof PilotError) || ![409, 503].includes(error.status)) failure ??= error;
     }
   }
+  if (failure) throw failure;
   return frozenTasks;
 }

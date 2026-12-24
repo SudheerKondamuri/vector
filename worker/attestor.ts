@@ -5,17 +5,27 @@
  *   node worker/attestor.ts                 run until stopped
  *   node worker/attestor.ts --once          one pass
  *   node worker/attestor.ts --check-config  check the settings and print the address
+ *   node worker/attestor.ts --new-key FILE  create a key in a new file and print its address, never the key
  *
  * With test ether on its address it also sends its own announcements and withdrawals. Without, anybody involved can send them.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { attest } from "../lib/competitive/attestation.ts";
 import { configurationReport } from "../lib/competitive/config.ts";
 import { settlementProfile } from "../lib/competitive/validation.ts";
 import { poolFor } from "../lib/platform/database.ts";
 
+if (process.argv.includes("--new-key")) {
+  const file = process.argv[process.argv.indexOf("--new-key") + 1];
+  const created = generatePrivateKey();
+  // `wx`: an existing key is never replaced, because funded agreements may name its address.
+  try { writeFileSync(file ?? "", `${created}\n`, { mode: 0o600, flag: "wx" }); }
+  catch (error) { process.stderr.write(`Could not create the key file (${(error as NodeJS.ErrnoException).code ?? "error"}). Name a file that does not exist yet.\n`); process.exit(1); }
+  process.stdout.write(`VECTOR_ATTESTOR_ADDRESS=${privateKeyToAccount(created).address}\n`);
+  process.exit(0);
+}
 const problems = [...configurationReport().problems];
 let key = "";
 try { key = readFileSync(process.env.VECTOR_ATTESTOR_KEY_FILE ?? "", "utf8").trim(); } catch { problems.push("VECTOR_ATTESTOR_KEY_FILE: name a readable file with the attestor's private key."); }
@@ -33,7 +43,7 @@ if (process.argv.includes("--check-config") || !account || problems.length) {
 }
 const pool = poolFor(process.env.DATABASE_URL!);
 let stopping = false;
-/** Refusals repeat on every pass until somebody acts. Each is reported once. */
+/** Refusals and failures repeat on every pass until somebody acts. Each is reported once. */
 const reported = new Set<string>();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { stopping = true; });
 process.stdout.write(`Attestor ${account.address} started.\n`);
@@ -42,7 +52,7 @@ try {
     try {
       for (const event of await attest(pool, account, { send: true })) {
         const line = JSON.stringify(event);
-        if (event.action === "refused" && reported.has(line)) continue;
+        if (["refused", "failed"].includes(event.action) && reported.has(line)) continue;
         reported.add(line);
         process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`);
       }
