@@ -57,11 +57,17 @@ export interface CommittedPolicies {
     cooldownSeconds: number;
     /** Committed reservation length (from per-task-reservation-terms@2 on); absent for agreements under the legacy policy (30 minutes). */
     reservationSeconds?: number;
+    /** How people take part, and the longest one reservation can last by extending it (null: not at all). Both from per-task-participation-terms@3 on. */
+    mode?: ParticipationMode;
+    maxHoldSeconds?: number | null;
     /** How often a participant may submit (from per-task-participation-terms@3 on); absent means once. */
     maxRevisions?: number;
     summary: string;
   };
 }
+
+/** Several at once, whoever comes first (one at a time), or whom the sponsor chooses from proposals (one at a time). */
+export type ParticipationMode = "open" | "claim" | "assigned";
 
 export interface AdapterCapability {
   id: AdapterId;
@@ -97,6 +103,7 @@ export interface DiscoveryQuery {
   q?: string;
   mode?: "automatic" | "sponsor-reviewed" | "hybrid";
   selection?: "sponsor-choice" | "first-valid" | "best-measured";
+  participation?: ParticipationMode;
   open?: boolean;
   sort?: "newest" | "reward" | "deadline";
   limit?: number;
@@ -150,7 +157,7 @@ export type TaskRole = "sponsor" | "reviewer" | "participant";
 export interface ReservationEligibility {
   role: TaskRole;
   canReserve: boolean;
-  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "wallet-required" | "full" | "reservation-limit" | "reservation-cooldown" | null;
+  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "wallet-required" | "full" | "assigned-by-sponsor" | "reservation-limit" | "reservation-cooldown" | null;
   message: string | null;
   retryAfter?: number;
 }
@@ -161,12 +168,26 @@ export interface Entry {
   revision: number;
   maxRevisions: number;
   canRevise: boolean;
-  reason: "last-revision" | "still-checking" | "already-valid" | null;
+  reason: "last-revision" | "still-checking" | "already-valid" | "passed-on" | null;
   message: string;
 }
 
 export interface ChangeRequest { message: string; criteria: string[]; createdAt: string }
 export interface Revision { id: string; revision: number; createdAt: string; changeRequest: ChangeRequest | null }
+
+export interface Proposal { id: string; message: string; state: "open" | "withdrawn" | "declined" | "accepted"; reply: string | null; createdAt: string; closedAt: string | null }
+/** As the sponsor sees it. `record` counts what this platform has recorded about the author. */
+export interface ReceivedProposal extends Proposal {
+  participant: string;
+  reservation: "active" | "consumed" | "released" | "expired" | null;
+  holdsUntil: string | null;
+  record: { submitted: number; won: number; lapsed: number };
+}
+export interface ParticipantActions { extend?: { allowed: boolean; reason: string | null; until?: string }; propose?: { allowed: boolean; reason: string | null } }
+/** One task as a participant sees it. */
+export interface TaskDetail { task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility; entry?: Entry; proposal?: Proposal; actions: ParticipantActions }
+/** The caller's latest proposal for a task, in their own list. */
+export interface SentProposal { taskId: string; title: string; state: Proposal["state"]; reply: string | null; createdAt: string; lifecycle: ParticipationEntry["lifecycle"] }
 
 export interface ReservationRecord {
   id: string;
@@ -195,6 +216,8 @@ export interface SponsoredTaskSummary {
   title: string | null;
   createdAt: string;
   submissions: number;
+  /** Proposals that the sponsor can choose from now. */
+  proposals: number;
   lifecycle: Lifecycle & { reward: RewardDisplay | null };
   actions: {
     edit: boolean;
@@ -350,6 +373,8 @@ export interface ReviewView {
   /** True during the recovery period (escrow generation 3). */
   recovery?: boolean;
   ownSubmission: string | null;
+  /** The caller is the sponsor of a task that takes proposals. */
+  choosesParticipant: boolean;
   maxRevisions: number;
   /** Every submission of a participant, by the ID of the latest. Empty when a participant submits once. */
   revisions: Record<string, Revision[]>;

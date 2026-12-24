@@ -159,3 +159,9 @@ export function formatInstant(iso: string, timeZone?: string) {
 export const STAGE_LABELS: Record<ReviewStage, string> = { submission: "Submissions close", "sponsor-review": "Sponsor review ends",
   challenge: "Challenge window ends", primary: "Independent review ends", backup: "Backup review ends", "recovery-primary": "Recovery: primary reviewer's turn ends",
   "recovery-backup": "Recovery: backup reviewer's turn ends (timeout refund opens)", unresolved: "Reviewer timeout: refund available" };
+
+/** "2 days", "36 hours" or "90 minutes": the largest unit that is exact, and never "1 day" for 24 hours. */
+export function formatDuration(seconds: number): string {
+  const [value, unit] = seconds >= 172_800 && seconds % 86_400 === 0 ? [seconds / 86_400, "day"] : seconds >= 7200 && seconds % 3600 === 0 ? [seconds / 3600, "hour"] : [Math.round(seconds / 60), "minute"];
+  return `${value} ${unit}${value === 1 ? "" : "s"}`;
+}

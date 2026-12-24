@@ -6,14 +6,14 @@ import { useRouter } from "next/navigation";
 import { formatChainLabel, isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { workCommands } from "@/lib/app-data/cli-commands";
 import { formatRelativeTime, formatShortTimestamp } from "@/lib/app-data/selectors";
-import type { AdapterId, DiscoveryTask, Entry, ReservationEligibility, ReservationRecord } from "@/lib/app-data/types";
+import { formatDuration } from "@/lib/competitive/lifecycle";
+import type { AdapterId, DiscoveryTask, TaskDetail } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
 import { CheckTerms } from "./check-terms";
 import { DeliverForm, formatName } from "./deliver-form";
+import { ProposalForm } from "./proposals";
 import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 import { Feasibility, MaterialList } from "./task-materials";
-
-type Detail = { task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility; entry?: Entry };
 
 const METHOD_NAMES: Record<AdapterId, string> = {
   "sponsor-review@1": "Judged by the sponsor", "artifact-format@1": "Format checked automatically", "json-array-length@1": "Number of entries checked automatically",
@@ -29,7 +29,10 @@ const STAGES: Record<string, string> = {
   "recovery-primary": "Extra time for the primary reviewer ends", "recovery-backup": "Extra time for the backup reviewer ends", unresolved: "Reviewer time ends",
 };
 
-function winnerRule({ selection }: DiscoveryTask) {
+const oneAtATime = (policies: DiscoveryTask["policies"]) => (policies?.participation.mode ?? "open") !== "open";
+
+function winnerRule({ selection, policies }: DiscoveryTask) {
+  if (oneAtATime(policies)) return "One participant works on this task at a time. The first submission that meets every requirement receives the whole reward.";
   if (selection.method === "first-valid") return "The first submission that meets every requirement wins the whole reward.";
   if (selection.method === "best-measured") return `Among submissions that meet every requirement, the one with the ${selection.direction === "max" ? "highest" : "lowest"} ${selection.metric ?? "measurement"} wins the whole reward.`;
   return "The sponsor chooses one winner among the submissions that meet every requirement. The winner receives the whole reward.";
@@ -63,18 +66,25 @@ function Terms({ task }: { task: DiscoveryTask }) {
   );
 }
 
-function Participation({ detail, busy, delivering, onReserve, onRelease, onDeliver }: {
-  detail: Detail; busy: boolean; delivering: boolean; onReserve: () => void; onRelease: () => void; onDeliver: () => void;
+function Participation({ detail, busy, delivering, onReserve, onExtend, onRelease, onDeliver, onProposal }: {
+  detail: TaskDetail; busy: boolean; delivering: boolean; onReserve: () => void; onExtend: () => void; onRelease: () => void; onDeliver: () => void; onProposal: (message: string) => Promise<void>;
 }) {
-  const { task, reservation, eligibility, entry } = detail;
+  const { task, reservation, eligibility, entry, proposal, actions } = detail;
+  const terms = task.policies?.participation;
+  const exclusive = oneAtATime(task.policies);
+  // Extending counts from now, so it adds nothing right after the last time.
+  const moreTime = actions.extend?.allowed && reservation && Date.parse(actions.extend.until!) - Date.parse(reservation.expiresAt) >= 60_000;
   const workspace = `/workspace?view=task&task=${encodeURIComponent(task.id)}`;
   if (reservation?.state === "active") {
     return (
       <div className="va-stack-sm">
-        <StatusIndicator label="Slot reserved" tone="pass" />
+        <StatusIndicator label={exclusive ? "You have this task" : "Slot reserved"} tone="pass" />
+        {proposal?.state === "accepted" && proposal.reply && <div className="va-hint" style={{ whiteSpace: "pre-line" }}>The sponsor wrote: {proposal.reply}</div>}
         <div>Submit by <strong className="va-num">{formatShortTimestamp(reservation.expiresAt)}</strong> ({formatRelativeTime(reservation.expiresAt)}).</div>
         {!delivering && <button type="button" className="va-btn va-btn-primary" onClick={onDeliver}>Submit your work</button>}
-        <button type="button" className="va-btn" disabled={busy} onClick={onRelease}>Release slot</button>
+        {moreTime && <button type="button" className="va-btn" disabled={busy} onClick={onExtend}>Take more time (until {formatShortTimestamp(actions.extend!.until)})</button>}
+        {actions.extend && !moreTime && <div className="va-hint">{actions.extend.allowed ? `If you need longer, you can take more time here later, up to ${formatDuration(terms!.maxHoldSeconds!)} in total.` : "You cannot take more time: this is the longest that the task allows."}</div>}
+        <button type="button" className="va-btn" disabled={busy} onClick={onRelease}>{exclusive ? "Give the task back" : "Release slot"}</button>
         <div className="va-hint">If you win, the reward goes to <span className="va-mono" style={{ overflowWrap: "anywhere" }}>{reservation.payoutAddress}</span></div>
       </div>
     );
@@ -110,28 +120,26 @@ function Participation({ detail, busy, delivering, onReserve, onRelease, onDeliv
       </div>
     );
   }
+  if (eligibility.reason === "assigned-by-sponsor") {
+    return <ProposalForm taskId={task.id} manifestHash={task.manifestHash} proposal={proposal} allowed={actions.propose?.allowed ?? false} onChanged={onProposal} />;
+  }
   return eligibility.canReserve ? (
     <div className="va-stack-sm">
-      <button type="button" className="va-btn va-btn-primary" disabled={busy} onClick={onReserve}>{busy ? "Reserving…" : "Reserve slot"}</button>
-      <div className="va-hint">Reserving accepts the terms on this page.{task.policies?.participation.reservationSeconds ? ` You then have ${duration(task.policies.participation.reservationSeconds)} to submit.` : " You then have 30 minutes to submit."}</div>
+      <button type="button" className="va-btn va-btn-primary" disabled={busy} onClick={onReserve}>{busy ? "One moment…" : exclusive ? "Claim this task" : "Reserve slot"}</button>
+      <div className="va-hint">{exclusive ? "Claiming" : "Reserving"} accepts the terms on this page. You then have {formatDuration(terms?.reservationSeconds ?? 1800)} to submit{terms?.maxHoldSeconds ? `, and can take up to ${formatDuration(terms.maxHoldSeconds)} in total` : ""}.</div>
     </div>
   ) : (
     <div className="va-stack-sm">
-      <div style={{ fontWeight: 600 }}>You cannot reserve a slot now</div>
+      <div style={{ fontWeight: 600 }}>{exclusive ? "This task is not free now" : "You cannot reserve a slot now"}</div>
       <div className="va-hint">{eligibility.message}</div>
     </div>
   );
 }
 
-function duration(seconds: number) {
-  const [value, unit] = seconds >= 172_800 && seconds % 86_400 === 0 ? [seconds / 86_400, "day"] : seconds >= 7200 && seconds % 3600 === 0 ? [seconds / 3600, "hour"] : [Math.round(seconds / 60), "minute"];
-  return `${value} ${unit}${value === 1 ? "" : "s"}`;
-}
-
 export function TaskPage({ taskId }: { taskId: string }) {
   const router = useRouter();
   const { notify, reportChainId } = useVectorApp();
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -162,6 +170,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
 
   const { task, reservation, entry } = detail;
   const { work } = task;
+  const commands = workCommands(task.id, task.manifestHash, task.policies?.participation.mode === "assigned" && !reservation);
   const hidden = task.feasibility?.hiddenChecks ?? 0;
   const active = reservation?.state === "active" || Boolean(entry?.canRevise);
   return (
@@ -229,8 +238,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
               The Vector CLI prepares a folder with everything above, checks your work offline and submits it. Install it and create a credential under <Link href="/developers" className="va-link">Developers</Link>.
             </p>
             <div style={{ position: "relative" }}>
-              <pre className="va-code-block">{workCommands(task.id, task.manifestHash)}</pre>
-              <div className="va-code-copy"><CopyTextButton value={workCommands(task.id, task.manifestHash)} /></div>
+              <pre className="va-code-block">{commands}</pre>
+              <div className="va-code-copy"><CopyTextButton value={commands} /></div>
             </div>
           </section>
           <section>
@@ -255,16 +264,19 @@ export function TaskPage({ taskId }: { taskId: string }) {
           <div className="va-pane va-pane-pad va-stack">
             <div>
               <div className="va-reward">{task.reward.display}</div>
-              <div className="va-hint">to one winner</div>
+              <div className="va-hint">{oneAtATime(task.policies) ? "for accepted work" : "to one winner"}</div>
             </div>
             <dl className="va-facts" style={{ gridTemplateColumns: "auto 1fr", columnGap: 16 }}>
               <dt>Closes</dt><dd className="va-num">{formatShortTimestamp(task.submissionDeadline)} <span className="va-hint">({formatRelativeTime(task.submissionDeadline)})</span></dd>
-              <dt>Slots</dt><dd className="va-num">{task.availableSlots} of {task.capacity} free</dd>
+              {oneAtATime(task.policies) ? <><dt>Who</dt><dd>{task.policies!.participation.mode === "assigned" ? "One person, chosen by the sponsor" : "One person at a time"}</dd></>
+                : <><dt>Slots</dt><dd className="va-num">{task.availableSlots} of {task.capacity} free</dd></>}
             </dl>
             {actionError && <div className="va-callout" data-tone="fail" role="alert"><div>{actionError}</div></div>}
             <Participation detail={detail} busy={busy} delivering={delivering}
-              onReserve={() => void act(() => vectorApi.reserveSlot(task.id, task.manifestHash), "Slot reserved.", "The slot could not be reserved.")}
-              onRelease={() => { setDelivering(false); void act(() => vectorApi.releaseSlot(task.id), "Slot released.", "The slot could not be released."); }}
+              onReserve={() => void act(() => vectorApi.reserveSlot(task.id, task.manifestHash), oneAtATime(task.policies) ? "The task is yours." : "Slot reserved.", "The task could not be reserved.")}
+              onExtend={() => void act(() => vectorApi.extendSlot(task.id), "You have more time now.", "Your time could not be extended.")}
+              onProposal={async message => { notify(message); await load(); }}
+              onRelease={() => { setDelivering(false); void act(() => vectorApi.releaseSlot(task.id), oneAtATime(task.policies) ? "The task is free for somebody else." : "Slot released.", "The slot could not be released."); }}
               onDeliver={() => { setDelivering(true); requestAnimationFrame(() => document.getElementById("deliver")?.scrollIntoView({ block: "start" })); }} />
           </div>
         </aside>

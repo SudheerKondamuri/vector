@@ -268,7 +268,7 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const freezable = !record && (current?.status !== "pending" || unresolvedRefund(task, entries, reopened ? undefined : selected?.id).length > 0);
     const open = cases.filter(item => !item.outcome);
     const pendingHuman = entries.some(item => item.outcomes.some(outcome => outcome.status === "pending-human-review"));
-    const { maxRevisions } = participationLimits(task.policies);
+    const { mode, maxRevisions } = participationLimits(task.policies);
     const actions = {
       requestChanges: sponsor && stage === "submission" && chainStatus === 1 && maxRevisions > 1 && entries.length > 0,
       assess: sponsor && ["submission", "sponsor-review"].includes(stage) && entries.some(item => item.outcomes.some(outcome => outcome.source === null)),
@@ -291,7 +291,7 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
       FROM vector_competitive_entries e JOIN vector_competitive_submissions s ON s.reservation_id = e.reservation_id LEFT JOIN vector_change_requests c ON c.submission_id = s.id
       WHERE e.task_id = $1 AND ($2::uuid IS NULL OR e.id = $2) ORDER BY e.created_at, s.revision`, [taskId, full ? null : entry?.id ?? null]);
     const revisions = Object.fromEntries(Map.groupBy(history, item => item.entry).entries().map(([id, items]) => [id, items.map(({ entry: _entry, ...item }) => item)]));
-    return { stage, chainStatus, maxRevisions, revisions, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), manifestHash: task.digest,
+    return { stage, chainStatus, choosesParticipant: sponsor && mode === "assigned", maxRevisions, revisions, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), manifestHash: task.digest,
       ownSubmission: entry?.id ?? null, title: task.draft.title, selection: task.draft.selection, criteria: task.draft.criteria,
       nomination: full && selected ? { ...selected, ...supersession } : null,
       role: sponsor ? "sponsor" : full ? "reviewer" : "participant", activeReviewer, actions,

@@ -35,14 +35,20 @@ const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes
 export const TOOLS = [
   { name: "list_tasks", description: "List funded competitive tasks open now. Filters and paging map to GET /discovery.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      query: { type: "string" }, selection: { type: "string" }, sort: { enum: ["newest", "reward", "deadline"] },
+      query: { type: "string" }, selection: { type: "string" }, participation: { enum: ["open", "claim", "assigned"], description: "open: several work at once. claim: one at a time, first come. assigned: the sponsor chooses from proposals." }, sort: { enum: ["newest", "reward", "deadline"] },
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string" } } } },
-  { name: "get_task", description: "One open task: its committed terms (criteria, selection, policies, manifestHash), your reservation, eligibility, your latest submission (entry) and the server's decision on reserve, submit, revise and release (reason codes and deadlines). Read it before reserving.",
+  { name: "get_task", description: "One open task: its committed terms (criteria, selection, policies, manifestHash), your reservation, eligibility, your latest submission (entry) and the server's decision on reserve, propose, submit, revise, extend and release (reason codes and deadlines). Read it before reserving.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
   { name: "get_agreement", description: "The exact committed manifest bytes, verified against their SHA-256 digest. Requires your reservation.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
-  { name: "reserve", description: "Reserve a submission slot. Send get_task's task.manifestHash: reserving accepts exactly those committed terms.",
+  { name: "reserve", description: "Reserve a submission slot, or claim a task that one participant does at a time. Send get_task's task.manifestHash: reserving accepts exactly those committed terms.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId", "manifestHash"], properties: { taskId: id, manifestHash: { type: "string", pattern: "^[0-9a-f]{64}$" } } } },
+  { name: "propose", description: "For a task where the sponsor chooses who does it (get_task: eligibility.reason is assigned-by-sponsor): say how you would do the work. Send get_task's task.manifestHash: being chosen binds you to those terms. list_participation shows the sponsor's answer.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["taskId", "manifestHash", "message"], properties: { taskId: id, manifestHash: { type: "string", pattern: "^[0-9a-f]{64}$" }, message: { type: "string", minLength: 20, maxLength: 4000 } } } },
+  { name: "withdraw_proposal", description: "Take back your proposal that the sponsor has not answered.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
+  { name: "extend", description: "Keep your active reservation for longer, if get_task's actions.extend allows it. Never beyond the total that the agreement commits.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
   { name: "release", description: "Release your active reservation without submitting.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
   { name: "get_inputs", description: "Download the task's public inputs, each checked against the committed size and SHA-256. Requires your reservation. Hidden evaluation material is never returned.",
@@ -54,7 +60,7 @@ export const TOOLS = [
         properties: { name: { type: "string" }, content: { type: "string" } } } } } } },
   { name: "get_submission", description: "A submission's verification status, receipts, corrections, evidence summary and any changes the sponsor asked for.",
     inputSchema: { type: "object", additionalProperties: false, required: ["submissionId"], properties: { submissionId: id } } },
-  { name: "list_participation", description: "Your recent reservations with task lifecycle, submission and verification status.",
+  { name: "list_participation", description: "Your recent reservations with task lifecycle, submission and verification status, and your proposals with the sponsor's answers.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} } },
   { name: "get_review", description: "The task's review stage, schedule, your submission's outcome and the challenge window.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
@@ -105,7 +111,7 @@ export function createAdapter(options: AdapterOptions) {
   const handlers: Record<string, (input: Json) => Promise<Json>> = {
     list_tasks: input => {
       const query = new URLSearchParams();
-      for (const [name, param] of [["query", "q"], ["selection", "selection"], ["sort", "sort"], ["limit", "limit"], ["cursor", "cursor"]] as const) {
+      for (const [name, param] of [["query", "q"], ["selection", "selection"], ["participation", "participation"], ["sort", "sort"], ["limit", "limit"], ["cursor", "cursor"]] as const) {
         if (input[name] !== undefined) query.set(param, String(input[name]));
       }
       return json(`/discovery${query.size ? `?${query}` : ""}`);
@@ -113,6 +119,9 @@ export function createAdapter(options: AdapterOptions) {
     get_task: input => json(`/discovery/${input.taskId}`),
     get_agreement: input => agreement(String(input.taskId)),
     reserve: input => json(`/discovery/${input.taskId}/reserve`, "POST", { manifestHash: input.manifestHash }),
+    propose: input => json(`/discovery/${input.taskId}/proposal`, "POST", { manifestHash: input.manifestHash, message: input.message }),
+    withdraw_proposal: input => json(`/discovery/${input.taskId}/proposal`, "DELETE"),
+    extend: input => json(`/discovery/${input.taskId}/extend`, "POST", {}),
     release: input => json(`/discovery/${input.taskId}/release`, "POST", {}),
     get_inputs: async input => {
       const { manifest, manifestHash } = await agreement(String(input.taskId));

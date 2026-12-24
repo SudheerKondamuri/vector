@@ -4,6 +4,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
+import pg from "pg";
 
 const run = promisify(execFile);
 const project = resolve("tests/support/ledger-project");
@@ -74,9 +75,9 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
     await page.screenshot({ path: `${output}/${name}.png`, fullPage, animations: "disabled" });
   };
   /** Finishes the last two steps of the composer, commits in the browser, and funds from the sponsor's wallet. */
-  async function commitAndFund(compose, title, reward) {
+  async function commitAndFund(compose, title, reward, time = "240") {
     await compose.getByLabel("Submission deadline").fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 16));
-    await compose.getByLabel("Reservation length (minutes)").fill("240");
+    if (time) await compose.getByLabel("Time to submit", { exact: true }).fill(time);
     await compose.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
     await compose.getByLabel(/Reward amount/).fill(reward);
     await compose.getByLabel("Primary independent reviewer").selectOption(primary.id);
@@ -385,5 +386,112 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     await shot(review, "revisions-390", false);
     process.stdout.write(`Automatic repository checks verified: set up in the browser, a plausible wrong fix refused by a hidden test and a compared output, a right fix accepted, and the wrong one replaced after the sponsor's request. Screenshots ${output}.\n`);
     return { id, early, late, again };
+  });
+}
+
+/**
+ * Work that one person does, chosen by the sponsor from proposals: written and answered in the browser, with time that
+ * can be extended, and a report as the result.
+ */
+export async function verifyParticipation({ title = "Explain the March outage to our customers", ...context }) {
+  return stage(context, "participation-demonstration", async ({ output, open, api, shot, commitAndFund, sponsor, a, b }) => {
+    const compose = await open(sponsor);
+    await compose.goto("/workspace?view=compose");
+    await compose.getByRole("button", { name: /Written report with your review/ }).click();
+    await compose.getByLabel("Task title").fill(title);
+    await compose.getByRole("button", { name: /Next: Materials/ }).click();
+    await compose.getByLabel("Attach input file").setInputFiles({ name: "timeline.md", mimeType: "text/markdown", buffer: Buffer.from("# Timeline\n\n- 09:02 A certificate expires.\n- 09:10 Checkout fails for 12 % of requests.\n- 09:41 The certificate is replaced.\n") });
+    await compose.getByRole("button", { name: "Remove timeline.md" }).waitFor();
+    await compose.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
+    await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
+    await shot(compose, "compose-participation-open");
+    await compose.getByRole("radio", { name: /chosen by you/ }).check();
+    assert.equal(await compose.getByLabel("Winner selection method").count(), 0, "one participant at a time leaves nothing to rank");
+    assert.equal(await compose.getByLabel("Unit of time to submit").inputValue(), "1440");
+    await compose.getByLabel("Unit of time to submit").selectOption("hours");
+    await compose.getByLabel("Can be extended to", { exact: true }).fill("12");
+    await compose.getByLabel("Time to submit", { exact: true }).fill("3");
+    await compose.getByLabel("Submissions per participant").fill("2");
+    await shot(compose, "compose-participation");
+    await compose.setViewportSize({ width: 390, height: 844 });
+    await shot(compose, "compose-participation-390");
+    await compose.setViewportSize({ width: 1440, height: 1000 });
+    const { id, task } = await commitAndFund(compose, title, "35", null);
+    assert.deepEqual([task.draft.capacity, task.draft.participation, task.draft.selection.method], [1, { mode: "assigned", reservationMinutes: 180, maxHoldMinutes: 720, maxRevisions: 2 }, "first-valid"]);
+
+    // ── Two people say how they would do it ─────────────────────────────────────────────────────────────────────────
+    const propose = async (account, text) => {
+      const page = await open(account);
+      await page.goto("/explore");
+      await page.getByLabel("Way to take part").selectOption("assigned");
+      await page.getByRole("link", { name: title }).click();
+      await page.getByLabel("How would you do this work?").fill(text);
+      return page;
+    };
+    const first = await propose(a, "I have written public incident reports for a payment company.\n\nI would start with what customers saw, then explain the certificate in two sentences.");
+    await shot(first, "propose");
+    await first.setViewportSize({ width: 390, height: 844 });
+    await shot(first, "propose-390");
+    await first.setViewportSize({ width: 1440, height: 1000 });
+    await first.getByRole("button", { name: "Send proposal" }).click();
+    await first.getByText("Proposal sent", { exact: true }).waitFor();
+    const second = await propose(b, "Short report within the hour, straight from the timeline.");
+    await second.getByRole("button", { name: "Send proposal" }).click();
+    await second.getByText("Proposal sent", { exact: true }).waitFor();
+    assert.equal(await second.getByText(/public incident reports/).count(), 0, "proposals are private");
+
+    // ── The sponsor chooses one ─────────────────────────────────────────────────────────────────────────────────────
+    const manage = await open(sponsor);
+    await manage.goto("/workspace");
+    await manage.getByText("Choose from 2 proposals").first().waitFor();
+    await manage.goto(`/workspace?view=task&task=${id}`);
+    await manage.getByRole("listitem").filter({ hasText: "public incident reports" }).waitFor();
+    await shot(manage, "proposals");
+    await manage.setViewportSize({ width: 390, height: 844 });
+    await shot(manage, "proposals-390");
+    await manage.setViewportSize({ width: 1440, height: 1000 });
+    await manage.getByRole("listitem").filter({ hasText: "public incident reports" }).getByRole("button", { name: /^Choose/ }).click();
+    await manage.getByText(/^Working until/).waitFor();
+    const other = manage.getByRole("listitem").filter({ hasText: "within the hour" });
+    assert.equal(await other.getByRole("button", { name: /^Choose/ }).count(), 0, "the task is taken");
+    await other.getByRole("button", { name: "Decline", exact: true }).click();
+    await other.getByLabel("Reason (optional)").fill("We want more explanation than the timeline gives.");
+    await other.getByRole("button", { name: "Decline proposal" }).click();
+    await other.getByText("Declined", { exact: true }).waitFor();
+    await shot(manage, "proposals-answered");
+    await second.reload();
+    await second.getByText("We want more explanation").waitFor();
+
+    // ── The chosen participant takes more time and submits ──────────────────────────────────────────────────────────
+    await first.reload();
+    await first.getByText("You have this task", { exact: true }).waitFor();
+    await shot(first, "assigned");
+    // Extending adds nothing in the first minute, so the page only says that it is possible.
+    await first.getByText("you can take more time here later, up to 12 hours in total").waitFor();
+    const start = (await api(a, "GET", `marketplace/v2/discovery/${id}`)).reservation;
+    // Reservations follow the server's clock, so an hour of work is simulated in the disposable database.
+    const database = new pg.Client({ connectionString: context.database });
+    await database.connect();
+    try {
+      await database.query("BEGIN; SET LOCAL session_replication_role = replica");
+      await database.query("UPDATE vector_competitive_reservations SET created_at = created_at - interval '1 hour', expires_at = expires_at - interval '1 hour' WHERE id = $1", [start.id]);
+      await database.query("COMMIT");
+    } finally { await database.end(); }
+    await first.reload();
+    await first.getByRole("button", { name: /^Take more time/ }).waitFor();
+    await shot(first, "take-more-time", false);
+    await first.getByRole("button", { name: /^Take more time/ }).click();
+    await first.getByText("You have more time now.").waitFor();
+    assert.ok(Date.parse((await api(a, "GET", `marketplace/v2/discovery/${id}`)).reservation.expiresAt) >= Date.parse(start.expiresAt), "the time counts from now again");
+    await first.getByRole("button", { name: "Submit your work" }).click();
+    await first.getByLabel("summary.md content").fill("# March outage\n\n## Summary\n\nFor 39 minutes, about one in eight checkouts failed.\n\n## Cause\n\nA certificate expired at 09:02 and nothing warned us beforehand.\n\n## Follow-up\n\nCertificates now renew automatically, and a warning comes 30 days before one ends.\n");
+    await first.getByRole("button", { name: "Submit work", exact: true }).click();
+    await first.waitForURL(/view=task/);
+    await manage.reload();
+    await manage.getByRole("heading", { name: "Delivered work" }).waitFor();
+    await manage.getByRole("tab", { name: "Proposals" }).click();
+    await manage.getByText("Submitted", { exact: true }).waitFor();
+    process.stdout.write(`One participant at a time verified: a task offered for proposals in the browser, two private proposals, one chosen and one declined with a reason, more time taken, and the report submitted. Screenshots ${output}.\n`);
+    return { id };
   });
 }

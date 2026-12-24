@@ -149,6 +149,38 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect((await pool.query("SELECT FROM vector_competitive_reservations")).rowCount).toBe(0);
   });
 
+  it("takes a task that the sponsor assigns, from the proposal to the delivery", async () => {
+    const draft = { ...terms([{ name: "report.md", format: "markdown" }], [human("report.md")], { access: "participants", summary: "A small ledger library." }), title: "Explain the rounding", selection: { method: "first-valid" }, capacity: 1,
+      participation: { mode: "assigned", reservationMinutes: 60, maxHoldMinutes: 600, maxRevisions: 2 } };
+    const { body } = await call(sponsor, "POST", "tasks", draft);
+    expect((await cli(sponsor, ["material", "add", body.task.id, "--repo", origin], true)).error).toBeNull();
+    const { id, manifestHash } = await commitAndFund(body.task.id);
+    const directory = join(root, "assigned");
+    const early = await cli(alice, ["work", "start", id, "--accept", manifestHash, "--output", directory]);
+    expect(early).toMatchObject({ code: 5, error: { code: "assigned_by_sponsor", message: expect.stringContaining(`vector work propose ${id}`) } });
+    await writeFile(join(root, "proposal.md"), "I will read the rules and write one page, with an example for each.\n");
+    const propose = (...rest: string[]) => cli(alice, ["work", "propose", id, "--message-file", join(root, "proposal.md"), ...rest]);
+    expect((await propose()).error).toMatchObject({ code: "terms_not_accepted", message: expect.stringContaining(manifestHash) });
+    expect((await propose("--accept", manifestHash)).out).toMatchObject({ proposal: { state: "open" } });
+    expect((await cli(alice, ["work", "start", id])).error.message).toMatch(/waiting for the sponsor/);
+    expect((await cli(alice, ["work", "propose", id, "--withdraw"])).out).toMatchObject({ withdrawn: true });
+    const { out: { proposal } } = await propose("--accept", manifestHash);
+    expect((await call(sponsor, "POST", `tasks/${id}/proposals`, { proposalId: proposal.id, decision: "accept" })).status).toBe(200);
+
+    const started = await cli(alice, ["work", "start", id, "--output", directory]);
+    expect(started.error).toBeNull();
+    const text = await readFile(join(directory, "TASK.md"), "utf8");
+    expect(text).toMatch(/`vector work extend`, up to 10 hours in total/);
+    expect(text).toMatch(/Only you have this task now.*do not replace it within 60 minutes/);
+    expect((await cli(alice, ["work", "status", directory])).out).toMatchObject({ reservation: { state: "active" }, extend: { allowed: true } });
+    const extended = await cli(alice, ["work", "extend", directory]);
+    expect(extended.error).toBeNull();
+    expect(Date.parse(extended.out.submitBy)).toBeGreaterThanOrEqual(Date.parse(started.out.submitBy));
+    await put(directory, { "deliverables/report.md": "# Rounding\n\nHalf up, once per rate.\n" });
+    expect((await cli(alice, ["work", "submit", directory])).error).toBeNull();
+    expect((await cli(alice, ["work", "extend", directory])).error).toMatchObject({ code: "no-reservation" });
+  });
+
   it("prepares, checks and delivers multi-file work, and the server records exactly what changed", async () => {
     // The connection breaks in the middle of the dataset, so the first run stops and the second continues.
     let broken = 0;
@@ -340,7 +372,7 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
   }, 60_000);
 
   it("answers malformed, unknown and failing file requests precisely", async () => {
-    const { rows: [{ id }] } = await pool.query("SELECT id FROM vector_competitive_submissions WHERE operator_id = $1", [alice.id]);
+    const { rows: [{ id }] } = await pool.query("SELECT id FROM vector_competitive_submissions WHERE operator_id = $1 AND task_id = $2", [alice.id, task.id]);
     const get = async (path: string, headers?: Record<string, string>) => { const response = await send(sponsor, "GET", path, undefined, headers); return [response.status, await response.text()] as const; };
     const files = `submissions/${id}/artifacts`;
     for (const path of ["missing.md", "missing.md?view=changes", "missing.md?view=repository", "report.md?view=changes", "report.md?view=repository", "report.md?path=x", "..%2Fx", "..%2Fx?view=changes", "..%2Fx?view=repository"]) expect((await get(`${files}/${path}`))[0], path).toBe(404);

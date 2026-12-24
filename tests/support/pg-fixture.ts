@@ -10,6 +10,7 @@ import pg from "pg";
 import { keccak256, toHex } from "viem";
 import { agreementPolicies } from "../../lib/competitive/policies";
 import { buildCommitment, hiddenCommitment } from "../../lib/competitive/commitment";
+import type { AgreementDraft } from "../../lib/competitive/types";
 import { sandboxProfile } from "../../lib/verification/profile";
 import { canonicalJson, sha256 } from "../../lib/vector/canonical";
 import { poolFor } from "../../lib/pilot-server/store";
@@ -62,7 +63,7 @@ export interface SeedOptions {
   title?: string;
   /** Committed policies (default: the current provisional set). `null` seals a manifest committed before policies existed. */
   policies?: null;
-  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number; maxRevisions?: number };
+  participation?: AgreementDraft["participation"];
 }
 
 /** Creates a committed, funded task whose latest confirmed observation is "funded" (or only committed with `unfunded`). */

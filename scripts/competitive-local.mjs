@@ -129,8 +129,9 @@ try {
       }
     }
     if (mode !== "--check") {
-      const { verifyChecks, verifyWork } = await import("../tests/support/competitive-work.mjs");
+      const { verifyChecks, verifyParticipation, verifyWork } = await import("../tests/support/competitive-work.mjs");
       await verifyWork(context);
+      await verifyParticipation(context);
       if (environment.VECTOR_VERIFICATION_SANDBOX === "docker") await verifyChecks(context);
       else process.stdout.write("Automatic repository checks skipped: set VECTOR_SANDBOX_IMAGE to an image pinned by digest.\n");
     }

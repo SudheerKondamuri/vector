@@ -9,14 +9,14 @@ import {
   truncateHash,
   validateDraftReadiness,
 } from "../../lib/app-data/selectors";
-import type { AgreementDraft, DiscoveryCriterion, ParticipationEntry, ReviewerAppointment, SponsoredTaskSummary } from "../../lib/app-data/types";
+import type { AgreementDraft, DiscoveryCriterion, ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "../../lib/app-data/types";
 
 describe("discoveryQueryFor", () => {
   it("sends only the filters that narrow the search, as the server's parameters", () => {
     assert.deepEqual(discoveryQueryFor(DEFAULT_DISCOVERY_FILTERS),
-      { q: undefined, mode: undefined, selection: undefined, open: undefined, sort: "reward", limit: 20, cursor: undefined });
-    assert.deepEqual(discoveryQueryFor({ query: "  parser ", mode: "hybrid", selection: "best-measured", onlyOpenSlots: true, sort: "deadline" }, "o20"),
-      { q: "parser", mode: "hybrid", selection: "best-measured", open: true, sort: "deadline", limit: 20, cursor: "o20" });
+      { q: undefined, mode: undefined, selection: undefined, participation: undefined, open: undefined, sort: "reward", limit: 20, cursor: undefined });
+    assert.deepEqual(discoveryQueryFor({ query: "  parser ", mode: "hybrid", selection: "best-measured", participation: "claim", onlyOpenSlots: true, sort: "deadline" }, "o20"),
+      { q: "parser", mode: "hybrid", selection: "best-measured", participation: "claim", open: true, sort: "deadline", limit: 20, cursor: "o20" });
   });
 });
 
@@ -29,6 +29,7 @@ describe("mergeUnifiedWorkspaceTasks", () => {
         title: "Shared Protocol Audit",
         createdAt: "2026-12-01T00:00:00Z",
         submissions: 2,
+        proposals: 0,
         lifecycle: {
           phase: "primary-review",
           label: "Independent review",
@@ -111,6 +112,15 @@ describe("classifyCriterionOutcome & splitCriteriaByVerificationType", () => {
     const action = (phase: string) => mergeUnifiedWorkspaceTasks({ sponsored: [], appointments: [], participation: [{ ...entry, lifecycle: { phase, label: "", terminal: false, nextDeadline: null, resolution: null } } as unknown as ParticipationEntry] })[0].actionNeeded;
     assert.equal(action("open"), "Make the requested changes");
     assert.equal(action("sponsor-review"), null);
+  });
+
+  it("lists proposals until the sponsor's answer, and tells the sponsor to answer them", () => {
+    const lifecycle = (phase: string) => ({ phase, label: "", terminal: false, nextDeadline: null, resolution: null }) as unknown as ParticipationEntry["lifecycle"];
+    const sent = (taskId: string, state: SentProposal["state"], phase = "open"): SentProposal => ({ taskId, title: taskId, state, reply: null, createdAt: "", lifecycle: lifecycle(phase) });
+    const mine = mergeUnifiedWorkspaceTasks({ sponsored: [], appointments: [], participation: [], proposals: [sent("waiting", "open"), sent("no", "declined"), sent("yes", "accepted"), sent("closed", "open", "sponsor-review")] });
+    assert.deepEqual(mine.map(item => [item.taskId, item.phaseLabel, item.terminal]), [["waiting", "Proposal sent", false], ["no", "Proposal declined", true]]);
+    const sponsored = (proposals: number) => mergeUnifiedWorkspaceTasks({ participation: [], appointments: [], sponsored: [{ id: "t", state: "committed", title: "T", createdAt: "", submissions: 0, proposals, lifecycle: { ...lifecycle("open"), reward: null }, actions: {} as SponsoredTaskSummary["actions"] }] })[0].actionNeeded;
+    assert.deepEqual([0, 1, 3].map(sponsored), [null, "Answer a proposal", "Choose from 3 proposals"]);
   });
 
   it("splits automated criteria from human review criteria", () => {

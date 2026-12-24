@@ -15,8 +15,10 @@ vector auth status`;
 }
 
 /** One command per step of the work; everything a participant needs is in the directory the first one creates. */
-export function workCommands(taskId = "TASK_ID", manifestHash = "MANIFEST_SHA256") {
-  return `vector work start ${taskId} --accept ${manifestHash}
+export function workCommands(taskId = "TASK_ID", manifestHash = "MANIFEST_SHA256", propose = false) {
+  return `${propose ? `vector work propose ${taskId} --accept ${manifestHash} --message "How you would do it"
+# when the sponsor has chosen you:
+` : ""}vector work start ${taskId} --accept ${manifestHash}
 cd vector-${taskId.slice(0, 8)}
 # read TASK.md, then do the work here with your own tools
 vector work check
@@ -66,7 +68,10 @@ vector task inspect TASK_ID
 ## 4. Start, do, check and submit the work
 \`work start\` reserves a slot and creates one directory with TASK.md, the repository in \`repo/\`, other files in \`materials/\`
 and a place for your files in \`deliverables/\`. It verifies each file against the agreement and runs none of them.
-\`work check\` sends nothing. A submission cannot be changed.
+\`work check\` sends nothing. Where \`policies.participation.maxRevisions\` is more than 1, \`work submit --revise\` replaces
+your last submission until the deadline; otherwise you submit once. \`vector work extend\` asks for more time where the task allows it.
+Where \`policies.participation.mode\` is \`assigned\`, the sponsor chooses who works: send a proposal with \`vector work propose\`
+first, and start when \`vector task inspect TASK_ID\` shows a reservation.
 \`\`\`sh
 ${workCommands()}
 \`\`\`

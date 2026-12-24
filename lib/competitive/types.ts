@@ -8,6 +8,9 @@ export const DELIVERABLE_FORMATS = [...ARTIFACT_FORMATS, ...LARGE_FORMATS] as co
 export type DeliverableFormat = ArtifactFormat | LargeFormat;
 export const CRITERION_METHODS = ADAPTER_IDS;
 export const SELECTION_METHODS = ["sponsor-choice", "first-valid", "best-measured"] as const;
+/** How people take part: several at once, whoever comes first (one at a time), or whom the sponsor chooses from proposals (one at a time). */
+export const PARTICIPATION_MODES = ["open", "claim", "assigned"] as const;
+export type ParticipationMode = typeof PARTICIPATION_MODES[number];
 export const MAX_INPUT_BYTES = 1024 * 1024;
 export const MAX_TASK_INPUT_BYTES = 4 * MAX_INPUT_BYTES;
 export const MAX_TASK_INPUTS = 16;
@@ -26,8 +29,8 @@ export interface AgreementDraft {
   deliverables?: { name: string; format: DeliverableFormat }[];
   criteria?: { id: string; description: string; deliverable: string; method: typeof CRITERION_METHODS[number]; config?: unknown }[];
   selection?: { method: typeof SELECTION_METHODS[number]; rules?: string; metric?: string; direction?: "min" | "max" };
-  /** U-8 (provisional): optional per-task terms, fixed at commitment. Absent means no reservation limits and one submission. */
-  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number; maxRevisions?: number };
+  /** U-8 (provisional): optional per-task terms, fixed at commitment. Absent means an open competition, no reservation limits, no extension and one submission. */
+  participation?: { mode?: ParticipationMode; maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number; maxHoldMinutes?: number; maxRevisions?: number };
   /** Manifest schema 5: how the work is done and who may see its materials before reserving. */
   work?: WorkTerms;
   /**

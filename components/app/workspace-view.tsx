@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { formatRelativeTime, formatShortTimestamp, mergeUnifiedWorkspaceTasks } from "@/lib/app-data/selectors";
-import type { ParticipationEntry, ReviewerAppointment, SponsoredTaskSummary } from "@/lib/app-data/types";
+import type { ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
 import { AccountPanel } from "./account-panel";
 import { TaskComposer } from "./task-composer";
@@ -39,6 +39,7 @@ export function WorkspaceView() {
 
   const [sponsored, setSponsored] = useState<SponsoredTaskSummary[]>([]);
   const [participation, setParticipation] = useState<ParticipationEntry[]>([]);
+  const [proposals, setProposals] = useState<SentProposal[]>([]);
   const [appointments, setAppointments] = useState<ReviewerAppointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
@@ -58,6 +59,7 @@ export function WorkspaceView() {
       ]);
       setSponsored(sRes.tasks);
       setParticipation(pRes.reservations);
+      setProposals(pRes.proposals);
       setAppointments(aRes.appointments);
       reportTokenConfig(sRes.token);
       void refreshNotifications();
@@ -78,8 +80,8 @@ export function WorkspaceView() {
   }, [activeView, loadWorkspace]);
 
   const unified = useMemo(
-    () => mergeUnifiedWorkspaceTasks({ sponsored, participation, appointments }),
-    [sponsored, participation, appointments],
+    () => mergeUnifiedWorkspaceTasks({ sponsored, participation, proposals, appointments }),
+    [sponsored, participation, proposals, appointments],
   );
 
   const counts = useMemo(() => {

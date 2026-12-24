@@ -15,14 +15,14 @@ test("commits and abandons a private task without changing its manifest bytes", 
   await expect(page.getByRole("button", { name: "Remove records.json" })).toBeVisible();
   await page.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
   await page.getByRole("button", { name: /Next: Selection & schedule/ }).click();
-  await page.getByLabel("Maximum concurrent slots").fill("6");
+  await page.getByLabel("Participants at once").fill("6");
   await page.getByLabel("Submission deadline").fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 16));
   await page.getByLabel("Sponsor review window (hours)").fill("24");
   await page.getByLabel("Challenge window (hours)").fill("48");
   // Participation terms are sealed at commitment (per-task-participation-terms@3).
-  await page.getByLabel("Reservation length (minutes)").fill("90");
+  await page.getByLabel("Time to submit", { exact: true }).fill("90");
   await page.getByLabel("Reservations per account").fill("2");
-  await page.getByLabel("Cool-down before reserving again (minutes)").fill("15");
+  await page.getByLabel("Pause before trying again", { exact: true }).fill("15");
   await page.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
   // The reward is entered in display units and stored exactly in base units (6 decimals: 1 = 1000000).
   await page.getByLabel(/Reward amount/).fill("1");

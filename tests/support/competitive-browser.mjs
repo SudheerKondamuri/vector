@@ -72,12 +72,12 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await page.getByRole("button", { name: /Next: Materials/ }).click();
     await page.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
     await page.getByRole("button", { name: /Next: Selection & schedule/ }).click();
-    await page.getByLabel("Maximum concurrent slots").fill("2");
+    await page.getByLabel("Participants at once").fill("2");
     const deadline = new Date(Number((await chain.getBlock()).timestamp) * 1000 + 7_200_000).toISOString().slice(0, 16);
     await page.getByLabel("Submission deadline").fill(deadline);
     await page.getByLabel("Sponsor review window (hours)").fill("1");
     await page.getByLabel("Challenge window (hours)").fill("1");
-    await page.getByLabel("Reservation length (minutes)").fill("45");
+    await page.getByLabel("Time to submit", { exact: true }).fill("45");
     await page.getByRole("button", { name: /Next: Reviewers, reward & commit/ }).click();
     await page.getByLabel(/Reward amount/).fill("0.25");
     await page.getByLabel("Primary independent reviewer").selectOption(primary.id);

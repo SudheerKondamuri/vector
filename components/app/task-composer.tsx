@@ -18,6 +18,7 @@ import { isLarge } from "@/lib/work/formats";
 import { useVectorApp } from "./app-provider";
 import { ComposerMaterials } from "./composer-materials";
 import { CheckFields, hasCheckFields, startingConfig } from "./check-fields";
+import { ModeField, TimeAndTries, withMode } from "./participation-fields";
 import { SetupPanel, setupIssue, useSetupCheck } from "./setup-check";
 import { availableTemplates, type TaskTemplate } from "@/lib/app-data/templates";
 import { CopyTextButton, HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
@@ -107,10 +108,15 @@ export function TaskComposer({
       const kept = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined && !Number.isNaN(value)));
       return { ...prev, participation: Object.keys(kept).length ? kept : undefined };
     });
+  const mode = draft.participation?.mode ?? "open";
   const [appliedTemplate, setAppliedTemplate] = useState<string | null>(null);
   /** Replaces the brief, deliverables, criteria and selection of the unsaved draft; schedule, reward and reviewers are kept. */
   const applyTemplate = (template: TaskTemplate) => {
-    setDraft(prev => ({ ...prev, ...structuredClone(template.draft) }));
+    setDraft(prev => {
+      const next = { ...prev, ...structuredClone(template.draft) };
+      // A template that ranks results or lets the sponsor choose needs several participants.
+      return next.selection?.method === "first-valid" || !prev.participation?.mode ? next : withMode(next, "open");
+    });
     const configs: Record<number, string> = {};
     template.draft.criteria?.forEach((criterion, index) => {
       if (criterion.config !== undefined) configs[index] = JSON.stringify(criterion.config, null, 2);
@@ -563,7 +569,7 @@ export function TaskComposer({
             onWork={work => setDraft(prev => ({ ...prev, work }))}
             onConflict={() => setConflict(true)}
           />
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <button type="button" className="va-btn" onClick={() => setStep(1)}>← Back</button>
             <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(3)}>Next: Deliverables & checks →</button>
           </div>
@@ -781,7 +787,7 @@ export function TaskComposer({
 
           {runsCommands && <SetupPanel setup={setup} error={setupError} locked={isLocked} busy={saving} onRun={() => void handleSetupCheck()} />}
 
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <button type="button" className="va-btn" onClick={() => setStep(2)}>← Back</button>
             <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(4)}>Next: Selection & schedule →</button>
           </div>
@@ -791,6 +797,10 @@ export function TaskComposer({
       {/* Step 3: Selection Rule, Capacity, Windows & Participation Limits */}
       {step === 4 && (
         <div className="va-pane va-pane-pad va-stack">
+          <ModeField mode={mode} disabled={isLocked} onChange={next => setDraft(prev => withMode(prev, next))} />
+          {mode !== "open" && <p className="va-hint" style={{ margin: 0 }}>The first submission that meets every requirement receives the reward. Requirements that you judge yourself count too.</p>}
+
+          {mode === "open" && <>
           <div className="va-grid-2">
             <div className="va-field">
               <label className="va-label" htmlFor="draft-selection">Winner selection method</label>
@@ -816,7 +826,7 @@ export function TaskComposer({
             </div>
 
             <div className="va-field">
-              <label className="va-label" htmlFor="draft-capacity">Maximum concurrent slots</label>
+              <label className="va-label" htmlFor="draft-capacity">Participants at once</label>
               <input
                 id="draft-capacity"
                 type="number"
@@ -875,6 +885,7 @@ export function TaskComposer({
               onChange={e => setDraft(prev => ({ ...prev, selection: { ...prev.selection!, rules: e.target.value } }))}
             />
           </div>
+          </>}
 
           <div className="va-grid-3">
             <div className="va-field">
@@ -925,74 +936,13 @@ export function TaskComposer({
 
           <div style={{ paddingTop: 12, borderTop: "1px solid var(--va-border)" }} className="va-stack-sm">
             <div>
-              <h3 className="va-section-title" style={{ fontSize: 14 }}>Taking part</h3>
-              <div className="va-hint">Sealed into the agreement at commitment and applied to every credential of an account. Leave blank for the defaults.</div>
+              <h3 className="va-section-title" style={{ fontSize: 14 }}>Time and attempts</h3>
+              <div className="va-hint">Fixed when you commit the agreement, and the same for everybody.</div>
             </div>
-            <div className="va-grid-3">
-            <div className="va-field">
-              <label className="va-label" htmlFor="draft-res-minutes">Reservation length (minutes)</label>
-              <input
-                id="draft-res-minutes"
-                type="number"
-                min={5}
-                max={10080}
-                className="va-input va-num"
-                disabled={isLocked}
-                value={draft.participation?.reservationMinutes ?? ""}
-                placeholder="30"
-                onChange={e => setParticipation({ reservationMinutes: e.target.value ? Number(e.target.value) : undefined })}
-              />
-              <span className="va-hint">How long a reserved slot is held, at most until the submission deadline.</span>
-            </div>
-            <div className="va-field">
-              <label className="va-label" htmlFor="draft-max-res">Reservations per account</label>
-              <input
-                id="draft-max-res"
-                type="number"
-                min={1}
-                max={1000}
-                className="va-input va-num"
-                disabled={isLocked}
-                value={draft.participation?.maxReservationsPerAccount ?? ""}
-                placeholder="No limit"
-                onChange={e => setParticipation({ maxReservationsPerAccount: e.target.value ? Number(e.target.value) : undefined })}
-              />
-              <span className="va-hint">Counts released and lapsed reservations too.</span>
-            </div>
-            <div className="va-field">
-              <label className="va-label" htmlFor="draft-cooldown">Cool-down before reserving again (minutes)</label>
-              <input
-                id="draft-cooldown"
-                type="number"
-                min={1}
-                max={1440}
-                className="va-input va-num"
-                disabled={isLocked}
-                value={draft.participation?.cooldownMinutes ?? ""}
-                placeholder="None"
-                onChange={e => setParticipation({ cooldownMinutes: e.target.value ? Number(e.target.value) : undefined })}
-              />
-              <span className="va-hint">After a released or lapsed reservation.</span>
-            </div>
-            <div className="va-field">
-              <label className="va-label" htmlFor="draft-max-revisions">Submissions per participant</label>
-              <input
-                id="draft-max-revisions"
-                type="number"
-                min={1}
-                max={10}
-                className="va-input va-num"
-                disabled={isLocked}
-                value={draft.participation?.maxRevisions ?? ""}
-                placeholder="1"
-                onChange={e => setParticipation({ maxRevisions: e.target.value ? Number(e.target.value) : undefined })}
-              />
-              <span className="va-hint">With more than one, participants can correct their work until the deadline, and you can ask them for changes. Each attempt is checked and tells them more about hidden checks.</span>
-            </div>
-            </div>
+            <TimeAndTries terms={draft.participation ?? {}} disabled={isLocked} onChange={setParticipation} />
           </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <button type="button" className="va-btn" onClick={() => setStep(3)}>← Back</button>
             <button type="button" className="va-btn va-btn-primary" onClick={() => setStep(5)}>Next: Reviewers, reward & commit →</button>
           </div>
@@ -1194,8 +1144,8 @@ export function TaskComposer({
                 <div className="va-kv-val va-num">{draft.criteria?.length ?? 0}</div>
               </div>
               <div>
-                <div className="va-kv-label">Slots</div>
-                <div className="va-kv-val va-num">{draft.capacity ?? "—"}</div>
+                <div className="va-kv-label">Who does it</div>
+                <div className="va-kv-val va-num">{mode === "open" ? `Up to ${draft.capacity ?? "—"} at once` : mode === "claim" ? "One, first come" : "One, chosen by you"}</div>
               </div>
               <div>
                 <div className="va-kv-label">Deadline</div>

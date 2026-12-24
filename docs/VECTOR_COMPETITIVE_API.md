@@ -130,7 +130,7 @@ Paths are relative to `/api/marketplace/v2`. Columns: **Scope** is the credentia
   "settlement":    { "id": "reviewer-authorization-lanes@1", "lane": "objective", "recoveryHours": 72, "summary": "…" },
   "fallback":      { "id": "sponsor-refund-after-authorization-timeout@1", "availableAt": "ISO time", "summary": "…", "limitations": ["…"] },
   "correction":    { "id": "reviewer-evidence-correction@1", "maxCorrectionsPerSubmission": 2, "bases": ["replay-mismatch", "environment-defect", "adapter-defect", "infrastructure-defect"], "summary": "…" },
-  "participation": { "id": "per-task-participation-terms@3", "reservationSeconds": 1800, "maxReservationsPerAccount": 2, "cooldownSeconds": 0, "maxRevisions": 3, "summary": "…" } }
+  "participation": { "id": "per-task-participation-terms@3", "reservationSeconds": 1800, "maxReservationsPerAccount": 2, "cooldownSeconds": 0, "mode": "open", "maxHoldSeconds": null, "maxRevisions": 3, "summary": "…" } }
 ```
 
 `maxReservationsPerAccount` is `null` when unlimited. Agreements committed under the earlier set `vector-mvp-provisional@1` carry `per-task-reservation-limits@1`, which has no `reservationSeconds` field; their reservations last 30 minutes. Both sets remain valid and are read from the manifest as committed. These are provisional MVP policies (see the [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md), Section 6). An agreement naming a policy set the server does not know is refused with `409`. `Reservation` is `{ id, taskId, payoutAddress, createdAt, expiresAt, state }`. `state` is `active`, `consumed`, `released` or `expired`.
@@ -149,8 +149,37 @@ If `policies.participation.maxRevisions` is more than 1, a participant can repla
 | `revision-already-valid` | It meets every requirement of a first-valid task, so it keeps its place. |
 | `revision-last-revision` | No submissions are left. |
 | `revision-unchanged` | This is the same work as one of your earlier submissions. |
+| `revision-passed-on` | Only one participant works on this task at a time, and somebody else has it now. |
 
 The sponsor can ask for changes: `POST /tasks/:id/change-requests` with `{ submissionId, message, criteria? }`, session only, once per submission, before the deadline. The participant gets a `changes-requested` notification and reads the request in `GET /submissions/:id`.
+
+#### One participant at a time
+
+`policies.participation.mode` says how people take part: `open` (several at once, the default), `claim` (whoever comes first has the task alone) or `assigned` (the sponsor chooses from proposals). `GET /discovery?participation=claim` lists one kind. Agreements before policy set `@4` are `open`.
+
+| Request | Scope | Notes |
+|---|---|---|
+| `POST /discovery/:id/extend` | `reservations:write` | Body `{}`. Holds your reservation for one more length from now, up to `policies.participation.maxHoldSeconds` in total and never past the submission deadline. Returns `{ reservation, extended }`. `actions.extend` of `GET /discovery/:id` says whether it is possible and until when. |
+| `POST /discovery/:id/proposal` | `reservations:write` | Body `{ manifestHash, message }` (20 to 4,000 characters), for `assigned` tasks. It accepts the agreement, like a reservation. One open proposal at a time and three for each task. Only you and the sponsor can read it. The sponsor also sees your account name and your record on Vector. |
+| `DELETE /discovery/:id/proposal` | `reservations:write` | Withdraws your open proposal. |
+| `GET /tasks/:id/proposals` | session, sponsor | `{ proposals, taken }`. Each has `participant`, `message`, `state`, `reply`, `reservation`, `holdsUntil` and `record` (`submitted`, `won`, `lapsed`). |
+| `POST /tasks/:id/proposals` | session, sponsor | Body `{ proposalId, decision: "accept" \| "decline", reply? }`. Accepting starts the participant's reservation. The other proposals stay open. |
+
+`GET /discovery/:id` returns your latest `proposal`, and `GET /participation` lists your `proposals` beside your reservations. The participant is notified with `proposal-accepted` or `proposal-declined`, the sponsor with `proposal-received`.
+
+| `code` | Status | Meaning |
+|---|---|---|
+| `assigned-by-sponsor` | 409 | Send a proposal instead of reserving. |
+| `full` | 409 | No place is free. With one participant at a time, somebody has the task. |
+| `no-reservation` | 409 | There is no active reservation to extend. |
+| `not-extendable` | 409 | The agreement does not allow more time, or the longest total is reached. |
+| `proposal-sent` | 409 | Your last proposal is still waiting for an answer. |
+| `proposal-limit` | 409 | You have sent three proposals for this task. |
+| `proposal-closed` | 409 | The proposal was withdrawn or already answered. |
+| `not-assigned` | 409 | This task does not take proposals. |
+| `wallet-required` | 409 | Link a payout wallet first. |
+
+The place becomes free again when the reservation ends without a submission, when a submission failed and no other may follow, or when none followed within one reservation length. Work that is being checked or waits for a decision keeps its place.
 
 ### Uploads
 

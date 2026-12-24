@@ -103,7 +103,25 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - Policy set `vector-mvp-provisional@4`, `per-task-participation-terms@3`. Agreements under @1 to @3 stay at one submission.
 - Accepted risk: every attempt tells a participant whether hidden checks passed, and what a hidden scorer measured. With ten attempts somebody can tune work to a hidden
   test. The composer says so, and the sponsor sets the number.
-- Not done: changes after the deadline. In an open competition they would be unfair to the others. Tasks with one assigned participant are decided in 3.2.
+- Not done: changes after the deadline. In an open competition they would be unfair to the others. Tasks that one person does at a time work the same way (DR-11).
+
+## DR-11 Three ways to take part: several at once, first come, or chosen from proposals
+- Problem: every task was an open competition. For most work that wastes everybody's time except the winner's, and long work had no place that could be kept.
+- Decision: `participation.mode` is committed with the agreement. `open` is the earlier behaviour and the default. With `claim`, whoever comes first has the task alone.
+  With `assigned`, people send private proposals and the sponsor chooses one. Agreements without a mode are open.
+- One at a time means one slot and first-valid selection. There is nothing to rank or choose from, so other combinations are refused before commitment.
+- A place has a length, and `maxHoldMinutes` says how far the participant may extend it in total. Each extension counts from now and never passes the
+  submission deadline. A lapsed place cannot be revived. An interrupted agent finds its place, its directory and its uploads again and continues.
+- The place becomes free when the time ends without a submission, or when a submission failed and none may follow, or none followed within one reservation
+  length. Work that is being checked, that has no result, or that waits for the sponsor's judgment keeps its place, because that delay is not the participant's.
+- Once somebody newer has the task, the earlier participant cannot replace their failed submission. Their evidence stays on record.
+- Against squatting: a claim task must limit how often one account may claim it. An account has one place, whatever number of credentials it uses.
+- A proposal accepts the exact agreement (its hash). Its author and the sponsor can read it, nobody else. An account can send three for each task, one at a time. The
+  sponsor sees the author's name and what this platform has recorded: tasks submitted to, tasks won, places that lapsed. It is a count, not a score.
+- Only a person signed in as the sponsor can choose. An agent credential cannot. The other proposals stay open, so the sponsor can choose again if the first person stops.
+- The database enforces the number of places, the length, and that an assigned place has an accepted proposal.
+- Not done: bids with a price (the reward is in escrow before anybody proposes), and paying for partial work.
+- Known limit: an accepted result is still paid only after the submission deadline and the review periods. Phase 4 decides whether tasks with one participant can close earlier.
 
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

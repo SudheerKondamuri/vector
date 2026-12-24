@@ -5,7 +5,9 @@ import type {
   DiscoveryCriterion,
   DiscoveryQuery,
   ParticipationEntry,
+  ParticipationMode,
   ReviewerAppointment,
+  SentProposal,
   SponsoredTaskSummary,
   UnifiedWorkspaceTask,
 } from "./types";
@@ -14,6 +16,7 @@ export interface DiscoveryFilters {
   query: string;
   mode: "all" | "automatic" | "sponsor-reviewed" | "hybrid";
   selection: "all" | "sponsor-choice" | "first-valid" | "best-measured";
+  participation: "all" | ParticipationMode;
   onlyOpenSlots: boolean;
   sort: "newest" | "reward" | "deadline";
 }
@@ -22,6 +25,7 @@ export const DEFAULT_DISCOVERY_FILTERS: DiscoveryFilters = {
   query: "",
   mode: "all",
   selection: "all",
+  participation: "all",
   onlyOpenSlots: false,
   sort: "reward",
 };
@@ -32,6 +36,7 @@ export function discoveryQueryFor(filters: DiscoveryFilters, cursor?: string): D
     q: filters.query.trim() || undefined,
     mode: filters.mode === "all" ? undefined : filters.mode,
     selection: filters.selection === "all" ? undefined : filters.selection,
+    participation: filters.participation === "all" ? undefined : filters.participation,
     open: filters.onlyOpenSlots || undefined,
     sort: filters.sort,
     limit: 20,
@@ -42,6 +47,7 @@ export function discoveryQueryFor(filters: DiscoveryFilters, cursor?: string): D
 export function mergeUnifiedWorkspaceTasks(input: {
   sponsored: SponsoredTaskSummary[];
   participation: ParticipationEntry[];
+  proposals?: SentProposal[];
   appointments: ReviewerAppointment[];
 }): UnifiedWorkspaceTask[] {
   const byId = new Map<string, UnifiedWorkspaceTask>();
@@ -50,6 +56,7 @@ export function mergeUnifiedWorkspaceTasks(input: {
     if (task.state === "draft") return "Finish draft & commit";
     if (task.actions.fund && task.lifecycle.phase === "awaiting-funding") return "Fund escrow";
     if (task.lifecycle.phase === "funding-unconfirmed") return "Confirming escrow deposit";
+    if (task.proposals > 0) return task.proposals === 1 ? "Answer a proposal" : `Choose from ${task.proposals} proposals`;
     if (task.lifecycle.phase === "sponsor-review") return "Assess & nominate winner";
     if (task.lifecycle.phase === "challenge") return "Monitor challenge window";
     if (["primary-review", "backup-review", "recovery-review"].includes(task.lifecycle.phase)) return "Respond in review";
@@ -121,6 +128,15 @@ export function mergeUnifiedWorkspaceTasks(input: {
         verificationStatus: entry.verification,
       });
     }
+  }
+
+  // A proposal matters until the sponsor's answer turns it into a reservation.
+  for (const item of input.proposals ?? []) {
+    if (byId.has(item.taskId) || item.state === "accepted" || (item.lifecycle.phase !== "open" && item.state === "open")) continue;
+    byId.set(item.taskId, {
+      taskId: item.taskId, title: item.title, roles: ["participant"], phase: item.lifecycle.phase, phaseLabel: item.state === "open" ? "Proposal sent" : "Proposal declined", terminal: item.state === "declined" || item.lifecycle.terminal,
+      rewardDisplay: item.lifecycle.reward?.display ?? "—", nextDeadline: item.lifecycle.nextDeadline, submissionsCount: null, actionNeeded: null, href: `/explore?task=${encodeURIComponent(item.taskId)}`,
+    });
   }
 
   for (const appt of input.appointments) {
@@ -255,6 +271,10 @@ export function validateDraftReadiness(draft: AgreementDraft, hasRepository = fa
   if (!draft.capacity || draft.capacity < 1 || draft.capacity > 50) {
     issues.push("Participant slot capacity must be between 1 and 50.");
   }
+  const { mode = "open", reservationMinutes, maxHoldMinutes, maxReservationsPerAccount } = draft.participation ?? {};
+  if (mode !== "open" && !reservationMinutes) issues.push("Say how long the participant has to submit.");
+  if (mode === "claim" && !maxReservationsPerAccount) issues.push("Say how often one account may claim the task.");
+  if (maxHoldMinutes && maxHoldMinutes < (reservationMinutes ?? 30)) issues.push("The time after extending cannot be shorter than the time to submit.");
   if (!draft.reviewHours || draft.reviewHours < 1) {
     issues.push("Specify sponsor review window hours (at least 1 hour).");
   }

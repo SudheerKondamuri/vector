@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
 import { CheckOutput } from "./check-terms";
 import { DeliveredWork } from "./delivered-work";
+import { ProposalList } from "./proposals";
 import { Revisions } from "./revisions";
 import { replayCommands } from "@/lib/app-data/cli-commands";
 import {
@@ -24,7 +25,7 @@ import {
   StatusIndicator,
 } from "./status-primitives";
 
-type WorkbenchTab = "evidence" | "review" | "settlement";
+type WorkbenchTab = "proposals" | "evidence" | "review" | "settlement";
 
 const STAGE_LABELS: Record<ReviewView["stage"], string> = {
   submission: "Open for submissions",
@@ -93,6 +94,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
         const a = res.review.actions;
         const terminal = ["paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(res.settlement.status);
         if (a.sign || (!terminal && (res.settlement.authorization || res.settlement.fallback.available))) setTab("settlement");
+        else if (res.review.choosesParticipant && res.review.stage === "submission" && res.review.candidates.length === 0) setTab("proposals");
         else if (a.finalize || a.nominate || a.rule || a.counter || a.challenge) setTab("review");
         // Judging starts with reading the work, so it opens on the submissions.
       }
@@ -278,6 +280,11 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
       )}
 
       <div className="va-tabs" role="tablist">
+        {review.choosesParticipant && (
+          <button type="button" role="tab" className="va-tab" data-active={tab === "proposals"} onClick={() => setTab("proposals")}>
+            Proposals
+          </button>
+        )}
         <button type="button" role="tab" className="va-tab" data-active={tab === "evidence"} onClick={() => setTab("evidence")}>
           Submissions
           <span className="va-tab-count">{review.candidates.length}</span>
@@ -290,6 +297,8 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
           Settlement
         </button>
       </div>
+
+      {tab === "proposals" && <ProposalList taskId={taskId} open={review.stage === "submission"} onChanged={notify} />}
 
       {/* ── TAB 1: PURPOSE-BUILT VERIFICATION & EVIDENCE INSPECTOR ─────────── */}
       {tab === "evidence" && (

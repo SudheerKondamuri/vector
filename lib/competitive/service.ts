@@ -169,14 +169,15 @@ export function deploymentSandbox(): SandboxProfile | null {
 
 export function listTasks(token?: string) {
   return transaction(token, async (client, actor, accounts) => {
-    const rows = await client.query<Pick<TaskRow, "id" | "state" | "createdAt"> & LifecycleRow & { title: string | null; submissions: number }>(
+    const rows = await client.query<Pick<TaskRow, "id" | "state" | "createdAt"> & LifecycleRow & { title: string | null; submissions: number; proposals: number }>(
       `SELECT t.id, t.state, t.draft, t.draft->>'title' AS title, t.created_at AS "createdAt", ${lifecycleColumns},
-        (SELECT count(*)::int FROM vector_competitive_entries s WHERE s.task_id = t.id) AS submissions
+        (SELECT count(*)::int FROM vector_competitive_entries s WHERE s.task_id = t.id) AS submissions,
+        CASE WHEN vector_competitive_slots_used(t.id) = 0 THEN (SELECT count(*)::int FROM vector_proposals p WHERE p.task_id = t.id AND p.state = 'open') ELSE 0 END AS proposals
        FROM vector_competitive_tasks t WHERE t.owner_id = $1 ORDER BY t.created_at DESC, t.id`, [actor.id],
     );
-    const items = { rows: rows.rows.map(({ id, state, title, createdAt, submissions, ...row }) => {
+    const items = { rows: rows.rows.map(({ id, state, title, createdAt, submissions, proposals, ...row }) => {
       const lifecycle = lifecycleOf({ ...row, state });
-      return { id, state, title, createdAt, submissions, lifecycle, actions: sponsorActions(lifecycle.phase) };
+      return { id, state, title, createdAt, submissions, /** Proposals that the sponsor can choose from now. */ proposals: lifecycle.phase === "open" ? proposals : 0, lifecycle, actions: sponsorActions(lifecycle.phase) };
     }) };
     let settlementReady = false;
     try { settlementReady = Boolean(settlementProfile()); }

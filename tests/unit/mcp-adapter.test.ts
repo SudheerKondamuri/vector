@@ -56,6 +56,12 @@ describe("MCP adapter", () => {
     expect(JSON.parse(String(calls[1].init.body))).toEqual({ manifestHash: "a".repeat(64), artifacts: [{ name: "answer.json", base64: Buffer.from("[1]").toString("base64") }] });
     await adapter.callTool("submit", { taskId, manifestHash: "a".repeat(64), replaces: taskId, artifacts: [{ name: "answer.json", content: "[2]" }] });
     expect(JSON.parse(String(calls[2].init.body))).toMatchObject({ replaces: taskId });
+    const message = "I will write one page with examples.";
+    for (const [tool, args, path, method] of [["propose", { manifestHash: "a".repeat(64), message }, "proposal", "POST"], ["withdraw_proposal", {}, "proposal", "DELETE"], ["extend", {}, "extend", "POST"]] as const) {
+      expect(await adapter.callTool(tool, { taskId, ...args })).toMatchObject({ structuredContent: { path: `/discovery/${taskId}/${path}`, method } });
+    }
+    expect(JSON.parse(String(calls[3].init.body))).toEqual({ manifestHash: "a".repeat(64), message });
+    expect(await adapter.callTool("list_tasks", { participation: "claim" })).toMatchObject({ structuredContent: { path: "/discovery?participation=claim" } });
   });
 
   it("verifies the agreement and inputs against their committed digests and never returns hidden material", async () => {

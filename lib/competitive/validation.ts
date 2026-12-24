@@ -2,11 +2,11 @@ import { PilotError } from "../platform/errors.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import { parseStrictJson } from "../platform/canonical.ts";
 import { isLarge } from "../work/formats.ts";
-import { ARTIFACT_FORMATS, CRITERION_METHODS, DELIVERABLE_FORMATS, SELECTION_METHODS, type AgreementDraft, type ArtifactFormat } from "./types.ts";
+import { ARTIFACT_FORMATS, CRITERION_METHODS, DELIVERABLE_FORMATS, PARTICIPATION_MODES, SELECTION_METHODS, type AgreementDraft, type ArtifactFormat } from "./types.ts";
 import { automatedCriterion } from "./evaluation.ts";
 import { adapter } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
-import { deployableProfile, localChainHost } from "./policies.ts";
+import { DEFAULT_RESERVATION_MINUTES, deployableProfile, localChainHost } from "./policies.ts";
 
 const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection", "participation", "work"];
 export const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -96,8 +96,9 @@ export function draftInput(value: unknown): AgreementDraft {
   }
   if (raw.participation !== undefined) {
     const limits = object(raw.participation);
-    onlyKeys(limits, ["maxReservationsPerAccount", "cooldownMinutes", "reservationMinutes", "maxRevisions"]);
+    onlyKeys(limits, ["mode", "maxReservationsPerAccount", "cooldownMinutes", "reservationMinutes", "maxHoldMinutes", "maxRevisions"]);
     const participation: NonNullable<AgreementDraft["participation"]> = {};
+    if (limits.mode !== undefined && limits.mode !== null) participation.mode = choice(limits.mode, PARTICIPATION_MODES, "way to take part");
     if (limits.maxReservationsPerAccount !== undefined && limits.maxReservationsPerAccount !== null) {
       participation.maxReservationsPerAccount = integer(limits.maxReservationsPerAccount, "reservations per account", 1, 1000);
     }
@@ -105,6 +106,7 @@ export function draftInput(value: unknown): AgreementDraft {
     if (limits.reservationMinutes !== undefined && limits.reservationMinutes !== null) {
       participation.reservationMinutes = integer(limits.reservationMinutes, "reservation duration in minutes", 5, 10080);
     }
+    if (limits.maxHoldMinutes !== undefined && limits.maxHoldMinutes !== null) participation.maxHoldMinutes = integer(limits.maxHoldMinutes, "longest total reservation in minutes", 5, 43_200);
     if (limits.maxRevisions !== undefined && limits.maxRevisions !== null) participation.maxRevisions = integer(limits.maxRevisions, "submissions per participant", 1, 10);
     draft.participation = participation;
   }
@@ -117,6 +119,18 @@ export function draftInput(value: unknown): AgreementDraft {
     }
   }
   return draft;
+}
+
+/** Refuses terms that contradict each other. */
+function checkParticipation({ capacity, participation = {}, selection }: Pick<AgreementDraft, "capacity" | "participation" | "selection">) {
+  const { mode = "open", reservationMinutes, maxHoldMinutes, maxReservationsPerAccount, cooldownMinutes } = participation;
+  if (maxHoldMinutes !== undefined && maxHoldMinutes < (reservationMinutes ?? DEFAULT_RESERVATION_MINUTES)) invalid("The longest total reservation cannot be shorter than one reservation.");
+  if (mode === "open") return;
+  if (capacity !== 1) invalid("With one participant at a time, the task has exactly one slot.");
+  if (selection!.method !== "first-valid") invalid("With one participant at a time there is nothing to rank or choose from. Accept the first submission that meets every requirement (first-valid).");
+  if (!reservationMinutes) invalid("Say how long a participant may keep the task before submitting.");
+  if (mode === "claim" && !maxReservationsPerAccount) invalid("Say how often one account may claim the task. Otherwise one account could keep it from everybody else.");
+  if (mode === "assigned" && (maxReservationsPerAccount || cooldownMinutes)) invalid("The sponsor chooses each participant, so limits per account do not apply.");
 }
 
 export function completeDraft(draft: AgreementDraft) {
@@ -151,6 +165,7 @@ export function completeDraft(draft: AgreementDraft) {
   if (selection.method === "best-measured" && !criteria.some(criterion => criterion.id === selection.metric && adapter(criterion.method).capabilities.metric)) {
     invalid("Measured selection must name a committed criterion whose method produces a measurement.");
   }
+  checkParticipation({ capacity, participation, selection });
   return { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
     primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection, participation, work };
 }

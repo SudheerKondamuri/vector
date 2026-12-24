@@ -15,9 +15,11 @@ import { formatAmount, stageSchedule } from "./lifecycle.ts";
 import { cursorStart } from "./reconcile.ts";
 import { lifecycleColumns, lifecycleOf, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { linkedWallet } from "./wallet.ts";
+import { PARTICIPATION_MODES, type ParticipationMode } from "./types.ts";
+import { ownProposal, type Proposal } from "./proposals.ts";
 
-type Reservation = { id: string; taskId: string; payoutAddress: Address; createdAt: Date; expiresAt: Date; state: string };
-const reservationColumns = `id, task_id AS "taskId", payout_address AS "payoutAddress", created_at AS "createdAt", expires_at AS "expiresAt",
+export type Reservation = { id: string; taskId: string; payoutAddress: Address; createdAt: Date; expiresAt: Date; state: string };
+export const reservationColumns = `id, task_id AS "taskId", payout_address AS "payoutAddress", created_at AS "createdAt", expires_at AS "expiresAt",
   CASE WHEN state = 'active' AND expires_at <= clock_timestamp() THEN 'expired' ELSE state END AS state`;
 const notFound = () => new PilotError(404, "Competitive task not found.");
 
@@ -151,8 +153,7 @@ export function fundingStatus(id: string, token: string) {
 }
 
 async function projection(client: PoolClient, task: MarketTask) {
-  const { rows: [{ used }] } = await client.query<{ used: number }>(`SELECT count(*)::int AS used FROM vector_competitive_reservations
-    WHERE task_id = $1 AND (state = 'consumed' OR (state = 'active' AND expires_at > clock_timestamp()))`, [task.id]);
+  const { rows: [{ used }] } = await client.query<{ used: number }>("SELECT vector_competitive_slots_used($1) AS used", [task.id]);
   const { title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic } = task.draft;
   const { symbol, decimals } = tokenDisplay();
   const work = task.draft.work ?? null;
@@ -160,7 +161,7 @@ async function projection(client: PoolClient, task: MarketTask) {
   return { id: task.id, title, objective, scope, work, ...(await visibleMaterials(client, task.id, materials, work?.access === "open")), deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic,
     reward: { atomic: rewardAtomic!, display: formatAmount(rewardAtomic!, decimals, symbol), symbol, decimals },
     schedule: stageSchedule(task.draft), mode: taskMode(criteria!),
-    chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: capacity! - used, status: "funded",
+    chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: Math.max(0, capacity! - used), status: "funded",
     // The committed policy terms, disclosed before reservation exactly as sealed in the manifest (null: committed before policies).
     policies: task.policies, setupCheck: task.setupCheck };
 }
@@ -194,9 +195,9 @@ export async function requireOpen<P>(client: PoolClient, task: MarketTask, chain
 }
 
 export type DiscoveryQuery = { q: string | null; mode: "automatic" | "sponsor-reviewed" | "hybrid" | null;
-  selection: "sponsor-choice" | "first-valid" | "best-measured" | null; openSlots: boolean; sort: "newest" | "reward" | "deadline"; limit: number; offset: number };
+  selection: "sponsor-choice" | "first-valid" | "best-measured" | null; participation: ParticipationMode | null; openSlots: boolean; sort: "newest" | "reward" | "deadline"; limit: number; offset: number };
 
-const discoveryParams = ["q", "mode", "selection", "open", "sort", "limit", "cursor"];
+const discoveryParams = ["q", "mode", "selection", "participation", "open", "sort", "limit", "cursor"];
 const discoveryOrder = {
   newest: "t.created_at DESC, t.id",
   reward: "(t.draft->>'rewardAtomic')::numeric DESC, t.created_at DESC, t.id",
@@ -220,6 +221,7 @@ export function discoveryQuery(params: URLSearchParams): DiscoveryQuery {
   if (q && q.length > 200) fields.q = "Search with at most 200 characters.";
   const mode = pick("mode", ["automatic", "sponsor-reviewed", "hybrid"] as const);
   const selection = pick("selection", ["sponsor-choice", "first-valid", "best-measured"] as const);
+  const participation = pick("participation", PARTICIPATION_MODES);
   const openValue = pick("open", ["true", "false"] as const);
   const sort = pick("sort", ["newest", "reward", "deadline"] as const) ?? "newest";
   const limitText = params.get("limit");
@@ -229,7 +231,7 @@ export function discoveryQuery(params: URLSearchParams): DiscoveryQuery {
   const offset = cursor === null ? 0 : Number(/^o([0-9]{1,4})$/.exec(cursor)?.[1] ?? NaN);
   if (!Number.isInteger(offset)) fields.cursor = "Use the nextCursor value from a previous page.";
   if (Object.keys(fields).length) throw new PilotError(400, "Check the discovery search parameters.", fields);
-  return { q, mode, selection, openSlots: openValue === "true", sort, limit, offset };
+  return { q, mode, selection, participation, openSlots: openValue === "true", sort, limit, offset };
 }
 
 /** Escapes LIKE wildcards so a search matches its text literally. */
@@ -257,8 +259,8 @@ export async function discover(token: string, query: DiscoveryQuery = discoveryQ
     where.push(query.mode === "automatic" ? `${human} = 0` : query.mode === "sponsor-reviewed" ? `${human} = jsonb_array_length(t.draft->'criteria')`
       : `${human} BETWEEN 1 AND jsonb_array_length(t.draft->'criteria') - 1`);
   }
-  if (query.openSlots) where.push(`(t.draft->>'capacity')::int > (SELECT count(*) FROM vector_competitive_reservations r WHERE r.task_id = t.id
-    AND (r.state = 'consumed' OR (r.state = 'active' AND r.expires_at > clock_timestamp())))`);
+  if (query.participation) { values.push(query.participation); where.push(`coalesce(t.draft->'participation'->>'mode', 'open') = $${values.length}`); }
+  if (query.openSlots) where.push("(t.draft->>'capacity')::int > vector_competitive_slots_used(t.id)");
   values.push(query.limit + 1, query.offset);
   let rows: MarketTask[];
   try {
@@ -292,9 +294,10 @@ export function discoverTask(id: string, token: string) {
     const reservation = await activeReservation(client, id, actor.id);
     const projected = await projection(client, task);
     const eligibility = await reservationEligibility(client, task, actor.id, reservation, projected.availableSlots);
+    const proposal = participationLimits(task.policies).mode === "assigned" && eligibility.role === "participant" ? await ownProposal(client, id, actor.id) : null;
     if (!projected.materials && reservation) projected.materials = await materialList(client, id, { inputs: true });
     const entry = reservation?.state === "consumed" ? await entryState(client, task, actor.id) : null;
-    return { task: projected, reservation, eligibility, ...(entry ? { entry } : {}), actions: participantActions(task, reservation, eligibility, entry) };
+    return { task: projected, reservation, eligibility, ...(entry ? { entry } : {}), ...(proposal ? { proposal } : {}), actions: participantActions(task, reservation, eligibility, entry, proposal) };
   });
 }
 
@@ -305,9 +308,11 @@ export type ActionDecision = { allowed: boolean; reason: string | null; deadline
  * The caller's next participant actions on an open task, from the same state the mutations check. Advisory only:
  * `reserveSlot`, `releaseReservation` and submission upload re-check everything under their locks.
  */
-export function participantActions(task: MarketTask, reservation: Reservation | null, eligibility: ReservationEligibility, entry: EntryState | null = null) {
+export function participantActions(task: MarketTask, reservation: Reservation | null, eligibility: ReservationEligibility, entry: EntryState | null = null, proposal: Proposal | null = null) {
   const deadline = task.draft.submissionDeadline!;
   const active = reservation?.state === "active";
+  const { mode, maxHoldSeconds } = participationLimits(task.policies);
+  const until = active ? extendedUntil(task, reservation!) : null;
   const holdsUntil = active ? new Date(Math.min(reservation!.expiresAt.getTime(), Date.parse(deadline))).toISOString() : undefined;
   const blocked = eligibility.role !== "participant" ? eligibility.reason : reservation?.state === "consumed" ? "submitted" : "no-reservation";
   return {
@@ -316,6 +321,9 @@ export function participantActions(task: MarketTask, reservation: Reservation | 
     /** Submitting again, which replaces the submission named here. */
     ...(entry && entry.maxRevisions > 1 ? { revise: { allowed: entry.canRevise, reason: entry.reason, deadline, replaces: entry.submissionId } } : {}),
     release: (active ? { allowed: true, reason: null, deadline: holdsUntil } : { allowed: false, reason: blocked }) satisfies ActionDecision,
+    ...(active && maxHoldSeconds !== null ? { extend: { allowed: until !== null, reason: until ? null : "longest-reservation", ...(until ? { until: until.toISOString() } : {}) } } : {}),
+    ...(mode === "assigned" && !reservation ? { propose: (proposal?.state === "open" ? { allowed: false, reason: "proposal-sent" }
+      : { allowed: eligibility.reason === "assigned-by-sponsor", reason: eligibility.reason === "assigned-by-sponsor" ? null : eligibility.reason, deadline }) satisfies ActionDecision } : {}),
   };
 }
 
@@ -341,8 +349,9 @@ export async function reservationEligibility(client: PoolClient, task: MarketTas
   if (reservation?.state === "consumed") return refuse("submitted", "You have already submitted to this task.");
   if (reservation) return { role, canReserve: false, reason: "reserved", message: "You hold an active reservation." };
   if (!(await linkedWallet(client, actorId))) return refuse("wallet-required", "Link a payout wallet in your profile before reserving.");
-  if (availableSlots <= 0) return refuse("full", "Every submission slot is taken.");
   const limits = participationLimits(task.policies);
+  if (limits.mode === "assigned") return refuse("assigned-by-sponsor", "The sponsor chooses who does this task. Send a proposal.");
+  if (availableSlots <= 0) return refuse("full", limits.mode === "claim" ? "Somebody else is working on this task. It becomes free if they do not finish." : "Every submission slot is taken.");
   if (limits.maxReservationsPerAccount !== null || limits.cooldownSeconds) {
     const { rows: [history] } = await client.query<{ count: number; last: Date | null; now: Date }>(`SELECT count(*)::int AS count,
       max(CASE WHEN state IN ('active', 'expired') THEN expires_at ELSE closed_at END) AS last, clock_timestamp() AS now
@@ -351,7 +360,7 @@ export async function reservationEligibility(client: PoolClient, task: MarketTas
     // reservationRefusal always names its code (reservation-limit or reservation-cooldown).
     if (refusal) return refuse(refusal.code as string, refusal.message, refusal.retryAfter);
   }
-  return { role, canReserve: true, reason: null, message: "You can reserve a slot." };
+  return { role, canReserve: true, reason: null, message: limits.mode === "claim" ? "You can claim this task." : "You can reserve a slot." };
 }
 
 export async function activeReservation(client: PoolClient, id: string, operator: string) {
@@ -387,10 +396,11 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
     if (existing) return { reservation: existing };
     const address = await linkedWallet(client, actor.id);
     if (!address) throw new PilotError(409, "Link your competitive payout wallet using a human session.");
-    if ((await projection(client, task)).availableSlots <= 0) throw new PilotError(409, "There are no open submission slots.");
+    const limits = participationLimits(task.policies);
+    if (limits.mode === "assigned") throw new PilotError(409, "The sponsor chooses who does this task. Send a proposal.", undefined, undefined, "assigned-by-sponsor");
+    if ((await projection(client, task)).availableSlots <= 0) throw new PilotError(409, limits.mode === "claim" ? "Somebody else is working on this task." : "There are no open submission slots.", undefined, undefined, "full");
     await client.query(`UPDATE vector_competitive_reservations SET state = 'expired', closed_at = clock_timestamp()
       WHERE task_id = $1 AND state = 'active' AND expires_at <= clock_timestamp()`, [id]);
-    const limits = participationLimits(task.policies);
     if (limits.maxReservationsPerAccount !== null || limits.cooldownSeconds) {
       const { rows: [history] } = await client.query<{ count: number; last: Date | null; now: Date }>(`SELECT count(*)::int AS count,
         max(CASE WHEN state IN ('active', 'expired') THEN expires_at ELSE closed_at END) AS last, clock_timestamp() AS now
@@ -398,13 +408,42 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
       const refusal = reservationRefusal(history, limits);
       if (refusal) throw refusal;
     }
-    const { rows: [reservation] } = await client.query<Reservation>(`INSERT INTO vector_competitive_reservations
-      (id, task_id, operator_id, payout_address, expires_at, created_at)
-      SELECT $1, $2, $3, $4, least($5::timestamptz, now_at + make_interval(secs => $6)), now_at
-      FROM (SELECT clock_timestamp() AS now_at) instant WHERE $5::timestamptz > now_at RETURNING ${reservationColumns}`,
-    [randomUUID(), id, actor.id, address, task.draft.submissionDeadline, limits.reservationSeconds]);
-    if (!reservation) throw new PilotError(409, "The submission deadline has passed.");
-    return { reservation };
+    return { reservation: await insertReservation(client, task, actor.id, address) };
+  });
+}
+
+/** Under the task lock, after every check. `proposalId` names the accepted proposal of an assigned task. */
+export async function insertReservation(client: PoolClient, task: MarketTask, operatorId: string, address: string, proposalId: string | null = null) {
+  const { rows: [reservation] } = await client.query<Reservation>(`INSERT INTO vector_competitive_reservations
+    (id, task_id, operator_id, payout_address, expires_at, created_at, proposal_id)
+    SELECT $1, $2, $3, $4, least($5::timestamptz, now_at + make_interval(secs => $6)), now_at, $7
+    FROM (SELECT clock_timestamp() AS now_at) instant WHERE $5::timestamptz > now_at RETURNING ${reservationColumns}`,
+  [randomUUID(), task.id, operatorId, address, task.draft.submissionDeadline, participationLimits(task.policies).reservationSeconds, proposalId]);
+  if (!reservation) throw new PilotError(409, "The submission deadline has passed.");
+  return reservation;
+}
+
+/** When the caller's reservation would end if they extended it now, or null when that would gain nothing. */
+export function extendedUntil(task: MarketTask, reservation: Reservation, now = Date.now()): Date | null {
+  const { reservationSeconds, maxHoldSeconds } = participationLimits(task.policies);
+  if (maxHoldSeconds === null || reservation.state !== "active") return null;
+  const until = Math.min(now + reservationSeconds * 1000, reservation.createdAt.getTime() + maxHoldSeconds * 1000, Date.parse(task.draft.submissionDeadline!));
+  return until > reservation.expiresAt.getTime() ? new Date(until) : null;
+}
+
+/** Extends the caller's reservation by one reservation length from now, within the total that the agreement allows. */
+export function extendSlot(id: string, token: string) {
+  return chainTransaction(token, { scope: "reservations:write", taskId: id }, async (client, actor, _accounts, chain) => {
+    const task = await marketTask(client, id);
+    await requireOpen(client, task, chain);
+    const reservation = await activeReservation(client, id, actor.id);
+    if (reservation?.state !== "active") throw new PilotError(409, "You have no reservation to extend. If it ended, reserve again.", undefined, undefined, "no-reservation");
+    if (participationLimits(task.policies).maxHoldSeconds === null) throw new PilotError(409, "This task's agreement does not allow extending a reservation.", undefined, undefined, "not-extendable");
+    const until = extendedUntil(task, reservation);
+    // Asking again with nothing to gain is not an error: the reservation stands.
+    if (!until) return { reservation, extended: false };
+    const { rows: [extended] } = await client.query<Reservation>(`UPDATE vector_competitive_reservations SET expires_at = $2 WHERE id = $1 RETURNING ${reservationColumns}`, [reservation.id, until]);
+    return { reservation: extended, extended: true };
   });
 }
 
@@ -429,7 +468,13 @@ export function participationHistory(token: string) {
       FROM vector_competitive_reservations r JOIN vector_competitive_tasks t ON t.id=r.task_id
       LEFT JOIN vector_competitive_entries s ON s.reservation_id=r.id LEFT JOIN vector_competitive_jobs j ON j.submission_id = s.id
       WHERE r.operator_id = $1 ORDER BY r.created_at DESC LIMIT 100`, [actor.id]);
-    return { reservations: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, taskState, winner, recoveryHours, observedChainNow, ...row }) => ({ ...row,
+    const { rows: proposals } = await client.query<LifecycleRow & { taskId: string; title: string; proposal: Proposal["state"] }>(`SELECT DISTINCT ON (p.task_id) p.task_id AS "taskId",
+      t.draft->>'title' AS title, p.state AS proposal, p.reply, p.created_at AS "createdAt", t.draft, t.state, ${lifecycleColumns}
+      FROM vector_proposals p JOIN vector_competitive_tasks t ON t.id = p.task_id
+      WHERE p.operator_id = $1 AND p.state <> 'withdrawn' ORDER BY p.task_id, p.created_at DESC LIMIT 100`, [actor.id]);
+    return { proposals: proposals.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, observedChainNow, proposal, ...row }) => ({ ...row, state: proposal,
+      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, observedChainNow }) })),
+    reservations: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, taskState, winner, recoveryHours, observedChainNow, ...row }) => ({ ...row,
       outcome: !resolutionDecision || !row.submissionId ? null : winner === row.submissionId ? "won" : "not-selected",
       lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state: taskState, recoveryHours, observedChainNow }) })) };
   }, "tasks:read");

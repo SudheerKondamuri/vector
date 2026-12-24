@@ -10,8 +10,8 @@
  * decisions: replace them by adding a new versioned ID, not by editing an existing one.
  */
 import { PilotError } from "../platform/errors.ts";
-import { stageBoundaries } from "./lifecycle.ts";
-import type { AgreementDraft } from "./types.ts";
+import { formatDuration, stageBoundaries } from "./lifecycle.ts";
+import type { AgreementDraft, ParticipationMode } from "./types.ts";
 
 /** The policy set sealed into new commitments (with settlement profiles of version 3, escrow generation 3). */
 export const POLICY_SET = "vector-mvp-provisional@4";
@@ -22,7 +22,8 @@ export const LEGACY_POLICY_SET = "vector-mvp-provisional@2";
  * `per-task-reservation-limits@1` has a fixed 30-minute reservation, `per-task-reservation-terms@2` commits the duration,
  * `per-task-participation-terms@3` also how often a participant may submit.
  * `@3` replaces settlement, fallback and selection (see agreementPolicies); correction and participation are unchanged.
- * `@4` replaces participation: `per-task-participation-terms@3` commits how often a participant may submit.
+ * `@4` replaces participation: `per-task-participation-terms@3` commits how people take part (`mode`), how long a reservation
+ * can be extended, and how often a participant may submit.
  */
 export const POLICY_SETS = ["vector-mvp-provisional@1", LEGACY_POLICY_SET, "vector-mvp-provisional@3", POLICY_SET] as const;
 export const SETTLEMENT_POLICY = "reviewer-signature@1";
@@ -130,7 +131,8 @@ export function confirmationDepth(profile: { id: string; version: number; chainI
   return value;
 }
 
-export interface Participation { maxReservationsPerAccount: number | null; cooldownSeconds: number; reservationSeconds: number; maxRevisions: number }
+export interface Participation { mode: ParticipationMode; maxReservationsPerAccount: number | null; cooldownSeconds: number; reservationSeconds: number;
+  /** The longest one reservation can last by extending it. Null: it cannot be extended. */ maxHoldSeconds: number | null; maxRevisions: number }
 export type Lane = "objective" | "judgment";
 export interface Policies {
   set: string;
@@ -141,7 +143,7 @@ export interface Policies {
   /** Present from policy set @3. Absent means `unresolved-blocks@1` (every unresolved entry blocks, except later ones under first-valid). */
   selection?: { id: typeof SELECTION_POLICY; unresolvedRefund: true; summary: string };
   correction: { id: typeof CORRECTION_POLICY; maxCorrectionsPerSubmission: number; bases: readonly string[]; summary: string };
-  /** `reservationSeconds` is absent under the legacy policy, whose reservations last DEFAULT_RESERVATION_MINUTES. `maxRevisions` is present from policy set @4; before, a participant submits once. */
+  /** `reservationSeconds` is absent under the legacy policy, whose reservations last DEFAULT_RESERVATION_MINUTES. `mode`, `maxHoldSeconds` and `maxRevisions` are present from policy set @4; before, every task was an open competition with one submission each and no extension. */
   participation: { id: typeof PARTICIPATION_POLICY | typeof RESERVATION_POLICY | typeof LEGACY_PARTICIPATION_POLICY; summary: string } & Pick<Participation, "maxReservationsPerAccount" | "cooldownSeconds"> & Partial<Participation>;
 }
 
@@ -175,6 +177,16 @@ export function agreementPolicies(draft: AgreementDraft, profile: { version: num
   const limits = max === null && !cooldownSeconds ? "No reservation limits. An account may release and reserve again while slots are open."
     : `Each account${max === null ? "" : ` may reserve at most ${max} time${max === 1 ? "" : "s"}`}${max !== null && cooldownSeconds ? " and" : ""}${cooldownSeconds ? ` must wait ${cooldownSeconds / 60} minute${cooldownSeconds === 60 ? "" : "s"} after a released or lapsed reservation before reserving again` : ""}. Limits count every credential of the account together.`;
   const revisions = draft.participation?.maxRevisions ?? 1;
+  const mode = draft.participation?.mode ?? "open";
+  const maxHold = draft.participation?.maxHoldMinutes ?? null;
+  const period = current ? formatDuration(reservationMinutes * 60) : `${reservationMinutes} minute${reservationMinutes === 1 ? "" : "s"}`;
+  const taking = {
+    open: `A reservation holds a slot for ${period} or until the submission deadline, whichever is earlier.`,
+    claim: `One participant at a time. Whoever claims the task first holds it for ${period} or until the submission deadline, whichever is earlier.`,
+    assigned: `One participant at a time, chosen by the sponsor from the proposals that participants send. The sponsor's choice holds the task for ${period} or until the submission deadline, whichever is earlier.`,
+  }[mode];
+  const extending = maxHold === null ? "It cannot be extended." : `The participant can extend it, up to ${formatDuration(maxHold * 60)} in total.`;
+  const passingOn = mode === "open" ? "" : ` If that time ends without a submission, the task is free for the next participant. The same happens when a submission failed a requirement and no further submission is allowed, or none arrived within ${period} of that result.`;
   const replacing = revisions === 1 ? "A participant submits once." : `A participant may submit up to ${revisions} times until the deadline, each time after the previous submission was checked. Only the latest one counts, from the time it was submitted. Earlier ones stay on record and cannot win.${
     draft.selection?.method === "first-valid" ? " A submission that already meets every requirement cannot be replaced." : ""} The sponsor may privately tell a participant what to change.`;
   const shared = {
@@ -183,8 +195,8 @@ export function agreementPolicies(draft: AgreementDraft, profile: { version: num
       summary: "During their window, the active independent reviewer may invalidate demonstrably incorrect automated evidence, which re-runs verification on the same submission bytes, or declare verification unrecoverable, which leaves it unresolved. Reviewers cannot set or override a deterministic result. Every receipt and correction is kept.",
     } as const,
     participation: {
-      id: current ? PARTICIPATION_POLICY : RESERVATION_POLICY, maxReservationsPerAccount: max, cooldownSeconds, reservationSeconds: reservationMinutes * 60, ...(current ? { maxRevisions: revisions } : {}),
-      summary: `A reservation holds a slot for ${reservationMinutes} minute${reservationMinutes === 1 ? "" : "s"} or until the submission deadline, whichever is earlier. ${limits}${current ? ` ${replacing}` : ""}`,
+      id: current ? PARTICIPATION_POLICY : RESERVATION_POLICY, maxReservationsPerAccount: max, cooldownSeconds, reservationSeconds: reservationMinutes * 60, ...(current ? { mode, maxHoldSeconds: maxHold === null ? null : maxHold * 60, maxRevisions: revisions } : {}),
+      summary: current ? `${taking} ${extending}${passingOn}${mode === "assigned" ? "" : ` ${limits}`} ${replacing}` : `${taking} ${limits}`,
     } as const,
   };
   if (current) return {
@@ -235,9 +247,10 @@ export function policiesOf(value: unknown): Policies | null {
 export function participationLimits(value: Policies | null): Participation {
   const policies = policiesOf(value);
   const fixed = DEFAULT_RESERVATION_MINUTES * 60;
-  if (!policies) return { maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: fixed, maxRevisions: 1 };
-  const { id, maxReservationsPerAccount, cooldownSeconds, reservationSeconds, maxRevisions } = policies.participation;
-  return { maxReservationsPerAccount, cooldownSeconds, maxRevisions: id === PARTICIPATION_POLICY ? maxRevisions ?? 1 : 1,
+  const earlier = { mode: "open", maxHoldSeconds: null, maxRevisions: 1 } as const;
+  if (!policies) return { ...earlier, maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: fixed };
+  const { id, maxReservationsPerAccount, cooldownSeconds, reservationSeconds, mode, maxHoldSeconds, maxRevisions } = policies.participation;
+  return { ...(id === PARTICIPATION_POLICY ? { mode: mode ?? "open", maxHoldSeconds: maxHoldSeconds ?? null, maxRevisions: maxRevisions ?? 1 } : earlier), maxReservationsPerAccount, cooldownSeconds,
     reservationSeconds: id !== LEGACY_PARTICIPATION_POLICY && reservationSeconds ? reservationSeconds : fixed };
 }
 

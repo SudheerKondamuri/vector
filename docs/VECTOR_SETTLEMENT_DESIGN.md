@@ -83,3 +83,9 @@ challenge can only lead to a repeated evaluation. The other lanes keep two revie
 ## Accounting rules to test
 Every escrow pays exactly its reward, once, to one of the allowed addresses; the contract's balance equals the sum of open escrows; signatures bind chain,
 contract, agreement and outcome; no signature is usable for another kind of authorization; no call sequence leaves an escrow without an end.
+
+## Open question for Phase 4: tasks with one participant
+Since 3.2 a task can have one participant at a time (`claim`, `assigned`). When the sponsor has accepted that person's work, nobody else can still win, yet the current stages
+wait for the submission deadline and the review periods. Generation 4 should let such a task close when the sponsor accepts, or when automatic checks passed and nothing else is
+left to judge. The deadline sealed in the agreement stays the latest moment, and the time for challenges and proposals starts at the earlier close. This needs a stage
+that the chain can check, because the escrow computes its periods from the committed deadline.

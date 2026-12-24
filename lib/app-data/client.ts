@@ -7,8 +7,10 @@ import type {
   ArtifactFormat,
   DiscoveryQuery,
   DiscoveryTask,
-  Entry,
-  ReservationEligibility,
+  Proposal,
+  ReceivedProposal,
+  SentProposal,
+  TaskDetail,
   FundingPlanResponse,
   FundingStatusView,
   MarketplaceProfile,
@@ -370,7 +372,7 @@ export const vectorApi = {
     return requestJson(`/api/marketplace/v2/discovery${search ? `?${search}` : ""}`);
   },
 
-  getDiscoveryTask(taskId: string): Promise<{ task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility; entry?: Entry }> {
+  getDiscoveryTask(taskId: string): Promise<TaskDetail> {
     return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}`);
   },
 
@@ -386,6 +388,26 @@ export const vectorApi = {
       method: "POST",
       body: "{}",
     });
+  },
+
+  extendSlot(taskId: string): Promise<{ reservation: ReservationRecord; extended: boolean }> {
+    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/extend`, { method: "POST", body: "{}" });
+  },
+
+  sendProposal(taskId: string, manifestHash: string, message: string): Promise<{ proposal: Proposal }> {
+    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/proposal`, { method: "POST", body: JSON.stringify({ manifestHash, message }) });
+  },
+
+  withdrawProposal(taskId: string): Promise<{ withdrawn: boolean }> {
+    return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/proposal`, { method: "DELETE" });
+  },
+
+  listProposals(taskId: string): Promise<{ proposals: ReceivedProposal[]; taken: boolean }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/proposals`);
+  },
+
+  decideProposal(taskId: string, input: { proposalId: string; decision: "accept" | "decline"; reply?: string }): Promise<{ decided: string }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/proposals`, { method: "POST", body: JSON.stringify(input) });
   },
 
   getDiscoveryManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string; canonical: string }> {
@@ -410,7 +432,7 @@ export const vectorApi = {
     });
   },
 
-  listParticipation(): Promise<{ reservations: ParticipationEntry[] }> {
+  listParticipation(): Promise<{ reservations: ParticipationEntry[]; proposals: SentProposal[] }> {
     return requestJson("/api/marketplace/v2/participation");
   },
 

@@ -8,8 +8,9 @@ import { MAX_INPUT_BYTES } from "./types.ts";
 import { draftInput, inputMetadata, validateInputContent } from "./validation.ts";
 import { getSetupCheck, requestSetupCheck } from "./setup.ts";
 import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
-import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
+import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, extendSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
 import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
+import { decideProposal, listProposals, sendProposal, withdrawProposal } from "./proposals.ts";
 import { artifactChanges, artifactRepository, inspectSubmission, readArtifact, requestChanges, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
 import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
 import { fallbackPlan, settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
@@ -136,6 +137,12 @@ async function route(request: Request, token: string, external: boolean, path: s
         onlyKeys(await jsonBody(request), []);
         return json(await releaseSlot(id, token));
       }
+      if (!inputId && action === "extend" && method === "POST") {
+        onlyKeys(await jsonBody(request), []);
+        return json(await extendSlot(id, token));
+      }
+      if (!inputId && action === "proposal" && method === "POST") return json(await sendProposal(id, token, await jsonBody(request)), 201);
+      if (!inputId && action === "proposal" && method === "DELETE") return json(await withdrawProposal(id, token));
       if (!inputId && action === "submissions" && method === "POST") {
         const result = await submitArtifacts(id, token, await jsonBody(request, 6 * 1024 * 1024));
         return json(result, result.created ? 201 : 200);
@@ -271,6 +278,8 @@ async function route(request: Request, token: string, external: boolean, path: s
       return json(await taskSubmissions(id, token));
     } else if (action === "assessments" && !inputId && method === "POST") {
       return json(await sponsorAssessment(id, token, await jsonBody(request)));
+    } else if (action === "proposals" && !inputId && (method === "GET" || method === "POST")) {
+      return json(method === "GET" ? await listProposals(id, token) : await decideProposal(id, token, await jsonBody(request)));
     } else if (action === "change-requests" && !inputId && method === "POST") {
       return json(await requestChanges(id, token, await jsonBody(request)), 201);
     } else if (action === "setup-check" && !inputId && (method === "GET" || method === "POST")) {

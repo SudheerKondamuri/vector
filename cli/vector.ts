@@ -25,7 +25,11 @@ vector work start TASK_ID [--accept MANIFEST_HASH] [--output DIR]
                                                Reserve a place and prepare a workspace: TASK.md, the repository,
                                                materials and inputs, each verified. Run it again to continue
                                                an interrupted download. Nothing from the task is executed.
+vector work propose TASK_ID (--message TEXT | --message-file FILE) --accept MANIFEST_HASH
+                                               For tasks where the sponsor chooses who does the work: say how
+                                               you would do it. --withdraw takes your proposal back
 vector work status [DIR]                       Your changes, deliverables and deadline
+vector work extend [DIR]                       Keep your place for longer, if the task allows it
 vector work check [DIR] [--run]                Check the work before submitting; --run also runs the
                                                agreement's own checks in a local Docker sandbox
 vector work submit [DIR] [--pr URL | --commit REF [--repo DIR]] [--revise] [--dry-run]
@@ -66,7 +70,7 @@ vector profile challenge --request ADDRESS.json
 vector profile save --request SIGNED_PROFILE.json
 vector directory list
 vector task create --request TASK.json          Creates an immutable draft (alias: task post)
-vector task list [--query TEXT] [--mode MODE] [--selection METHOD] [--open] [--sort newest|reward|deadline] [--limit N] [--cursor NEXT]
+vector task list [--query TEXT] [--mode MODE] [--selection METHOD] [--participation open|claim|assigned] [--open] [--sort newest|reward|deadline] [--limit N] [--cursor NEXT]
                                                 Competitive discovery: filters, sorting and paging (nextCursor)
 vector task inspect TASK_ID
 vector task consent TASK_ID --manifest-hash HASH
@@ -417,14 +421,14 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     const { positional, flags } = parsedArgs(own ? [...args.slice(0, 2), ...common] : args);
     const [family, action, id, extra] = positional;
     const commands: Record<string, string[]> = {
-      "work start": [], "work status": [], "work check": [], "work submit": [], "work apply": [], "material add": [],
+      "work propose": [], "work start": [], "work status": [], "work extend": [], "work check": [], "work submit": [], "work apply": [], "material add": [],
       "auth login": ["--credential-file"], "auth logout": [], "auth status": [],
       "account login": ["--request"], "account register": ["--request"], "account inspect": [], "account logout": [], "account logout-all": [],
       "account verify-email": ["--request"], "account resend-verification": [], "account forgot-password": ["--request"], "account reset-password": ["--request"],
       "token list": [], "token create": ["--request", "--output"], "token revoke": [], "invitation create": ["--request", "--output"],
       "profile inspect": [], "profile challenge": ["--request"], "profile save": ["--request"], "directory list": [],
       "task create": ["--request"], "task post": ["--request"], "task consent": ["--manifest-hash"], "task manifest": ["--output"],
-      "task list": ["--query", "--mode", "--selection", "--open", "--sort", "--limit", "--cursor"], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
+      "task list": ["--query", "--mode", "--selection", "--participation", "--open", "--sort", "--limit", "--cursor"], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
       "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": ["--summary"], "submission upload": ["--request"], "submission retry": ["--reason"], "submission check": ["--request", "--materials", "--sandbox", "--require-complete"], "evidence export": ["--output"],
       "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root", "--repository", "--changes", "--archives", "--sandbox", "--require-complete", "--allow-evaluator-difference"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id", "--target-submission", "--target-criterion"], "review status": [], "participation list": [],
       "transaction plan": ["--request"], "transaction record": ["--request"],
@@ -437,7 +441,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
     if (!Object.hasOwn(commands, command)) throw new CliError("invalid_command", "Unknown command. Use --help for supported commands");
     const allowed = new Set(["--api", "--json", ...commands[command]]);
     for (const flag of flags.keys()) if (!allowed.has(flag)) throw new CliError("invalid_arguments", `Unsupported option ${flag}`);
-    const withoutId = ["work start", "work status", "work check", "work submit", "work apply", "material add", "submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
+    const withoutId = ["work propose", "work start", "work status", "work extend", "work check", "work submit", "work apply", "material add", "submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
     if (command === "notification read" ? positional.length < 3 || positional.length > 102 : withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
     const usageLine = HELP.split("\n").find(line => line.startsWith(`vector ${command} `))?.trim();
     const required = (flag: string): string => { const value = flags.get(flag); if (!value) throw new CliError("invalid_arguments", `${flag} is required${usageLine ? `. Usage: ${usageLine}` : ""}`); return value; };
@@ -657,7 +661,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       emit({ taskId: id, status: task.status, role: data.role, phase: data.phase, chain: task.chain ?? null, syncError: task.syncError ?? null, settlement: manifest?.settlement, reviewers: manifest?.reviewers, deadlines: manifest?.deadlines, transactions: task.transactions, config: data.config });
     } else if (command === "task list") {
       // Discovery filters map one-to-one onto GET /discovery query parameters; the server validates them.
-      const names: Record<string, string> = { "--query": "q", "--mode": "mode", "--selection": "selection", "--open": "open", "--sort": "sort", "--limit": "limit", "--cursor": "cursor" };
+      const names: Record<string, string> = { "--query": "q", "--mode": "mode", "--selection": "selection", "--participation": "participation", "--open": "open", "--sort": "sort", "--limit": "limit", "--cursor": "cursor" };
       const query = new URLSearchParams();
       for (const [flag, name] of Object.entries(names)) { const value = flags.get(flag); if (value !== undefined) query.set(name, value); }
       if (query.size && !competitive) throw new CliError("invalid_arguments", "Discovery filters require the competitive API");

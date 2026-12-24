@@ -22,10 +22,17 @@ function verificationModeLabel(mode: DiscoveryTask["mode"]): string {
   return "Hybrid";
 }
 
-function selectionMethodLabel(method: DiscoveryTask["selection"]["method"]): string {
+function selectionMethodLabel({ policies, selection: { method } }: DiscoveryTask): string {
+  if ((policies?.participation.mode ?? "open") !== "open") return "One person at a time";
   if (method === "first-valid") return "First valid";
   if (method === "best-measured") return "Best measured";
   return "Sponsor choice";
+}
+
+function places({ policies, availableSlots, capacity }: DiscoveryTask) {
+  const mode = policies?.participation.mode ?? "open";
+  if (mode === "open") return `${availableSlots} of ${capacity} free`;
+  return availableSlots === 0 ? "Taken" : mode === "claim" ? "Free" : "By proposal";
 }
 
 export function ExploreView() {
@@ -165,6 +172,18 @@ function TaskList() {
                 <option value="sponsor-choice">Sponsor choice</option>
               </select>
 
+              <select
+                aria-label="Way to take part"
+                className="va-select"
+                style={{ width: "auto", height: 34 }}
+                value={filters.participation}
+                onChange={e => setFilters(prev => ({ ...prev, participation: e.target.value as DiscoveryFilters["participation"] }))}
+              >
+                <option value="all">Any way to take part</option>
+                <option value="open">Several at once</option>
+                <option value="claim">First come</option>
+                <option value="assigned">By proposal</option>
+              </select>
 
               <select
                 aria-label="Sort tasks"
@@ -184,7 +203,7 @@ function TaskList() {
                   checked={filters.onlyOpenSlots}
                   onChange={e => setFilters(prev => ({ ...prev, onlyOpenSlots: e.target.checked }))}
                 />
-                Open slots only
+                Free places only
               </label>
             </div>
           </div>
@@ -217,7 +236,7 @@ function TaskList() {
                   <tr>
                     <th>Task</th>
                     <th>Checked</th>
-                    <th>Free slots</th>
+                    <th>Places</th>
                     <th>Closes</th>
                     <th style={{ textAlign: "right" }}>Reward</th>
                   </tr>
@@ -232,7 +251,7 @@ function TaskList() {
                         <td>
                           <Link className="va-row-title" href={`/explore?task=${encodeURIComponent(task.id)}`} onClick={event => event.stopPropagation()}>{task.title}</Link>
                           <div className="va-row-meta">
-                            <span>{selectionMethodLabel(task.selection.method)}</span>
+                            <span>{selectionMethodLabel(task)}</span>
                             <span>{[...new Set(task.deliverables.map(item => formatName(item.format)))].join(", ")}</span>
                           </div>
                         </td>
@@ -243,7 +262,7 @@ function TaskList() {
                           />
                         </td>
                         <td className="va-num" style={{ color: task.availableSlots > 0 ? "var(--va-ink)" : "var(--va-ink-muted)" }}>
-                          {task.availableSlots} / {task.capacity}
+                          {places(task)}
                         </td>
                         <td className="va-num" style={{ color: "var(--va-ink-secondary)", whiteSpace: "nowrap" }}>
                           {formatRelativeTime(task.submissionDeadline)}

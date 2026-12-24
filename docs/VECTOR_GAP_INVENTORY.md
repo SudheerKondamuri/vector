@@ -73,7 +73,7 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - `program-output@1` and `score@1` keep expected outputs and the scorer out of the sandbox that runs submitted code. The composer recommends them where secrecy
   matters. Tests that import submitted code (`node-test@1`, `repository-tests@1`) cannot be hidden from it: the interface says so.
 
-### VG-11 Open competition is the only participation model — high — open (Phase 3)
+### VG-11 Open competition is the only participation model — high — fixed in 3.2 (DR-11)
 - Evidence: `reserveSlot()`; a reservation has a fixed length (30 minutes by default, 5 minutes to 7 days) and cannot be renewed.
 - Accept: exclusive claim and proposal assignment work end to end; a long task survives an interrupted agent through bounded renewal.
 

@@ -16,9 +16,10 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 | 1.3 Workspace and delivery | done | `work-delivery.test.ts`: 8 passed, using the real CLI against the API on PostgreSQL |
 | 1.4 Reading and handover | done | `competitive-work.mjs` on the full local stack, `work-browser.test.ts`: 4 passed, screens inspected at 1440, 820 and 390 px |
 | 2.1 Repository checks | done | `repository-checks.test.ts`: 16 passed in the real sandbox (Node, Python, Go); `work-delivery.test.ts`: 9 passed; browser journey on the full stack |
-| 2.2 Isolation | done, Compose check pending | sandbox and check suites: 33 passed with containers and 33 with virtual machines; `sandbox-service.test.ts`: 17 passed |
+| 2.2 Isolation | done | sandbox and check suites: 33 passed with containers and 33 with virtual machines; `sandbox-service.test.ts`: 17 passed |
 | 2.3 Pre-funding checks | done | `setup-check.test.ts`: 5 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
-| 3.1 Revisions | done, full gate with 3.2 | `competitive-revisions.test.ts`: 7 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
+| 3.1 Revisions | done | `competitive-revisions.test.ts`: 7 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
+| 3.2 Participation | done | `competitive-participation.test.ts`: 9 passed; `work-delivery.test.ts`: 11 passed; three browser journeys on the full stack |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
@@ -86,6 +87,17 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
   `work-delivery.test.ts` 10 passed (a failed repository fix is replaced through the CLI and passes); `competitive-local.mjs --work-check` passed, with the
   change request and the second submission made in the browser. Participants are scripted.
 - Security review finding fixed on the way: a setup check that never ran could count as finished. Commitment now needs a result for every check.
+
+## 3.2 Participation (2026-12-24)
+- A sponsor chooses who does the work: several at once, whoever comes first, or one person chosen from private proposals (DR-11). A participant can extend their time as far as
+  the agreement allows. The place becomes free when they stop or their work fails, and the next person can take it.
+- Works in the browser, the API, the CLI (`work propose`, `work extend`) and MCP (`propose`, `withdraw_proposal`, `extend`). The composer asks "Who does the work?" first and
+  hides what no longer applies. Lengths are typed in minutes, hours or days.
+- Tests: `competitive-participation.test.ts` 9 passed (simultaneous claims, extensions up to the total, lapsed and failed work, private proposals, limits, credentials);
+  `work-delivery.test.ts` 11 passed (a task from the proposal to the delivery through the CLI); `competitive-local.mjs --work-check` passed with a third browser journey: two proposals,
+  one chosen, one declined with a reason, more time, and a report submitted. Screens inspected at 1440 and 390 px. Participants are scripted.
+- Compose in virtual-machine mode (`compose-verify.mjs --microvm`) passed on 2026-12-24, which completes 2.2.
+- Known limit: accepted work of a single participant is still paid only after the submission deadline and the review periods (Phase 4).
 
 ## Working notes
 - `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.

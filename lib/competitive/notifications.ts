@@ -8,6 +8,9 @@ import { PilotError } from "../platform/errors.ts";
 import { transaction } from "./service.ts";
 
 export const NOTIFICATION_KINDS = {
+  "proposal-received": "Somebody proposed to do this task. Choose who does it.",
+  "proposal-accepted": "The sponsor chose you for this task. Your time to work on it has started.",
+  "proposal-declined": "The sponsor declined your proposal.",
   "changes-requested": "The sponsor asked for changes. You can submit again until the deadline.",
   "verification-complete": "Verification finished and evidence is available.",
   "verification-unresolved": "Automatic verification retries are exhausted because of infrastructure errors. An authorized party can request a retry.",
