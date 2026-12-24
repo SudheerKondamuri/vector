@@ -19,7 +19,7 @@ interface ICompetitionToken {
 /// The proposer is the attestor named at funding. Without one it is the sponsor, only in the judgment lane and only to pay.
 /// Reviewer turns after challengeEnd, half-open, without gaps or overlaps. Objective lane: either reviewer, throughout. Judgment
 /// lane: primary [0, 1 day), backup [1, 2 days), primary [2, 3.5 days), backup from 3.5 days. Turns end after 5 days, or when a
-/// later proposal becomes executable. An objective agreement can name no reviewers; then nobody can overrule its attestor.
+/// later proposal becomes executable. If the attestor withdraws and thereby cancels a proposal, they last at least 48 hours more. An objective agreement can name no reviewers; then nobody can overrule its attestor.
 /// Trust: this contract checks who signed, for which agreement and outcome, and when. It cannot know who took part or whose work is
 /// right. A reviewer in their turn, or an attestor nobody contradicts for 48 hours, can name any recipient except the parties
 /// themselves. The attestor can withdraw from an agreement (retireAttestor), which also cancels its waiting proposal: that is
@@ -62,6 +62,8 @@ contract VectorCompetitionEscrow {
         uint64 readyAt;
         /// The digest its proposer signed.
         bytes32 proposal;
+        /// Set when a waiting proposal was cancelled: until then at least, the other authorities can act (see deadlineOf).
+        uint64 extendedTo;
     }
 
     struct Resolution {
@@ -157,7 +159,7 @@ contract VectorCompetitionEscrow {
     /// @notice Which reviewer may settle escrow `id` at time `at`: one address, either reviewer, or nobody (zero and false).
     function authorityAt(bytes32 id, uint64 at) public view returns (address only, bool eitherReviewer) {
         Escrow storage agreement = escrows[id];
-        uint64 end = agreement.challengeEnd + TERMINAL_DELAY;
+        uint64 end = deadlineOf(agreement);
         if (agreement.readyAt > end) end = agreement.readyAt;
         if (agreement.status != Status.Funded || agreement.primary == address(0) || at < agreement.challengeEnd || at >= end) return (address(0), false);
         if (agreement.lane == Lane.Objective) return (address(0), true);
@@ -176,7 +178,7 @@ contract VectorCompetitionEscrow {
     /// @notice When anyone can return the reward to the sponsor.
     function refundOpensAt(bytes32 id) public view returns (uint64) {
         Escrow storage agreement = escrows[id];
-        return agreement.readyAt == 0 ? agreement.challengeEnd + TERMINAL_DELAY : agreement.readyAt + EXECUTION_LENGTH;
+        return agreement.readyAt == 0 ? deadlineOf(agreement) : agreement.readyAt + EXECUTION_LENGTH;
     }
 
     /// @notice Executes an outcome signed by a reviewer whose turn it is. Anyone can send it.
@@ -192,7 +194,7 @@ contract VectorCompetitionEscrow {
     function propose(Resolution calldata decision, uint8 v, bytes32 r, bytes32 s) external nonReentrant {
         Escrow storage agreement = escrows[decision.escrowId];
         if (agreement.status != Status.Funded || agreement.readyAt != 0 || block.timestamp < agreement.challengeEnd
-            || block.timestamp >= agreement.challengeEnd + TERMINAL_DELAY) revert InvalidResolution();
+            || block.timestamp >= deadlineOf(agreement)) revert InvalidResolution();
         bytes32 signed = proposalDigest(decision);
         address signer = recover(signed, v, r, s);
         if (signer != proposerOf(decision.escrowId) || (signer == agreement.sponsor && decision.outcome != 1)) revert InvalidResolution();
@@ -220,13 +222,15 @@ contract VectorCompetitionEscrow {
     }
 
     /// @notice Removes the attestor from one agreement, signed by the attestor, and cancels its proposal while that still waits.
-    /// Reviewers keep their turns; without an outcome from them the reward returns to the sponsor.
+    /// Reviewers keep their turns, and have at least 48 hours after a cancelled proposal, however late it was made. In the judgment
+    /// lane the sponsor can propose for as long. Without an outcome from them the reward returns to the sponsor.
     function retireAttestor(bytes32 id, uint8 v, bytes32 r, bytes32 s) external nonReentrant {
         Escrow storage agreement = escrows[id];
         if (agreement.status != Status.Funded || agreement.attestorRetired || (agreement.readyAt != 0 && block.timestamp >= agreement.readyAt)
             || recover(retirementDigest(id), v, r, s) != agreement.attestor) revert InvalidResolution();
         agreement.attestorRetired = true;
         // With an attestor named, only the attestor could have proposed.
+        if (agreement.readyAt != 0) agreement.extendedTo = uint64(block.timestamp) + PROPOSAL_DELAY;
         agreement.readyAt = 0;
         agreement.proposal = bytes32(0);
         emit AttestorRetired(id, agreement.attestor);
@@ -238,6 +242,12 @@ contract VectorCompetitionEscrow {
         if (agreement.status != Status.Funded || block.timestamp < refundOpensAt(id)) revert InvalidResolution();
         deliver(agreement, Status.TimeoutRefunded, agreement.sponsor);
         emit Settled(id, Status.TimeoutRefunded, agreement.sponsor, bytes32(0), bytes32(0));
+    }
+
+    /// When reviewers' turns and the time to propose end, unless a proposal waits for longer.
+    function deadlineOf(Escrow storage agreement) private view returns (uint64) {
+        uint64 end = agreement.challengeEnd + TERMINAL_DELAY;
+        return agreement.extendedTo > end ? agreement.extendedTo : end;
     }
 
     /// The status an outcome leads to, if its recipient and artifact are ones this agreement allows for it.

@@ -5,6 +5,8 @@ import {VectorCompetitionEscrow} from "../src/VectorCompetitionEscrow.sol";
 import {CompetitionTestToken} from "./VectorCompetitionEscrowV2.t.sol";
 
 interface VmV4 {
+    function snapshotState() external returns (uint256);
+    function revertToState(uint256 id) external returns (bool);
     function addr(uint256 key) external returns (address);
     function sign(uint256 key, bytes32 digest) external returns (uint8, bytes32, bytes32);
     function warp(uint256 timestamp) external;
@@ -387,6 +389,7 @@ contract CompetitionEscrowV4Test is EscrowV4Base {
         require(retires(ATTESTOR, id));
         VectorCompetitionEscrow.Escrow memory record = escrow.getEscrow(id);
         require(record.attestorRetired && record.attestor == vm.addr(ATTESTOR), "a withdrawn attestor stays on record");
+        require(escrow.refundOpensAt(id) == end + 5 days, "an early cancellation shortens nothing");
         require(record.readyAt == 0 && record.proposal == bytes32(0) && escrow.proposerOf(id) == address(0));
         vm.warp(end + 2 days);
         require(!executes(forged) && !proposes(ATTESTOR, forged) && !retires(ATTESTOR, id));
@@ -394,6 +397,34 @@ contract CompetitionEscrowV4Test is EscrowV4Base {
         toAttestor.recipient = vm.addr(ATTESTOR);
         require(!settles(PRIMARY, toAttestor), "nor can it be paid");
         require(settles(PRIMARY, payment(id)), "reviewers keep their turns");
+    }
+
+    /// A forged proposal at the last moment, cancelled at the last moment, must not leave reviewers without a turn.
+    function testCancellingALateProposalLeavesReviewersTime() public {
+        (bytes32 id, uint64 end) = open(OBJECTIVE, true, true);
+        (bytes32 judged,) = fund(terms(JUDGMENT, true, true, false));
+        VectorCompetitionEscrow.Resolution memory forged = payment(id);
+        forged.recipient = vm.addr(77);
+        vm.warp(end + 5 days - 1);
+        require(proposes(ATTESTOR, forged) && proposes(ATTESTOR, payment(judged)));
+        vm.warp(end + 7 days - 2);
+        require(retires(ATTESTOR, id) && retires(ATTESTOR, judged));
+        require(escrow.getEscrow(id).extendedTo == end + 9 days - 2 && escrow.refundOpensAt(id) == end + 9 days - 2);
+        vm.warp(end + 9 days - 3);
+        require(!refunds(id) && !refunds(judged));
+        uint256 state = vm.snapshotState();
+        require(settles(PRIMARY, payment(id)), "a reviewer can still settle");
+        require(!settles(PRIMARY, payment(judged)) && settles(BACKUP, payment(judged)));
+        vm.revertToState(state);
+        require(proposes(SPONSOR, payment(judged)), "and in the judgment lane the sponsor can still pay");
+        vm.warp(end + 9 days - 2);
+        require(!settles(PRIMARY, payment(id)) && !proposes(ATTESTOR, payment(id)) && refunds(id) && !refunds(judged));
+    }
+
+    function testWithdrawingWithoutAProposalExtendsNothing() public {
+        (bytes32 id, uint64 end) = open(OBJECTIVE, true, true);
+        vm.warp(end + 1);
+        require(retires(ATTESTOR, id) && escrow.getEscrow(id).extendedTo == 0 && escrow.refundOpensAt(id) == end + 5 days);
     }
 
     function testAReadyProposalCannotBeWithdrawn() public {
@@ -561,7 +592,8 @@ contract CompetitionEscrowV4Handler is EscrowV4Base {
             if (retires(key, id) && (key != ATTESTOR || before.attestorRetired || (before.readyAt != 0 && block.timestamp >= before.readyAt))) fail("retired wrongly");
         } else {
             done = refunds(id);
-            if (done && block.timestamp < (before.readyAt == 0 ? before.challengeEnd + 5 days : before.readyAt + 30 days)) fail("refunded too early");
+            if (done && block.timestamp < (before.readyAt != 0 ? before.readyAt + 30 days
+                : before.extendedTo > before.challengeEnd + 5 days ? before.extendedTo : before.challengeEnd + 5 days)) fail("refunded too early");
         }
         if (done) {
             terminalCalls++;
