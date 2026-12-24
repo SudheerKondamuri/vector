@@ -20,9 +20,9 @@ import { disposableSchema, person, seedPeople, seedTask, testDatabaseUrl } from 
 describe("per-task reservation terms (provisional policies per-task-reservation-limits@1, per-task-reservation-terms@2 and per-task-participation-terms@3)", () => {
   const now = new Date("2026-12-04T12:00:00Z");
   it("applies no limit unless the committed agreement sets one, and none for agreements without policies", () => {
-    expect(participationLimits(null)).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800, maxRevisions: 1 });
+    expect(participationLimits(null)).toEqual({ mode: "open", maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800, maxHoldSeconds: null, maxRevisions: 1 });
     const open = participationLimits(agreementPolicies(draft({})));
-    expect(open).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800, maxRevisions: 1 });
+    expect(open).toEqual({ mode: "open", maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800, maxHoldSeconds: null, maxRevisions: 1 });
     expect(reservationRefusal({ count: 50, last: new Date(now.getTime() - 1), now }, open)).toBeNull();
   });
   it("enforces a committed per-account cap", () => {
@@ -44,15 +44,16 @@ describe("per-task reservation terms (provisional policies per-task-reservation-
     // Agreements on escrow generation 2 keep the terms that they were committed with.
     const second = agreementPolicies(draft({ reservationMinutes: 240 }), { version: 2 });
     expect(second.participation).toMatchObject({ id: "per-task-reservation-terms@2", reservationSeconds: 14_400 });
-    expect(second.participation).not.toHaveProperty("maxRevisions");
+    for (const later of ["mode", "maxHoldSeconds", "maxRevisions"]) expect(second.participation).not.toHaveProperty(later);
+    expect(second.participation.summary).toBe("A reservation holds a slot for 240 minutes or until the submission deadline, whichever is earlier. No reservation limits. An account may release and reserve again while slots are open.");
     expect(participationLimits(second)).toMatchObject({ reservationSeconds: 14_400, maxRevisions: 1 });
-    expect(committed.participation.summary).toMatch(/240 minutes or until the submission deadline/);
+    expect(committed.participation.summary).toMatch(/4 hours or until the submission deadline/);
     expect(participationLimits(committed).reservationSeconds).toBe(14_400);
     // A manifest sealed under set @1 has no duration field and keeps its committed fixed 30 minutes; a duration smuggled
     // into a legacy participation record is ignored rather than honoured.
     const legacy = { ...committed, set: "vector-mvp-provisional@1",
       participation: { id: "per-task-reservation-limits@1", maxReservationsPerAccount: 2, cooldownSeconds: 60, summary: "legacy" } } as unknown as ReturnType<typeof agreementPolicies>;
-    expect(participationLimits(legacy)).toEqual({ maxReservationsPerAccount: 2, cooldownSeconds: 60, reservationSeconds: 1800, maxRevisions: 1 });
+    expect(participationLimits(legacy)).toEqual({ mode: "open", maxReservationsPerAccount: 2, cooldownSeconds: 60, reservationSeconds: 1800, maxHoldSeconds: null, maxRevisions: 1 });
     expect(participationLimits({ ...legacy, participation: { ...legacy.participation, reservationSeconds: 99_999 } }).reservationSeconds).toBe(1800);
     expect(correctionsEnabled(legacy)).toBe(true);
   });

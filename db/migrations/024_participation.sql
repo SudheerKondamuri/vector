@@ -41,7 +41,8 @@ CREATE TRIGGER proposal_immutable BEFORE DELETE ON vector_proposals FOR EACH ROW
 ALTER TABLE vector_competitive_reservations ADD COLUMN proposal_id uuid UNIQUE REFERENCES vector_proposals (id);
 
 -- With one participant at a time, work that failed must not keep everybody else out. A failed entry lets go when no submission
--- is left, or one reservation length after the last failed result. Work that is being checked, or that nobody could check, keeps
+-- is left, or one reservation length after the first failed result. A later result never
+-- extends that time, so only a new submission takes the task back. Work that is being checked, or that nobody could check, keeps
 -- its place. Commitment requires reservationMinutes for these modes.
 CREATE FUNCTION vector_competitive_entry_lapsed(entry_reservation uuid) RETURNS boolean LANGUAGE sql AS $$
   SELECT coalesce(bool_or(s.revision >= coalesce((t.draft->'participation'->>'maxRevisions')::integer, 1)
@@ -51,7 +52,7 @@ CREATE FUNCTION vector_competitive_entry_lapsed(entry_reservation uuid) RETURNS 
   JOIN vector_competitive_jobs j ON j.submission_id = s.id AND j.status = 'complete'
   LEFT JOIN LATERAL (SELECT e.created_at, convert_from(e.content, 'UTF8')::jsonb->'results' AS results
     FROM vector_competitive_evidence e WHERE e.submission_id = s.id ORDER BY e.attempt DESC LIMIT 1) evidence ON true
-  CROSS JOIN LATERAL (SELECT max(coalesce(a.created_at, evidence.created_at)) AS at
+  CROSS JOIN LATERAL (SELECT min(coalesce(a.created_at, evidence.created_at)) AS at
     FROM jsonb_array_elements(t.draft->'criteria') c
     LEFT JOIN vector_competitive_assessments a ON a.submission_id = s.id AND a.criterion = c->>'id'
     WHERE coalesce(a.outcome, (SELECT r->>'status' FROM jsonb_array_elements(evidence.results) r WHERE r->>'criterion' = c->>'id')) = 'failed') failure

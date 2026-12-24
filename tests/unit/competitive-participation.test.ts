@@ -202,6 +202,28 @@ describe.skipIf(!testDatabaseUrl)("participation on PostgreSQL", () => {
     expect((await view(task, kept)).entry).toMatchObject({ canRevise: true });
   });
 
+  it("does not give a task back to failed work because the sponsor judges it later", async () => {
+    const task = await listed({ ...claim, maxRevisions: 3 }, { criteria: [automatic, human] });
+    await reserve(task, a);
+    const first = await submit(task, a, { total: 1 });
+    await elapse(task, 61);
+    await reserve(task, b);
+    const judge = (submissionId: string) => sponsorAssessment(task.id, sponsor.session, { submissionId, criterion: "quality", outcome: "failed", reason: "It does not answer the question." });
+    const used = async () => (await pool.query("SELECT vector_competitive_slots_used($1) AS used", [task.id])).rows[0].used;
+    await judge(first.id);
+    expect(await used()).toBe(1);
+    const second = await submit(task, b, { total: 2 });
+    expect((await view(task, b)).entry).toMatchObject({ canRevise: true });
+    // A second failed result does not add time either: the participant has known since the first one.
+    await elapse(task, 40);
+    await judge(second.id);
+    expect(await used()).toBe(1);
+    await elapse(task, 21);
+    expect(await used()).toBe(0);
+    await send(task, b, { total: 42 }, second.id);
+    expect(await used()).toBe(1);
+  });
+
   it("keeps the place of work that waits for the sponsor, and frees it when the sponsor finds that it fails", async () => {
     const task = await listed(claim, { criteria: [human] });
     await reserve(task, a);
