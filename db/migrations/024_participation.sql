@@ -131,10 +131,11 @@ BEGIN
 END;
 $$;
 
--- Whether somebody else has taken an exclusive task since: the newest holder is the rightful one.
+-- Whether somebody else has an exclusive task now. Who had it first or last does not matter: several participants may have let go
+-- of it before. Callers hold the task's row lock, so of two who come back at once only one finds it free.
 CREATE FUNCTION vector_competitive_passed_on(entry_reservation uuid) RETURNS boolean LANGUAGE sql AS $$
   SELECT EXISTS (SELECT FROM vector_competitive_reservations mine
     JOIN vector_competitive_tasks t ON t.id = mine.task_id AND coalesce(t.draft->'participation'->>'mode', 'open') <> 'open'
-    JOIN vector_competitive_reservations other ON other.task_id = mine.task_id AND other.created_at > mine.created_at
+    JOIN vector_competitive_reservations other ON other.task_id = mine.task_id AND other.id <> mine.id
     WHERE mine.id = entry_reservation AND vector_competitive_holds_slot(other, t.draft->'participation'))
 $$;

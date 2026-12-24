@@ -176,6 +176,32 @@ describe.skipIf(!testDatabaseUrl)("participation on PostgreSQL", () => {
     expect((await reviewView(task.id, sponsor.session, true)).resolution).toMatchObject({ winner: winner.id });
   });
 
+  it("never gives a claimed task to two participants who both failed before", async () => {
+    const task = await listed({ ...claim, maxRevisions: 3 });
+    await reserve(task, a);
+    const first = await submit(task, a, { total: 1 });
+    await elapse(task, 61);
+    await reserve(task, b);
+    const second = await submit(task, b, { total: 2 });
+    await elapse(task, 61);
+    // Both let go. Whoever replaces their work first has the task again, whichever of them had it last.
+    expect((await view(task, a)).entry).toMatchObject({ canRevise: true });
+    expect((await view(task, b)).entry).toMatchObject({ canRevise: true });
+    const tries = await Promise.allSettled([send(task, a, { total: 3 }, first.id), send(task, b, { total: 3 }, second.id)]);
+    expect(tries.map(item => item.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const [kept, out, stale] = tries[0].status === "fulfilled" ? [a, b, second] : [b, a, first];
+    expect((await view(task, out)).entry).toMatchObject({ canRevise: false, reason: "passed-on" });
+    await expect(send(task, out, { total: 42 }, stale.id)).rejects.toMatchObject(code("revision-passed-on"));
+    await expect(pool.query(`INSERT INTO vector_competitive_submissions (id, task_id, reservation_id, operator_id, bundle_hash, revision)
+      SELECT gen_random_uuid(), task_id, reservation_id, operator_id, repeat('b', 64), 2 FROM vector_competitive_submissions WHERE id = $1`, [stale.id])).rejects.toThrow(/does not allow this revision/);
+    expect((await pool.query("SELECT vector_competitive_slots_used($1) AS used", [task.id])).rows[0].used).toBe(1);
+    // It fails again and lets go, so the other one may try once more.
+    await check();
+    await elapse(task, 61);
+    expect((await view(task, out)).entry).toMatchObject({ canRevise: true });
+    expect((await view(task, kept)).entry).toMatchObject({ canRevise: true });
+  });
+
   it("keeps the place of work that waits for the sponsor, and frees it when the sponsor finds that it fails", async () => {
     const task = await listed(claim, { criteria: [human] });
     await reserve(task, a);
