@@ -77,6 +77,21 @@ async function stage({ origin, scratch, chain, accounts, password }, name, body)
     if (fullPage) await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({ path: `${output}/${name}.png`, fullPage, animations: "disabled" });
   };
+  /** Follows an item of "Waiting for you" from the Workspace, and shows the list at every size first if it has a `name`. */
+  const follow = async (page, title, label, name) => {
+    await page.goto("/workspace");
+    const link = page.getByRole("region", { name: "Waiting for you" }).getByRole("link").filter({ hasText: title }).filter({ hasText: label });
+    await link.waitFor();
+    if (name) {
+      for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        await shot(page, `${name}-${width}`);
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+    }
+    await link.click();
+    await page.getByRole("region", { name: "Waiting for you" }).waitFor({ state: "detached" });
+  };
   /** Finishes the last two steps of the composer, commits in the browser, and funds from the sponsor's wallet. */
   async function commitAndFund(compose, title, reward, time = "240", reviewed = true) {
     await compose.getByLabel("Submission deadline").fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 16));
@@ -129,7 +144,7 @@ async function stage({ origin, scratch, chain, accounts, password }, name, body)
       const { message } = await api(account, "POST", "marketplace/v2/wallet/challenge", { address: account.key.address });
       await api(account, "POST", "marketplace/v2/wallet/link", { signature: await account.key.signMessage({ message }) });
     }
-    const result = await body({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b, password });
+    const result = await body({ output, place, open, api, shot, follow, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b, password });
     assert.deepEqual(errors, []);
     return result;
   } catch (error) {
@@ -293,7 +308,7 @@ const SHALLOW = { "src/money.js": SOLUTIONS.first["src/money.js"] };
  * browser. One participant submits a plausible but wrong fix, one a right fix that was checked locally first.
  */
 export async function verifyChecks({ title = "Make invoice totals follow the rounding rules", ...context }) {
-  return stage(context, "checks-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, a, b }) => {
+  return stage(context, "checks-demonstration", async ({ output, place, open, api, shot, follow, participant, commitAndFund, cliFor, sponsor, a, b }) => {
     const compose = await open(sponsor);
     await compose.goto("/workspace?view=compose");
     await compose.getByRole("button", { name: /Code change checked by your tests/ }).click();
@@ -399,9 +414,7 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     await review.getByText("Changes requested", { exact: true }).waitFor();
 
     await reader.setViewportSize({ width: 1440, height: 1000 });
-    await reader.goto("/workspace");
-    await reader.getByText("Make the requested changes").first().waitFor();
-    await reader.goto(`/workspace?view=task&task=${id}`);
+    await follow(reader, title, "Make the requested changes");
     await reader.getByText("The sponsor asked you for changes").waitFor();
     await reader.getByText("one rounding per rate").waitFor();
     await shot(reader, "changes-requested", false);
@@ -435,7 +448,7 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
  * can be extended, and a report as the result.
  */
 export async function verifyParticipation({ title = "Explain the March outage to our customers", ...context }) {
-  return stage(context, "participation-demonstration", async ({ output, open, api, shot, commitAndFund, sponsor, a, b }) => {
+  return stage(context, "participation-demonstration", async ({ output, open, api, shot, follow, commitAndFund, sponsor, a, b }) => {
     const compose = await open(sponsor);
     await compose.goto("/workspace?view=compose");
     await compose.getByRole("button", { name: /Written report with your review/ }).click();
@@ -483,9 +496,7 @@ export async function verifyParticipation({ title = "Explain the March outage to
 
     // ── The sponsor chooses one ─────────────────────────────────────────────────────────────────────────────────────
     const manage = await open(sponsor);
-    await manage.goto("/workspace");
-    await manage.getByText("Choose from 2 proposals").first().waitFor();
-    await manage.goto(`/workspace?view=task&task=${id}`);
+    await follow(manage, title, "Choose from 2 proposals", "waiting-sponsor");
     await manage.getByRole("listitem").filter({ hasText: "public incident reports" }).waitFor();
     await shot(manage, "proposals");
     await manage.setViewportSize({ width: 390, height: 844 });
@@ -528,10 +539,11 @@ export async function verifyParticipation({ title = "Explain the March outage to
     await first.getByLabel("summary.md content").fill("# March outage\n\n## Summary\n\nFor 39 minutes, about one in eight checkouts failed.\n\n## Cause\n\nA certificate expired at 09:02 and nothing warned us beforehand.\n\n## Follow-up\n\nCertificates now renew automatically, and a warning comes 30 days before one ends.\n");
     await first.getByRole("button", { name: "Submit work", exact: true }).click();
     await first.waitForURL(/view=task/);
+    // The address names the tab that the list opened, so a reload stays there.
     await manage.reload();
-    await manage.getByRole("heading", { name: "Delivered work" }).waitFor();
-    await manage.getByRole("tab", { name: "Proposals" }).click();
     await manage.getByText("Submitted", { exact: true }).waitFor();
+    await manage.getByRole("tab", { name: /^Submissions/ }).click();
+    await manage.getByRole("heading", { name: "Delivered work" }).waitFor();
     process.stdout.write(`One participant at a time verified: a task offered for proposals in the browser, two private proposals, one chosen and one declined with a reason, more time taken, and the report submitted. Screenshots ${output}.\n`);
     return { id };
   });
@@ -651,7 +663,7 @@ export async function verifyFollowUp({ done, title = "Add discounts to the corre
  */
 export async function verifyPayments(context) {
   const { attest, chain, pass } = context;
-  return stage(context, "payment-demonstration", async ({ output, open, api, shot, commitAndFund, sponsor, a }) => {
+  return stage(context, "payment-demonstration", async ({ output, open, api, shot, follow, commitAndFund, sponsor, a }) => {
     const sizes = [[820, 1180], [390, 844]];
     const everySize = async (page, name) => {
       await shot(page, name);
@@ -721,7 +733,9 @@ export async function verifyPayments(context) {
     await everySize(winner, "payment-announced");
     const { standing } = await api(a, "GET", `marketplace/v2/settlements/${task.id}`);
     await advance(standing.announced.readyAt);
-    await payment(winner, /has waited long enough/);
+    await pass();
+    await follow(winner, task.draft.title, "Send the payment", "waiting-participant");
+    await winner.getByText(/has waited long enough/).waitFor();
     await winner.getByRole("button", { name: "Send the payment" }).click();
     await winner.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
     await everySize(winner, "payment-paid-standing");

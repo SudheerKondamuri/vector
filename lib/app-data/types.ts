@@ -390,6 +390,8 @@ export interface ReviewView {
   /** True during the recovery period (escrow generation 3). */
   recovery?: boolean;
   ownSubmission: string | null;
+  /** Nobody chose a winner that stands, and an eligible submission exists. */
+  choosing: boolean;
   /** The caller is the sponsor of a task that takes proposals. */
   choosesParticipant: boolean;
   maxRevisions: number;
@@ -584,6 +586,21 @@ export interface SettlementView {
   } | null;
 }
 
+/** Something that waits for this account, as the server computes it. */
+export interface InboxItem {
+  taskId: string;
+  title: string;
+  role: TaskRole;
+  action: string;
+  label: string;
+  text: string;
+  due: string | null;
+  /** False for something this account may do, but that nobody waits for. */
+  expected: boolean;
+  submissionId?: string;
+  reward: RewardDisplay | null;
+}
+
 export interface NotificationItem {
   id: string;
   taskId: string;
@@ -625,7 +642,6 @@ export interface UnifiedWorkspaceTask {
   rewardDisplay: string;
   nextDeadline: string | null;
   submissionsCount: number | null;
-  actionNeeded: string | null;
   href: string;
   state?: "draft" | "committed" | "abandoned";
   outcome?: "won" | "not-selected" | null;

@@ -96,8 +96,11 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Evidence: `discover()` and `discoverTask()` require an account.
 - Fixed: with `VECTOR_PUBLIC_BROWSING=enabled` anybody can read open tasks. Files, manifests and everything about participants still need an account.
 
-### VG-16 Agent obligations are scattered — medium — open (Phase 5)
+### VG-16 Agent obligations are scattered — medium — list closed (Phase 5), remote MCP open
 - Evidence: notifications, participation and review state are separate; there is no single list of pending decisions. MCP is stdio only.
+- Closed: `GET /inbox` (`lib/competitive/inbox.ts`), shown as "Waiting for you" in the Workspace, `vector inbox` and the MCP tool `get_inbox`. A participant is warned before a held place ends.
+- Found on the way: the form with which a reviewer chooses the winner could not be reached in the browser, because the page offered it only when nothing was left to decide. Without a
+  choice the reward would have gone back to the sponsor. Fixed and tested.
 
 ### VG-17 Sponsor text reaches agents unframed — medium — closed for `work start` (Phase 1), open for MCP (Phase 5)
 - Accept: the CLI and MCP mark sponsor content as untrusted data, and nothing from a snapshot runs without the participant choosing it.

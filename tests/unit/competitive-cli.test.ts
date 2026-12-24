@@ -307,9 +307,9 @@ describe("competitive API commands", () => {
     expect(await runCli(["challenge", "open", submissionId, "--reason", reason, "--target-submission", winner], { ...data.options, fetch: fetcher })).toBe(2);
   });
 
-  it("reads review status and participation history", async () => {
+  it("reads the inbox, review status and participation history", async () => {
     const taskId = "7d2e1f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a";
-    for (const [args, path] of [[["review", "status", taskId], `/reviews/${taskId}`], [["participation", "list"], "/participation"]] as const) {
+    for (const [args, path] of [[["review", "status", taskId], `/reviews/${taskId}`], [["participation", "list"], "/participation"], [["inbox"], "/inbox"]] as const) {
       const data = await setup(); const fetcher = ok({ value: 1 });
       expect(await runCli([...args], { ...data.options, fetch: fetcher })).toBe(0);
       expect(String(fetcher.mock.calls[0][0])).toBe(`${api}${path}`);

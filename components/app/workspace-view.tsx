@@ -5,16 +5,17 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { formatRelativeTime, formatShortTimestamp, mergeUnifiedWorkspaceTasks } from "@/lib/app-data/selectors";
-import type { ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "@/lib/app-data/types";
+import type { InboxItem, ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
 import { AccountPanel } from "./account-panel";
 import { TaskComposer } from "./task-composer";
 import { GettingStarted } from "./getting-started";
+import { WaitingList } from "./waiting-list";
 import { TaskWorkbench } from "./task-workbench";
 import { phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 type WorkspaceTab = "tasks" | "notifications" | "profile" | "compose" | "task";
-type FilterBucket = "all" | "action" | "sponsor" | "participant" | "reviewer" | "terminal";
+type FilterBucket = "all" | "sponsor" | "participant" | "reviewer" | "terminal";
 
 export function WorkspaceView() {
   const router = useRouter();
@@ -41,6 +42,7 @@ export function WorkspaceView() {
   const [participation, setParticipation] = useState<ParticipationEntry[]>([]);
   const [proposals, setProposals] = useState<SentProposal[]>([]);
   const [appointments, setAppointments] = useState<ReviewerAppointment[]>([]);
+  const [waiting, setWaiting] = useState<{ items: InboxItem[]; incomplete: boolean }>({ items: [], incomplete: false });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
 
@@ -52,15 +54,17 @@ export function WorkspaceView() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [sRes, pRes, aRes] = await Promise.all([
+      const [sRes, pRes, aRes, inbox] = await Promise.all([
         vectorApi.listSponsoredTasks(),
         vectorApi.listParticipation(),
         vectorApi.listAppointments(),
+        vectorApi.listInbox(),
       ]);
       setSponsored(sRes.tasks);
       setParticipation(pRes.reservations);
       setProposals(pRes.proposals);
       setAppointments(aRes.appointments);
+      setWaiting(inbox);
       reportTokenConfig(sRes.token);
       void refreshNotifications();
     } catch (err) {
@@ -87,7 +91,6 @@ export function WorkspaceView() {
   const counts = useMemo(() => {
     return {
       all: unified.length,
-      action: unified.filter(item => !item.terminal && Boolean(item.actionNeeded)).length,
       sponsor: unified.filter(item => item.roles.includes("sponsor")).length,
       participant: unified.filter(item => item.roles.includes("participant")).length,
       reviewer: unified.filter(item => item.roles.includes("reviewer")).length,
@@ -98,13 +101,12 @@ export function WorkspaceView() {
   const visibleTasks = useMemo(() => {
     const q = query.trim().toLowerCase();
     return unified.filter(item => {
-      if (bucket === "action" && (item.terminal || !item.actionNeeded)) return false;
       if (bucket === "sponsor" && !item.roles.includes("sponsor")) return false;
       if (bucket === "participant" && !item.roles.includes("participant")) return false;
       if (bucket === "reviewer" && !item.roles.includes("reviewer")) return false;
       if (bucket === "terminal" && !item.terminal) return false;
       if (q) {
-        const hay = `${item.title} ${item.taskId} ${item.phaseLabel} ${item.actionNeeded ?? ""} ${item.roles.join(" ")}`.toLowerCase();
+        const hay = `${item.title} ${item.taskId} ${item.phaseLabel} ${item.roles.join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -140,7 +142,7 @@ export function WorkspaceView() {
   }
 
   if (activeView === "task" && taskParam) {
-    return <TaskWorkbench taskId={taskParam} onBack={() => navigateView("tasks")} />;
+    return <TaskWorkbench key={`${taskParam} ${searchParams.get("tab")}`} taskId={taskParam} open={searchParams.get("tab")} onBack={() => navigateView("tasks")} />;
   }
 
   const visibleNotifications = unreadOnly ? notifications.filter(item => !item.readAt) : notifications;
@@ -294,12 +296,12 @@ export function WorkspaceView() {
             />
           ) : (
             <>
+              {!loading && <WaitingList {...waiting} />}
               <div className="va-toolbar">
                 <div className="va-segmented" role="group" aria-label="Filter tasks">
                   {(
                     [
                       ["all", "All", counts.all],
-                      ["action", "Action needed", counts.action],
                       ["sponsor", "Sponsoring", counts.sponsor],
                       ["participant", "Participating", counts.participant],
                       ["reviewer", "Reviewing", counts.reviewer],
@@ -327,7 +329,7 @@ export function WorkspaceView() {
                   <input
                     type="search"
                     className="va-input va-input-search"
-                    placeholder="Filter by title, phase, or action…"
+                    placeholder="Filter by title or stage…"
                     value={query}
                     onChange={e => setQuery(e.target.value)}
                   />
@@ -365,15 +367,14 @@ export function WorkspaceView() {
                 </div>
               ) : (
                 <div className="va-table-wrap">
-                  <table className="va-table">
+                  <table className="va-table va-table-stack">
                     <thead>
                       <tr>
                         <th>Task</th>
                         <th>Role on task</th>
                         <th>Lifecycle stage</th>
-                        <th>Next step</th>
                         <th>Next window</th>
-                        <th style={{ textAlign: "right" }}>Reward</th>
+                        <th className="va-end">Reward</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -383,7 +384,7 @@ export function WorkspaceView() {
                           data-clickable="true"
                           onClick={() => router.push(item.href)}
                         >
-                          <td>
+                          <td data-label="Task">
                             <div className="va-row-title">{item.title}</div>
                             <div className="va-row-meta">
                               <span className="va-mono">{item.taskId.slice(0, 8)}</span>
@@ -395,19 +396,16 @@ export function WorkspaceView() {
                               )}
                             </div>
                           </td>
-                          <td style={{ color: "var(--va-ink-secondary)" }}>
+                          <td data-label="Role" style={{ color: "var(--va-ink-secondary)" }}>
                             {item.roles.map(r => (r === "reviewer" && item.reviewerRole ? `${item.reviewerRole} reviewer` : r)).join(", ")}
                           </td>
-                          <td>
+                          <td data-label="Stage">
                             <StatusIndicator label={item.phaseLabel} tone={phaseTone(item.phase)} />
                           </td>
-                          <td style={{ fontWeight: item.actionNeeded ? 500 : 400, color: item.actionNeeded ? "var(--va-accent)" : "var(--va-ink-muted)" }}>
-                            {item.actionNeeded || "Monitoring"}
-                          </td>
-                          <td className="va-num" style={{ color: "var(--va-ink-secondary)", whiteSpace: "nowrap" }}>
+                          <td data-label="Next window" className="va-num" style={{ color: "var(--va-ink-secondary)", whiteSpace: "nowrap" }}>
                             {formatRelativeTime(item.nextDeadline)}
                           </td>
-                          <td className="va-num" style={{ textAlign: "right", fontWeight: 600, whiteSpace: "nowrap" }}>
+                          <td data-label="Reward" className="va-num va-end" style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
                             {item.rewardDisplay}
                           </td>
                         </tr>

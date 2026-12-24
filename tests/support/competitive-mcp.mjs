@@ -50,6 +50,8 @@ export async function verifyMcp(context) {
     assert.equal((await mcp.tool("get_agreement", { taskId: task.id })).isError, true);
     const reserved = await mcp.tool("reserve", { taskId: task.id, manifestHash: before.structuredContent.task.manifestHash });
     assert.equal(reserved.structuredContent.reservation.state, "active");
+    const waiting = (await mcp.tool("get_inbox")).structuredContent.items.filter(item => item.taskId === task.id);
+    assert.deepEqual(waiting.map(item => [item.action, item.due]), [["submit", reserved.structuredContent.reservation.expiresAt]], "the inbox says what is next");
     const agreement = await mcp.tool("get_agreement", { taskId: task.id });
     assert.equal(agreement.structuredContent.manifestHash, task.manifestHash);
     const inputs = await mcp.tool("get_inputs", { taskId: task.id });

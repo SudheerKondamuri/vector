@@ -69,7 +69,8 @@ async function scan(task: MarketTask, view: Awaited<ReturnType<typeof chainView>
     const [proposed, retired] = await Promise.all([view.rpc.getContractEvents({ ...later, eventName: "Proposed" }), view.rpc.getContractEvents({ ...later, eventName: "AttestorRetired" })]);
     for (const log of [...proposed, ...retired]) {
       const base = { txHash: log.transactionHash, blockHash: log.blockHash, logIndex: log.logIndex, blockNumber: log.blockNumber.toString() };
-      if (log.eventName === "AttestorRetired") receipts.push({ ...base, event: "attestor-retired", content: { attestor: log.args.attestor.toLowerCase() } });
+      if (log.eventName === "AttestorRetired") receipts.push({ ...base, event: "attestor-retired", content: { attestor: log.args.attestor.toLowerCase(),
+        at: Number((await view.rpc.getBlock({ blockNumber: log.blockNumber })).timestamp) } });
       else receipts.push({ ...base, event: "proposed", content: { proposer: log.args.proposer.toLowerCase(), outcome: log.args.outcome, recipient: log.args.recipient.toLowerCase(),
         resolutionHash: log.args.resolutionHash.slice(2), artifactHash: log.args.artifactHash.slice(2), readyAt: Number(log.args.readyAt) } });
     }

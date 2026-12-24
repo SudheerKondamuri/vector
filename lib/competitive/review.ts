@@ -270,6 +270,58 @@ function unrecoverableEntry(entry: JudgedSubmission) { return entry.outcomes.som
 
 function reviewers(task: MarketTask) { return [task.draft.primaryReviewerId, task.draft.backupReviewerId]; }
 
+/** Who is looking at a review. `full`: the sponsor or an appointed reviewer, in person. */
+export type Viewer = { actorId: string; sponsor: boolean; full: boolean; participates: boolean };
+
+/**
+ * What is decided and what is open in a review at a moment, and what the viewer can do about it. The review page passes the
+ * chain's present state, the inbox the state recorded last; both therefore give the same answers by the same rules.
+ */
+export async function openReview(client: PoolClient, task: MarketTask, { actorId, sponsor, full, participates }: Viewer, clock: Clock, chainStatus: number, attestorRetired: boolean) {
+  const { stage, now } = clock;
+  const terms = standingTerms(task.policies);
+  const afterReview = SPONSOR_CLOSED.includes(stage);
+  const initial = afterReview ? await baseline(client, task, false, clock) : null;
+  const record = await readResolution(client, task.id);
+  const cases = (await disputes(client, task.id)).map(item => ({ ...item, upholdable: upholdable(task, item), lapsed: !item.outcome && (Boolean(record && terms) || lapsed(task, now)) }));
+  const entries = await candidates(client, task, true, clock);
+  const selected = await nomination(client, task.id);
+  const supersession = nominationState(task, selected?.id, cases, entries);
+  const reopened = supersession.superseded;
+  const current = record ? null : outcome(task, entries, reopened ? undefined : selected?.id);
+  const authority = authorityOf(stage);
+  const activeReviewer = full && !sponsor && ((authority === "primary" && task.draft.primaryReviewerId === actorId) || (authority === "backup" && task.draft.backupReviewerId === actorId));
+  // From the challenge window (@4) the primary reviewer can correct evidence and assess what the sponsor left open.
+  const evidenceReviewer = activeReviewer || (full && !sponsor && earlyAuthority(task, stage) !== null && task.draft.primaryReviewerId === actorId);
+  const lane = laneOf(task.policies);
+  // Objective lane: either appointed reviewer may sign the frozen, mechanically determined resolution; freezing, like
+  // corrections and rulings, stays with the reviewer holding authority in the stage.
+  const authorizer = lane === "objective" ? full && !sponsor && authority !== null : activeReviewer;
+  // The sponsor chose nobody, or the choice does not stand: a reviewer chooses among the submissions that meet every requirement.
+  const choosing = !record && task.draft.selection?.method === "sponsor-choice" && (!selected || reopened) && entries.some(item => item.eligibility === "eligible")
+    && (selectionRuleOf(task.policies) === "outcome-impact@1" || !entries.some(item => item.eligibility === "pending"));
+  const freezable = !record && (choosing || current?.status !== "pending" || unresolvedRefund(task, entries, reopened ? undefined : selected?.id).length > 0);
+  const open = cases.filter(item => !item.outcome && !item.lapsed);
+  const pendingHuman = entries.some(item => item.outcomes.some(outcome => outcome.status === "pending-human-review" || outcome.source === "silence"));
+  const { mode, maxRevisions } = participationLimits(task.policies);
+  const actions = {
+    requestChanges: sponsor && !record && stage === "submission" && chainStatus === 1 && maxRevisions > 1 && entries.length > 0,
+    assess: sponsor && !record && ["submission", "sponsor-review"].includes(stage) && entries.some(item => item.outcomes.some(outcome => outcome.source === null)),
+    nominate: sponsor && !record && stage === "sponsor-review" && task.draft.selection?.method === "sponsor-choice" && !selected,
+    counter: sponsor && !record && stage === "challenge" && cases.some(item => !item.counterargument),
+    challenge: !full && !record && participates && stage === "challenge",
+    rule: activeReviewer && !record && open.length > 0,
+    assessIndependently: evidenceReviewer && !record && pendingHuman,
+    finalize: activeReviewer && freezable && !open.length,
+    correct: evidenceReviewer && !record && correctionsEnabled(task.policies) && task.draft.criteria!.some(item => item.method !== "sponsor-review@1") && entries.length > 0,
+    sign: authorizer && Boolean(record) && chainStatus === 1,
+    /** The sponsor can have accepted work paid now (@4). It makes the outcome final. */
+    release: Boolean(sponsor && terms?.release && chainStatus === 1 && !attestorRetired) && (record ? record.document.decision === "pay"
+      : await releasableOutcome(client, task, clock).then(() => true, (error: unknown) => { if (error instanceof PilotError && error.status === 409) return false; throw error; })),
+  };
+  return { initial, record, cases, entries, selected, supersession, current, activeReviewer, choosing, lane, mode, maxRevisions, open, actions };
+}
+
 export function reviewView(taskId: string, token: string, human: boolean, includeAudit = false) {
   return chainTransaction(token, { scope: "submissions:read", taskId, readOnly: true }, async (client, actor, accounts, chain) => {
     const task = await marketSnapshot(client, taskId);
@@ -279,49 +331,14 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     if (!full && !entry) throw missing();
     const { stage, chainStatus, now, deadlines, observation } = await reviewClock(client, task, chain, false);
     const clock = { stage, now };
-    const terms = standingTerms(task.policies);
-    const afterReview = SPONSOR_CLOSED.includes(stage);
-    const initial = afterReview ? await baseline(client, task, false, clock) : null;
-    const record = await readResolution(client, taskId);
-    const cases = (await disputes(client, taskId)).map(item => ({ ...item, upholdable: upholdable(task, item), lapsed: !item.outcome && (Boolean(record && terms) || lapsed(task, now)) }));
-    const entries = await candidates(client, task, true, clock);
-    const selected = await nomination(client, taskId);
-    const supersession = nominationState(task, selected?.id, cases, entries);
-    const reopened = supersession.superseded;
-    const current = record ? null : outcome(task, entries, reopened ? undefined : selected?.id);
+    const { initial, record, cases, entries, selected, supersession, current, activeReviewer, choosing, lane, mode, maxRevisions, actions } = await openReview(client, task,
+      { actorId: actor.id, sponsor, full, participates: Boolean(entry) }, clock, chainStatus, Boolean(observation.attestorRetired));
     // Participants see the provisional winner only from the challenge window, when they may contest it. Before that they
     // see their own entry only: who leads a competition that is still open is not disclosed.
     const disclosed = full || Boolean(record) || !["submission", "sponsor-review"].includes(stage);
     const relevant = (value: OutcomeDocument | null | undefined) => !value ? null : full ? value : {
       status: disclosed ? value.status : "pending", winner: disclosed ? value.winner : null,
       candidates: value.candidates.filter(item => item.id === entry?.id) };
-    const authority = authorityOf(stage);
-    const activeReviewer = full && !sponsor && ((authority === "primary" && task.draft.primaryReviewerId === actor.id) || (authority === "backup" && task.draft.backupReviewerId === actor.id));
-    // From the challenge window (@4) the primary reviewer can correct evidence and assess what the sponsor left open.
-    const evidenceReviewer = activeReviewer || (full && !sponsor && earlyAuthority(task, stage) !== null && task.draft.primaryReviewerId === actor.id);
-    const lane = laneOf(task.policies);
-    // Objective lane: either appointed reviewer may sign the frozen, mechanically determined resolution; freezing, like
-    // corrections and rulings, stays with the reviewer holding authority in the stage.
-    const authorizer = lane === "objective" ? full && !sponsor && authority !== null : activeReviewer;
-    const freezable = !record && (current?.status !== "pending" || unresolvedRefund(task, entries, reopened ? undefined : selected?.id).length > 0);
-    const open = cases.filter(item => !item.outcome && !item.lapsed);
-    const pendingHuman = entries.some(item => item.outcomes.some(outcome => outcome.status === "pending-human-review" || outcome.source === "silence"));
-    const { mode, maxRevisions } = participationLimits(task.policies);
-    const actions = {
-      requestChanges: sponsor && !record && stage === "submission" && chainStatus === 1 && maxRevisions > 1 && entries.length > 0,
-      assess: sponsor && !record && ["submission", "sponsor-review"].includes(stage) && entries.some(item => item.outcomes.some(outcome => outcome.source === null)),
-      nominate: sponsor && !record && stage === "sponsor-review" && task.draft.selection?.method === "sponsor-choice" && !selected,
-      counter: sponsor && !record && stage === "challenge" && cases.some(item => !item.counterargument),
-      challenge: !full && !record && Boolean(entry) && stage === "challenge",
-      rule: activeReviewer && !record && open.length > 0,
-      assessIndependently: evidenceReviewer && !record && pendingHuman,
-      finalize: activeReviewer && freezable && !open.length,
-      correct: evidenceReviewer && !record && correctionsEnabled(task.policies) && task.draft.criteria!.some(item => item.method !== "sponsor-review@1") && entries.length > 0,
-      sign: authorizer && Boolean(record) && chainStatus === 1,
-      /** The sponsor can have accepted work paid now (@4). It makes the outcome final. */
-      release: Boolean(sponsor && terms?.release && chainStatus === 1 && !observation.attestorRetired) && (record ? record.document.decision === "pay"
-        : await releasableOutcome(client, task, clock).then(() => true, (error: unknown) => { if (error instanceof PilotError && error.status === 409) return false; throw error; })),
-    };
     const audit = includeAudit ? await auditHistory(client, taskId, full ? undefined : actor.id) : null;
     const { rows: corrections } = await client.query(`SELECT id, submission_id AS "submissionId", sequence, evidence_digest AS "invalidatedEvidence", disposition, basis,
       reason, actor_id AS "actorId", dispute_id AS "disputeId", created_at AS "createdAt" FROM vector_competitive_corrections
@@ -337,7 +354,7 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
         coalesce(a.object_bytes, octet_length(a.content))::float8 AS "sizeBytes", CASE WHEN a.change IS NOT NULL THEN jsonb_build_object('added', a.change->'added', 'modified', a.change->'modified', 'deleted', jsonb_array_length(a.change->'deleted')) END AS change
       FROM vector_competitive_entries e JOIN vector_competitive_artifacts a ON a.submission_id = e.id WHERE e.task_id = $1 AND ($2::uuid IS NULL OR e.id = $2) ORDER BY a.name COLLATE "C"`, [taskId, full ? null : entry?.id ?? null]);
     const deliveries = Object.fromEntries(Map.groupBy(delivered, item => item.submissionId).entries().map(([id, items]) => [id, items.map(({ submissionId: _id, ...item }) => item)]));
-    return { stage, chainStatus, deliveries, choosesParticipant: sponsor && mode === "assigned", maxRevisions, revisions, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), reviewed: Boolean(task.draft.primaryReviewerId), ...(deadlines.extendedTo ? { reviewersActUntil: new Date(Number(deadlines.extendedTo) * 1000).toISOString() } : {}), manifestHash: task.digest,
+    return { stage, chainStatus, deliveries, choosing: full && choosing, choosesParticipant: sponsor && mode === "assigned", maxRevisions, revisions, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), reviewed: Boolean(task.draft.primaryReviewerId), ...(deadlines.extendedTo ? { reviewersActUntil: new Date(Number(deadlines.extendedTo) * 1000).toISOString() } : {}), manifestHash: task.digest,
       ownSubmission: entry?.id ?? null, title: task.draft.title, selection: task.draft.selection, criteria: task.draft.criteria,
       nomination: full && selected ? { ...selected, ...supersession } : null,
       role: sponsor ? "sponsor" : full ? "reviewer" : "participant", activeReviewer, actions,

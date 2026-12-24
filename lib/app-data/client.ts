@@ -16,6 +16,7 @@ import type {
   FundingStatusView,
   MarketplaceProfile,
   MarketplaceScope,
+  InboxItem,
   NotificationItem,
   ParticipationEntry,
   PilotUser,
@@ -375,6 +376,10 @@ export const vectorApi = {
   // ── Capabilities & Notifications ──────────────────────────────────────────
   listCapabilities(): Promise<{ adapters: AdapterCapability[]; environments: string[]; publicBrowsing: boolean }> {
     return requestJson("/api/marketplace/v2/capabilities");
+  },
+
+  listInbox(): Promise<{ items: InboxItem[]; incomplete: boolean }> {
+    return requestJson("/api/marketplace/v2/inbox");
   },
 
   listNotifications(unreadOnly = false): Promise<{ notifications: NotificationItem[] }> {

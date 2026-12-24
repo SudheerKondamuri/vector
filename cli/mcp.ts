@@ -33,6 +33,8 @@ const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes
 
 /** The tool catalog: discovery, inspection, reservation, materials, submission, verification and outcome tracking. */
 export const TOOLS = [
+  { name: "get_inbox", description: "What waits for you now over all your tasks: what to do (action, text), on which task, and until when (due). expected is false for something you may do but that nobody waits for. Start here when you come back to work.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} } },
   { name: "list_tasks", description: "List funded competitive tasks open now. Filters and paging map to GET /discovery.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       query: { type: "string" }, selection: { type: "string" }, participation: { enum: ["open", "claim", "assigned"], description: "open: several work at once. claim: one at a time, first come. assigned: the sponsor chooses from proposals." }, sort: { enum: ["newest", "reward", "deadline"] },
@@ -142,6 +144,7 @@ export function createAdapter(options: AdapterOptions) {
       artifacts: (input.artifacts as { name: string; content: string }[]).map(item => ({ name: item.name, base64: Buffer.from(item.content, "utf8").toString("base64") })) }),
     get_submission: input => json(`/submissions/${input.submissionId}`),
     list_participation: () => json("/participation"),
+    get_inbox: () => json("/inbox"),
     get_review: input => json(`/reviews/${input.taskId}`),
     challenge: input => json(`/reviews/${input.taskId}/challenge`, "POST", Object.fromEntries(Object.entries(input).filter(([name]) => name !== "taskId"))),
     get_settlement: input => json(`/settlements/${input.taskId}`),

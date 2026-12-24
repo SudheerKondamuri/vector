@@ -5,6 +5,7 @@ import type {
   CriterionOutcomeView,
   DiscoveryCriterion,
   DiscoveryQuery,
+  InboxItem,
   ParticipationEntry,
   ParticipationMode,
   ReviewerAppointment,
@@ -47,6 +48,17 @@ export function discoveryQueryFor(filters: DiscoveryFilters, cursor?: string): D
   };
 }
 
+/** The page, and there the tab, where an item of the inbox can be done. */
+export function inboxHref({ taskId, action }: Pick<InboxItem, "taskId" | "action">): string {
+  const id = encodeURIComponent(taskId);
+  if (["commit", "fund", "abandon"].includes(action)) return `/workspace?view=compose&task=${id}`;
+  if (action === "submit") return `/explore?task=${id}`;
+  if (action === "accept-appointment") return `/workspace?view=profile&appointment=${id}`;
+  const tab = action === "choose-participant" ? "proposals" : ["judge", "resubmit", "retry-check"].includes(action) ? "evidence"
+    : ["pay-now", "sign-payment", "sign-settlement", "send-transaction"].includes(action) ? "settlement" : "review";
+  return `/workspace?view=task&task=${id}&tab=${tab}`;
+}
+
 export function mergeUnifiedWorkspaceTasks(input: {
   sponsored: SponsoredTaskSummary[];
   participation: ParticipationEntry[];
@@ -54,19 +66,6 @@ export function mergeUnifiedWorkspaceTasks(input: {
   appointments: ReviewerAppointment[];
 }): UnifiedWorkspaceTask[] {
   const byId = new Map<string, UnifiedWorkspaceTask>();
-
-  const sponsorActionFor = (task: SponsoredTaskSummary): string | null => {
-    if (task.state === "draft") return "Finish draft & commit";
-    if (task.actions.fund && task.lifecycle.phase === "awaiting-funding") return "Fund escrow";
-    if (task.lifecycle.phase === "funding-unconfirmed") return "Confirming escrow deposit";
-    if (task.proposals > 0) return task.proposals === 1 ? "Answer a proposal" : `Choose from ${task.proposals} proposals`;
-    if (task.lifecycle.phase === "sponsor-review") return "Review the submissions";
-    if (task.lifecycle.phase === "challenge") return "Answer challenges";
-    if (["primary-review", "backup-review", "recovery-review"].includes(task.lifecycle.phase)) return "Respond in review";
-    if (task.lifecycle.phase === "resolution-overdue") return "Refund available";
-    if (task.lifecycle.phase === "resolved") return "See the payment";
-    return null;
-  };
 
   for (const task of input.sponsored) {
     byId.set(task.id, {
@@ -79,7 +78,6 @@ export function mergeUnifiedWorkspaceTasks(input: {
       rewardDisplay: task.lifecycle.reward?.display ?? "—",
       nextDeadline: task.lifecycle.nextDeadline,
       submissionsCount: task.submissions,
-      actionNeeded: sponsorActionFor(task),
       href:
         task.state === "draft" ||
         task.lifecycle.phase === "awaiting-funding" ||
@@ -93,24 +91,10 @@ export function mergeUnifiedWorkspaceTasks(input: {
 
   for (const entry of input.participation) {
     const existing = byId.get(entry.taskId);
-    const participantAction =
-      entry.state === "active" && !entry.submissionId
-        ? "Submit artifacts"
-        : entry.changesRequested && entry.lifecycle.phase === "open"
-          ? "Make the requested changes"
-        : entry.verification === "unresolved"
-          ? "Retry or inspect error"
-          : entry.lifecycle.phase === "challenge"
-            ? "Review provisional outcome"
-            : entry.lifecycle.phase === "resolved" && entry.outcome === "won"
-              ? "Execute payout"
-              : null;
-
     if (existing) {
       if (!existing.roles.includes("participant")) existing.roles.push("participant");
       existing.outcome = entry.outcome;
       existing.verificationStatus = entry.verification;
-      if (!existing.actionNeeded && participantAction) existing.actionNeeded = participantAction;
     } else {
       byId.set(entry.taskId, {
         taskId: entry.taskId,
@@ -122,7 +106,6 @@ export function mergeUnifiedWorkspaceTasks(input: {
         rewardDisplay: entry.lifecycle.reward?.display ?? "—",
         nextDeadline: entry.lifecycle.nextDeadline,
         submissionsCount: null,
-        actionNeeded: participantAction,
         href:
           entry.state === "active" && !entry.submissionId
             ? `/explore?task=${encodeURIComponent(entry.taskId)}`
@@ -138,25 +121,16 @@ export function mergeUnifiedWorkspaceTasks(input: {
     if (byId.has(item.taskId) || item.state === "accepted" || (item.lifecycle.phase !== "open" && item.state === "open")) continue;
     byId.set(item.taskId, {
       taskId: item.taskId, title: item.title, roles: ["participant"], phase: item.lifecycle.phase, phaseLabel: item.state === "open" ? "Proposal sent" : "Proposal declined", terminal: item.state === "declined" || item.lifecycle.terminal,
-      rewardDisplay: item.lifecycle.reward?.display ?? "—", nextDeadline: item.lifecycle.nextDeadline, submissionsCount: null, actionNeeded: null, href: `/explore?task=${encodeURIComponent(item.taskId)}`,
+      rewardDisplay: item.lifecycle.reward?.display ?? "—", nextDeadline: item.lifecycle.nextDeadline, submissionsCount: null, href: `/explore?task=${encodeURIComponent(item.taskId)}`,
     });
   }
 
   for (const appt of input.appointments) {
     const existing = byId.get(appt.id);
-    const reviewerAction = !appt.accepted
-      ? "Review & accept appointment"
-      : ["primary-review", "backup-review", "recovery-review"].includes(appt.lifecycle.phase)
-        ? "Decide what is open"
-        : appt.lifecycle.phase === "resolved"
-          ? "Check and sign the outcome"
-          : null;
-
     if (existing) {
       if (!existing.roles.includes("reviewer")) existing.roles.push("reviewer");
       existing.appointmentAccepted = appt.accepted;
       existing.reviewerRole = appt.role;
-      if (reviewerAction) existing.actionNeeded = reviewerAction;
     } else {
       byId.set(appt.id, {
         taskId: appt.id,
@@ -168,7 +142,6 @@ export function mergeUnifiedWorkspaceTasks(input: {
         rewardDisplay: appt.lifecycle.reward?.display ?? "—",
         nextDeadline: appt.lifecycle.nextDeadline,
         submissionsCount: null,
-        actionNeeded: reviewerAction,
         href: !appt.accepted
           ? `/workspace?view=profile&appointment=${encodeURIComponent(appt.id)}`
           : `/workspace?view=task&task=${encodeURIComponent(appt.id)}`,
@@ -178,15 +151,8 @@ export function mergeUnifiedWorkspaceTasks(input: {
     }
   }
 
-  const urgency = (item: UnifiedWorkspaceTask): number => {
-    if (item.terminal) return 3;
-    if (item.actionNeeded) return 0;
-    return 1;
-  };
-
   return Array.from(byId.values()).sort((a, b) => {
-    const rank = urgency(a) - urgency(b);
-    if (rank !== 0) return rank;
+    if (a.terminal !== b.terminal) return a.terminal ? 1 : -1;
     if (a.nextDeadline && b.nextDeadline) return Date.parse(a.nextDeadline) - Date.parse(b.nextDeadline);
     if (a.nextDeadline) return -1;
     if (b.nextDeadline) return 1;

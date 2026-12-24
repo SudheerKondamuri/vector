@@ -16,7 +16,7 @@ import { appointedReviewer } from "./submissions.ts";
 import { authorityOf, chainTimes, DAY, settlementEnd, stageAt, stageBoundaries, stageEnd, type ChainDeadlines, type Decision } from "./lifecycle.ts";
 import { confirmationDepth, laneOf, SETTLEMENT_POLICY, standingTerms } from "./policies.ts";
 import { contractGeneration, fallbackTransaction } from "./contracts.ts";
-import { rewardDisplay } from "./status.ts";
+import { rewardDisplay, type LifecycleRow } from "./status.ts";
 
 const zero = `0x${"0".repeat(64)}` as Hex;
 const unavailable = () => new PilotError(409, "A final resolution and fresh chain confirmation are required.");
@@ -176,26 +176,9 @@ async function settlementView(client: PoolClient, task: MarketTask, observation:
   const status = !observation?.status ? "awaiting-confirmation" : observation.status === 1 ? "confirmed"
     : !terminal ? "awaiting-reconciliation" : terminal.event !== label ? "unrecognized-chain-record"
       : terminal.event === "unresolved" ? "timeout-refunded" : matched ? terminal.event : "unrecognized-chain-record";
-  const open = observation?.status === 1;
-  const { rows: authorizations } = await client.query<{ stage: "primary" | "backup"; reviewerId: string; signer: string; resolutionDigest: string; signature: Hex; validUntil: string; createdAt: Date }>(
-    `SELECT stage, reviewer_id AS "reviewerId", signer, resolution_digest AS "resolutionDigest", signature, valid_until::text AS "validUntil", created_at AS "createdAt"
-     FROM vector_competitive_settlement_authorizations WHERE task_id = $1 ORDER BY created_at`, [task.id]);
   const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
-  // An authorization is executable while its signer holds authority on-chain (it may become executable again in a later turn).
-  const live = open && resolution ? authorizations.find(item => item.resolutionDigest === resolution.digest && observation && mayAuthorize(task, item.stage, observation.headTimestamp, observation)) : undefined;
-  const fallbackAt = refundOpensAt(task, observation);
-  const fallbackOpen = open && observation!.headTimestamp >= fallbackAt;
-  const standing = await standingView(client, task, resolution, observation);
+  const { authorizations, live, fallbackAt, fallbackOpen, standing, next } = await chainState(client, task, resolution, observation);
   const progress = progressOf({ task, status, decision: resolution?.document.decision ?? null, observation, standing, authorizedUntil: live ? iso(BigInt(live.validUntil)) : null, refundable: fallbackOpen });
-  // The one transaction that brings the money to its end from here, for whoever wants to send it. In this order: stop a wrong
-  // announcement, pay or refund now, announce, and only then the refund that ignores the outcome.
-  const calls = standing?.transactions;
-  const next = calls?.withdrawAttestor ? { action: "withdraw-attestor" as const, transaction: calls.withdrawAttestor }
-    : live ? { action: "settle" as const, transaction: executionCall(task.profile, resolutionTypedData(task.profile, resolution!.document, resolution!.digest), live.signature) }
-    : calls?.release ? { action: "release" as const, transaction: calls.release }
-    : calls?.execute ? { action: "execute" as const, transaction: calls.execute }
-    : calls?.announce ? { action: "announce" as const, transaction: calls.announce }
-    : fallbackOpen ? { action: "timeout-refund" as const, transaction: fallbackCall(task) } : null;
   return { status, reward: rewardDisplay(task.draft.rewardAtomic!), progress, next, events, history: history.map(item => ({ ...item, event: shown(item.event) })), resolutionHash: resolution?.digest ?? null, confirmations: confirmationDepth(task.profile), chainId: task.profile.chainId,
     policy: task.policies?.settlement.id ?? SETTLEMENT_POLICY, lane: laneOf(task.policies),
     authorization: live ? { stage: live.stage, reviewerId: live.reviewerId, signer: live.signer, validUntil: iso(BigInt(live.validUntil)),
@@ -259,6 +242,55 @@ function progressOf({ task, status, decision, observation, standing, authorizedU
 }
 
 type Transaction = { to: string; data: Hex };
+type Authorization = { stage: "primary" | "backup"; reviewerId: string; signer: string; resolutionDigest: string; signature: Hex; validUntil: string; createdAt: Date };
+
+/**
+ * What can be sent on chain now, by anybody, and what that depends on. The settlement page passes the chain's present state, the
+ * inbox the state recorded last (`recordedObservation`).
+ */
+export async function chainState(client: PoolClient, task: MarketTask, resolution: Awaited<ReturnType<typeof readResolution>>, observation: Observation | null) {
+  const { rows: authorizations } = await client.query<Authorization>(
+    `SELECT stage, reviewer_id AS "reviewerId", signer, resolution_digest AS "resolutionDigest", signature, valid_until::text AS "validUntil", created_at AS "createdAt"
+     FROM vector_competitive_settlement_authorizations WHERE task_id = $1 ORDER BY created_at`, [task.id]);
+  const open = observation?.status === 1;
+  // An authorization is executable while its signer holds authority on-chain (it may become executable again in a later turn).
+  const live = open && resolution ? authorizations.find(item => item.resolutionDigest === resolution.digest && mayAuthorize(task, item.stage, observation.headTimestamp, observation)) : undefined;
+  const fallbackAt = refundOpensAt(task, observation);
+  const fallbackOpen = open && observation.headTimestamp >= fallbackAt;
+  const standing = await standingView(client, task, resolution, observation);
+  // The one transaction that brings the money to its end from here, for whoever wants to send it. In this order: stop a wrong
+  // announcement, pay or refund now, announce, and only then the refund that ignores the outcome.
+  const calls = standing?.transactions;
+  const next = calls?.withdrawAttestor ? { action: "withdraw-attestor" as const, transaction: calls.withdrawAttestor }
+    : live ? { action: "settle" as const, transaction: executionCall(task.profile, resolutionTypedData(task.profile, resolution!.document, resolution!.digest), live.signature) }
+    : calls?.release ? { action: "release" as const, transaction: calls.release }
+    : calls?.execute ? { action: "execute" as const, transaction: calls.execute }
+    : calls?.announce ? { action: "announce" as const, transaction: calls.announce }
+    : fallbackOpen ? { action: "timeout-refund" as const, transaction: fallbackCall(task) } : null;
+  return { decision: resolution?.document.decision ?? null, authorizations, live, fallbackAt, fallbackOpen, settlementEnds: settlementEnd(task.draft, observation ?? undefined), standing, next };
+}
+export type ChainState = Awaited<ReturnType<typeof chainState>>;
+
+/**
+ * A task's escrow as the worker recorded it last, for lists that must not ask the chain. The time is the last recorded time of the
+ * chain, projected to now.
+ */
+export async function recordedObservation(client: PoolClient, task: MarketTask, row: Pick<LifecycleRow, "escrowStatus" | "observedChainNow" | "serverNow">): Promise<Observation | null> {
+  if (!row.escrowStatus) return null;
+  const now = BigInt(row.observedChainNow ?? row.serverNow);
+  const { rows: events } = await client.query<{ event: "proposed" | "attestor-retired"; content: Record<string, string | number> }>(`SELECT event, content
+    FROM vector_competitive_settlement_receipts WHERE task_id = $1 AND event IN ('proposed', 'attestor-retired') ORDER BY block_number, event_index`, [task.id]);
+  const withdrawn = events.findIndex(item => item.event === "attestor-retired");
+  // The attestor's withdrawal cancels what was announced before it, and leaves the others 48 hours from then.
+  const announced = events.slice(withdrawn + 1).findLast(item => item.event === "proposed")?.content;
+  const cancelled = events.slice(0, Math.max(withdrawn, 0)).length > 0;
+  const decision = (["pay", "refund", "unresolved-refund"] as const).find(item => OUTCOME_CODES[item] === announced?.outcome);
+  return { status: row.escrowStatus, recorded: true, block: BigInt(0), hash: zero, timestamp: now, headTimestamp: now, attestorRetired: withdrawn >= 0,
+    readyAt: announced ? BigInt(announced.readyAt) : null,
+    proposal: announced && decision ? hashTypedData(outcomeTypedData(task.profile, { escrowKey: task.escrowKey, decision, recipient: announced.recipient, artifactHash: announced.artifactHash } as ResolutionDocument,
+      String(announced.resolutionHash), "Proposal")) : null,
+    extendedTo: cancelled ? BigInt(events[withdrawn].content.at) + DAY * BigInt(2) : null };
+}
 /**
  * Where a standing outcome (@4) is on its way to being executed, and the transactions that anybody can send now. `matches` is
  * false when what was announced on chain is not the recorded outcome: then nobody should execute it. Null for earlier agreements.

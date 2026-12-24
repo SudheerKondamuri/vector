@@ -36,6 +36,7 @@ export async function sweepDeadlines(database = process.env.DATABASE_URL, atSeco
       ORDER BY t.id LIMIT 500`, [atSeconds ?? null]);
     for (const row of rows) emitted += await sweepTask(client, row);
     emitted += await sweepAnnounced(client, atSeconds);
+    emitted += await sweepReservations(client, atSeconds);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -52,6 +53,19 @@ async function sweepAnnounced(client: PoolClient, atSeconds?: number) {
       FROM vector_competitive_tasks t WHERE (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1) announced
     WHERE "readyAt"::bigint <= coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint) LIMIT 500`, [atSeconds ?? null]);
   for (const row of rows) await notify(client, { taskId: row.id, kind: "outcome-executable", subject: row.readyAt, recipients: row.recipients });
+  return rows.length;
+}
+
+/** Warns a participant once in the last quarter of a held place, at most a day before it ends. Extending it starts this anew. */
+async function sweepReservations(client: PoolClient, atSeconds?: number) {
+  const { rows } = await client.query<{ taskId: string; operatorId: string; expiresAt: Date }>(`SELECT r.task_id AS "taskId", r.operator_id AS "operatorId", r.expires_at AS "expiresAt"
+      FROM vector_competitive_reservations r CROSS JOIN (SELECT coalesce(to_timestamp($1::bigint), clock_timestamp()) AS now) clock
+    WHERE r.state = 'active' AND r.expires_at > clock.now AND r.expires_at - clock.now <= least(interval '1 day', (r.expires_at - r.created_at) / 4)
+      AND NOT EXISTS (SELECT FROM vector_competitive_notifications n WHERE n.recipient_id = r.operator_id AND n.task_id = r.task_id AND n.kind = 'reservation-ending'
+        AND (n.detail->>'expiresAt')::timestamptz = date_trunc('milliseconds', r.expires_at)) ORDER BY r.expires_at LIMIT 500`, [atSeconds ?? null]);
+  for (const { taskId, operatorId, expiresAt } of rows) {
+    await notify(client, { taskId, kind: "reservation-ending", subject: expiresAt.toISOString(), recipients: [operatorId], detail: { expiresAt: expiresAt.toISOString() } });
+  }
   return rows.length;
 }
 

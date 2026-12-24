@@ -4,6 +4,7 @@ import {
   classifyCriterionOutcome,
   DEFAULT_DISCOVERY_FILTERS,
   discoveryQueryFor,
+  inboxHref,
   mergeUnifiedWorkspaceTasks,
   splitCriteriaByVerificationType,
   truncateHash,
@@ -90,7 +91,7 @@ describe("mergeUnifiedWorkspaceTasks", () => {
     assert.ok(shared);
     assert.deepEqual(shared.roles, ["sponsor", "participant"]);
     const reviewOnly = merged.find(item => item.taskId === "t-review-only");
-    assert.equal(reviewOnly?.actionNeeded, "Review & accept appointment");
+    assert.deepEqual([reviewOnly?.roles, reviewOnly?.href], [["reviewer"], "/workspace?view=profile&appointment=t-review-only"]);
   });
 });
 
@@ -109,20 +110,20 @@ describe("classifyCriterionOutcome & splitCriteriaByVerificationType", () => {
     assert.equal(failed.category, "fail");
   });
 
-  it("tells a participant to make the changes that the sponsor asked for, while that is possible", () => {
-    const entry = { id: "r", taskId: "t", title: "T", payoutAddress: "0x1", createdAt: "", expiresAt: "", state: "consumed", submissionId: "s", revision: 1, changesRequested: true, verification: "complete", escalated: false, outcome: null } as const;
-    const action = (phase: string) => mergeUnifiedWorkspaceTasks({ sponsored: [], appointments: [], participation: [{ ...entry, lifecycle: { phase, label: "", terminal: false, nextDeadline: null, resolution: null } } as unknown as ParticipationEntry] })[0].actionNeeded;
-    assert.equal(action("open"), "Make the requested changes");
-    assert.equal(action("sponsor-review"), null);
+  it("links every waiting item to where it can be done", () => {
+    const href = (action: string) => inboxHref({ taskId: "t 1", action });
+    assert.deepEqual(["commit", "fund", "submit", "accept-appointment"].map(href), ["/workspace?view=compose&task=t%201", "/workspace?view=compose&task=t%201", "/explore?task=t%201", "/workspace?view=profile&appointment=t%201"]);
+    const tab = (action: string) => href(action).replace("/workspace?view=task&task=t%201&tab=", "");
+    assert.deepEqual(["choose-participant", "judge", "resubmit", "retry-check"].map(tab), ["proposals", "evidence", "evidence", "evidence"]);
+    assert.deepEqual(["choose-winner", "answer-challenges", "challenge", "rule", "finalize"].map(tab), Array(5).fill("review"));
+    assert.deepEqual(["pay-now", "sign-payment", "sign-settlement", "send-transaction"].map(tab), Array(4).fill("settlement"));
   });
 
-  it("lists proposals until the sponsor's answer, and tells the sponsor to answer them", () => {
+  it("lists proposals until the sponsor's answer", () => {
     const lifecycle = (phase: string) => ({ phase, label: "", terminal: false, nextDeadline: null, resolution: null }) as unknown as ParticipationEntry["lifecycle"];
     const sent = (taskId: string, state: SentProposal["state"], phase = "open"): SentProposal => ({ taskId, title: taskId, state, reply: null, createdAt: "", lifecycle: lifecycle(phase) });
     const mine = mergeUnifiedWorkspaceTasks({ sponsored: [], appointments: [], participation: [], proposals: [sent("waiting", "open"), sent("no", "declined"), sent("yes", "accepted"), sent("closed", "open", "sponsor-review")] });
     assert.deepEqual(mine.map(item => [item.taskId, item.phaseLabel, item.terminal]), [["waiting", "Proposal sent", false], ["no", "Proposal declined", true]]);
-    const sponsored = (proposals: number) => mergeUnifiedWorkspaceTasks({ participation: [], appointments: [], sponsored: [{ id: "t", state: "committed", title: "T", createdAt: "", submissions: 0, proposals, lifecycle: { ...lifecycle("open"), reward: null }, actions: {} as SponsoredTaskSummary["actions"] }] })[0].actionNeeded;
-    assert.deepEqual([0, 1, 3].map(sponsored), [null, "Answer a proposal", "Choose from 3 proposals"]);
   });
 
   it("splits automated criteria from human review criteria", () => {

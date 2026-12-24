@@ -35,7 +35,7 @@ Before any body is read and before any chain call is made, each request is charg
 
 `VECTOR_PUBLIC_BROWSING=enabled` lets anybody read three routes without a session or credential: `GET /discovery`, `GET /discovery/{id}` and `GET /capabilities` (`lib/competitive/browse.ts`). It is off by default, and any value other than `enabled` or `disabled` stops the process at startup.
 
-- The answer is what a signed-in account sees before taking part. `eligibility.reason` and the actions' `reason` are `sign-in`, `reservation` is `null`, and each listed task has `role: null`. Files, manifests, submissions and accounts still need an account.
+- The answer is what a signed-in account sees before taking part, except that `materials` have no digests and no source, and `continues` is `null`. `eligibility.reason` and the actions' `reason` are `sign-in`, `reservation` is `null`, and each listed task has `role: null`. Files, manifests, submissions and accounts still need an account.
 - These reads use only what the worker last recorded about the chain and never cause a chain request. A task without a recorded deposit, or past its deadline, is not shown.
 - Requests are charged to the `discovery` limit per client address, if `VECTOR_TRUSTED_PROXY_HOPS` names a trusted proxy. All visitors together share 20 times that limit, separate from every account's budget.
 - An ended browser session reads like a visitor. An invalid, expired or revoked bearer credential is refused with `401`.
@@ -255,10 +255,30 @@ A retry is allowed only when the job is `unresolved`, a further round is permitt
 | Method and path | Scope | Class | Notes |
 |---|---|---|---|
 | `GET /capabilities` | `tasks:read` | read | `{ adapters: [{ id, name, version, title, description, capabilities, limits, configHelp, available, unavailableReason? }], environments: [name] }`. `environments` are the names repository checks can use here. Execution methods such as `node-test@1` show `available: false` unless the deployment has a valid sandbox profile. Requires a valid human session or a credential with `tasks:read`; unknown, expired or revoked tokens are refused. |
+| `GET /inbox` | `tasks:read` | read | `{ items, incomplete }`: everything that waits for the caller now. See below. |
 | `GET /notifications` | `submissions:read` | read | `{ notifications: [{ id, taskId, taskTitle, kind, message, detail, createdAt, readAt }] }`, newest first, at most 100. Add `?unread=true` to list only unread ones. |
 | `POST /notifications/read` | `submissions:read` | write | Body `{ ids: ["12", …] }`: 1 to 100 decimal ID strings. Response: `{ marked: n }`. Only the caller's own unread notifications change. |
 
 Notification kinds are listed in `lib/competitive/notifications.ts` (`NOTIFICATION_KINDS`). They include `settlement-authorized` (a reviewer signed, and any party can execute), `verification-corrected` and `resolution-overdue` (both reviewer windows ended, and the timeout refund is available). Notifications are advisory. They never authorize anything.
+
+#### The inbox
+
+Each item says what to do, on which task, and until when:
+
+```json
+{ "taskId": "…", "title": "Fix tax rounding on invoices", "role": "participant", "action": "submit", "label": "Submit your work",
+  "text": "Your place is held until then. You can extend it if you need longer.", "due": "2026-12-24T18:00:00.000Z", "expected": true,
+  "reward": { "atomic": "12500000", "display": "12.50 USDC", "symbol": "USDC", "decimals": 6 } }
+```
+
+- `action` is stable: `commit`, `fund`, `abandon`, `choose-participant`, `judge`, `choose-winner`, `answer-challenges`, `pay-now`, `sign-payment` (sponsor); `submit`, `resubmit`,
+  `retry-check`, `challenge` (participant); `accept-appointment`, `judge`, `rule`, `choose-winner`, `finalize`, `sign-settlement` (reviewer); `send-transaction` (whoever loses if nobody sends it).
+  `label` and `text` are for reading and can change.
+- `due` is when it stops being possible, or `null`. `submissionId` is there when the item is about one submission.
+- `expected` is `false` for something the caller may do but that nobody waits for, such as contesting a result. Expected items come first, and those that end soonest before the others.
+- A credential gets only what its account does as a participant, because everything else needs a human session.
+- The list follows from what the worker last recorded about the chain and never causes a chain request. It is advice: every action checks permissions and the chain's time again.
+- Only the 100 newest running tasks are looked at. `incomplete` is `true` when there are more.
 
 ### Settlement
 

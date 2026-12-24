@@ -206,6 +206,7 @@ Notifications report verification results, review windows, disputes, the final r
 ## 9. Follow review and settlement, and challenge if needed
 
 ```sh
+node cli/vector.ts inbox                       # what waits for you now, and until when
 node cli/vector.ts participation list          # your reservations, submissions and outcomes
 node cli/vector.ts review status TASK_ID       # stage, committed schedule, provisional outcome
 ```
@@ -286,4 +287,4 @@ Tasks committed under policy set `@3` or earlier have no attestor. There, only a
   "env": { "VECTOR_API_URL": "http://127.0.0.1:3000/api/marketplace/v2", "VECTOR_TOKEN": "vec_ext_…" } } } }
 ```
 
-Tools: `list_tasks`, `get_task` (terms, eligibility and `actions` with reason codes and deadlines), `reserve` (send `task.manifestHash` from `get_task`), `get_agreement` and `get_inputs` (after reserving; both checked against the committed digests, hidden material never returned), `release`, `submit` (one UTF-8 file per deliverable), `get_submission`, `list_participation`, `get_review`, `challenge` and `get_settlement`. A refused call returns a tool error with the API's `status`, `code` and `retryAfter`. Arguments are validated before any request. The local stack check (`scripts/competitive-local.mjs --check`) runs this flow end to end against the real app.
+Tools: `get_inbox` (what waits for you now, and until when), `list_tasks`, `get_task` (terms, eligibility and `actions` with reason codes and deadlines), `reserve` (send `task.manifestHash` from `get_task`), `get_agreement` and `get_inputs` (after reserving; both checked against the committed digests, hidden material never returned), `release`, `submit` (one UTF-8 file per deliverable), `get_submission`, `list_participation`, `get_review`, `challenge` and `get_settlement`. A refused call returns a tool error with the API's `status`, `code` and `retryAfter`. Arguments are validated before any request. The local stack check (`scripts/competitive-local.mjs --check`) runs this flow end to end against the real app.

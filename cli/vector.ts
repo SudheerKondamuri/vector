@@ -108,6 +108,8 @@ vector review correct TASK_ID --submission ID --disposition re-execute|unrecover
                                                demonstrably incorrect automated evidence and re-run verification, or
                                                declare it unrecoverable. BASIS: replay-mismatch, environment-defect,
                                                adapter-defect, infrastructure-defect. Never sets a result.
+vector inbox                                    Competitive: what waits for you now, until when, and what happens
+                                               without it. Start here when you come back to work.
 vector participation list                       Competitive: your reservations, submissions and outcomes
 vector transaction plan TASK_ID --request ACTION.json
 vector transaction record TASK_ID --request BROADCAST.json
@@ -437,14 +439,14 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
       "submission commit": [], "proposal create": ["--request"], "review attest": ["--request"], "review adjudicate": ["--request"],
       "review correct": ["--submission", "--disposition", "--basis", "--reason"], "settlement fallback": [],
-      "settlement status": [], "settlement next": [], "settlement reconcile": [], "notification list": ["--unread"], "notification read": [], "capability list": [],
+      "settlement status": [], "settlement next": [], "settlement reconcile": [], "notification list": ["--unread"], "notification read": [], "capability list": [], inbox: [],
     };
-    const command = `${family} ${action}`;
+    const command = action === undefined ? family : `${family} ${action}`;
     if (!Object.hasOwn(commands, command)) throw new CliError("invalid_command", "Unknown command. Use --help for supported commands");
     const allowed = new Set(["--api", "--json", ...commands[command]]);
     for (const flag of flags.keys()) if (!allowed.has(flag)) throw new CliError("invalid_arguments", `Unsupported option ${flag}`);
     const withoutId = ["work propose", "work start", "work status", "work extend", "work check", "work submit", "work apply", "material add", "submission check", "participation list", "auth login", "auth logout", "auth status", "account login", "account register", "account inspect", "account logout", "account logout-all", "account verify-email", "account resend-verification", "account forgot-password", "account reset-password", "token list", "token create", "invitation create", "profile inspect", "profile challenge", "profile save", "directory list", "task create", "task post", "task list", "notification list", "capability list"];
-    if (command === "notification read" ? positional.length < 3 || positional.length > 102 : withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
+    if (command === "notification read" ? positional.length < 3 || positional.length > 102 : command === "inbox" ? positional.length !== 1 : withoutId.includes(command) ? positional.length !== 2 : command === "evidence compare" ? positional.length !== 4 : positional.length !== 3) throw new CliError("invalid_arguments", "Incorrect command arguments; use --help");
     const usageLine = HELP.split("\n").find(line => line.startsWith(`vector ${command} `))?.trim();
     const required = (flag: string): string => { const value = flags.get(flag); if (!value) throw new CliError("invalid_arguments", `${flag} is required${usageLine ? `. Usage: ${usageLine}` : ""}`); return value; };
     if (command === "evidence replay-competitive") {
@@ -820,9 +822,9 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       if (typeof submission?.taskId !== "string") throw new CliError("not_found", "Submission not found", 4);
       emit(await request(`/reviews/${encodeURIComponent(submission.taskId)}/challenge`, "POST", { submissionId: id, reason,
         ...(criterion ? { criterion } : {}), ...(targetSubmission ? { target: { submissionId: targetSubmission, criterion: targetCriterion } } : {}) }));
-    } else if (command === "review status" || command === "participation list") {
+    } else if (command === "review status" || command === "participation list" || command === "inbox") {
       if (!competitive) throw new CliError("invalid_arguments", `${command} requires the /api/marketplace/v2 API URL`);
-      emit(await request(command === "review status" ? `/reviews/${encodeURIComponent(id ?? "")}` : "/participation"));
+      emit(await request(command === "review status" ? `/reviews/${encodeURIComponent(id ?? "")}` : command === "inbox" ? "/inbox" : "/participation"));
     } else if (command === "challenge open") emit(await request(`${submissionPath}/challenges`, "POST", { reason: required("--reason"), criterionId: flags.get("--criterion-id") ?? "checks" }));
     else if (command === "transaction plan" || command === "transaction record") {
       const payload = await requestFile(required("--request"));

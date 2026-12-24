@@ -155,5 +155,13 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - A visitor never causes a chain request: only what the worker recorded is shown. Requests are limited per address, and for all visitors together.
 - Creating an account still needs an invitation. Opening that is a separate decision.
 
+## DR-15 One list of what waits for an account
+- Problem: whoever had to act next, and until when, had to be worked out from three lists and a page for each task. The Workspace guessed it from the stage, and was sometimes wrong.
+- Decision: the server computes one list for all roles, with the same functions that decide what the task page and the actions allow. Browser, CLI and MCP show the same list.
+- It is computed when asked for. Nothing is stored, so it cannot be out of step with the records, and a deadline that passes needs no job.
+- It says who loses when nothing happens, because on this platform silence has consequences. Something that is possible but that nobody waits for is kept apart.
+- It never asks the chain, so it is as recent as the worker's last look (15 seconds by default).
+- Notifications stay as the record of what happened. Email and webhooks are not part of this: they need a mail provider or outgoing requests to addresses that users choose.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

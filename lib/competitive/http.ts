@@ -17,6 +17,7 @@ import { announcementPlan, fallbackPlan, releasePlan, settlementPlan, reconcileS
 import { admit, withAdmission, type RateClass } from "./admission.ts";
 import { retryVerification } from "./verification.ts";
 import { listNotifications, markNotificationsRead } from "./notifications.ts";
+import { inbox } from "./inbox.ts";
 import { browseCapabilities, browseTask, browseTasks, capabilities } from "./browse.ts";
 import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
 import { PART_BYTES } from "../storage/store.ts";
@@ -34,7 +35,8 @@ const headers = {
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const json = (value: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(value, { status, headers: { ...headers, ...extra } });
 
-async function bytes(request: Request, limit: number) {
+/** The request's body, refused as soon as it is larger than `limit`. */
+export async function boundedBody(request: Request, limit: number) {
   const length = request.headers.get("content-length");
   if (length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) throw new PilotError(413, "Request exceeds the byte limit.");
   const reader = request.body?.getReader();
@@ -58,7 +60,7 @@ async function bytes(request: Request, limit: number) {
 
 async function jsonBody(request: Request, limit = 256 * 1024) {
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") throw new PilotError(415, "Send application/json.");
-  const data = await bytes(request, limit);
+  const data = await boundedBody(request, limit);
   try { return object(parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(data))); }
   catch { throw new PilotError(400, "Provide a valid, unambiguous UTF-8 JSON object."); }
 }
@@ -174,6 +176,7 @@ async function route(request: Request, token: string, external: boolean, path: s
     }
     // Authenticated like every other route: an unknown or revoked token is refused.
     if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => capabilities(), "tasks:read"));
+    if (resource === "inbox" && !id && method === "GET") return json(await inbox(token, !external));
     if (resource === "notifications" && !action) {
       if (!id && method === "GET") return json(await listNotifications(token, new URL(request.url).searchParams.get("unread") === "true"));
       if (id === "read" && method === "POST") return json(await markNotificationsRead(token, await jsonBody(request)));
@@ -209,7 +212,7 @@ async function route(request: Request, token: string, external: boolean, path: s
           if (request.headers.get("content-type") !== "application/octet-stream") throw new PilotError(415, "Send the part as application/octet-stream.");
           const offset = request.headers.get("upload-offset") ?? "";
           if (!/^\d{1,15}$/.test(offset)) throw new PilotError(400, "Send the part's position in Upload-Offset.");
-          return json(await appendPart(id, token, Number(offset), () => bytes(request, PART_BYTES)));
+          return json(await appendPart(id, token, Number(offset), () => boundedBody(request, PART_BYTES)));
         }
         if (action === "complete" && method === "POST") {
           onlyKeys(await jsonBody(request), []);
@@ -331,7 +334,7 @@ async function route(request: Request, token: string, external: boolean, path: s
         if (request.headers.get("content-type") !== "application/octet-stream") throw new PilotError(415, "Send attachment bytes as application/octet-stream.");
         const metadata = inputMetadata(request.headers.get("x-vector-input-name"), request.headers.get("x-vector-input-format"), request.headers.get("x-vector-input-visibility"));
         await getTask(id, token);
-        const content = await bytes(request, MAX_INPUT_BYTES);
+        const content = await boundedBody(request, MAX_INPUT_BYTES);
         validateInputContent(content, metadata.format);
         return json({ task: await addInput(id, match, metadata, content, token) }, 201);
       }

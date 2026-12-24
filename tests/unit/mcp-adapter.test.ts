@@ -61,6 +61,7 @@ describe("MCP adapter", () => {
       expect(await adapter.callTool(tool, { taskId, ...args })).toMatchObject({ structuredContent: { path: `/discovery/${taskId}/${path}`, method } });
     }
     expect(JSON.parse(String(calls[3].init.body))).toEqual({ manifestHash: "a".repeat(64), message });
+    expect(await adapter.callTool("get_inbox", {})).toMatchObject({ structuredContent: { path: "/inbox" } });
     expect(await adapter.callTool("list_tasks", { participation: "claim" })).toMatchObject({ structuredContent: { path: "/discovery?participation=claim" } });
   });
 

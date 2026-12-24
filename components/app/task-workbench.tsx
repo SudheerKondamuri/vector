@@ -29,7 +29,8 @@ import {
   StatusIndicator,
 } from "./status-primitives";
 
-type WorkbenchTab = "proposals" | "evidence" | "review" | "settlement";
+const TABS = ["proposals", "evidence", "review", "settlement"] as const;
+type WorkbenchTab = (typeof TABS)[number];
 
 const STAGE_LABELS: Record<ReviewView["stage"], string> = {
   submission: "Open for submissions",
@@ -54,12 +55,14 @@ function stageDisplay(review: ReviewView, settlement: SettlementView) {
   return STAGE_LABELS[review.stage] ?? review.stage;
 }
 
-export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () => void }) {
+/** `open`: the tab that a link asks for. Without one, the page opens where something can be done. */
+export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?: string | null; onBack: () => void }) {
   const router = useRouter();
   const { notify, reportChainId } = useVectorApp();
 
-  const [tab, setTab] = useState<WorkbenchTab>("evidence");
-  const tabChosen = useRef(false);
+  const asked = TABS.find(item => item === open);
+  const [tab, setTab] = useState<WorkbenchTab>(asked ?? "evidence");
+  const tabChosen = useRef(Boolean(asked));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
   const [review, setReview] = useState<ReviewView | null>(null);
@@ -651,15 +654,17 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 <div className="va-hint">
                   {review.current?.winner
                     ? <>By the rules of the agreement the winner is {name(review.current.winner)}.</>
-                    : review.current?.status === "pending"
+                    : review.choosing
+                      ? "Choose the submission that meets the sponsor's rules best. The sponsor made no choice that stands."
+                      : review.current?.status === "pending"
                       ? "A check that decides the outcome could not be completed, so the reward goes back to the sponsor."
                       : "No submission meets every requirement, so the reward goes back to the sponsor."}
                 </div>
                 {review.lane === "objective" && <div className="va-hint">It follows from the automatic checks. After this, either reviewer can sign it.</div>}
-                {review.selection.method === "sponsor-choice" && (!review.nomination || review.nomination.superseded) && (
+                {review.choosing && (
                   <>
-                    <label className="va-label" htmlFor="finalize-selection">Winner. The sponsor made no choice that stands.</label>
-                    <select id="finalize-selection" className="va-select" value={finalizeSelection} onChange={e => setFinalizeSelection(e.target.value)}>
+                    <label className="va-label" htmlFor="finalize-selection">Winner</label>
+                    <select id="finalize-selection" className="va-select" required value={finalizeSelection} onChange={e => setFinalizeSelection(e.target.value)}>
                       <option value="">Choose…</option>
                       {review.candidates.filter(c => c.eligibility === "eligible").map(c => (
                         <option key={c.id} value={c.id}>{name(c.id)}</option>
