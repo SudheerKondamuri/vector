@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { gzipSync } from "node:zlib";
 import { Readable } from "node:stream";
 import { ADAPTERS } from "../../lib/verification/adapters";
-import { dockerLauncher, type Launcher, type RunPlan, type RunReport } from "../../lib/verification/launcher";
+import { launcherOver, type Launcher, type RunPlan, type RunReport } from "../../lib/verification/launcher";
 import { checkEnvironments, sandboxProfile } from "../../lib/verification/profile";
+import { sandboxSource } from "../../lib/sandbox/select";
 import { createdPaths, evaluateCheck, protectedChanges, type CheckMaterials, type CheckSubject } from "../../lib/verification/repository";
 import { sha256 } from "../../lib/platform/canonical";
 import { treeDigest } from "../../lib/work/snapshot";
@@ -144,9 +145,11 @@ describe("results of checks", () => {
 
 const sandbox = process.env.VECTOR_SANDBOX_TEST_IMAGE;
 describe.skipIf(!sandbox)("checks in the real sandbox", () => {
+  /** Virtual machines when the sandbox service is running (tests/support/sandbox-service.sh), containers otherwise. */
+  const launcher = launcherOver(sandboxSource({ VECTOR_SANDBOX_SOCKET: process.env.VECTOR_SANDBOX_TEST_SOCKET }).open);
   const environments: Record<string, string> = { node: sandbox ?? "", ...checkEnvironments(process.env.VECTOR_CHECK_TEST_ENVIRONMENTS) };
   const evaluate = (files: Record<string, string>, config: object, inputs: Record<string, string> = {}, method = "repository-tests@1", extra: Partial<CheckMaterials> = {}) =>
-    evaluateCheck(criterion(method, { environment: "node", timeoutSeconds: 120, ...config }), subject(files), { ...materials(inputs, environments), ...extra }, dockerLauncher);
+    evaluateCheck(criterion(method, { environment: "node", timeoutSeconds: 120, ...config }), subject(files), { ...materials(inputs, environments), ...extra }, launcher);
   const project = (body: string) => ({ "package.json": "{\"type\":\"module\"}", "src/deep/add.js": body, "test/add.test.js": "import test from 'node:test'; import assert from 'node:assert'; import { add } from '../src/deep/add.js'; test('adds', () => assert.equal(add(1, 2), 3));" });
 
   it("runs a project with folders, and a test file added after the delivery", async () => {
@@ -167,7 +170,7 @@ describe.skipIf(!sandbox)("checks in the real sandbox", () => {
     expect((await run("0".repeat(64))).result).toMatchObject({ status: "execution-error", code: "input-integrity" });
     const files = subject({ "a.js": "1" });
     files.tree!.digest = "0".repeat(64);
-    expect((await evaluateCheck(criterion("repository-tests@1", { environment: "node", commands: ["true"] }), files, materials({}, environments), dockerLauncher)).result).toMatchObject({ status: "execution-error", code: "input-integrity" });
+    expect((await evaluateCheck(criterion("repository-tests@1", { environment: "node", commands: ["true"] }), files, materials({}, environments), launcher)).result).toMatchObject({ status: "execution-error", code: "input-integrity" });
   }, 120_000);
 
   it("keeps a hostile submission inside its limits", async () => {

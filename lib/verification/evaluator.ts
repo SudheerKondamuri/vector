@@ -21,6 +21,8 @@ export const EVALUATOR_VERSION = "1.4.0";
 /** Repository-relative files of the evaluator package, in a fixed order. */
 export const EVALUATOR_FILES = [
   "lib/platform/canonical.ts",
+  "lib/sandbox/docker.ts",
+  "lib/sandbox/protocol.ts",
   "lib/verification/adapters.ts",
   "lib/verification/csv.ts",
   "lib/verification/engine.ts",

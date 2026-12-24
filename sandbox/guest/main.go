@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -146,6 +147,19 @@ func loadModules() {
 	}
 }
 
+// The machine's only interface. Programs that test their own server need it.
+func loopback() {
+	socket, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
+	must("loopback", err)
+	defer syscall.Close(socket)
+	var request [40]byte
+	copy(request[:], "lo")
+	binary.NativeEndian.PutUint16(request[16:], syscall.IFF_UP|syscall.IFF_RUNNING)
+	if _, _, code := syscall.Syscall(syscall.SYS_IOCTL, uintptr(socket), syscall.SIOCSIFFLAGS, uintptr(unsafe.Pointer(&request[0]))); code != 0 {
+		panic(fmt.Sprintf("loopback: %v", code))
+	}
+}
+
 func device(name string, major, minor int, mode uint32) {
 	path := filepath.Join(root, "dev", name)
 	must(name, syscall.Mknod(path, syscall.S_IFCHR|mode, major<<8|minor))
@@ -171,6 +185,7 @@ func open() *port {
 func prepare(o opening) {
 	now := syscall.NsecToTimeval(o.Now * int64(time.Millisecond))
 	must("clock", syscall.Settimeofday(&now))
+	loopback()
 	const quiet = syscall.MS_NOSUID | syscall.MS_NODEV
 	must("mkdir", os.MkdirAll(root, 0o755))
 	var err error
@@ -224,6 +239,35 @@ func outOfMemory() bool {
 	return found != nil && string(found[1]) != "0"
 }
 
+// Orphans become children of this process. Unless it collects them they count against the limit of processes for ever.
+// `lock` keeps it from collecting a command before run knows its number.
+var lock sync.Mutex
+var commandPid int
+
+func collect() {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGCHLD)
+	for range signals {
+		for {
+			var info [128]byte
+			lock.Lock()
+			_, _, code := syscall.Syscall6(syscall.SYS_WAITID, 0 /* P_ALL */, 0, uintptr(unsafe.Pointer(&info[0])), syscall.WEXITED|syscall.WNOHANG|syscall.WNOWAIT, 0, 0)
+			pid := int(int32(binary.NativeEndian.Uint32(info[16:])))
+			mine := pid == commandPid
+			if code == 0 && pid != 0 && !mine {
+				syscall.Wait4(pid, nil, 0, nil)
+			}
+			lock.Unlock()
+			if code != 0 || pid == 0 {
+				break
+			}
+			if mine { // Its own Wait is about to collect it. Others may be waiting behind it.
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}
+}
+
 func run(p *port, c command, env []string, group int) error {
 	stdout, stderr := &output{port: p, kind: 'o', left: c.Limit}, &output{port: p, kind: 'e', left: c.Limit}
 	cmd := &exec.Cmd{Path: "/bin/sh", Args: append([]string{"sh", "-c", `exec "$@"`, "sh"}, c.Args...), Dir: c.Cwd, Env: env, Stdout: stdout, Stderr: stderr,
@@ -237,7 +281,12 @@ func run(p *port, c command, env []string, group int) error {
 	if c.Input {
 		cmd.Stdin = reader
 	}
+	lock.Lock()
 	start := cmd.Start()
+	if start == nil {
+		commandPid = cmd.Process.Pid
+	}
+	lock.Unlock()
 	fed := make(chan error, 1)
 	go func() {
 		for c.Input {
@@ -297,6 +346,7 @@ func main() {
 		panic("the first frame does not open a sandbox")
 	}
 	prepare(o)
+	go collect()
 	group, err := os.Open(job)
 	must("job", err)
 	must("ready", p.json('R', map[string]string{}))

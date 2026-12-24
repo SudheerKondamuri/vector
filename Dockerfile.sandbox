@@ -23,3 +23,12 @@ FROM node:25-alpine
 RUN apk add --no-cache qemu-system-x86_64 e2fsprogs
 COPY --from=machine /machine /machine
 COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
+WORKDIR /app
+ENV NODE_ENV=production
+# The service needs these files and no packages.
+COPY package.json ./
+COPY lib/sandbox/ lib/sandbox/
+COPY lib/verification/profile.ts lib/verification/
+COPY worker/sandbox.ts worker/sandbox-image.ts worker/
+USER 65532:65532
+CMD ["node", "worker/sandbox.ts"]

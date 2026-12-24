@@ -5,10 +5,9 @@
  * A plan is complete in itself: a pinned image, the files, and the commands. The launcher decides nothing about pass or fail.
  * It reports what happened, and separates the submission's own behaviour (exit codes, committed limits) from its own failures.
  */
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { dockerSandbox } from "../sandbox/docker.ts";
+import { SandboxError, type ExecResult, type OpenSandbox, type Sandbox } from "../sandbox/protocol.ts";
 import { CHECK_LIMITS } from "./profile.ts";
 
 export interface PlanStep { command: string; stdin?: Buffer }
@@ -42,128 +41,82 @@ export type Launcher = (plan: RunPlan) => Promise<RunReport>;
 export const OUTPUT_BYTES = CHECK_LIMITS.outputKiB * 1024;
 export const WORKSPACE = "/work/repository";
 
-/** Submitted code runs as RUN_USER. The process that keeps the sandbox open has another user, so submitted code cannot end it. */
-const [KEEP_USER, RUN_USER] = ["65533:65533", "65534:65534"];
 /** Reads paths, and removes a folder standing at one or anything but a folder standing above one. */
 const CLEAR = `while IFS= read -r p; do p="./$p"; if [ -d "$p" ] && [ ! -L "$p" ]; then rm -rf "$p"; fi; d="\${p%/*}"; while [ "$d" != . ]; do if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then rm -f "$d"; fi; d="\${d%/*}"; done; done`;
 
 /** Reads paths and prints the first one that exists. It reads to the end, so its input is never cut off. */
 const FIND = `found=; while IFS= read -r p; do if [ -z "$found" ] && { [ -e "./$p" ] || [ -L "./$p" ]; }; then found="$p"; fi; done; printf %s "$found"`;
 
-/** The boundary of every check. Commands may write and execute only in two memory-backed directories. */
-export const CHECK_FLAGS = ["--pull=never", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", `--pids-limit=${CHECK_LIMITS.pids}`,
-  `--memory=${CHECK_LIMITS.memoryMiB}m`, `--memory-swap=${CHECK_LIMITS.memoryMiB}m`, `--cpus=${CHECK_LIMITS.cpus}`, "--read-only", `--user=${KEEP_USER}`, "--init", "--log-driver=none",
-  `--ulimit=nofile=${CHECK_LIMITS.openFiles}:${CHECK_LIMITS.openFiles}`, "--ulimit=core=0:0",
-  `--tmpfs=/work:rw,exec,nosuid,nodev,size=${CHECK_LIMITS.workMiB}m,mode=1777`, `--tmpfs=/tmp:rw,exec,nosuid,nodev,size=${CHECK_LIMITS.tmpMiB}m,mode=1777`] as const;
+/** The limits of every check. Commands may write and execute only in two memory-backed directories. */
+const LIMITS = { memoryMiB: CHECK_LIMITS.memoryMiB, cpus: CHECK_LIMITS.cpus, pids: CHECK_LIMITS.pids, openFiles: CHECK_LIMITS.openFiles, workMiB: CHECK_LIMITS.workMiB, tmpMiB: CHECK_LIMITS.tmpMiB, execute: true };
 const CHECK_ENV = ["HOME=/tmp/home", "TMPDIR=/tmp", "TZ=UTC", "LANG=C.UTF-8", "CI=true", "GOTOOLCHAIN=local", "PYTHONDONTWRITEBYTECODE=1"];
-
-const dockerEnv = () => ({ NODE_ENV: "production", ...Object.fromEntries(["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR"]
-  .filter(key => process.env[key]).map(key => [key, process.env[key]!])) }) as NodeJS.ProcessEnv;
-
-type Output = { code: number | null; stdout: Buffer; stderr: Buffer; truncated: boolean };
-/** Runs the Docker client. Output beyond `limit` is read and dropped, so a flood neither blocks the command nor fills memory. */
-function docker(args: string[], { input, signal, limit = 64 * 1024 }: { input?: Readable; signal?: AbortSignal; limit?: number } = {}) {
-  return new Promise<Output>((done, fail) => {
-    const child = spawn("docker", args, { env: dockerEnv(), stdio: ["pipe", "pipe", "pipe"] });
-    const collected = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
-    let truncated = false;
-    let failure: Error | null = null;
-    for (const name of ["stdout", "stderr"] as const) {
-      let size = 0;
-      child[name].on("data", (chunk: Buffer) => {
-        if (size + chunk.length > limit) truncated = true;
-        if (size < limit) collected[name].push(chunk.subarray(0, limit - size));
-        size += chunk.length;
-      });
-    }
-    const stop = () => child.kill("SIGKILL");
-    if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
-    child.on("error", error => { failure = error; });
-    child.on("close", code => {
-      signal?.removeEventListener("abort", stop);
-      if (failure) fail(failure);
-      else done({ code, stdout: Buffer.concat(collected.stdout), stderr: Buffer.concat(collected.stderr), truncated });
-    });
-    if (input) pipeline(input, child.stdin).catch((error: NodeJS.ErrnoException) => {
-      // The command may stop reading early; its exit code says whether that was a problem.
-      if (!["EPIPE", "ERR_STREAM_PREMATURE_CLOSE", "ECONNRESET"].includes(error.code ?? "")) { failure ??= error; stop(); }
-    });
-    else { child.stdin.on("error", () => undefined); child.stdin.end(); }
-  });
-}
+const LOAD_MS = 180_000;
 
 /** Printable text for messages. */
 export const readable = (bytes: Buffer) => bytes.toString("utf8").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ");
 
-export const dockerLauncher: Launcher = async plan => {
-  const infrastructure = (code: "sandbox-unavailable" | "sandbox-failed" | "sandbox-timeout" | "input-integrity", message: string) => ({ kind: "infrastructure" as const, code, message });
-  const name = `vector-check-${randomUUID()}`;
-  let started = false;
-  const deadline = new AbortController();
-  const inside = (args: string[], options: Parameters<typeof docker>[1] = {}, flags: string[] = []) => docker(["exec", `--user=${RUN_USER}`, ...(options.input ? ["-i"] : []), ...flags, name, ...args], options);
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    const image = await docker(["image", "inspect", "--format", "{{.Id}}", plan.image], { signal: AbortSignal.timeout(15_000) });
-    if (image.code !== 0) return infrastructure("sandbox-unavailable", `The pinned image ${plan.image} is not available to the verifier. An operator must pull it, then retry verification.`);
-    // Ended sandboxes are kept until read, so those of a worker that disappeared are removed here.
-    await docker(["container", "prune", "--force", "--filter=label=vector.check=1", "--filter=until=2h"], { signal: AbortSignal.timeout(15_000) }).catch(() => undefined);
-    // The container outlives every command and ends by itself if the worker disappears.
-    started = true;
-    const up = await docker(["run", "-d", `--name=${name}`, "--label=vector.check=1", ...CHECK_FLAGS, ...CHECK_ENV.map(item => `--env=${item}`), "--workdir=/work", "--entrypoint=sleep", plan.image, String(Math.ceil(plan.timeoutMs / 1000) + 300)],
-      { signal: AbortSignal.timeout(60_000) });
-    if (up.code !== 0) return infrastructure("sandbox-failed", `The sandbox did not start: ${readable(up.stderr).trim().slice(0, 300) || "no diagnostic output"}`);
+type Failure = Extract<RunReport, { kind: "infrastructure" }>;
+const failure = (code: Failure["code"], message: string): Failure => ({ kind: "infrastructure", code, message });
 
-    const loading = AbortSignal.timeout(180_000);
-    const made = await inside(["mkdir", "-p", WORKSPACE, "/tmp/home"], { signal: loading });
-    if (made.code !== 0) return infrastructure("sandbox-failed", `The sandbox could not be prepared: ${readable(made.stderr).trim().slice(0, 300)}`);
-    for (const [archive, { open, packed, replaces, refuses }] of plan.archives.entries()) {
-      let loaded: Output;
-      // A compressed archive must be a file for tar to recognise how it was compressed.
-      // Packages may come with read-only folders, which must not stop the repository from being unpacked over them.
-      const unpack = packed ? `cat > /work/archive && tar -xf /work/archive -C ${WORKSPACE} && rm /work/archive && chmod -R u+rwX ${WORKSPACE}` : `exec tar -xf - -C ${WORKSPACE}`;
+/** Runs plans in the sandboxes `open` gives. */
+export const launcherOver = (open: OpenSandbox): Launcher => async plan => {
+  let sandbox: Sandbox | undefined;
+  try {
+    // It ends by itself if this process disappears.
+    sandbox = await open({ image: plan.image, limits: LIMITS, seconds: Math.ceil(plan.timeoutMs / 1000) + 300 });
+    const box = sandbox;
+    const loading = AbortSignal.timeout(LOAD_MS);
+    const load = (script: string, options: { input?: Readable; cwd?: string } = {}) => box.exec(["sh", "-c", script], { ...options, signal: loading });
+    const explained = (result: ExecResult) => readable(result.stderr).trim().slice(0, 300) || `exit ${result.code}`;
+
+    const made = await load(`mkdir -p ${WORKSPACE} /tmp/home`);
+    if (made.code !== 0) return failure("sandbox-failed", `The sandbox could not be prepared: ${explained(made)}`);
+    for (const [archive, { open: source, packed, replaces, refuses }] of plan.archives.entries()) {
       const lines = (paths: string[]) => Readable.from([Buffer.from(`${paths.join("\n")}\n`)]);
       if (refuses?.length && archive) {
-        const found = await inside(["sh", "-c", FIND], { input: lines(refuses), signal: loading }, ["-w", WORKSPACE]);
-        if (found.code !== 0) return infrastructure("sandbox-failed", `The files could not be compared in the sandbox: ${readable(found.stderr).trim().slice(0, 300)}`);
+        const found = await load(FIND, { input: lines(refuses), cwd: WORKSPACE });
+        if (found.code !== 0) return failure("sandbox-failed", `The files could not be compared in the sandbox: ${explained(found)}`);
         if (found.stdout.length) return { kind: "refused", path: readable(found.stdout) };
       }
       if (replaces?.length && archive) {
-        const cleared = await inside(["sh", "-c", CLEAR], { input: lines(replaces), signal: loading }, ["-w", WORKSPACE]);
-        if (cleared.code !== 0) return infrastructure("sandbox-failed", `The files could not be prepared in the sandbox: ${readable(cleared.stderr).trim().slice(0, 300)}`);
+        const cleared = await load(CLEAR, { input: lines(replaces), cwd: WORKSPACE });
+        if (cleared.code !== 0) return failure("sandbox-failed", `The files could not be prepared in the sandbox: ${explained(cleared)}`);
       }
-      try { loaded = await inside(["sh", "-c", unpack], { input: await open(), signal: loading }); }
-      catch (error) { return infrastructure("input-integrity", `The files for this check could not be read: ${(error as Error).message.slice(0, 300)}`); }
-      if (loaded.code !== 0 && !loading.aborted) {
-        const space = await inside(["df", "-Pk", "/work"], { signal: AbortSignal.timeout(15_000) });
+      // A compressed archive must be a file for tar to recognise how it was compressed.
+      // Packages may come with read-only folders, which must not stop the repository from being unpacked over them.
+      const unpack = packed ? `cat > /work/archive && tar -xf /work/archive -C ${WORKSPACE} && rm /work/archive && chmod -R u+rwX ${WORKSPACE}` : `exec tar -xf - -C ${WORKSPACE}`;
+      let loaded: ExecResult;
+      try { loaded = await load(unpack, { input: await source() }); }
+      catch (error) {
+        if (error instanceof SandboxError) throw error;
+        return failure("input-integrity", `The files for this check could not be read: ${(error as Error).message.slice(0, 300)}`);
+      }
+      if (loaded.code !== 0) {
         // The size of what is left, in KiB: too little for even one more file.
+        const space = await load("df -Pk /work");
         if (space.code === 0 && Number(space.stdout.toString().trim().split("\n").at(-1)!.split(/\s+/)[3]) < 256) return { kind: "no-space", archive };
+        return failure("sandbox-failed", `The files could not be unpacked in the sandbox: ${explained(loaded)}`);
       }
-      if (loaded.code !== 0) return infrastructure(loading.aborted ? "sandbox-timeout" : "sandbox-failed", `The files could not be unpacked in the sandbox: ${readable(loaded.stderr).trim().slice(0, 300) || `exit ${loaded.code}`}`);
     }
 
-    timer = setTimeout(() => deadline.abort(), plan.timeoutMs);
+    const deadline = AbortSignal.timeout(plan.timeoutMs);
     const steps: StepReport[] = [];
     for (const { command, stdin } of plan.steps) {
-      const run = await inside(["sh", "-c", command], { signal: deadline.signal, limit: OUTPUT_BYTES, ...(stdin ? { input: Readable.from([stdin]) } : {}) }, ["-w", WORKSPACE]);
-      if (deadline.signal.aborted) return { kind: "ran", ended: "time-limit", steps };
-      if (run.code !== 0) {
-        const state = await docker(["inspect", "--format", "{{.State.Running}} {{.State.OOMKilled}}", name], { signal: AbortSignal.timeout(15_000) });
-        const [running, killed] = state.stdout.toString().trim().split(" ");
-        // The submission may leave the sandbox unable to start this command. That is not a failure of the sandbox.
-        const memory = await inside(["cat", "/sys/fs/cgroup/memory.events"], { signal: AbortSignal.timeout(15_000) }).catch(() => null);
-        if (killed === "true" || Number(/^oom_kill (\d+)$/m.exec(memory?.stdout.toString() ?? "")?.[1] ?? 0) > 0) return { kind: "ran", ended: "memory-limit", steps };
-        // Submitted code has no way to stop the container, so if it is gone the host stopped it.
-        if (state.code !== 0 || running !== "true") return infrastructure("sandbox-failed", "The sandbox stopped before the command finished.");
+      let run: ExecResult;
+      try { run = await box.exec(["env", ...CHECK_ENV, "sh", "-c", command], { cwd: WORKSPACE, signal: deadline, limit: OUTPUT_BYTES, ...(stdin ? { input: Readable.from([stdin]) } : {}) }); }
+      catch (error) {
+        if (deadline.aborted) return { kind: "ran", ended: "time-limit", steps };
+        throw error;
       }
-      steps.push({ exit: run.code ?? -1, stdout: run.stdout, stderr: run.stderr, truncated: run.truncated });
+      if (run.outOfMemory) return { kind: "ran", ended: "memory-limit", steps };
+      steps.push({ exit: run.code, stdout: run.stdout, stderr: run.stderr, truncated: run.truncated });
       if (run.code !== 0 && plan.stopOnFailure) break;
     }
     return { kind: "ran", ended: "completed", steps };
   } catch (error) {
-    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-    return infrastructure(missing ? "sandbox-unavailable" : "sandbox-failed", missing ? "The Docker client is not installed for the verifier worker." : `The sandbox failed: ${(error as Error).message.slice(0, 300)}`);
-  } finally {
-    clearTimeout(timer);
-    if (started) await docker(["rm", "-f", name], { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
-  }
+    return error instanceof SandboxError ? failure(error.code, error.message) : failure("sandbox-failed", `The sandbox failed: ${(error as Error).message.slice(0, 300)}`);
+  } finally { await sandbox?.close(); }
 };
+
+/** Runs plans in containers of the local Docker daemon. */
+export const dockerLauncher = launcherOver(dockerSandbox);

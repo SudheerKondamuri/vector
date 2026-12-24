@@ -3,7 +3,12 @@
  * Node 25+ image pinned by digest (for example node@sha256:... from `docker image inspect node:25-bookworm-slim`).
  */
 import { describe, expect, it } from "vitest";
-import { runNodeTests } from "../../lib/verification/sandbox";
+import { runNodeTests as runIn, type SandboxOutcome } from "../../lib/verification/sandbox";
+import { sandboxSource } from "../../lib/sandbox/select";
+
+/** Virtual machines when the sandbox service is running (tests/support/sandbox-service.sh), containers otherwise. */
+const { open } = sandboxSource({ VECTOR_SANDBOX_SOCKET: process.env.VECTOR_SANDBOX_TEST_SOCKET });
+const runNodeTests = (profile: Parameters<typeof runIn>[0], files: Map<string, string>, config: Parameters<typeof runIn>[2], hidden?: Map<string, string>): Promise<SandboxOutcome> => runIn(profile, files, config, hidden, undefined, open);
 
 const image = process.env.VECTOR_SANDBOX_TEST_IMAGE;
 const profile = image ? { runtime: "docker" as const, image } : null;
@@ -72,7 +77,7 @@ test("no network", async () => { await assert.rejects(fetch("http://1.1.1.1", { 
     };
     for (const [name, attack] of Object.entries(attacks)) {
       const outcome = await runNodeTests(profile, tree(`${attack}export const add = (a, b) => a - b;\n`), config());
-      expect(outcome, name).toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1, failures: ["adds"] } } });
+      expect(outcome, `${name}: ${JSON.stringify(outcome)}`).toMatchObject({ kind: "result", result: { status: "failed", details: { failed: 1, failures: ["adds"] } } });
     }
     // An Array index setter that would hide missing files or failures breaks the test process itself: still a failure.
     const setter = 'Object.defineProperty(Array.prototype, "0", { configurable: true, set() {} });\nexport const add = (a, b) => a - b;\n';

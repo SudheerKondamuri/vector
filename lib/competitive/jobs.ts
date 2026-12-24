@@ -14,6 +14,7 @@ import { largeResults } from "../work/large-results.ts";
 import { checkDependencies, deliveredTree } from "../work/checks.ts";
 import type { ChangeSummary } from "../work/changes.ts";
 import type { Material } from "../work/records.ts";
+import type { Boundary } from "../sandbox/protocol.ts";
 import type { Launcher } from "../verification/launcher.ts";
 import { checkNeeds, evaluateCheck, type CheckMaterials, type DeliveredTree } from "../verification/repository.ts";
 import { execFile } from "node:child_process";
@@ -200,6 +201,8 @@ export interface Engine {
   sandbox: SandboxRunner;
   /** Runs committed commands on a repository. */
   launcher?: Launcher;
+  /** What separates submitted code from this host. */
+  boundary?: () => Promise<Boundary | null>;
   profile: () => SandboxProfile | null;
   /** Identity of the evaluator, for engines without snapshots (tests). */
   evaluator?: () => EvaluatorIdentity;
@@ -220,19 +223,21 @@ let loadedEvaluator: MeasuredEvaluator | null = null;
  */
 export const defaultEngine = async (): Promise<Engine> => {
   const { runNodeTests } = await import("../verification/sandbox.ts");
-  const { dockerLauncher } = await import("../verification/launcher.ts");
+  const { launcherOver } = await import("../verification/launcher.ts");
+  const { sandboxSource } = await import("../sandbox/select.ts");
+  const { open, boundary } = sandboxSource();
   loadedEvaluator ??= liveEvaluator();
-  return { pure: pureInChild, sandbox: runNodeTests, launcher: dockerLauncher, profile: () => sandboxProfile(), snapshot: () => snapshotEvaluator(), loaded: loadedEvaluator,
+  return { pure: pureInChild, sandbox: (profile, files, config, hidden) => runNodeTests(profile, files, config, hidden, undefined, open), launcher: launcherOver(open), boundary, profile: () => sandboxProfile(), snapshot: () => snapshotEvaluator(), loaded: loadedEvaluator,
     sandboxFrom: snapshot => (profile, files, config, hidden) => runNodeTests(profile, files, config, hidden, {
       harness: snapshot.path("lib/verification/sandbox-harness.mjs"), runner: snapshot.path("lib/verification/sandbox-runner.mjs"),
-      reporter: snapshot.path("lib/verification/sandbox-reporter.mjs") }) };
+      reporter: snapshot.path("lib/verification/sandbox-reporter.mjs") }, open) };
 };
 
-function limitations(criteria: EvaluationInput["criteria"]) {
+function limitations(criteria: EvaluationInput["criteria"], isolation: unknown) {
   const executes = criteria.some(criterion => needsSandbox(criterion.method));
   return [
     "Only the committed criteria listed here were evaluated. Results do not establish quality or correctness beyond them.",
-    executes ? "Submitted code ran only inside the network-isolated, resource-limited sandbox recorded in the environment. Container isolation is not a hardware boundary."
+    executes ? `Submitted code ran only inside the network-isolated, resource-limited sandbox recorded in the environment. ${isolation === "microvm" ? "Each check had a virtual machine of its own." : "Container isolation is not a hardware boundary."}`
       : "No submitted content was executed; artifacts were parsed as inert data.",
   ];
 }
@@ -304,7 +309,9 @@ async function evaluateWith(context: Context, engine: Engine, snapshot: Evaluato
     if (commitment?.environment.checks) Object.assign(environment, { checks: { runtime: profile.runtime, images: profile.environments! } });
     // Agreements before schema 5 always name the image; later ones only when a criterion uses it.
     environment.sandbox = commitment?.environment.checks && !commitment.environment.sandbox ? null : { image: profile.image, runtime: profile.runtime };
-    environment.boundary = `bounded child Node process (pure adapters); ${profile.runtime} sandbox (criteria that run submitted code)`;
+    const isolation = await engine.boundary?.() ?? null;
+    if (isolation) Object.assign(environment, { isolation });
+    environment.boundary = `bounded child Node process (pure adapters); ${isolation === "microvm" ? "virtual machine" : `${profile.runtime} sandbox`} (criteria that run submitted code)`;
   }
   const byPeople = largeResults(input.criteria, context.large ?? []);
   const runnable: EvaluationInput = { ...input, criteria: input.criteria.filter(criterion => !quarantine.has(criterion.id) && !byPeople.some(result => result.criterion === criterion.id) && !checkNeeds(criterion)) };
@@ -363,7 +370,7 @@ export function receiptFor(claim: Pick<Claim, "submissionId" | "attempt" | "roun
   const commitment = context.commitment ?? null;
   if (!commitment) {
     const results = outcome.results.map(({ cause: _cause, ...result }) => result);
-    return { receipt: Buffer.from(canonicalJson({ version: 2, ...common, results, logs, limitations: limitations(context.input.criteria), environment: outcome.environment,
+    return { receipt: Buffer.from(canonicalJson({ version: 2, ...common, results, logs, limitations: limitations(context.input.criteria, outcome.environment.isolation), environment: outcome.environment,
       replay: "node cli/vector.ts evidence replay-competitive BUNDLE.json --expected-root SHA256 [--sandbox]" })), restricted: null };
   }
   const sealed = restrictedCriteria(commitment);
@@ -376,7 +383,7 @@ export function receiptFor(claim: Pick<Claim, "submissionId" | "attempt" | "roun
     evaluator: commitment.evaluator, environment: outcome.environment, dependencyPolicy: commitment.dependencyPolicy.id,
     criteria: commitment.criteria.map(({ id, configDigest, hidden }) => ({ id, configDigest, hidden })), hiddenMaterials: commitment.hiddenMaterials,
     results, logs: logs.filter(line => !isSealed(line)), restricted: restricted ? { digest: sha256(restricted), criteria: [...sealed].sort() } : null,
-    limitations: [...limitations(context.input.criteria), ...(sealed.size ? ["Criteria that used hidden evaluation material show counts only; their full diagnostics are in the restricted record bound by digest, readable by the sponsor and appointed reviewers."] : [])],
+    limitations: [...limitations(context.input.criteria, outcome.environment.isolation), ...(sealed.size ? ["Criteria that used hidden evaluation material show counts only; their full diagnostics are in the restricted record bound by digest, readable by the sponsor and appointed reviewers."] : [])],
     replay })) };
 }
 
