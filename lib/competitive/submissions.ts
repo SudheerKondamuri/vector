@@ -12,6 +12,8 @@ import { chainTransaction, transaction } from "./service.ts";
 import { verificationState } from "./verification.ts";
 import { inputsFor } from "../verification/engine.ts";
 import type { ArtifactFormat } from "./types.ts";
+import { entryState, type EntryState } from "./revisions.ts";
+import { notify } from "./notifications.ts";
 import { baseTree, changedFiles, deliverySource, inspectChange, isLarge, resultArchive, storeLarge, type LargeArtifact } from "../work/deliver.ts";
 import type { ChangeSummary } from "../work/changes.ts";
 import { FILES_PREFIX } from "../work/changes.ts";
@@ -19,11 +21,14 @@ import type { MaterialRead } from "../work/materials.ts";
 import { objectStore } from "../storage/store.ts";
 import { completedUpload } from "../storage/uploads.ts";
 
-export type Submission = { id: string; taskId: string; operatorId: string; bundleHash: string; createdAt: Date; payoutAddress: string };
-export const submissionColumns = `s.id, s.task_id AS "taskId", s.operator_id AS "operatorId", s.bundle_hash AS "bundleHash",
+export type Submission = { id: string; taskId: string; operatorId: string; revision: number; bundleHash: string; createdAt: Date; payoutAddress: string };
+export const submissionColumns = `s.id, s.task_id AS "taskId", s.operator_id AS "operatorId", s.revision, s.bundle_hash AS "bundleHash",
   s.created_at AS "createdAt", r.payout_address AS "payoutAddress"`;
 export const submissionTables = `vector_competitive_submissions s JOIN vector_competitive_reservations r ON r.id = s.reservation_id`;
+/** Only each participant's latest submission (lib/competitive/revisions.ts). */
+export const entryTables = `vector_competitive_entries s JOIN vector_competitive_reservations r ON r.id = s.reservation_id`;
 const missing = () => new PilotError(404, "Submission not found.");
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const filename = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 /**
@@ -55,7 +60,8 @@ async function inspectUploads(taskId: string, token: string, value: unknown): Pr
 
 function uploadFiles(task: MarketTask, value: unknown, uploads: LargeArtifact[]) {
   const bundle = object(value);
-  onlyKeys(bundle, ["manifestHash", "artifacts"]);
+  onlyKeys(bundle, ["manifestHash", "artifacts", "replaces"]);
+  if (bundle.replaces !== undefined && (typeof bundle.replaces !== "string" || !uuid.test(bundle.replaces))) throw new PilotError(400, "\"replaces\" must be the ID of your current submission.");
   if (bundle.manifestHash !== task.digest) throw new PilotError(409, "Accept the current manifest hash before submitting.");
   const expected = task.draft.deliverables!;
   if (!Array.isArray(bundle.artifacts) || bundle.artifacts.length !== expected.length) throw new PilotError(400, "Include every committed deliverable once.");
@@ -83,24 +89,36 @@ function uploadFiles(task: MarketTask, value: unknown, uploads: LargeArtifact[])
   return { files, bundleHash };
 }
 
+/** Replacing work is explicit: the request names the submission that it replaces, so a second sender cannot do it unknowingly. */
+async function requireReplacement(client: PoolClient, taskId: string, entry: EntryState, replaces: unknown, bundleHash: string) {
+  if (replaces === undefined) {
+    throw new PilotError(409, `You already submitted. ${entry.message}${entry.canRevise ? ` To do that, send its ID (${entry.submissionId}) as "replaces".` : ""}`, undefined, undefined, entry.canRevise ? "replaces-required" : `revision-${entry.reason}`);
+  }
+  if (replaces !== entry.submissionId) throw new PilotError(409, `Your current submission is ${entry.submissionId} (number ${entry.revision}). Name that one to replace it.`, undefined, undefined, "submission-superseded");
+  if (!entry.canRevise) throw new PilotError(409, entry.message, undefined, undefined, `revision-${entry.reason}`);
+  const { rows: [same] } = await client.query<{ revision: number }>("SELECT revision FROM vector_competitive_submissions WHERE task_id = $1 AND reservation_id = (SELECT reservation_id FROM vector_competitive_submissions WHERE id = $2) AND bundle_hash = $3",
+    [taskId, entry.submissionId, bundleHash]);
+  if (same) throw new PilotError(409, `This is the same work as your submission ${same.revision}.`, undefined, undefined, "revision-unchanged");
+}
+
 export async function submitArtifacts(taskId: string, token: string, value: unknown) {
   const uploads = await inspectUploads(taskId, token, value);
   return chainTransaction(token, { scope: "submissions:write", taskId }, async (client, actor, _accounts, chain) => {
     const task = await marketTask(client, taskId);
     if (participantConflict(task, actor.id)) throw new PilotError(403, "Appointed reviewers and sponsors cannot submit to this task.");
     const { files, bundleHash } = uploadFiles(task, value, uploads);
-    const { rows: [prior] } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${submissionTables}
-      WHERE s.task_id = $1 AND s.operator_id = $2`, [taskId, actor.id]);
-    if (prior) {
-      if (prior.bundleHash !== bundleHash) throw new PilotError(409, "You already submitted a different immutable artifact bundle.");
-      return { submission: prior, created: false };
-    }
+    const { replaces } = object(value);
+    const entry = await entryState(client, task, actor.id);
+    if (entry?.bundleHash === bundleHash) return { submission: await submissionById(client, entry.submissionId), created: false };
+    if (entry?.maxRevisions === 1) throw new PilotError(409, "You already submitted a different immutable artifact bundle.");
     await requireOpen(client, task, chain);
+    if (entry) await requireReplacement(client, taskId, entry, replaces, bundleHash);
+    else if (replaces !== undefined) throw new PilotError(409, "You have no submission to replace.");
     const reservation = await activeReservation(client, taskId, actor.id);
-    if (!reservation || reservation.state !== "active") throw new PilotError(409, "Reserve an active submission slot first.");
+    if (!reservation || (!entry && reservation.state !== "active")) throw new PilotError(409, "Reserve an active submission slot first.");
     const id = randomUUID();
-    await client.query(`INSERT INTO vector_competitive_submissions (id, task_id, reservation_id, operator_id, bundle_hash)
-      VALUES ($1,$2,$3,$4,$5)`, [id, taskId, reservation.id, actor.id, bundleHash]);
+    await client.query(`INSERT INTO vector_competitive_submissions (id, task_id, reservation_id, operator_id, bundle_hash, revision)
+      VALUES ($1,$2,$3,$4,$5,$6)`, [id, taskId, reservation.id, actor.id, bundleHash, (entry?.revision ?? 0) + 1]);
     for (const file of files) {
       if (file.large) await storeLarge(client, id, actor.id, file.large);
       else await client.query("INSERT INTO vector_competitive_artifacts (submission_id,name,format,content) VALUES ($1,$2,$3,$4)", [id, file.name, file.format, file.content]);
@@ -114,6 +132,14 @@ export async function submitArtifacts(taskId: string, token: string, value: unkn
 export async function submissionById(client: PoolClient, id: string) {
   const { rows: [item] } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${submissionTables} WHERE s.id = $1`, [id]);
   if (!item) throw missing();
+  return item;
+}
+
+/** For everything that decides about a submission: only a participant's latest one can still be decided about. */
+export async function currentSubmission(client: PoolClient, id: string, taskId: string) {
+  const item = await submissionById(client, id);
+  if (item.taskId !== taskId) throw missing();
+  if (!(await client.query("SELECT FROM vector_competitive_entries WHERE id = $1", [id])).rowCount) throw new PilotError(409, "The participant has replaced this submission. Use the latest one.", undefined, undefined, "submission-superseded");
   return item;
 }
 
@@ -152,6 +178,14 @@ export async function evidenceData(client: PoolClient, id: string) {
   return { job, verification, receipts, assessments, reviewerAssessments };
 }
 
+/** The other submissions of the same participant, and what the sponsor asked to change in this one. */
+async function history(client: PoolClient, submission: Submission) {
+  const { rows: revisions } = await client.query<{ id: string; revision: number; createdAt: Date }>(`SELECT id, revision, created_at AS "createdAt" FROM vector_competitive_submissions
+    WHERE task_id = $1 AND operator_id = $2 ORDER BY revision`, [submission.taskId, submission.operatorId]);
+  const { rows: [changeRequest] } = await client.query(`SELECT message, criteria, created_at AS "createdAt" FROM vector_change_requests WHERE submission_id = $1`, [submission.id]);
+  return { revisions, supersededBy: revisions.find(item => item.revision === submission.revision + 1)?.id ?? null, changeRequest: changeRequest ?? null };
+}
+
 export function inspectSubmission(id: string, token: string, human: boolean, replay = false) {
   return transaction(token, async (client, actor, accounts) => {
     // Privilege is granted only by positive membership (sponsor or appointed reviewer), never by exclusion.
@@ -177,7 +211,7 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
     const restricted = privileged ? (await client.query<{ attempt: number; content: Buffer; digest: string }>(`SELECT attempt, content, digest
       FROM vector_competitive_restricted_evidence WHERE submission_id = $1 ORDER BY attempt DESC`, [id])).rows
       .map(row => ({ attempt: row.attempt, digest: row.digest, ...JSON.parse(row.content.toString("utf8")) })) : [];
-    return { submission, artifacts, ...evidence, manifestHash: manifest.digest, ...(privileged && restricted.length ? { restricted } : {}),
+    return { submission, artifacts, ...(await history(client, submission)), ...evidence, manifestHash: manifest.digest, ...(privileged && restricted.length ? { restricted } : {}),
       ...(replay ? { manifest: committed, inputs, ...(hiddenSalts.length ? { hiddenSalts } : {}),
         ...(!privileged && hiddenNames.size ? { withheldInputs: [...hiddenNames].sort() } : {}) } : {}) };
   }, "submissions:read");
@@ -237,7 +271,7 @@ export function taskSubmissions(taskId: string, token: string) {
   return transaction(token, async (client, actor, accounts) => {
     const task = await marketSnapshot(client, taskId);
     if (task.ownerId !== actor.id && !await appointedReviewer(client, task, accounts, actor.id)) throw missing();
-    const { rows } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${submissionTables}
+    const { rows } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${entryTables}
       WHERE s.task_id = $1 ORDER BY s.created_at, s.id`, [taskId]);
     return { submissions: rows, criteria: task.draft.criteria };
   });
@@ -253,7 +287,8 @@ export function sponsorAssessment(taskId: string, token: string, value: unknown)
   }
   return chainTransaction(token, { taskId }, async (client, actor, _accounts, chain) => {
     const task = await marketTask(client, taskId);
-    if (task.ownerId !== actor.id || (await submissionById(client, submissionId)).taskId !== taskId) throw missing();
+    if (task.ownerId !== actor.id) throw missing();
+    await currentSubmission(client, submissionId, taskId);
     const observation = await chain.observe(client, task);
     if (observation?.status !== 1) throw new PilotError(409, "The reward must remain confirmed during review.");
     const { submissionEnd, reviewSeconds } = chainTimes(task.draft);
@@ -265,6 +300,31 @@ export function sponsorAssessment(taskId: string, token: string, value: unknown)
     const result = await client.query(`INSERT INTO vector_competitive_assessments (submission_id, criterion, actor_id, outcome, reason)
       VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [submissionId, criterion, actor.id, outcome, reason.trim()]);
     if (!result.rowCount) throw new PilotError(409, "The original sponsor assessment is immutable.");
+    return { recorded: true };
+  });
+}
+
+/** The sponsor tells one participant what to change, while the participant can still submit again. */
+export function requestChanges(taskId: string, token: string, value: unknown) {
+  const input = object(value);
+  onlyKeys(input, ["submissionId", "message", "criteria"]);
+  const { submissionId, message, criteria = [] } = input;
+  if (typeof submissionId !== "string" || !uuid.test(submissionId)) throw new PilotError(400, "Name the submission.");
+  if (typeof message !== "string" || message.trim().length < 12 || message.length > 4000 || message.includes("\0")) throw new PilotError(400, "Say what to change in 12 to 4,000 characters.");
+  if (!Array.isArray(criteria) || criteria.length > 50 || criteria.some(item => typeof item !== "string")) throw new PilotError(400, "Name the criteria that this is about.");
+  return chainTransaction(token, { taskId }, async (client, actor, _accounts, chain) => {
+    const task = await marketTask(client, taskId);
+    if (task.ownerId !== actor.id) throw missing();
+    const submission = await currentSubmission(client, submissionId, taskId);
+    if (criteria.some(item => !task.draft.criteria!.some(known => known.id === item))) throw new PilotError(400, "Name only criteria of this task.");
+    await requireOpen(client, task, chain);
+    const entry = (await entryState(client, task, submission.operatorId))!;
+    if (entry.reason === "last-revision" || entry.reason === "already-valid") {
+      throw new PilotError(409, entry.reason === "last-revision" ? "This participant cannot submit again." : "This submission already meets every requirement.", undefined, undefined, `revision-${entry.reason}`);
+    }
+    const added = await client.query("INSERT INTO vector_change_requests (submission_id, actor_id, message, criteria) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [submissionId, actor.id, message.trim(), [...new Set(criteria)]]);
+    if (!added.rowCount) throw new PilotError(409, "You already asked for changes to this submission. Wait for the next one.");
+    await notify(client, { taskId: task.id, kind: "changes-requested", subject: submissionId, recipients: [submission.operatorId], detail: { submissionId } });
     return { recorded: true };
   });
 }

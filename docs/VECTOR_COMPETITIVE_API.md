@@ -126,16 +126,31 @@ Paths are relative to `/api/marketplace/v2`. Columns: **Scope** is the credentia
 `policies` is the committed policy block, exactly as sealed in the manifest, so the terms are disclosed before reservation. It is `null` for an agreement committed before policies were recorded, which has no reservation limits and no corrections. Otherwise it has this shape:
 
 ```json
-{ "set": "vector-mvp-provisional@2", "provisional": true,
-  "settlement":    { "id": "reviewer-signature@1", "summary": "…" },
-  "fallback":      { "id": "sponsor-refund-after-reviewer-timeout@1", "availableAt": "ISO time", "summary": "…", "limitations": ["…"] },
+{ "set": "vector-mvp-provisional@4", "provisional": true,
+  "settlement":    { "id": "reviewer-authorization-lanes@1", "lane": "objective", "recoveryHours": 72, "summary": "…" },
+  "fallback":      { "id": "sponsor-refund-after-authorization-timeout@1", "availableAt": "ISO time", "summary": "…", "limitations": ["…"] },
   "correction":    { "id": "reviewer-evidence-correction@1", "maxCorrectionsPerSubmission": 2, "bases": ["replay-mismatch", "environment-defect", "adapter-defect", "infrastructure-defect"], "summary": "…" },
-  "participation": { "id": "per-task-reservation-terms@2", "reservationSeconds": 1800, "maxReservationsPerAccount": 2, "cooldownSeconds": 0, "summary": "…" } }
+  "participation": { "id": "per-task-participation-terms@3", "reservationSeconds": 1800, "maxReservationsPerAccount": 2, "cooldownSeconds": 0, "maxRevisions": 3, "summary": "…" } }
 ```
 
 `maxReservationsPerAccount` is `null` when unlimited. Agreements committed under the earlier set `vector-mvp-provisional@1` carry `per-task-reservation-limits@1`, which has no `reservationSeconds` field; their reservations last 30 minutes. Both sets remain valid and are read from the manifest as committed. These are provisional MVP policies (see the [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md), Section 6). An agreement naming a policy set the server does not know is refused with `409`. `Reservation` is `{ id, taskId, payoutAddress, createdAt, expiresAt, state }`. `state` is `active`, `consumed`, `released` or `expired`.
 
 Reservation errors: `409` when the manifest hash is stale, the task is closed, no slots are open, the caller has no linked payout wallet (linking needs a human session) or the deadline has passed; `403` when the caller is the sponsor or an appointed reviewer; plus `reservation-limit` and `reservation-cooldown` when the agreement sets limits. Submission errors: `409` when the manifest hash is stale, the task is closed, there is no active reservation or a different bundle was already submitted; `400` for missing, extra, duplicate or invalid files; `413` when the files or body are too large.
+
+### Submitting again
+
+If `policies.participation.maxRevisions` is more than 1, a participant can replace their submission until the deadline. `GET /discovery/:id` then returns `entry` (`submissionId`, `revision`, `maxRevisions`, `canRevise`, `reason`, `message`) and `actions.revise`. Send the new work to the same endpoint with `replaces` set to `entry.submissionId`. The latest submission is the only one that can win, and it counts from its own time.
+
+| `409` code | Meaning |
+|---|---|
+| `replaces-required` | You already submitted different work. Name it in `replaces` to replace it. |
+| `submission-superseded` | `replaces` is not your latest submission. Deciding about a replaced submission gives the same code. |
+| `revision-still-checking` | The previous submission has no result yet. |
+| `revision-already-valid` | It meets every requirement of a first-valid task, so it keeps its place. |
+| `revision-last-revision` | No submissions are left. |
+| `revision-unchanged` | This is the same work as one of your earlier submissions. |
+
+The sponsor can ask for changes: `POST /tasks/:id/change-requests` with `{ submissionId, message, criteria? }`, session only, once per submission, before the deadline. The participant gets a `changes-requested` notification and reads the request in `GET /submissions/:id`.
 
 ### Uploads
 
@@ -165,7 +180,7 @@ A repository archive is canonical: the same files always give the same bytes and
 
 | Method and path | Scope | Class | Notes |
 |---|---|---|---|
-| `GET /submissions/:id` | `submissions:read` | read | `{ submission, artifacts, job, verification, receipts, assessments, reviewerAssessments, manifestHash }`. |
+| `GET /submissions/:id` | `submissions:read` | read | `{ submission, artifacts, job, verification, receipts, assessments, reviewerAssessments, manifestHash, revisions, supersededBy, changeRequest }`. `revisions` lists every submission of the same participant, `supersededBy` names the one that replaced this, `changeRequest` is what the sponsor asked for. |
 | `GET /submissions/:id/evidence` | `submissions:read` | read | The replay bundle: the same fields, plus artifact `base64`, the committed `manifest` and the committed `inputs` the criteria depend on. |
 | `GET /submissions/:id/artifacts/:name` | `submissions:read` | read | Artifact bytes. |
 | `POST /submissions/:id/retry` | `submissions:write` | write | Body `{ reason }` (12 to 2,000 characters). Response: `202 { submissionId, round, status: "queued" }`. |

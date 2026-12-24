@@ -24,6 +24,7 @@ import { orderedTree } from "../../lib/work/tar";
 import { changeSetBlob } from "../../lib/app-data/work";
 import { sha256 } from "../../lib/platform/canonical";
 import { poolFor } from "../../lib/platform/database";
+import { chainTimes } from "../../lib/competitive/funding";
 import { disposableSchema, person, seedPeople, testDatabaseUrl, type Person } from "../support/pg-fixture";
 import { mirrorEscrow, StubChain, stubProfileV3 } from "../support/stub-chain";
 
@@ -382,7 +383,7 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
       { id: "tests", description: "The tests pass.", deliverable: "changes", method: "repository-tests@1", config: { environment: "node", commands: ["node --test"], timeoutSeconds: 60, protected: ["test"], ...config } },
       { id: "output", description: "Rounds the hidden values.", deliverable: "changes", method: "program-output@1", config: { environment: "node", cases: [{ command: "node src/main.js", stdin: "values.json", expected: "rounded.json" }], format: "json" } }];
     const draft = async (criteria: object[]) => {
-      const { body } = await call(sponsor, "POST", "tasks", { ...terms([{ name: "changes", format: "change-set" }], criteria), selection: { method: "first-valid" } });
+      const { body } = await call(sponsor, "POST", "tasks", { ...terms([{ name: "changes", format: "change-set" }], criteria), selection: { method: "first-valid" }, participation: { maxRevisions: 2 } });
       expect(body.task, JSON.stringify(body)).toBeTruthy();
       expect((await cli(sponsor, ["material", "add", body.task.id, "--repo", project], true)).error).toBeNull();
       for (const [name, content] of [["values.json", "[1.5, 2.4, -0.2]"], ["rounded.json", "[2, 2, 0]"], ["fixture.json", "{}"]]) {
@@ -446,6 +447,29 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     const replayed = await replay("--repository", base, "--changes", changes);
     expect(replayed.out, JSON.stringify(replayed.error)).toMatchObject({ complete: true, reproduced: ["tests", "output"], restrictedVerified: true });
     expect((await replay("--repository", base, "--changes", base)).error.code).toBe("evidence_mismatch");
+
+    // Bob's work failed: the sponsor says why, and Bob replaces it from the same workspace. Alice's is valid, so it stays.
+    expect(await readFile(join(wrong, "TASK.md"), "utf8")).toMatch(/You can submit up to 2 times.*\n[^]*vector work submit --revise/);
+    const asked = await call(sponsor, "POST", `tasks/${agreed.id}/change-requests`, { submissionId: first.out.submission.id, message: "Halves of negative numbers round up too.", criteria: ["output"] });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    expect((await cli(bob, ["work", "status", wrong])).out).toMatchObject({ entry: { revision: 1, canRevise: true }, changeRequest: { message: "Halves of negative numbers round up too.", criteria: ["output"] } });
+    await put(join(wrong, "repo"), { "src/lib/round.js": "export const half = value => Math.round(value) + 0;\n" });
+    expect((await cli(bob, ["work", "submit", wrong])).error).toMatchObject({ code: "conflict", message: expect.stringContaining("--revise") });
+    const again = await cli(bob, ["work", "submit", wrong, "--revise"]);
+    expect(again.out, JSON.stringify(again.error)).toMatchObject({ replaces: first.out.submission.id, submission: { revision: 2 } });
+    expect((await cli(alice, ["work", "submit", right, "--revise"])).error).toMatchObject({ code: "conflict", message: expect.stringContaining("meets every requirement") });
+    while (await runCompetitiveJob(database, { workerId: "checks-test" })) { /* drain */ }
+    expect((await cli(bob, ["submission", "status", again.out.submission.id, "--summary"])).out.verdict).toMatchObject({ revision: 2, passed: 2, failed: 0 });
+    expect((await cli(bob, ["submission", "status", first.out.submission.id, "--summary"])).out.verdict).toMatchObject({ supersededBy: again.out.submission.id, failed: 1, changeRequest: { criteria: ["output"] } });
+    expect((await cli(bob, ["work", "submit", wrong, "--revise"])).error).toMatchObject({ code: "conflict", message: expect.stringContaining("all 2 submissions") });
+    expect((await cli(carol, ["work", "submit", wrong, "--revise"])).error).toBeTruthy();
+    // A closed task still shows a participant what they did.
+    const { clock } = chain;
+    chain.at(chainTimes(ready.draft).submissionEnd);
+    const closed = await cli(bob, ["work", "status", wrong]);
+    chain.clock = clock;
+    expect(closed.out, JSON.stringify(closed.error)).toMatchObject({ reservation: { submissionId: again.out.submission.id, revision: 2 } });
+    expect(closed.out).not.toHaveProperty("entry");
   }, 180_000);
 
   it("commits checks that run commands only after trying them on the original repository", async () => {

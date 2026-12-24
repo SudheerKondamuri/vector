@@ -7,6 +7,7 @@ import type {
   ArtifactFormat,
   DiscoveryQuery,
   DiscoveryTask,
+  Entry,
   ReservationEligibility,
   FundingPlanResponse,
   FundingStatusView,
@@ -369,7 +370,7 @@ export const vectorApi = {
     return requestJson(`/api/marketplace/v2/discovery${search ? `?${search}` : ""}`);
   },
 
-  getDiscoveryTask(taskId: string): Promise<{ task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility }> {
+  getDiscoveryTask(taskId: string): Promise<{ task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility; entry?: Entry }> {
     return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}`);
   },
 
@@ -400,7 +401,8 @@ export const vectorApi = {
 
   submitArtifacts(
     taskId: string,
-    input: { manifestHash: string; artifacts: ({ name: string; base64: string } | { name: string; uploadId: string })[] },
+    input: { manifestHash: string; artifacts: ({ name: string; base64: string } | { name: string; uploadId: string })[];
+      /** The current submission, when this one replaces it. */ replaces?: string },
   ): Promise<{ submission: { id: string }; created: boolean }> {
     return requestJson(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/submissions`, {
       method: "POST",
@@ -624,6 +626,10 @@ export const vectorApi = {
       method: "POST",
       body: JSON.stringify(input),
     });
+  },
+
+  async requestChanges(taskId: string, input: { submissionId: string; message: string; criteria: string[] }): Promise<void> {
+    await requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/change-requests`, { method: "POST", body: JSON.stringify(input) });
   },
 
   async nominateWinner(taskId: string, input: { submissionId: string; reason: string }): Promise<void> {

@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
 import { CheckOutput } from "./check-terms";
 import { DeliveredWork } from "./delivered-work";
+import { Revisions } from "./revisions";
 import { replayCommands } from "@/lib/app-data/cli-commands";
 import {
   CopyTextButton,
@@ -151,13 +152,17 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
     }
   }, []);
 
+  // An earlier submission of the selected participant, while the reader looks at it.
+  const [earlier, setEarlier] = useState<{ of: string; id: string } | null>(null);
+  const earlierId = earlier && earlier.of === selectedSubId ? earlier.id : null;
+
   useEffect(() => {
     if (selectedSubId) {
-      void loadSubmission(selectedSubId);
+      void loadSubmission(earlierId ?? selectedSubId);
     } else {
       setSubmission(null);
     }
-  }, [selectedSubId, loadSubmission]);
+  }, [selectedSubId, earlierId, loadSubmission]);
 
   const selectedCandidate = useMemo(
     () => review?.candidates.find(c => c.id === selectedSubId) ?? null,
@@ -166,8 +171,12 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
 
   const criteriaSplit = useMemo(() => {
     if (!review || !selectedCandidate) return { automated: [], human: [] };
-    return splitCriteriaByVerificationType(review.criteria, selectedCandidate.outcomes);
-  }, [review, selectedCandidate]);
+    if (!earlierId) return splitCriteriaByVerificationType(review.criteria, selectedCandidate.outcomes);
+    // The review only judges the latest submission; an earlier one shows what was recorded for it.
+    const results = submission?.submission.id === earlierId ? submission.receipts[0]?.results ?? [] : [];
+    const judged = submission?.submission.id === earlierId ? submission.assessments : [];
+    return splitCriteriaByVerificationType(review.criteria, [...results.filter(item => !judged.some(entry => entry.criterion === item.criterion)), ...judged.map(item => ({ criterion: item.criterion, status: item.outcome }))]);
+  }, [review, selectedCandidate, earlierId, submission]);
 
   const hasInfraFault = useMemo(() => {
     if (submission?.verification?.status === "unresolved") return true;
@@ -311,6 +320,13 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 ))}
               </div>
 
+              {selectedSubId && (
+                <Revisions key={selectedSubId} taskId={taskId} revisions={review.revisions[selectedSubId] ?? []} maxRevisions={review.maxRevisions} shown={earlierId ?? selectedSubId}
+                  own={review.ownSubmission === selectedSubId} mayRequest={review.actions.requestChanges && selectedCandidate?.eligibility !== undefined && !(review.selection.method === "first-valid" && selectedCandidate.eligibility === "eligible")}
+                  criteria={review.criteria} onShow={id => setEarlier(id === selectedSubId ? null : { of: selectedSubId, id })}
+                  onRequested={() => { notify("Request sent. The participant can now read it."); void loadHistory(); }} />
+              )}
+
               {subLoading || !submission || !selectedCandidate ? (
                 <div className="va-hint">Loading submission evidence…</div>
               ) : (
@@ -321,7 +337,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                   entries={review.candidates.map((cand, idx) => ({ id: cand.id, label: `#${idx + 1} ${cand.id.slice(0, 8)}` }))}
                   onError={setActionError}
                 />
-                {(review.actions.assess || review.actions.assessIndependently) && humanCriteria.length > 0 && (
+                {!earlierId && (review.actions.assess || review.actions.assessIndependently) && humanCriteria.length > 0 && (
                   <div className="va-callout" data-tone="accent">
                     <div style={{ flex: 1 }}>{humanCriteria.length === 1 ? "One requirement is" : `${humanCriteria.length} requirements are`} yours to judge for this submission.</div>
                     <button type="button" className="va-btn va-btn-primary va-btn-sm" onClick={() => setTab("review")}>Record your judgment</button>
@@ -350,7 +366,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                               ? ` · ${submission.verification.retriesRemaining} manual retries remaining`
                               : ""}
                           </div>
-                          {submission.verification?.retriesRemaining !== 0 && !submission.verification?.unrecoverable && (
+                          {submission.verification?.retriesRemaining !== 0 && !submission.verification?.unrecoverable && !submission.supersededBy && (
                             <form
                               style={{ display: "flex", gap: 8, marginTop: 4 }}
                               onSubmit={e => {

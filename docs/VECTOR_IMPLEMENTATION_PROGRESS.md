@@ -17,7 +17,8 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 | 1.4 Reading and handover | done | `competitive-work.mjs` on the full local stack, `work-browser.test.ts`: 4 passed, screens inspected at 1440, 820 and 390 px |
 | 2.1 Repository checks | done | `repository-checks.test.ts`: 16 passed in the real sandbox (Node, Python, Go); `work-delivery.test.ts`: 9 passed; browser journey on the full stack |
 | 2.2 Isolation | done, Compose check pending | sandbox and check suites: 33 passed with containers and 33 with virtual machines; `sandbox-service.test.ts`: 17 passed |
-| 2.3 Pre-funding checks | done, full gate pending | `setup-check.test.ts`: 5 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
+| 2.3 Pre-funding checks | done | `setup-check.test.ts`: 5 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
+| 3.1 Revisions | done, full gate with 3.2 | `competitive-revisions.test.ts`: 7 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
@@ -74,6 +75,17 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 - Security review findings, reproduced and fixed: a sponsor who removed all criteria while a check was given up could block the setup checks of everybody; and asking
   again freed a place while the old sandbox was still running. An outdated check now keeps its place until its sandbox has been ended.
 - Known limits: the check cannot show that a right solution would pass, because sponsors do not supply one. A sponsor can commit only in the browser.
+
+## 3.1 Revisions (2026-12-24)
+- A participant can replace their submission as often as the agreement allows, until the deadline (DR-10). Every submission keeps its files, evidence and time.
+  Only the latest counts. The database enforces the number, the deadline and the order.
+- The sponsor can ask one participant for changes. The participant sees the request in the workspace list, on the task, in `vector work status` and over MCP.
+- Works in the browser, the API, `vector work submit --revise` and the MCP `submit` tool (`replaces`).
+- New policy set `vector-mvp-provisional@4`. Not released: the settlement policy of Phase 4 will be part of it.
+- Tests: `competitive-revisions.test.ts` 7 passed (places in the queue, simultaneous requests, who may read or decide, earlier agreements);
+  `work-delivery.test.ts` 10 passed (a failed repository fix is replaced through the CLI and passes); `competitive-local.mjs --work-check` passed, with the
+  change request and the second submission made in the browser. Participants are scripted.
+- Security review finding fixed on the way: a setup check that never ran could count as finished. Commitment now needs a result for every check.
 
 ## Working notes
 - `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.

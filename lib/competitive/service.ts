@@ -171,7 +171,7 @@ export function listTasks(token?: string) {
   return transaction(token, async (client, actor, accounts) => {
     const rows = await client.query<Pick<TaskRow, "id" | "state" | "createdAt"> & LifecycleRow & { title: string | null; submissions: number }>(
       `SELECT t.id, t.state, t.draft, t.draft->>'title' AS title, t.created_at AS "createdAt", ${lifecycleColumns},
-        (SELECT count(*)::int FROM vector_competitive_submissions s WHERE s.task_id = t.id) AS submissions
+        (SELECT count(*)::int FROM vector_competitive_entries s WHERE s.task_id = t.id) AS submissions
        FROM vector_competitive_tasks t WHERE t.owner_id = $1 ORDER BY t.created_at DESC, t.id`, [actor.id],
     );
     const items = { rows: rows.rows.map(({ id, state, title, createdAt, submissions, ...row }) => {

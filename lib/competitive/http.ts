@@ -10,7 +10,7 @@ import { getSetupCheck, requestSetupCheck } from "./setup.ts";
 import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
 import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
-import { artifactChanges, artifactRepository, inspectSubmission, readArtifact, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
+import { artifactChanges, artifactRepository, inspectSubmission, readArtifact, requestChanges, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
 import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
 import { fallbackPlan, settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
 import { admit, withAdmission, type RateClass } from "./admission.ts";
@@ -271,6 +271,8 @@ async function route(request: Request, token: string, external: boolean, path: s
       return json(await taskSubmissions(id, token));
     } else if (action === "assessments" && !inputId && method === "POST") {
       return json(await sponsorAssessment(id, token, await jsonBody(request)));
+    } else if (action === "change-requests" && !inputId && method === "POST") {
+      return json(await requestChanges(id, token, await jsonBody(request)), 201);
     } else if (action === "setup-check" && !inputId && (method === "GET" || method === "POST")) {
       if (method === "GET") return json({ setup: await getSetupCheck(id, token) });
       onlyKeys(await jsonBody(request), []);

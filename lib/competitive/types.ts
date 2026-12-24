@@ -26,8 +26,8 @@ export interface AgreementDraft {
   deliverables?: { name: string; format: DeliverableFormat }[];
   criteria?: { id: string; description: string; deliverable: string; method: typeof CRITERION_METHODS[number]; config?: unknown }[];
   selection?: { method: typeof SELECTION_METHODS[number]; rules?: string; metric?: string; direction?: "min" | "max" };
-  /** U-8 (provisional): optional per-task reservation limits, fixed at commitment. Absent means no limits. */
-  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number };
+  /** U-8 (provisional): optional per-task terms, fixed at commitment. Absent means no reservation limits and one submission. */
+  participation?: { maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number; maxRevisions?: number };
   /** Manifest schema 5: how the work is done and who may see its materials before reserving. */
   work?: WorkTerms;
   /**

@@ -925,7 +925,7 @@ export function TaskComposer({
 
           <div style={{ paddingTop: 12, borderTop: "1px solid var(--va-border)" }} className="va-stack-sm">
             <div>
-              <h3 className="va-section-title" style={{ fontSize: 14 }}>Participation terms</h3>
+              <h3 className="va-section-title" style={{ fontSize: 14 }}>Taking part</h3>
               <div className="va-hint">Sealed into the agreement at commitment and applied to every credential of an account. Leave blank for the defaults.</div>
             </div>
             <div className="va-grid-3">
@@ -973,6 +973,21 @@ export function TaskComposer({
                 onChange={e => setParticipation({ cooldownMinutes: e.target.value ? Number(e.target.value) : undefined })}
               />
               <span className="va-hint">After a released or lapsed reservation.</span>
+            </div>
+            <div className="va-field">
+              <label className="va-label" htmlFor="draft-max-revisions">Submissions per participant</label>
+              <input
+                id="draft-max-revisions"
+                type="number"
+                min={1}
+                max={10}
+                className="va-input va-num"
+                disabled={isLocked}
+                value={draft.participation?.maxRevisions ?? ""}
+                placeholder="1"
+                onChange={e => setParticipation({ maxRevisions: e.target.value ? Number(e.target.value) : undefined })}
+              />
+              <span className="va-hint">With more than one, participants can correct their work until the deadline, and you can ask them for changes. Each attempt is checked and tells them more about hidden checks.</span>
             </div>
             </div>
           </div>

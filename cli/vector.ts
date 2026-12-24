@@ -28,9 +28,10 @@ vector work start TASK_ID [--accept MANIFEST_HASH] [--output DIR]
 vector work status [DIR]                       Your changes, deliverables and deadline
 vector work check [DIR] [--run]                Check the work before submitting; --run also runs the
                                                agreement's own checks in a local Docker sandbox
-vector work submit [DIR] [--pr URL | --commit REF [--repo DIR]] [--dry-run]
+vector work submit [DIR] [--pr URL | --commit REF [--repo DIR]] [--revise] [--dry-run]
                                                Deliver repo/ and deliverables/. --pr delivers a public GitHub
                                                pull request; --commit a commit of repo/ or of another clone.
+                                               --revise replaces your earlier submission, if the task allows it
 Offering a task:
 vector repo pack [DIR] [--commit REF] --output FILE
                                                Snapshot of one commit, to upload for a private repository
@@ -252,7 +253,8 @@ function verdictSummary(status: Record<string, unknown>) {
   const results = receipt && Array.isArray(receipt.results) ? receipt.results as { criterion?: unknown; status?: unknown; summary?: unknown }[] : [];
   const criteria = results.map(item => ({ criterion: item.criterion, status: item.status, ...(item.summary ? { summary: item.summary } : {}) }));
   const count = (value: string) => criteria.filter(item => item.status === value).length;
-  return { verification: verification.status ?? null, receipt: receipt?.status ?? null, criteria,
+  const { revision } = (status.submission ?? {}) as { revision?: number };
+  return { ...(revision && revision > 1 ? { revision } : {}), ...(status.supersededBy ? { supersededBy: status.supersededBy } : {}), ...(status.changeRequest ? { changeRequest: status.changeRequest } : {}), verification: verification.status ?? null, receipt: receipt?.status ?? null, criteria,
     passed: count("passed"), failed: count("failed"), pendingHumanReview: count("pending-human-review"), executionErrors: count("execution-error"),
     ...(verification.guidance ? { guidance: verification.guidance } : {}) };
 }

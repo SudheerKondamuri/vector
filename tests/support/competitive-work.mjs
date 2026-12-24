@@ -300,6 +300,7 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     }
     await compose.setViewportSize({ width: 1440, height: 1000 });
     await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
+    await compose.getByLabel("Submissions per participant").fill("2");
     const { id, task } = await commitAndFund(compose, title, "55");
 
     const reader = await open(a);
@@ -345,7 +346,44 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     await shot(review, "check-results");
     await review.setViewportSize({ width: 390, height: 844 });
     await shot(review, "check-results-390");
-    process.stdout.write(`Automatic repository checks verified: set up in the browser, a plausible wrong fix refused by a hidden test and a compared output, a right fix accepted. Screenshots ${output}.\n`);
-    return { id, early, late };
+    await review.setViewportSize({ width: 1440, height: 1000 });
+
+    // ── The sponsor explains, and the participant tries again ──────────────────────────────────────────────────────
+    await review.getByRole("button", { name: "Request changes" }).click();
+    await review.getByLabel("What should this participant change?").fill("The tax is still rounded line by line. docs/rounding.md asks for one rounding per rate.");
+    await review.getByRole("checkbox", { name: /right totals for an invoice/ }).check();
+    await shot(review, "request-changes", false);
+    await review.getByRole("button", { name: "Send request" }).click();
+    await review.getByText("Changes requested", { exact: true }).waitFor();
+
+    await reader.setViewportSize({ width: 1440, height: 1000 });
+    await reader.goto("/workspace");
+    await reader.getByText("Make the requested changes").first().waitFor();
+    await reader.goto(`/workspace?view=task&task=${id}`);
+    await reader.getByText("The sponsor asked you for changes").waitFor();
+    await reader.getByText("one rounding per rate").waitFor();
+    await shot(reader, "changes-requested", false);
+    await reader.getByRole("link", { name: "Submit again" }).click();
+    await reader.getByText("Submission 1 of up to 2 sent").waitFor();
+    await reader.getByRole("button", { name: "Submit again" }).click();
+    await edit(join(wrong, "repo"), SOLUTIONS.second);
+    await reader.getByLabel("changes", { exact: true }).setInputFiles(join(wrong, "repo"));
+    await reader.getByText(/files? changed:/).waitFor();
+    await shot(reader, "submit-again", false);
+    await reader.getByRole("button", { name: "Replace submission 1" }).click();
+    await reader.waitForURL(/view=task/);
+    const { submissions } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}/submissions`);
+    const again = submissions.find(item => item.revision === 2).id;
+    assert.deepEqual(submissions.map(item => item.id), [late, again], "the replaced submission is no longer an entry, and the new one comes later");
+    assert.deepEqual(await outcomes(again), [["tests", "passed"], ["invoice", "passed"]]);
+    await review.reload();
+    await review.getByRole("button", { name: new RegExp(again.slice(0, 8)) }).click();
+    await review.getByRole("button", { name: "Submission 1", exact: true }).click();
+    await review.getByText("This submission was replaced.").waitFor();
+    await shot(review, "revisions", false);
+    await review.setViewportSize({ width: 390, height: 844 });
+    await shot(review, "revisions-390", false);
+    process.stdout.write(`Automatic repository checks verified: set up in the browser, a plausible wrong fix refused by a hidden test and a compared output, a right fix accepted, and the wrong one replaced after the sponsor's request. Screenshots ${output}.\n`);
+    return { id, early, late, again };
   });
 }

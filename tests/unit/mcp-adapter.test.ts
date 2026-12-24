@@ -54,6 +54,8 @@ describe("MCP adapter", () => {
     expect(await adapter.callTool("submit", { taskId, manifestHash: "a".repeat(64), artifacts: [{ name: "answer.json", content: "[1]" }] }))
       .toMatchObject({ structuredContent: { path: `/discovery/${taskId}/submissions`, method: "POST" } });
     expect(JSON.parse(String(calls[1].init.body))).toEqual({ manifestHash: "a".repeat(64), artifacts: [{ name: "answer.json", base64: Buffer.from("[1]").toString("base64") }] });
+    await adapter.callTool("submit", { taskId, manifestHash: "a".repeat(64), replaces: taskId, artifacts: [{ name: "answer.json", content: "[2]" }] });
+    expect(JSON.parse(String(calls[2].init.body))).toMatchObject({ replaces: taskId });
   });
 
   it("verifies the agreement and inputs against their committed digests and never returns hidden material", async () => {

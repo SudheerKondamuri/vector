@@ -14,7 +14,7 @@ import { MAX_ROUND_ATTEMPTS, MAX_ROUNDS } from "./jobs.ts";
 import { marketSnapshot } from "./marketplace.ts";
 import { notify } from "./notifications.ts";
 import { transaction } from "./service.ts";
-import { appointedReviewer, submissionById } from "./submissions.ts";
+import { appointedReviewer, currentSubmission, submissionById } from "./submissions.ts";
 
 type JobRow = { status: "queued" | "running" | "complete" | "unresolved"; attempt: number; round: number; roundAttempts: number; availableAt: Date;
   lastError: string | null; unresolvedAt: Date | null; escalatedAt: Date | null };
@@ -78,6 +78,7 @@ export async function retryVerification(submissionId: string, token: string, hum
     const sponsor = human && task.ownerId === actor.id;
     const reviewer = human && !sponsor && !operator && await appointedReviewer(client, task, accounts, actor.id);
     if (!operator && !sponsor && !reviewer) throw new PilotError(404, "Submission not found.");
+    await currentSubmission(client, submissionId, submission.taskId);
     const { rows: [job] } = await client.query<{ status: string; round: number }>("SELECT status, round FROM vector_competitive_jobs WHERE submission_id = $1 FOR UPDATE", [submissionId]);
     if (!job || job.status !== "unresolved") throw new PilotError(409, "Only unresolved verification can be retried. Completed results are immutable and pending work is still being retried automatically.");
     const { rowCount: declared } = await client.query("SELECT FROM vector_competitive_corrections WHERE submission_id = $1 AND disposition = 'unrecoverable'", [submissionId]);

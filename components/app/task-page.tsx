@@ -6,14 +6,14 @@ import { useRouter } from "next/navigation";
 import { formatChainLabel, isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { workCommands } from "@/lib/app-data/cli-commands";
 import { formatRelativeTime, formatShortTimestamp } from "@/lib/app-data/selectors";
-import type { AdapterId, DiscoveryTask, ReservationEligibility, ReservationRecord } from "@/lib/app-data/types";
+import type { AdapterId, DiscoveryTask, Entry, ReservationEligibility, ReservationRecord } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
 import { CheckTerms } from "./check-terms";
 import { DeliverForm, formatName } from "./deliver-form";
 import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 import { Feasibility, MaterialList } from "./task-materials";
 
-type Detail = { task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility };
+type Detail = { task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility; entry?: Entry };
 
 const METHOD_NAMES: Record<AdapterId, string> = {
   "sponsor-review@1": "Judged by the sponsor", "artifact-format@1": "Format checked automatically", "json-array-length@1": "Number of entries checked automatically",
@@ -66,7 +66,7 @@ function Terms({ task }: { task: DiscoveryTask }) {
 function Participation({ detail, busy, delivering, onReserve, onRelease, onDeliver }: {
   detail: Detail; busy: boolean; delivering: boolean; onReserve: () => void; onRelease: () => void; onDeliver: () => void;
 }) {
-  const { task, reservation, eligibility } = detail;
+  const { task, reservation, eligibility, entry } = detail;
   const workspace = `/workspace?view=task&task=${encodeURIComponent(task.id)}`;
   if (reservation?.state === "active") {
     return (
@@ -82,8 +82,14 @@ function Participation({ detail, busy, delivering, onReserve, onRelease, onDeliv
   if (reservation?.state === "consumed") {
     return (
       <div className="va-stack-sm">
-        <StatusIndicator label="Submitted" tone="pass" />
-        <Link href={workspace} className="va-btn va-btn-primary">See results</Link>
+        <StatusIndicator label={entry && entry.maxRevisions > 1 ? `Submission ${entry.revision} of up to ${entry.maxRevisions} sent` : "Submitted"} tone="pass" />
+        <Link href={workspace} className={entry?.canRevise ? "va-btn" : "va-btn va-btn-primary"}>See results</Link>
+        {entry && entry.maxRevisions > 1 && new Date(task.submissionDeadline) > new Date() && (
+          <>
+            {entry.canRevise && !delivering && <button type="button" className="va-btn va-btn-primary" onClick={onDeliver}>Submit again</button>}
+            <div className="va-hint">{entry.message}</div>
+          </>
+        )}
       </div>
     );
   }
@@ -154,10 +160,10 @@ export function TaskPage({ taskId }: { taskId: string }) {
   if (loadError) return <div className="va-stack"><div>{back}</div><ServiceConnectionNotice title={loadError.unavailable ? "Tasks are unavailable right now" : "This task cannot be shown"} message={loadError.message} onRetry={() => void load()} busy={false} /></div>;
   if (!detail) return <div className="va-stack"><div>{back}</div><div className="va-hint">Loading task…</div></div>;
 
-  const { task, reservation } = detail;
+  const { task, reservation, entry } = detail;
   const { work } = task;
   const hidden = task.feasibility?.hiddenChecks ?? 0;
-  const active = reservation?.state === "active";
+  const active = reservation?.state === "active" || Boolean(entry?.canRevise);
   return (
     <div>
       <div style={{ marginBottom: 8 }}>{back}</div>
@@ -166,8 +172,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
         <div className="va-task-body">
           {active && delivering && (
             <section id="deliver">
-              <h2>Submit your work</h2>
-              <DeliverForm task={task} onSubmitted={created => {
+              <h2>{entry ? "Submit again" : "Submit your work"}</h2>
+              <DeliverForm task={task} entry={entry} onSubmitted={created => {
                 notify(created ? "Work submitted. Checks start now." : "This work was already submitted.");
                 router.push(`/workspace?view=task&task=${encodeURIComponent(task.id)}`);
               }} />

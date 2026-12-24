@@ -14,15 +14,17 @@ import { stageBoundaries } from "./lifecycle.ts";
 import type { AgreementDraft } from "./types.ts";
 
 /** The policy set sealed into new commitments (with settlement profiles of version 3, escrow generation 3). */
-export const POLICY_SET = "vector-mvp-provisional@3";
+export const POLICY_SET = "vector-mvp-provisional@4";
 /** The policy set of agreements on escrow generation 2 (committed 2026-12-09 to 2026-12-10). */
 export const LEGACY_POLICY_SET = "vector-mvp-provisional@2";
 /**
  * Policy sets this build honours. `@1` (committed 2026-12-05 to 2026-12-09) differs from `@2` only in participation:
- * `per-task-reservation-limits@1` has a fixed 30-minute reservation, `per-task-reservation-terms@2` commits the duration.
+ * `per-task-reservation-limits@1` has a fixed 30-minute reservation, `per-task-reservation-terms@2` commits the duration,
+ * `per-task-participation-terms@3` also how often a participant may submit.
  * `@3` replaces settlement, fallback and selection (see agreementPolicies); correction and participation are unchanged.
+ * `@4` replaces participation: `per-task-participation-terms@3` commits how often a participant may submit.
  */
-export const POLICY_SETS = ["vector-mvp-provisional@1", LEGACY_POLICY_SET, POLICY_SET] as const;
+export const POLICY_SETS = ["vector-mvp-provisional@1", LEGACY_POLICY_SET, "vector-mvp-provisional@3", POLICY_SET] as const;
 export const SETTLEMENT_POLICY = "reviewer-signature@1";
 export const FALLBACK_POLICY = "sponsor-refund-after-reviewer-timeout@1";
 /** @3: objective lane (either reviewer) or judgment lane (primary, then backup), each with a 72-hour recovery period. */
@@ -32,7 +34,9 @@ export const TIMEOUT_POLICY = "sponsor-refund-after-authorization-timeout@1";
 export const SELECTION_POLICY = "outcome-impact@1";
 export const RECOVERY_HOURS = 72;
 export const CORRECTION_POLICY = "reviewer-evidence-correction@1";
-export const PARTICIPATION_POLICY = "per-task-reservation-terms@2";
+export const PARTICIPATION_POLICY = "per-task-participation-terms@3";
+/** Sets @2 and @3: a committed reservation length, and one submission per participant. */
+export const RESERVATION_POLICY = "per-task-reservation-terms@2";
 export const LEGACY_PARTICIPATION_POLICY = "per-task-reservation-limits@1";
 /** Reservation length when the sponsor sets none, and the fixed length under `per-task-reservation-limits@1`. */
 export const DEFAULT_RESERVATION_MINUTES = 30;
@@ -126,7 +130,7 @@ export function confirmationDepth(profile: { id: string; version: number; chainI
   return value;
 }
 
-export interface Participation { maxReservationsPerAccount: number | null; cooldownSeconds: number; reservationSeconds: number }
+export interface Participation { maxReservationsPerAccount: number | null; cooldownSeconds: number; reservationSeconds: number; maxRevisions: number }
 export type Lane = "objective" | "judgment";
 export interface Policies {
   set: string;
@@ -137,8 +141,8 @@ export interface Policies {
   /** Present from policy set @3. Absent means `unresolved-blocks@1` (every unresolved entry blocks, except later ones under first-valid). */
   selection?: { id: typeof SELECTION_POLICY; unresolvedRefund: true; summary: string };
   correction: { id: typeof CORRECTION_POLICY; maxCorrectionsPerSubmission: number; bases: readonly string[]; summary: string };
-  /** `reservationSeconds` is absent under the legacy policy, whose reservations last DEFAULT_RESERVATION_MINUTES. */
-  participation: { id: typeof PARTICIPATION_POLICY | typeof LEGACY_PARTICIPATION_POLICY; summary: string } & Omit<Participation, "reservationSeconds"> & { reservationSeconds?: number };
+  /** `reservationSeconds` is absent under the legacy policy, whose reservations last DEFAULT_RESERVATION_MINUTES. `maxRevisions` is present from policy set @4; before, a participant submits once. */
+  participation: { id: typeof PARTICIPATION_POLICY | typeof RESERVATION_POLICY | typeof LEGACY_PARTICIPATION_POLICY; summary: string } & Pick<Participation, "maxReservationsPerAccount" | "cooldownSeconds"> & Partial<Participation>;
 }
 
 /**
@@ -157,7 +161,7 @@ export function laneOf(policies: Policies | null): Lane | null { return policies
 export function selectionRuleOf(policies: Policies | null) { return policiesOf(policies)?.selection ? "outcome-impact@1" as const : "unresolved-blocks@1" as const; }
 
 /**
- * The policy terms written into a manifest at commitment. A profile of version 3 seals @3; the generation 2 terms (@2) are
+ * The policy terms written into a manifest at commitment. A profile of version 3 seals @4; the generation 2 terms (@2) are
  * reproduced only for agreements on a generation 2 profile, which this build no longer commits (test fixtures use them).
  */
 export function agreementPolicies(draft: AgreementDraft, profile: { version: number } = { version: 3 }): Policies {
@@ -170,14 +174,17 @@ export function agreementPolicies(draft: AgreementDraft, profile: { version: num
   const reservationMinutes = draft.participation?.reservationMinutes ?? DEFAULT_RESERVATION_MINUTES;
   const limits = max === null && !cooldownSeconds ? "No reservation limits. An account may release and reserve again while slots are open."
     : `Each account${max === null ? "" : ` may reserve at most ${max} time${max === 1 ? "" : "s"}`}${max !== null && cooldownSeconds ? " and" : ""}${cooldownSeconds ? ` must wait ${cooldownSeconds / 60} minute${cooldownSeconds === 60 ? "" : "s"} after a released or lapsed reservation before reserving again` : ""}. Limits count every credential of the account together.`;
+  const revisions = draft.participation?.maxRevisions ?? 1;
+  const replacing = revisions === 1 ? "A participant submits once." : `A participant may submit up to ${revisions} times until the deadline, each time after the previous submission was checked. Only the latest one counts, from the time it was submitted. Earlier ones stay on record and cannot win.${
+    draft.selection?.method === "first-valid" ? " A submission that already meets every requirement cannot be replaced." : ""} The sponsor may privately tell a participant what to change.`;
   const shared = {
     correction: {
       id: CORRECTION_POLICY, maxCorrectionsPerSubmission: MAX_CORRECTIONS_PER_SUBMISSION, bases: CORRECTION_BASES,
       summary: "During their window, the active independent reviewer may invalidate demonstrably incorrect automated evidence, which re-runs verification on the same submission bytes, or declare verification unrecoverable, which leaves it unresolved. Reviewers cannot set or override a deterministic result. Every receipt and correction is kept.",
     } as const,
     participation: {
-      id: PARTICIPATION_POLICY, maxReservationsPerAccount: max, cooldownSeconds, reservationSeconds: reservationMinutes * 60,
-      summary: `A reservation holds a slot for ${reservationMinutes} minute${reservationMinutes === 1 ? "" : "s"} or until the submission deadline, whichever is earlier. ${limits}`,
+      id: current ? PARTICIPATION_POLICY : RESERVATION_POLICY, maxReservationsPerAccount: max, cooldownSeconds, reservationSeconds: reservationMinutes * 60, ...(current ? { maxRevisions: revisions } : {}),
+      summary: `A reservation holds a slot for ${reservationMinutes} minute${reservationMinutes === 1 ? "" : "s"} or until the submission deadline, whichever is earlier. ${limits}${current ? ` ${replacing}` : ""}`,
     } as const,
   };
   if (current) return {
@@ -224,14 +231,14 @@ export function policiesOf(value: unknown): Policies | null {
   return policies;
 }
 
-/** The committed participation terms; agreements without policies, or under the legacy policy, reserve for 30 minutes. */
+/** The committed participation terms; agreements without policies, or under the legacy policy, reserve for 30 minutes. Before set @4 a participant submits once. */
 export function participationLimits(value: Policies | null): Participation {
   const policies = policiesOf(value);
   const fixed = DEFAULT_RESERVATION_MINUTES * 60;
-  if (!policies) return { maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: fixed };
-  const { maxReservationsPerAccount, cooldownSeconds, reservationSeconds } = policies.participation;
-  return { maxReservationsPerAccount, cooldownSeconds,
-    reservationSeconds: policies.participation.id === PARTICIPATION_POLICY && reservationSeconds ? reservationSeconds : fixed };
+  if (!policies) return { maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: fixed, maxRevisions: 1 };
+  const { id, maxReservationsPerAccount, cooldownSeconds, reservationSeconds, maxRevisions } = policies.participation;
+  return { maxReservationsPerAccount, cooldownSeconds, maxRevisions: id === PARTICIPATION_POLICY ? maxRevisions ?? 1 : 1,
+    reservationSeconds: id !== LEGACY_PARTICIPATION_POLICY && reservationSeconds ? reservationSeconds : fixed };
 }
 
 export function correctionsEnabled(policies: Policies | null) { return policiesOf(policies)?.correction.id === CORRECTION_POLICY; }

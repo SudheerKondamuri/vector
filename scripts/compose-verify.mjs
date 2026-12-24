@@ -9,6 +9,7 @@
  *
  *   node scripts/compose-verify.mjs            build, verify, tear down
  *   node scripts/compose-verify.mjs --keep     leave the stack running and print how to stop it
+ *   node scripts/compose-verify.mjs --reuse-images  verify the images of an earlier run, without building them again
  *   node scripts/compose-verify.mjs --microvm  run submitted code in virtual machines (docker-compose.microvm.yml; needs /dev/kvm)
  *
  * Needs Docker with Compose v2.24+. The sandbox image is node:25-bookworm-slim pinned to the digest present locally.
@@ -78,9 +79,16 @@ try {
   };
   await writeSettings(settings);
 
-  await step("image build", () => run("docker", ["build", "-q", "-t", "vector-app:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
-  await step("chain image build", () => run("docker", ["build", "-q", "-f", "Dockerfile.chain", "-t", "vector-chain:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
-  await step("sandbox service image build", () => run("docker", ["build", "-q", "-f", "Dockerfile.sandbox", "-t", "vector-sandbox:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
+  if (process.argv.includes("--reuse-images")) {
+    for (const image of ["vector-app:local", "vector-chain:local", "vector-sandbox:local"]) {
+      const { stdout } = await run("docker", ["image", "inspect", "--format", "{{.Id}} from {{.Created}}", image]);
+      say(`    ${image} not rebuilt: ${stdout.trim()}`);
+    }
+  } else {
+    await step("image build", () => run("docker", ["build", "-q", "-t", "vector-app:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
+    await step("chain image build", () => run("docker", ["build", "-q", "-f", "Dockerfile.chain", "-t", "vector-chain:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
+    await step("sandbox service image build", () => run("docker", ["build", "-q", "-f", "Dockerfile.sandbox", "-t", "vector-sandbox:local", "."], { maxBuffer: 64 * 1024 * 1024 }));
+  }
   if (microvm) await step("images converted for virtual machines", async () => {
     await run("docker", ["volume", "create", imagesVolume]);
     await run("scripts/sandbox-images.sh", ["--to", imagesVolume, sandboxImage]);

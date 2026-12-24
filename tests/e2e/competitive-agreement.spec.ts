@@ -19,7 +19,7 @@ test("commits and abandons a private task without changing its manifest bytes", 
   await page.getByLabel("Submission deadline").fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 16));
   await page.getByLabel("Sponsor review window (hours)").fill("24");
   await page.getByLabel("Challenge window (hours)").fill("48");
-  // Participation terms are sealed at commitment (per-task-reservation-terms@2).
+  // Participation terms are sealed at commitment (per-task-participation-terms@3).
   await page.getByLabel("Reservation length (minutes)").fill("90");
   await page.getByLabel("Reservations per account").fill("2");
   await page.getByLabel("Cool-down before reserving again (minutes)").fill("15");
@@ -43,7 +43,7 @@ test("commits and abandons a private task without changing its manifest bytes", 
   };
   const initial = await readManifest();
   expect(JSON.parse(initial.toString("utf8")).inputs.map((item: { name: string }) => item.name)).toEqual(["records.json"]);
-  expect(JSON.parse(initial.toString("utf8")).policies.participation).toMatchObject({ id: "per-task-reservation-terms@2", reservationSeconds: 5400,
+  expect(JSON.parse(initial.toString("utf8")).policies.participation).toMatchObject({ id: "per-task-participation-terms@3", reservationSeconds: 5400,
     maxReservationsPerAccount: 2, cooldownSeconds: 900 });
   await expect(page.getByRole("button", { name: /reserve/i })).toHaveCount(0);
 

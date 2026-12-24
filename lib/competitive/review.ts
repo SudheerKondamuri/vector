@@ -35,14 +35,14 @@ import { marketSnapshot, marketTask } from "./marketplace.ts";
 import { notify } from "./notifications.ts";
 import { analyzeSelection, selectWinner, type Candidate } from "./selection.ts";
 import { chainTransaction, type TaskChain } from "./service.ts";
-import { appointedReviewer, evidenceData, submissionById, submissionColumns, submissionTables, type Submission } from "./submissions.ts";
-import { CORRECTION_BASES, correctionsEnabled, laneOf, selectionRuleOf, type CorrectionBasis } from "./policies.ts";
+import { appointedReviewer, currentSubmission, entryTables, evidenceData, submissionColumns, submissionTables, type Submission } from "./submissions.ts";
+import { CORRECTION_BASES, correctionsEnabled, laneOf, participationLimits, selectionRuleOf, type CorrectionBasis } from "./policies.ts";
 import { MAX_ROUND_ATTEMPTS } from "./jobs.ts";
 
 export const day = DAY;
 type Source = "automated" | "sponsor" | "reviewer" | null;
 type CriterionOutcome = { criterion: string; status: string; metric?: number; source?: Source; supersedes?: { source: "sponsor"; outcome: string }; escalated?: boolean };
-type JudgedSubmission = Candidate & { bundleHash: string; payoutAddress: string; outcomes: CriterionOutcome[]; evidenceHash: string | null };
+type JudgedSubmission = Candidate & { /** Absent for a first submission. */ revision?: number; bundleHash: string; payoutAddress: string; outcomes: CriterionOutcome[]; evidenceHash: string | null };
 type OutcomeDocument = { version: number; taskId: string; manifestHash: string; candidates: JudgedSubmission[]; winner: string | null;
   status: "pending" | "winner" | "no-eligible" | "unresolved" };
 /**
@@ -120,13 +120,13 @@ async function stored<T>(client: PoolClient, table: "resolutions" | "provisional
   return row ? { ...row, document: JSON.parse(row.content.toString("utf8")) as T } : null;
 }
 
-/** Judges every submission. `rulings` includes independent reviewer assessments; `stage` marks overdue sponsor criteria. */
+/** Judges every participant's latest submission. `rulings` includes independent reviewer assessments; `stage` marks overdue sponsor criteria. */
 async function candidates(client: PoolClient, task: MarketTask, rulings: boolean, stage?: ReviewStage): Promise<JudgedSubmission[]> {
   const { rows: submissions } = await client.query<Submission & { evidence: Buffer | null; evidenceHash: string | null; invalidated: boolean; unrecoverable: boolean }>(
     `SELECT ${submissionColumns}, e.content AS evidence, e.digest AS "evidenceHash",
        EXISTS (SELECT FROM vector_competitive_corrections c WHERE c.submission_id = s.id AND c.evidence_digest = e.digest) AS invalidated,
        EXISTS (SELECT FROM vector_competitive_corrections c WHERE c.submission_id = s.id AND c.disposition = 'unrecoverable') AS unrecoverable
-     FROM ${submissionTables}
+     FROM ${entryTables}
      LEFT JOIN LATERAL (SELECT content, digest FROM vector_competitive_evidence WHERE submission_id = s.id ORDER BY attempt DESC LIMIT 1) e ON true
      WHERE s.task_id = $1 ORDER BY s.created_at, s.id`, [task.id],
   );
@@ -160,7 +160,7 @@ async function candidates(client: PoolClient, task: MarketTask, rulings: boolean
     // Only a passed metric criterion yields a trustworthy metric (an eligible entry always has one).
     const measured = outcomes.find(item => item.criterion === task.draft.selection?.metric);
     const metric = measured?.status === "passed" ? measured.metric : undefined;
-    return { id: submission.id, at: submission.createdAt.toISOString(), eligibility, outcomes, ...(metric === undefined ? {} : { metric }),
+    return { id: submission.id, at: submission.createdAt.toISOString(), ...(submission.revision > 1 ? { revision: submission.revision } : {}), eligibility, outcomes, ...(metric === undefined ? {} : { metric }),
       bundleHash: submission.bundleHash, payoutAddress: submission.payoutAddress, evidenceHash: usable ? submission.evidenceHash : null };
   });
 }
@@ -241,7 +241,7 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const task = await marketSnapshot(client, taskId);
     const sponsor = human && task.ownerId === actor.id;
     const full = sponsor || (human && await appointedReviewer(client, task, accounts, actor.id));
-    const { rows: [entry] } = await client.query<{ id: string }>("SELECT id FROM vector_competitive_submissions WHERE task_id=$1 AND operator_id=$2", [taskId, actor.id]);
+    const { rows: [entry] } = await client.query<{ id: string }>("SELECT id FROM vector_competitive_entries WHERE task_id=$1 AND operator_id=$2", [taskId, actor.id]);
     if (!full && !entry) throw missing();
     const { stage, chainStatus, now } = await reviewClock(client, task, chain, false);
     const afterReview = SPONSOR_CLOSED.includes(stage);
@@ -268,7 +268,9 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const freezable = !record && (current?.status !== "pending" || unresolvedRefund(task, entries, reopened ? undefined : selected?.id).length > 0);
     const open = cases.filter(item => !item.outcome);
     const pendingHuman = entries.some(item => item.outcomes.some(outcome => outcome.status === "pending-human-review"));
+    const { maxRevisions } = participationLimits(task.policies);
     const actions = {
+      requestChanges: sponsor && stage === "submission" && chainStatus === 1 && maxRevisions > 1 && entries.length > 0,
       assess: sponsor && ["submission", "sponsor-review"].includes(stage) && entries.some(item => item.outcomes.some(outcome => outcome.source === null)),
       nominate: sponsor && stage === "sponsor-review" && task.draft.selection?.method === "sponsor-choice" && !selected,
       counter: sponsor && stage === "challenge" && cases.some(item => !item.counterargument),
@@ -283,7 +285,13 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const { rows: corrections } = await client.query(`SELECT id, submission_id AS "submissionId", sequence, evidence_digest AS "invalidatedEvidence", disposition, basis,
       reason, actor_id AS "actorId", dispute_id AS "disputeId", created_at AS "createdAt" FROM vector_competitive_corrections
       WHERE task_id = $1 AND ($2::uuid IS NULL OR submission_id = $2) ORDER BY created_at, sequence`, [taskId, full ? null : entry?.id ?? null]);
-    return { stage, chainStatus, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), manifestHash: task.digest,
+    // Every submission of the participants shown, by the ID of the latest one.
+    const { rows: history } = maxRevisions === 1 ? { rows: [] } : await client.query<{ entry: string; id: string; revision: number; createdAt: Date; changeRequest: object | null }>(`SELECT e.id AS entry, s.id, s.revision, s.created_at AS "createdAt",
+        CASE WHEN c.submission_id IS NOT NULL THEN jsonb_build_object('message', c.message, 'criteria', c.criteria, 'createdAt', c.created_at) END AS "changeRequest"
+      FROM vector_competitive_entries e JOIN vector_competitive_submissions s ON s.reservation_id = e.reservation_id LEFT JOIN vector_change_requests c ON c.submission_id = s.id
+      WHERE e.task_id = $1 AND ($2::uuid IS NULL OR e.id = $2) ORDER BY e.created_at, s.revision`, [taskId, full ? null : entry?.id ?? null]);
+    const revisions = Object.fromEntries(Map.groupBy(history, item => item.entry).entries().map(([id, items]) => [id, items.map(({ entry: _entry, ...item }) => item)]));
+    return { stage, chainStatus, maxRevisions, revisions, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), manifestHash: task.digest,
       ownSubmission: entry?.id ?? null, title: task.draft.title, selection: task.draft.selection, criteria: task.draft.criteria,
       nomination: full && selected ? { ...selected, ...supersession } : null,
       role: sponsor ? "sponsor" : full ? "reviewer" : "participant", activeReviewer, actions,
@@ -368,8 +376,8 @@ export function openDispute(taskId: string, token: string, value: unknown) {
   if (criterion !== null && target) throw new PilotError(400, "Challenge either your own criterion or the provisional winner's assessment, not both.");
   return chainTransaction(token, { scope: "submissions:write", taskId }, async (client, actor, _accounts, chain) => {
     const task = await marketTask(client, taskId);
-    const entry = await submissionById(client, submissionId);
-    if (entry.operatorId !== actor.id || entry.taskId !== taskId) throw missing();
+    const entry = await currentSubmission(client, submissionId, taskId);
+    if (entry.operatorId !== actor.id) throw missing();
     const { stage } = await reviewClock(client, task, chain);
     if (stage !== "challenge") throw conflict("Disputes open in the committed challenge window.");
     const snapshot = (await baseline(client, task, true, stage)).document;
@@ -425,7 +433,7 @@ async function canReview<P>(client: PoolClient, task: MarketTask, accounts: Dire
 
 /** Records an independent assessment of a human criterion. An identical existing ruling is accepted; a different one conflicts. */
 async function assess(client: PoolClient, task: MarketTask, submission: string, criterion: unknown, outcome: unknown, actor: string, reason: string) {
-  if ((await submissionById(client, submission)).taskId !== task.id) throw missing();
+  await currentSubmission(client, submission, task.id);
   if (!task.draft.criteria!.some(item => item.id === criterion && item.method === "sponsor-review@1") || (outcome !== "passed" && outcome !== "failed")) {
     throw new PilotError(400, "Independent human assessment applies only to a committed human criterion.");
   }
@@ -470,8 +478,7 @@ async function recordCorrection(client: PoolClient, task: MarketTask, actor: str
     throw new PilotError(409, "This agreement was committed before verification corrections were part of the agreement, so its automated evidence cannot be corrected.",
       undefined, undefined, "correction-not-available");
   }
-  const submission = await submissionById(client, request.submissionId);
-  if (submission.taskId !== task.id) throw missing();
+  const submission = await currentSubmission(client, request.submissionId, task.id);
   if (!task.draft.criteria!.some(item => item.method !== "sponsor-review@1")) throw conflict("This task has no automated criteria to correct.");
   const { rows: [job] } = await client.query<{ status: string; attempt: number }>("SELECT status, attempt FROM vector_competitive_jobs WHERE submission_id = $1 FOR UPDATE", [submission.id]);
   if (!job || !["complete", "unresolved"].includes(job.status)) {

@@ -24,8 +24,8 @@ export async function sweepDeadlines(database = process.env.DATABASE_URL, atSeco
   try {
     await client.query("BEGIN");
     const { rows } = await client.query<Row>(`SELECT t.id, t.owner_id AS "ownerId", ${committedDraft()} AS draft, coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint)::text AS now,
-        coalesce((SELECT array_agg(s.operator_id) FROM vector_competitive_submissions s WHERE s.task_id = t.id), '{}') AS operators,
-        (SELECT count(*)::int FROM vector_competitive_submissions s CROSS JOIN LATERAL jsonb_array_elements(t.draft->'criteria') c
+        coalesce((SELECT array_agg(s.operator_id) FROM vector_competitive_entries s WHERE s.task_id = t.id), '{}') AS operators,
+        (SELECT count(*)::int FROM vector_competitive_entries s CROSS JOIN LATERAL jsonb_array_elements(t.draft->'criteria') c
           WHERE s.task_id = t.id AND c->>'method' = 'sponsor-review@1'
           AND NOT EXISTS (SELECT FROM vector_competitive_assessments a WHERE a.submission_id = s.id AND a.criterion = c->>'id')) AS "pendingSponsor",
         (SELECT count(*)::int FROM vector_competitive_disputes d WHERE d.task_id = t.id) AS disputes

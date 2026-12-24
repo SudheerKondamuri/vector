@@ -55,8 +55,10 @@ export interface CommittedPolicies {
     id: string;
     maxReservationsPerAccount: number | null;
     cooldownSeconds: number;
-    /** Committed reservation length (per-task-reservation-terms@2); absent for agreements under the legacy policy (30 minutes). */
+    /** Committed reservation length (from per-task-reservation-terms@2 on); absent for agreements under the legacy policy (30 minutes). */
     reservationSeconds?: number;
+    /** How often a participant may submit (from per-task-participation-terms@3 on); absent means once. */
+    maxRevisions?: number;
     summary: string;
   };
 }
@@ -153,6 +155,19 @@ export interface ReservationEligibility {
   retryAfter?: number;
 }
 
+/** What a participant has in a task: the latest of up to `maxRevisions` submissions. */
+export interface Entry {
+  submissionId: string;
+  revision: number;
+  maxRevisions: number;
+  canRevise: boolean;
+  reason: "last-revision" | "still-checking" | "already-valid" | null;
+  message: string;
+}
+
+export interface ChangeRequest { message: string; criteria: string[]; createdAt: string }
+export interface Revision { id: string; revision: number; createdAt: string; changeRequest: ChangeRequest | null }
+
 export interface ReservationRecord {
   id: string;
   taskId: string;
@@ -165,6 +180,9 @@ export interface ReservationRecord {
 export interface ParticipationEntry extends ReservationRecord {
   title: string;
   submissionId: string | null;
+  revision: number | null;
+  /** The sponsor asked for changes to the latest submission. */
+  changesRequested: boolean;
   verification: "queued" | "running" | "complete" | "unresolved" | null;
   escalated: boolean | null;
   outcome: "won" | "not-selected" | null;
@@ -332,8 +350,12 @@ export interface ReviewView {
   /** True during the recovery period (escrow generation 3). */
   recovery?: boolean;
   ownSubmission: string | null;
+  maxRevisions: number;
+  /** Every submission of a participant, by the ID of the latest. Empty when a participant submits once. */
+  revisions: Record<string, Revision[]>;
   candidates: CandidateView[];
   actions: {
+    requestChanges: boolean;
     assess: boolean;
     nominate: boolean;
     counter: boolean;
@@ -400,7 +422,10 @@ export interface EvidenceReceipt {
 export interface SubmissionEvidenceView {
   /** Full results of checks that use hidden files. Only the sponsor and the reviewers receive it. */
   restricted?: { attempt: number; logs?: string[] }[];
-  submission: { id: string; taskId: string; createdAt: string; operatorLabel?: string };
+  submission: { id: string; taskId: string; revision: number; createdAt: string; operatorLabel?: string };
+  /** Set once the participant has replaced this submission. */
+  supersededBy: string | null;
+  changeRequest: ChangeRequest | null;
   manifestHash: string;
   artifacts: { name: string; format: DeliverableFormat; sha256: string; sizeBytes?: number;
     /** Present for repository changes. */

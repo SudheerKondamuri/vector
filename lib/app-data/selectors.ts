@@ -86,6 +86,8 @@ export function mergeUnifiedWorkspaceTasks(input: {
     const participantAction =
       entry.state === "active" && !entry.submissionId
         ? "Submit artifacts"
+        : entry.changesRequested && entry.lifecycle.phase === "open"
+          ? "Make the requested changes"
         : entry.verification === "unresolved"
           ? "Retry or inspect error"
           : entry.lifecycle.phase === "challenge"

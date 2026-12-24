@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { vectorApi } from "@/lib/app-data/client";
 import { archiveBlob, changesInFolder, changeSetBlob, formatBytes, readFolder, uploadBlob, workApi, type LocalFile, type Progress } from "@/lib/app-data/work";
-import type { DiscoveryTask } from "@/lib/app-data/types";
+import type { DiscoveryTask, Entry } from "@/lib/app-data/types";
 import type { ChangedFile } from "@/lib/work/changes";
 import { isLarge } from "@/lib/work/formats";
 
@@ -51,7 +51,8 @@ function ChangeSummary({ prepared }: { prepared: Extract<Prepared, { kind: "chan
   );
 }
 
-export function DeliverForm({ task, onSubmitted }: { task: DiscoveryTask; onSubmitted: (created: boolean) => void }) {
+export function DeliverForm({ task, entry, onSubmitted }: { task: DiscoveryTask; /** The submission that this one replaces. */ entry?: Entry; onSubmitted: (created: boolean) => void }) {
+  const max = task.policies?.participation.maxRevisions ?? 1;
   const [prepared, setPrepared] = useState<Record<string, Prepared>>({});
   const [progress, setProgress] = useState<{ label: string; share: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +103,7 @@ export function DeliverForm({ task, onSubmitted }: { task: DiscoveryTask; onSubm
         }
         artifacts.push({ name, uploadId });
       }
-      const { created } = await vectorApi.submitArtifacts(task.id, { manifestHash: task.manifestHash, artifacts });
+      const { created } = await vectorApi.submitArtifacts(task.id, { manifestHash: task.manifestHash, artifacts, ...(entry ? { replaces: entry.submissionId } : {}) });
       onSubmitted(created);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The work could not be submitted.");
@@ -147,8 +148,8 @@ export function DeliverForm({ task, onSubmitted }: { task: DiscoveryTask; onSubm
       )}
       {error && <div className="va-callout" data-tone="fail" role="alert"><div>{error}</div></div>}
       <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-        <button type="submit" className="va-btn va-btn-primary" disabled={!complete || sending || progress !== null}>{sending ? "Submitting…" : "Submit work"}</button>
-        <span className="va-hint">{complete ? "You can submit once. A submission cannot be changed or withdrawn." : `Add ${task.deliverables.filter(item => !prepared[item.name]).map(item => item.name).join(", ")} to submit.`}</span>
+        <button type="submit" className="va-btn va-btn-primary" disabled={!complete || sending || progress !== null}>{sending ? "Submitting…" : entry ? `Replace submission ${entry.revision}` : "Submit work"}</button>
+        <span className="va-hint">{complete ? entry ? "The new submission counts from now. The earlier one stays on record and can no longer win." : max > 1 ? `You can submit up to ${max} times until the deadline. Only the latest one counts.` : "You can submit once. A submission cannot be changed or withdrawn." : `Add ${task.deliverables.filter(item => !prepared[item.name]).map(item => item.name).join(", ")} to submit.`}</span>
       </div>
     </form>
   );

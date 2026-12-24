@@ -8,6 +8,7 @@ import { PilotError } from "../platform/errors.ts";
 import { transaction } from "./service.ts";
 
 export const NOTIFICATION_KINDS = {
+  "changes-requested": "The sponsor asked for changes. You can submit again until the deadline.",
   "verification-complete": "Verification finished and evidence is available.",
   "verification-unresolved": "Automatic verification retries are exhausted because of infrastructure errors. An authorized party can request a retry.",
   "verification-escalated": "Verification stayed unresolved after every permitted retry. The task's selection remains pending.",

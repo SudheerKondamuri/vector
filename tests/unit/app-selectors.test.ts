@@ -53,6 +53,8 @@ describe("mergeUnifiedWorkspaceTasks", () => {
         expiresAt: "2026-12-03T00:00:00Z",
         state: "consumed",
         submissionId: "sub-1",
+        revision: 1,
+        changesRequested: false,
         verification: "complete",
         escalated: false,
         outcome: null,
@@ -102,6 +104,13 @@ describe("classifyCriterionOutcome & splitCriteriaByVerificationType", () => {
     const failed = classifyCriterionOutcome("failed");
     assert.equal(failed.isInfrastructureError, false);
     assert.equal(failed.category, "fail");
+  });
+
+  it("tells a participant to make the changes that the sponsor asked for, while that is possible", () => {
+    const entry = { id: "r", taskId: "t", title: "T", payoutAddress: "0x1", createdAt: "", expiresAt: "", state: "consumed", submissionId: "s", revision: 1, changesRequested: true, verification: "complete", escalated: false, outcome: null } as const;
+    const action = (phase: string) => mergeUnifiedWorkspaceTasks({ sponsored: [], appointments: [], participation: [{ ...entry, lifecycle: { phase, label: "", terminal: false, nextDeadline: null, resolution: null } } as unknown as ParticipationEntry] })[0].actionNeeded;
+    assert.equal(action("open"), "Make the requested changes");
+    assert.equal(action("sponsor-review"), null);
   });
 
   it("splits automated criteria from human review criteria", () => {

@@ -37,7 +37,7 @@ export const TOOLS = [
     inputSchema: { type: "object", additionalProperties: false, properties: {
       query: { type: "string" }, selection: { type: "string" }, sort: { enum: ["newest", "reward", "deadline"] },
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string" } } } },
-  { name: "get_task", description: "One open task: its committed terms (criteria, selection, policies, manifestHash), your reservation, eligibility and the server's decision on reserve, submit and release (reason codes and deadlines). Read it before reserving.",
+  { name: "get_task", description: "One open task: its committed terms (criteria, selection, policies, manifestHash), your reservation, eligibility, your latest submission (entry) and the server's decision on reserve, submit, revise and release (reason codes and deadlines). Read it before reserving.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
   { name: "get_agreement", description: "The exact committed manifest bytes, verified against their SHA-256 digest. Requires your reservation.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
@@ -47,12 +47,12 @@ export const TOOLS = [
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
   { name: "get_inputs", description: "Download the task's public inputs, each checked against the committed size and SHA-256. Requires your reservation. Hidden evaluation material is never returned.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
-  { name: "submit", description: "Submit one UTF-8 text file per committed deliverable. Uses up the reservation and queues verification. Resending the identical bundle is safe.",
+  { name: "submit", description: "Submit one UTF-8 text file per committed deliverable. Uses up the reservation and queues verification. Resending the identical bundle is safe. To replace your earlier submission, if get_task's actions.revise allows it, send that submission's ID as replaces; only the latest one counts.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId", "manifestHash", "artifacts"], properties: {
-      taskId: id, manifestHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
+      taskId: id, manifestHash: { type: "string", pattern: "^[0-9a-f]{64}$" }, replaces: id,
       artifacts: { type: "array", minItems: 1, maxItems: 16, items: { type: "object", additionalProperties: false, required: ["name", "content"],
         properties: { name: { type: "string" }, content: { type: "string" } } } } } } },
-  { name: "get_submission", description: "A submission's verification status, receipts, corrections and evidence summary.",
+  { name: "get_submission", description: "A submission's verification status, receipts, corrections, evidence summary and any changes the sponsor asked for.",
     inputSchema: { type: "object", additionalProperties: false, required: ["submissionId"], properties: { submissionId: id } } },
   { name: "list_participation", description: "Your recent reservations with task lifecycle, submission and verification status.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} } },
@@ -129,7 +129,7 @@ export function createAdapter(options: AdapterOptions) {
       }
       return { manifestHash, inputs: files, ...(hidden.length ? { hiddenInputs: hidden } : {}) };
     },
-    submit: input => json(`/discovery/${input.taskId}/submissions`, "POST", { manifestHash: input.manifestHash,
+    submit: input => json(`/discovery/${input.taskId}/submissions`, "POST", { manifestHash: input.manifestHash, ...(input.replaces ? { replaces: input.replaces } : {}),
       artifacts: (input.artifacts as { name: string; content: string }[]).map(item => ({ name: item.name, base64: Buffer.from(item.content, "utf8").toString("base64") })) }),
     get_submission: input => json(`/submissions/${input.submissionId}`),
     list_participation: () => json("/participation"),

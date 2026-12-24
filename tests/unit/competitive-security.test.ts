@@ -17,12 +17,12 @@ import { errorCode, PilotError } from "../../lib/platform/errors";
 import { listNotifications, markNotificationsRead, notify } from "../../lib/competitive/notifications";
 import { disposableSchema, person, seedPeople, seedTask, testDatabaseUrl } from "../support/pg-fixture";
 
-describe("per-task reservation terms (provisional policies per-task-reservation-limits@1 and per-task-reservation-terms@2)", () => {
+describe("per-task reservation terms (provisional policies per-task-reservation-limits@1, per-task-reservation-terms@2 and per-task-participation-terms@3)", () => {
   const now = new Date("2026-12-04T12:00:00Z");
   it("applies no limit unless the committed agreement sets one, and none for agreements without policies", () => {
-    expect(participationLimits(null)).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800 });
+    expect(participationLimits(null)).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800, maxRevisions: 1 });
     const open = participationLimits(agreementPolicies(draft({})));
-    expect(open).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800 });
+    expect(open).toEqual({ maxReservationsPerAccount: null, cooldownSeconds: 0, reservationSeconds: 1800, maxRevisions: 1 });
     expect(reservationRefusal({ count: 50, last: new Date(now.getTime() - 1), now }, open)).toBeNull();
   });
   it("enforces a committed per-account cap", () => {
@@ -38,16 +38,21 @@ describe("per-task reservation terms (provisional policies per-task-reservation-
     expect(refusal).toMatchObject({ status: 429, retryAfter: 840, code: "reservation-cooldown" });
     expect(reservationRefusal({ count: 1, last: new Date(now.getTime() - 900_001), now }, limits)).toBeNull();
   });
-  it("commits the reservation duration under per-task-reservation-terms@2 and keeps 30 minutes for agreements committed under set @1", () => {
+  it("commits the reservation duration under per-task-participation-terms@3, still reads it under per-task-reservation-terms@2, and keeps 30 minutes for agreements committed under set @1", () => {
     const committed = agreementPolicies(draft({ reservationMinutes: 240 }));
-    expect(committed.participation).toMatchObject({ id: "per-task-reservation-terms@2", reservationSeconds: 14_400 });
+    expect(committed.participation).toMatchObject({ id: "per-task-participation-terms@3", reservationSeconds: 14_400, maxRevisions: 1 });
+    // Agreements on escrow generation 2 keep the terms that they were committed with.
+    const second = agreementPolicies(draft({ reservationMinutes: 240 }), { version: 2 });
+    expect(second.participation).toMatchObject({ id: "per-task-reservation-terms@2", reservationSeconds: 14_400 });
+    expect(second.participation).not.toHaveProperty("maxRevisions");
+    expect(participationLimits(second)).toMatchObject({ reservationSeconds: 14_400, maxRevisions: 1 });
     expect(committed.participation.summary).toMatch(/240 minutes or until the submission deadline/);
     expect(participationLimits(committed).reservationSeconds).toBe(14_400);
     // A manifest sealed under set @1 has no duration field and keeps its committed fixed 30 minutes; a duration smuggled
     // into a legacy participation record is ignored rather than honoured.
     const legacy = { ...committed, set: "vector-mvp-provisional@1",
       participation: { id: "per-task-reservation-limits@1", maxReservationsPerAccount: 2, cooldownSeconds: 60, summary: "legacy" } } as unknown as ReturnType<typeof agreementPolicies>;
-    expect(participationLimits(legacy)).toEqual({ maxReservationsPerAccount: 2, cooldownSeconds: 60, reservationSeconds: 1800 });
+    expect(participationLimits(legacy)).toEqual({ maxReservationsPerAccount: 2, cooldownSeconds: 60, reservationSeconds: 1800, maxRevisions: 1 });
     expect(participationLimits({ ...legacy, participation: { ...legacy.participation, reservationSeconds: 99_999 } }).reservationSeconds).toBe(1800);
     expect(correctionsEnabled(legacy)).toBe(true);
   });
@@ -64,9 +69,9 @@ describe("per-task reservation terms (provisional policies per-task-reservation-
     expect(correctionsEnabled(agreementPolicies(draft({})))).toBe(true);
   });
   it("discloses the committed fallback time and its limitations in the agreement", () => {
-    // Policy set @3 (escrow generation 3): the timeout refund opens after the 48-hour authorization and 72-hour recovery periods.
+    // Policy sets @3 and @4 (escrow generation 3): the timeout refund opens after the 48-hour authorization and 72-hour recovery periods.
     const policies = agreementPolicies(draft({}));
-    expect(policies).toMatchObject({ set: "vector-mvp-provisional@3", provisional: true, fallback: { id: "sponsor-refund-after-authorization-timeout@1", availableAt: "2030-01-06T02:00:00.000Z" },
+    expect(policies).toMatchObject({ set: "vector-mvp-provisional@4", provisional: true, fallback: { id: "sponsor-refund-after-authorization-timeout@1", availableAt: "2030-01-06T02:00:00.000Z" },
       settlement: { id: "reviewer-authorization-lanes@1", recoveryHours: 72 }, selection: { id: "outcome-impact@1", unresolvedRefund: true } });
     expect(policies.fallback.limitations.length).toBeGreaterThanOrEqual(3);
     // The historical @2 terms are unchanged for agreements on escrow generation 2.

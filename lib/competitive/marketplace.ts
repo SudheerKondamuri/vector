@@ -4,6 +4,7 @@ import { encodeFunctionData, erc20Abi, type Address } from "viem";
 import type { PoolClient } from "pg";
 import { authorize, hasReviewerGrant } from "./identity.ts";
 import { PilotError } from "../platform/errors.ts";
+import { entryState, type EntryState } from "./revisions.ts";
 import { laneOf, participationLimits, registeredProfile, type Participation } from "./policies.ts";
 import { chainTimes, competitionAbi, competitionAbiV3, competitionRpc, fundingKey, fundingRecord, LANE_CODES, marketColumns, settlementEnabled, marketTables, type MarketTask } from "./funding.ts";
 import { contractGeneration } from "./contracts.ts";
@@ -292,7 +293,8 @@ export function discoverTask(id: string, token: string) {
     const projected = await projection(client, task);
     const eligibility = await reservationEligibility(client, task, actor.id, reservation, projected.availableSlots);
     if (!projected.materials && reservation) projected.materials = await materialList(client, id, { inputs: true });
-    return { task: projected, reservation, eligibility, actions: participantActions(task, reservation, eligibility) };
+    const entry = reservation?.state === "consumed" ? await entryState(client, task, actor.id) : null;
+    return { task: projected, reservation, eligibility, ...(entry ? { entry } : {}), actions: participantActions(task, reservation, eligibility, entry) };
   });
 }
 
@@ -303,7 +305,7 @@ export type ActionDecision = { allowed: boolean; reason: string | null; deadline
  * The caller's next participant actions on an open task, from the same state the mutations check. Advisory only:
  * `reserveSlot`, `releaseReservation` and submission upload re-check everything under their locks.
  */
-export function participantActions(task: MarketTask, reservation: Reservation | null, eligibility: ReservationEligibility) {
+export function participantActions(task: MarketTask, reservation: Reservation | null, eligibility: ReservationEligibility, entry: EntryState | null = null) {
   const deadline = task.draft.submissionDeadline!;
   const active = reservation?.state === "active";
   const holdsUntil = active ? new Date(Math.min(reservation!.expiresAt.getTime(), Date.parse(deadline))).toISOString() : undefined;
@@ -311,6 +313,8 @@ export function participantActions(task: MarketTask, reservation: Reservation | 
   return {
     reserve: { allowed: eligibility.canReserve, reason: eligibility.reason, deadline, ...(eligibility.retryAfter ? { retryAfter: eligibility.retryAfter } : {}) } satisfies ActionDecision,
     submit: (active ? { allowed: true, reason: null, deadline: holdsUntil } : { allowed: false, reason: blocked }) satisfies ActionDecision,
+    /** Submitting again, which replaces the submission named here. */
+    ...(entry && entry.maxRevisions > 1 ? { revise: { allowed: entry.canRevise, reason: entry.reason, deadline, replaces: entry.submissionId } } : {}),
     release: (active ? { allowed: true, reason: null, deadline: holdsUntil } : { allowed: false, reason: blocked }) satisfies ActionDecision,
   };
 }
@@ -357,7 +361,7 @@ export async function activeReservation(client: PoolClient, id: string, operator
 }
 
 /**
- * U-8 (provisional policies per-task-reservation-limits@1 and per-task-reservation-terms@2): the limits a sponsor committed in the agreement. They count
+ * U-8 (provisional policies per-task-reservation-limits@1, per-task-reservation-terms@2 and per-task-participation-terms@3): the limits a sponsor committed in the agreement. They count
  * every reservation of the account, whichever credential made it. Agreements committed without policies have none.
  */
 export function reservationRefusal(history: { count: number; last: Date | null; now: Date }, limits: Participation) {
@@ -420,10 +424,10 @@ export function participationHistory(token: string) {
       verification: string | null; escalated: boolean | null; winner: string | null }>(`SELECT r.id, r.task_id AS "taskId",
       r.payout_address AS "payoutAddress", r.created_at AS "createdAt", r.expires_at AS "expiresAt",
       CASE WHEN r.state = 'active' AND r.expires_at <= clock_timestamp() THEN 'expired' ELSE r.state END AS state,
-      t.draft->>'title' AS title, t.draft, t.state AS "taskState", s.id AS "submissionId", j.status AS verification, j.escalated_at IS NOT NULL AS escalated,
+      t.draft->>'title' AS title, t.draft, t.state AS "taskState", s.id AS "submissionId", s.revision, (SELECT count(*)::int FROM vector_change_requests c WHERE c.submission_id = s.id) > 0 AS "changesRequested", j.status AS verification, j.escalated_at IS NOT NULL AS escalated,
       (SELECT convert_from(x.content, 'UTF8')::jsonb->>'winner' FROM vector_competitive_resolutions x WHERE x.task_id = t.id) AS winner, ${lifecycleColumns}
       FROM vector_competitive_reservations r JOIN vector_competitive_tasks t ON t.id=r.task_id
-      LEFT JOIN vector_competitive_submissions s ON s.reservation_id=r.id LEFT JOIN vector_competitive_jobs j ON j.submission_id = s.id
+      LEFT JOIN vector_competitive_entries s ON s.reservation_id=r.id LEFT JOIN vector_competitive_jobs j ON j.submission_id = s.id
       WHERE r.operator_id = $1 ORDER BY r.created_at DESC LIMIT 100`, [actor.id]);
     return { reservations: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, taskState, winner, recoveryHours, observedChainNow, ...row }) => ({ ...row,
       outcome: !resolutionDecision || !row.submissionId ? null : winner === row.submissionId ? "won" : "not-selected",

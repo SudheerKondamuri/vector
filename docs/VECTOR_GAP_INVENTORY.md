@@ -38,7 +38,7 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Fix: a change set made from a working directory, a commit or a pull request.
 - Accept: an agent delivers nested additions, edits, deletions and renames with one command.
 
-### VG-05 One immutable attempt, no revisions — critical — open (Phase 3)
+### VG-05 One immutable attempt, no revisions — critical — fixed in 3.1 (DR-10)
 - Evidence: `submitArtifacts()` refuses any second bundle; `UNIQUE (task_id, operator_id)` and `reservation_id UNIQUE` in migration 005.
 - Accept: a failed revision 1 stays readable, a permitted revision 2 passes, and limits and deadlines hold.
 

@@ -96,7 +96,7 @@ export function draftInput(value: unknown): AgreementDraft {
   }
   if (raw.participation !== undefined) {
     const limits = object(raw.participation);
-    onlyKeys(limits, ["maxReservationsPerAccount", "cooldownMinutes", "reservationMinutes"]);
+    onlyKeys(limits, ["maxReservationsPerAccount", "cooldownMinutes", "reservationMinutes", "maxRevisions"]);
     const participation: NonNullable<AgreementDraft["participation"]> = {};
     if (limits.maxReservationsPerAccount !== undefined && limits.maxReservationsPerAccount !== null) {
       participation.maxReservationsPerAccount = integer(limits.maxReservationsPerAccount, "reservations per account", 1, 1000);
@@ -105,6 +105,7 @@ export function draftInput(value: unknown): AgreementDraft {
     if (limits.reservationMinutes !== undefined && limits.reservationMinutes !== null) {
       participation.reservationMinutes = integer(limits.reservationMinutes, "reservation duration in minutes", 5, 10080);
     }
+    if (limits.maxRevisions !== undefined && limits.maxRevisions !== null) participation.maxRevisions = integer(limits.maxRevisions, "submissions per participant", 1, 10);
     draft.participation = participation;
   }
   if (raw.work !== undefined) {

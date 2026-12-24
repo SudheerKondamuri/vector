@@ -88,5 +88,22 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
   a loop of their own, so a sponsor cannot hold up the evaluation of submissions.
 - Not done: running a sponsor's reference solution, which would show that the checks can be passed. Few sponsors have one, and asking for it adds a step to every task.
 
+## DR-10 A participant can replace their submission, if the agreement says how often
+- Problem: one submission, final at the first attempt. A small mistake lost the slot, and a sponsor could not say what was missing.
+- Decision: `participation.maxRevisions` (1 to 10, default 1) is committed with the agreement. A participant still has one slot and one entry. The entry can
+  hold several numbered submissions, each with its own files, evidence, time and assessments. None is ever changed or deleted.
+- Only the latest one counts: it alone can be selected, assessed, corrected, retried or disputed. It counts from its own time. Keeping the first time would
+  let somebody reserve an early place with empty work.
+- A new one is accepted only before the submission deadline, and only when the previous one has been checked. This keeps the queue short.
+- With first-valid selection, a submission that already meets every requirement cannot be replaced, because that would give up its place.
+- Replacing is explicit. The request names the submission that it replaces, so two agents on one account cannot overwrite each other's work unknowingly. Sending the
+  same work again is still safe.
+- The sponsor can ask for changes once per submission, while the participant can still submit again. Only that participant, the sponsor and the reviewers read the
+  request. The committed terms say that a sponsor may do this, because it can favour one participant.
+- Policy set `vector-mvp-provisional@4`, `per-task-participation-terms@3`. Agreements under @1 to @3 stay at one submission.
+- Accepted risk: every attempt tells a participant whether hidden checks passed, and what a hidden scorer measured. With ten attempts somebody can tune work to a hidden
+  test. The composer says so, and the sponsor sets the number.
+- Not done: changes after the deadline. In an open competition they would be unfair to the others. Tasks with one assigned participant are decided in 3.2.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.
