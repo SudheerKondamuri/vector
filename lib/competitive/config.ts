@@ -21,6 +21,7 @@ export function configurationReport(env: Record<string, string | undefined> = pr
   if (!env.DATABASE_URL) problems.push("DATABASE_URL: required for competitive storage.");
   const profile = check("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", () => settlementProfile(env.VECTOR_COMPETITIVE_SETTLEMENT_PROFILE));
   if (profile === null) notes.push("No settlement profile: drafts can be saved but not committed.");
+  else if (profile && !(profile as { attestor: string | null }).attestor) notes.push("The settlement profile names no attestor: every task needs two reviewers, and an outcome needs a reviewer's or the sponsor's signature.");
   if (env.VECTOR_COMPETITIVE_RPC_URL) {
     check("VECTOR_COMPETITIVE_RPC_URL", () => {
       const problem = rpcProblem(new URL(env.VECTOR_COMPETITIVE_RPC_URL!), (profile as { chainId?: number } | null | undefined)?.chainId, env);

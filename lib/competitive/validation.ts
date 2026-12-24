@@ -133,15 +133,20 @@ function checkParticipation({ capacity, participation = {}, selection }: Pick<Ag
   if (mode === "assigned" && (maxReservationsPerAccount || cooldownMinutes)) invalid("The sponsor chooses each participant, so limits per account do not apply.");
 }
 
-export function completeDraft(draft: AgreementDraft) {
+/** `attestor`: whether the deployment has one, which is what lets an objective agreement do without reviewers. */
+export function completeDraft(draft: AgreementDraft, attestor = false) {
   const { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
     primaryReviewerId, backupReviewerId, rewardAtomic, deliverables, criteria, selection, participation, work } = draft;
   if (!title || !objective || !scope || !capacity || !submissionDeadline || !reviewHours || !challengeHours
-    || !primaryReviewerId || !backupReviewerId || !rewardAtomic || !deliverables?.length || !criteria?.length || !selection) {
-    invalid("Complete the brief, deliverables, criteria, schedule, reviewers, selection and reward before committing.");
+    || !rewardAtomic || !deliverables?.length || !criteria?.length || !selection) {
+    invalid("Complete the brief, deliverables, criteria, schedule, selection and reward before committing.");
   }
   if (Date.parse(submissionDeadline) <= Date.now()) invalid("Set a future submission deadline.");
-  if (primaryReviewerId === backupReviewerId) invalid("Appoint two different reviewers.");
+  const human = criteria.some(item => item.method === "sponsor-review@1") || selection.method === "sponsor-choice";
+  if (Boolean(primaryReviewerId) !== Boolean(backupReviewerId)) invalid("Appoint two reviewers, or none.");
+  if (!primaryReviewerId && human) invalid("Appoint two reviewers. Somebody independent must be able to rule on decisions that people make.");
+  if (!primaryReviewerId && !attestor) invalid("Appoint two reviewers. This deployment has no attestor, so nobody else could sign the outcome.");
+  if (primaryReviewerId && primaryReviewerId === backupReviewerId) invalid("Appoint two different reviewers.");
   const names = new Set(deliverables.map(item => item.name));
   if (names.size !== deliverables.length || new Set(criteria.map(item => item.id)).size !== criteria.length) invalid("Deliverable names and criterion IDs must be unique.");
   if (criteria.some(item => !names.has(item.deliverable)) || deliverables.some(item => !criteria.some(criterion => criterion.deliverable === item.name))) {
@@ -199,7 +204,7 @@ export function settlementProfile(source = process.env.VECTOR_COMPETITIVE_SETTLE
   try {
     if (Buffer.byteLength(source) > 4096) throw new Error();
     const raw = object(parseStrictJson(source));
-    onlyKeys(raw, ["id", "version", "chainId", "contractAddress", "tokenAddress"]);
+    onlyKeys(raw, ["id", "version", "chainId", "contractAddress", "tokenAddress", "attestor"]);
     const chainId = raw.chainId;
     if (chainId !== 31337 && chainId !== 84532) throw new Error();
     // The disposable local chain runs in production only where the deployment hosts it (VECTOR_LOCAL_CHAIN_HOST).
@@ -209,7 +214,10 @@ export function settlementProfile(source = process.env.VECTOR_COMPETITIVE_SETTLE
     const contractAddress = text(raw.contractAddress, "contract address", 42, address).toLowerCase();
     const tokenAddress = text(raw.tokenAddress, "token address", 42, address).toLowerCase();
     if ([contractAddress, tokenAddress].includes(`0x${"0".repeat(40)}`) || contractAddress === tokenAddress) throw new Error();
+    // Signs established outcomes of new agreements (worker/attestor.ts). Without one, outcomes wait for reviewers or the sponsor.
+    const attestor = raw.attestor === undefined || raw.attestor === null ? null : text(raw.attestor, "attestor address", 42, address).toLowerCase();
+    if (attestor && [contractAddress, tokenAddress, `0x${"0".repeat(40)}`].includes(attestor)) throw new Error();
     const { label: _label, confirmations: _confirmations, ...rules } = registered;
-    return { ...rules, contractAddress, tokenAddress };
+    return { ...rules, contractAddress, tokenAddress, attestor };
   } catch { throw new PilotError(503, "The deployment's competitive settlement profile is invalid."); }
 }

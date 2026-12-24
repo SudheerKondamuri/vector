@@ -6,7 +6,7 @@ import { authorize, hasReviewerGrant } from "./identity.ts";
 import { PilotError } from "../platform/errors.ts";
 import { entryState, type EntryState } from "./revisions.ts";
 import { laneOf, participationLimits, registeredProfile, type Participation } from "./policies.ts";
-import { chainTimes, competitionAbi, competitionAbiV3, competitionRpc, fundingKey, fundingRecord, LANE_CODES, marketColumns, settlementEnabled, marketTables, type MarketTask } from "./funding.ts";
+import { chainTimes, competitionAbi, competitionAbiV3, competitionAbiV4, competitionRpc, fundingKey, fundingRecord, LANE_CODES, marketColumns, settlementEnabled, marketTables, type MarketTask, ZERO_ADDRESS } from "./funding.ts";
 import { contractGeneration } from "./contracts.ts";
 import { chainTransaction, transaction, type TaskChain } from "./service.ts";
 import { chainAdmission, database } from "./admission.ts";
@@ -51,9 +51,9 @@ export function reviewerAppointments(token: string) {
       FROM vector_competitive_tasks t JOIN vector_competitive_manifests m ON m.task_id = t.id
       WHERE t.state = 'committed' AND (t.draft->>'primaryReviewerId' = $1 OR t.draft->>'backupReviewerId' = $1)
       ORDER BY t.created_at DESC`, [actor.id]);
-    return { appointments: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, observedChainNow, ...row }) => ({ ...row,
+    return { appointments: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, readyAt, observedChainNow, ...row }) => ({ ...row,
       role: draft.primaryReviewerId === actor.id ? "primary" : "backup",
-      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, observedChainNow }) })) };
+      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, readyAt, observedChainNow }) })) };
   });
 }
 
@@ -98,14 +98,15 @@ export function planFunding(id: string, token: string) {
     const amount = BigInt(task.draft.rewardAtomic!);
     const sponsor = await linkedWallet(client, actor.id);
     if (!sponsor) throw new PilotError(409, "Link your competitive wallet to fund the reward.");
-    const primary = task.draft.primaryReviewerId!;
-    const backup = task.draft.backupReviewerId!;
-    if (!hasReviewerGrant(accounts, primary) || !hasReviewerGrant(accounts, backup)) throw new PilotError(409, "Both reviewers must hold an active grant.");
+    const { primaryReviewerId: primary, backupReviewerId: backup } = task.draft;
+    const reviewed = Boolean(primary && backup);
+    if (reviewed && (!hasReviewerGrant(accounts, primary!) || !hasReviewerGrant(accounts, backup!))) throw new PilotError(409, "Both reviewers must hold an active grant.");
     const { rows: appointments } = await client.query<{ user_id: string; address: Address }>(`SELECT a.user_id, w.address
       FROM vector_competitive_appointments a JOIN vector_competitive_wallets w USING(user_id) WHERE a.task_id = $1`, [id]);
-    const primaryWallet = appointments.find(item => item.user_id === primary)?.address;
-    const backupWallet = appointments.find(item => item.user_id === backup)?.address;
-    if (!primaryWallet || !backupWallet) throw new PilotError(409, "Both appointed reviewers must accept the committed agreement.");
+    const primaryWallet = appointments.find(item => item.user_id === primary)?.address ?? null;
+    const backupWallet = appointments.find(item => item.user_id === backup)?.address ?? null;
+    if (reviewed && [sponsor, primaryWallet, backupWallet].includes(task.profile.attestor as Address)) throw new PilotError(409, "The attestor's wallet cannot also be the sponsor's or a reviewer's.");
+    if (reviewed && (!primaryWallet || !backupWallet)) throw new PilotError(409, "Both appointed reviewers must accept the committed agreement.");
 
     // The view behind these values checked the chain ID and the escrow's token before the transaction began.
     const prepared = chain.prepared();
@@ -126,16 +127,22 @@ export function planFunding(id: string, token: string) {
     }
     return { escrowKey, chainId: task.profile.chainId, from: sponsor,
       approval: allowance >= amount ? null : { to: asset, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [contract, amount] }) },
-      funding: { to: contract, data: fundingCall(task, [`0x${task.digest}`, amount, primaryWallet as Address, backupWallet as Address, submissionEnd, reviewSeconds, challengeSeconds]) },
+      funding: { to: contract, data: fundingCall(task, [`0x${task.digest}`, amount, primaryWallet ?? ZERO_ADDRESS, backupWallet ?? ZERO_ADDRESS, submissionEnd, reviewSeconds, challengeSeconds]) },
     };
   });
 }
 
-/** The escrow `fund` call of the agreement's generation; generation 3 also binds the committed lane. */
+/** The escrow `fund` call of the agreement's generation. Generation 3 also binds the committed lane, generation 4 the attestor and the way to take part. */
 function fundingCall(task: MarketTask, args: readonly [`0x${string}`, bigint, Address, Address, bigint, bigint, bigint]) {
-  if (contractGeneration(task.profile).generation !== 3) return encodeFunctionData({ abi: competitionAbi, functionName: "fund", args });
+  const { generation } = contractGeneration(task.profile);
+  if (generation < 3) return encodeFunctionData({ abi: competitionAbi, functionName: "fund", args });
   const lane = laneOf(task.policies);
-  if (!lane) throw new PilotError(409, "This agreement has no committed settlement lane for escrow generation 3.");
+  if (!lane) throw new PilotError(409, `This agreement has no committed settlement lane for escrow generation ${generation}.`);
+  if (generation === 4) {
+    const [manifest, reward, primary, backup, submissionEnd, reviewSeconds, challengeSeconds] = args;
+    return encodeFunctionData({ abi: competitionAbiV4, functionName: "fund", args: [{ manifest, reward, primary, backup, attestor: (task.profile.attestor ?? ZERO_ADDRESS) as Address,
+      submissionEnd, reviewSeconds, challengeSeconds, lane: LANE_CODES[lane], exclusive: participationLimits(task.policies).mode !== "open" }] });
+  }
   return encodeFunctionData({ abi: competitionAbiV3, functionName: "fund", args: [...args, LANE_CODES[lane]] });
 }
 
@@ -188,7 +195,7 @@ export function taskMode(criteria: { method: string }[]) {
 function beforeDeadline(task: MarketTask) { return Date.now() < Date.parse(task.draft.submissionDeadline!); }
 
 function open(task: MarketTask, observation: Observation | null) {
-  return beforeDeadline(task) && observation?.status === 1 && observation.timestamp < chainTimes(task.draft).submissionEnd;
+  return beforeDeadline(task) && !task.resolved && observation?.status === 1 && observation.timestamp < chainTimes(task.draft).submissionEnd;
 }
 
 export async function requireOpen<P>(client: PoolClient, task: MarketTask, chain: TaskChain<P>) {
@@ -249,7 +256,8 @@ function likePattern(text: string) {
 export async function discover(token: string, query: DiscoveryQuery = discoveryQuery(new URLSearchParams())) {
   const admission = await chainAdmission(token);
   const actor = authorize(admission.lookup, "tasks:read");
-  const where = ["t.state = 'committed'", "f.task_id IS NOT NULL", "(t.draft->>'submissionDeadline')::timestamptz > statement_timestamp()"];
+  const where = ["t.state = 'committed'", "f.task_id IS NOT NULL", "(t.draft->>'submissionDeadline')::timestamptz > statement_timestamp()",
+    "NOT EXISTS (SELECT FROM vector_competitive_resolutions r WHERE r.task_id = t.id)"];
   const values: unknown[] = [];
   if (query.q) {
     values.push(likePattern(query.q));
@@ -419,6 +427,8 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
 
 /** Under the task lock, after every check. `proposalId` names the accepted proposal of an assigned task. */
 export async function insertReservation(client: PoolClient, task: MarketTask, operatorId: string, address: string, proposalId: string | null = null) {
+  // The escrow pays none of these, so nobody could be paid for work under this reservation.
+  if ([task.profile.attestor, task.profile.contractAddress, task.profile.tokenAddress].includes(address.toLowerCase())) throw new PilotError(409, "The escrow cannot pay your linked wallet. It belongs to this deployment.");
   const { rows: [reservation] } = await client.query<Reservation>(`INSERT INTO vector_competitive_reservations
     (id, task_id, operator_id, payout_address, expires_at, created_at, proposal_id)
     SELECT $1, $2, $3, $4, least($5::timestamptz, now_at + make_interval(secs => $6)), now_at, $7
@@ -477,11 +487,11 @@ export function participationHistory(token: string) {
       t.draft->>'title' AS title, p.state AS proposal, p.reply, p.created_at AS "createdAt", t.draft, t.state, ${lifecycleColumns}
       FROM vector_proposals p JOIN vector_competitive_tasks t ON t.id = p.task_id
       WHERE p.operator_id = $1 AND p.state <> 'withdrawn' ORDER BY p.task_id, p.created_at DESC LIMIT 100`, [actor.id]);
-    return { proposals: proposals.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, observedChainNow, proposal, ...row }) => ({ ...row, state: proposal,
-      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, observedChainNow }) })),
-    reservations: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, taskState, winner, recoveryHours, observedChainNow, ...row }) => ({ ...row,
+    return { proposals: proposals.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, readyAt, observedChainNow, proposal, ...row }) => ({ ...row, state: proposal,
+      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state, recoveryHours, readyAt, observedChainNow }) })),
+    reservations: rows.map(({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, taskState, winner, recoveryHours, readyAt, observedChainNow, ...row }) => ({ ...row,
       outcome: !resolutionDecision || !row.submissionId ? null : winner === row.submissionId ? "won" : "not-selected",
-      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state: taskState, recoveryHours, observedChainNow }) })) };
+      lifecycle: lifecycleOf({ draft, escrowStatus, fundingPlanned, resolutionDecision, serverNow, state: taskState, recoveryHours, readyAt, observedChainNow }) })) };
   }, "tasks:read");
 }
 

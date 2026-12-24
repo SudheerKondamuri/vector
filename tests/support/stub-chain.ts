@@ -9,11 +9,11 @@
 import { createServer, type Server } from "node:http";
 import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionResult, erc20Abi, keccak256, toHex, type Hex } from "viem";
 import type pg from "pg";
-import { chainTimes, competitionAbi, competitionAbiV3, testPolicy, testPolicyV3 } from "../../lib/competitive/funding";
+import { chainTimes, competitionAbi, competitionAbiV3, competitionAbiV4, testPolicy, testPolicyV3, testPolicyV4 } from "../../lib/competitive/funding";
 import escrowCode from "../../lib/competitive/escrow-code.json";
 
 /** A registered escrow generation's runtime as deployed with `token` (immutable slots filled; no metadata trailer). */
-export function registeredRuntime(token: Hex, generationNumber: 1 | 2 | 3 = 2): Hex {
+export function registeredRuntime(token: Hex, generationNumber: 1 | 2 | 3 | 4 = 2): Hex {
   const generation = escrowCode.generations.find(item => item.generation === generationNumber)!;
   let code = generation.runtime;
   const slot = token.slice(2).toLowerCase().padStart(64, "0");
@@ -22,16 +22,19 @@ export function registeredRuntime(token: Hex, generationNumber: 1 | 2 | 3 = 2): 
 }
 
 export const stubContract = `0x${"c1".repeat(20)}` as const;
-/** A second escrow address that always serves generation 3, as after an upgrade that deploys a new contract beside the old one. */
-export const stubContractV3 = `0x${"c3".repeat(20)}` as const;
+/** A second escrow address that always serves generation 4, as after an upgrade that deploys a new contract beside the old one. */
+export const stubContractCurrent = `0x${"c3".repeat(20)}` as const;
 export const stubToken = `0x${"7e".repeat(20)}` as const;
 /** The local fixture settlement profile, pointing at the stub's escrow and token. */
 export const stubProfile = { ...testPolicy, contractAddress: stubContract, tokenAddress: stubToken };
-/** The current local profile (escrow generation 3). Set `chain.generation = 3` to serve generation 3 to it. */
+/** The previous local profile (escrow generation 3). Set `chain.generation = 3` to serve generation 3 to it. */
 export const stubProfileV3 = { ...testPolicyV3, contractAddress: stubContract, tokenAddress: stubToken };
-/** `lane` is read only by generation 3 (1 objective, 2 judgment). */
-export type StubEscrow = { sponsor: Hex; manifest: Hex; reward: bigint; primary: Hex; backup: Hex; submissionEnd: bigint; challengeEnd: bigint; status: number; lane?: number };
-type Log = { escrow: Hex; block: bigint; topics: Hex[]; data: Hex; event: "Funded" | "Settled" };
+/** The current local profile (escrow generation 4) without an attestor. Call `chain.useGeneration4()` to serve generation 4 to it. */
+export const stubProfileV4 = { ...testPolicyV4, contractAddress: stubContract, tokenAddress: stubToken };
+/** `lane` is read from generation 3 on (1 objective, 2 judgment); the fields after it only by generation 4. */
+export type StubEscrow = { sponsor: Hex; manifest: Hex; reward: bigint; primary: Hex; backup: Hex; submissionEnd: bigint; challengeEnd: bigint; status: number; lane?: number;
+  attestor?: Hex; exclusive?: boolean; attestorRetired?: boolean; readyAt?: bigint; proposal?: Hex; extendedTo?: bigint };
+type Log = { escrow: Hex; block: bigint; topics: Hex[]; data: Hex; event: "Funded" | "Settled" | "Proposed" | "AttestorRetired" };
 const zeroAddress = `0x${"0".repeat(40)}` as Hex;
 const zeroHash = `0x${"0".repeat(64)}` as Hex;
 
@@ -48,9 +51,11 @@ export class StubChain {
   code: Hex | null = null;
   version = "vector-competition-escrow/2";
   /** The escrow generation served: its runtime code, VERSION and getEscrow layout. */
-  generation: 2 | 3 = 2;
+  generation: 2 | 3 | 4 = 2;
   /** Serves generation 3 (code, VERSION and getEscrow with the lane). */
   useGeneration3() { this.generation = 3; this.version = "vector-competition-escrow/3"; }
+  /** Serves generation 4 (attestor, announcements and optional reviewers as well). */
+  useGeneration4() { this.generation = 4; this.version = "vector-competition-escrow/4"; }
   escrows = new Map<string, StubEscrow>();
   /** ERC-20 allowances keyed by `owner:spender` (lower case). */
   allowances = new Map<string, bigint>();
@@ -105,21 +110,23 @@ export class StubChain {
     if (method === "eth_blockNumber") return toHex(this.head);
     if (method === "eth_getCode") {
       const address = (params[0] as string).toLowerCase();
-      return address === stubContract ? (this.code ?? registeredRuntime(this.token, this.generation)) : address === stubContractV3 ? registeredRuntime(this.token, 3) : "0x";
+      return address === stubContract ? (this.code ?? registeredRuntime(this.token, this.generation)) : address === stubContractCurrent ? registeredRuntime(this.token, 4) : "0x";
     }
     if (method === "eth_getBlockByNumber") return this.block(params[0] === "latest" ? this.head : BigInt(params[0] as string));
     if (method === "eth_call") {
       const { data, to } = params[0] as { data: Hex; to?: string };
-      const generation = to?.toLowerCase() === stubContractV3 ? 3 : this.generation;
+      const generation = to?.toLowerCase() === stubContractCurrent ? 4 : this.generation;
       let competition: ReturnType<typeof decodeFunctionData<typeof competitionAbi>> | null = null;
       try { competition = decodeFunctionData({ abi: competitionAbi, data }); } catch { competition = null; }
-      if (competition?.functionName === "VERSION") return encodeFunctionResult({ abi: competitionAbi, functionName: "VERSION", result: generation === 3 ? "vector-competition-escrow/3" : this.version });
+      if (competition?.functionName === "VERSION") return encodeFunctionResult({ abi: competitionAbi, functionName: "VERSION", result: generation === this.generation ? this.version : `vector-competition-escrow/${generation}` });
       if (competition?.functionName === "token") return encodeFunctionResult({ abi: competitionAbi, functionName: "token", result: this.token });
       if (competition?.functionName === "getEscrow") {
         const escrow = this.escrows.get((competition.args![0] as string).toLowerCase());
-        const { lane = 0, ...record } = escrow ?? { sponsor: zeroAddress, manifest: zeroHash, reward: BigInt(0),
+        const { lane = 0, attestor = zeroAddress, exclusive = false, attestorRetired = false, readyAt = BigInt(0), proposal = zeroHash, extendedTo = BigInt(0), ...record } = escrow ?? { sponsor: zeroAddress, manifest: zeroHash, reward: BigInt(0),
           primary: zeroAddress, backup: zeroAddress, submissionEnd: BigInt(0), challengeEnd: BigInt(0), status: 0 };
-        return generation === 3
+        return generation === 4
+          ? encodeFunctionResult({ abi: competitionAbiV4, functionName: "getEscrow", result: { ...record, lane, attestor, exclusive, attestorRetired, readyAt, proposal, extendedTo } })
+          : generation === 3
           ? encodeFunctionResult({ abi: competitionAbiV3, functionName: "getEscrow", result: { ...record, lane } })
           : encodeFunctionResult({ abi: competitionAbi, functionName: "getEscrow", result: record });
       }
@@ -156,13 +163,29 @@ export class StubChain {
   }
 }
 
+/** What generation 4 emits for an announcement, and the change it makes to the escrow. */
+export function announceOutcome(chain: StubChain, escrow: Hex, by: Hex, proposal: Hex, readyAt: bigint, block: bigint, detail: { outcome?: number; recipient?: Hex; resolutionHash?: Hex; artifactHash?: Hex } = {}) {
+  Object.assign(chain.escrows.get(escrow)!, { readyAt, proposal });
+  chain.logs.push({ escrow, block, event: "Proposed", data: encodeAbiParameters([{ type: "uint8" }, { type: "address" }, { type: "bytes32" }, { type: "bytes32" }, { type: "uint64" }],
+    [detail.outcome ?? 1, detail.recipient ?? `0x${"a1".repeat(20)}`, detail.resolutionHash ?? zeroHash, detail.artifactHash ?? zeroHash, readyAt]),
+  topics: encodeEventTopics({ abi: competitionAbiV4, eventName: "Proposed", args: { escrowId: escrow, proposer: by } }) as Hex[] });
+}
+
+/** What generation 4 emits when the attestor withdraws, and the change it makes to the escrow. */
+export function retireAttestor(chain: StubChain, escrow: Hex, block: bigint, extendedTo = BigInt(0)) {
+  const record = chain.escrows.get(escrow)!;
+  chain.logs.push({ escrow, block, event: "AttestorRetired", data: "0x", topics: encodeEventTopics({ abi: competitionAbiV4, eventName: "AttestorRetired", args: { escrowId: escrow, attestor: record.attestor! } }) as Hex[] });
+  Object.assign(record, { attestorRetired: true, readyAt: BigInt(0), proposal: zeroHash, extendedTo });
+}
+
 /** Puts the escrow that exactly matches a seeded task's funding intent on the stub chain, with the given status. */
-export async function mirrorEscrow(chain: StubChain, pool: pg.Pool, task: { id: string; draft: { submissionDeadline: string; reviewHours: number; challengeHours: number; rewardAtomic: string } }, status = 1, lane?: number) {
+export async function mirrorEscrow(chain: StubChain, pool: pg.Pool, task: { id: string; draft: { submissionDeadline: string; reviewHours: number; challengeHours: number; rewardAtomic: string; participation?: { mode?: string } | null } }, status = 1, lane?: number, attestor?: Hex) {
   const { rows: [row] } = await pool.query(`SELECT f.sponsor, f.primary_wallet, f.backup_wallet, f.escrow_key, m.digest FROM vector_competitive_funding f
     JOIN vector_competitive_manifests m USING (task_id) WHERE f.task_id = $1`, [task.id]);
   const { submissionEnd, challengeEnd } = chainTimes(task.draft);
-  const record: StubEscrow = { sponsor: row.sponsor, manifest: `0x${row.digest}`, reward: BigInt(task.draft.rewardAtomic), primary: row.primary_wallet,
-    backup: row.backup_wallet, submissionEnd, challengeEnd, status, ...(lane === undefined ? {} : { lane }) };
+  const record: StubEscrow = { sponsor: row.sponsor, manifest: `0x${row.digest}`, reward: BigInt(task.draft.rewardAtomic), primary: row.primary_wallet ?? zeroAddress,
+    backup: row.backup_wallet ?? zeroAddress, submissionEnd, challengeEnd, status, ...(lane === undefined ? {} : { lane }),
+    attestor: attestor?.toLowerCase() as Hex | undefined, exclusive: (task.draft.participation?.mode ?? "open") !== "open" };
   chain.escrows.set(row.escrow_key, record);
   return { escrow: row.escrow_key as Hex, record, submissionEnd, challengeEnd };
 }

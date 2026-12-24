@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { defaultEngine, jobSettings, runCompetitiveJob, workerIdentity } from "../lib/competitive/jobs.ts";
 import { sweepDeadlines } from "../lib/competitive/deadlines.ts";
 import { reconcileChain } from "../lib/competitive/reconcile.ts";
+import { freezeEstablished } from "../lib/competitive/review.ts";
 import { poolFor } from "../lib/platform/database.ts";
 import { committedEvaluator } from "../lib/verification/evaluator.ts";
 import { sandboxSource } from "../lib/sandbox/select.ts";
@@ -44,7 +45,10 @@ async function housekeeping() {
   await deliverEmail().catch(failed("Email delivery pass"));
   await sweepDeadlines(database).catch(failed("Deadline pass"));
   // Bounded: at most 25 tasks per pass, each scanned from its persisted cursor.
-  if (process.env.VECTOR_COMPETITIVE_RPC_URL) await reconcileChain(database).catch(failed("Chain reconciliation pass"));
+  if (process.env.VECTOR_COMPETITIVE_RPC_URL) {
+    await reconcileChain(database).catch(failed("Chain reconciliation pass"));
+    await freezeEstablished(poolFor(database)).catch(failed("Outcome pass"));
+  }
   if (storeFromEnv() && Date.now() - lastStorageSweep > 600_000) {
     lastStorageSweep = Date.now();
     await sweepStorage().catch(failed("Storage cleanup"));

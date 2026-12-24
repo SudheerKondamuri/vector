@@ -14,11 +14,13 @@ import type { Address, Hex } from "viem";
 import type { Pool, PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import { poolFor } from "../platform/database.ts";
-import { competitionAbi, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
+import { competitionAbi, competitionAbiV4, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainView, inspectTasks, observationTicket, settleObservations, type Observation } from "./observation.ts";
+import { contractGeneration } from "./contracts.ts";
+import { notify } from "./notifications.ts";
 import { settlementProfile } from "./validation.ts";
 
-export type Receipt = { txHash: Hex; blockHash: Hex; blockNumber: string; logIndex: number; event: "funded" | "paid" | "refunded" | "unresolved" | "unresolved-refunded"; content: object };
+export type Receipt = { txHash: Hex; blockHash: Hex; blockNumber: string; logIndex: number; event: "funded" | typeof TERMINAL_EVENTS[number] | "proposed" | "attestor-retired"; content: object };
 type Cursor = { next_block: string; anchor_hash: string | null; complete: boolean };
 
 export function scanSettings(env: Record<string, string | undefined> = process.env) {
@@ -35,6 +37,8 @@ export function cursorStart(head: bigint) {
   return head > lookback ? head - lookback : BigInt(0);
 }
 
+/** The receipts that end an escrow. */
+export const TERMINAL_EVENTS = ["paid", "refunded", "unresolved", "unresolved-refunded"] as const;
 /** Escrow status codes as receipt events. Status 4 is stored as "unresolved" (its generation 1 meaning) and shown by generation. */
 const ESCROW_EVENTS = ["funded", null, "paid", "refunded", "unresolved", "unresolved-refunded"] as const;
 
@@ -59,6 +63,15 @@ async function scan(task: MarketTask, view: Awaited<ReturnType<typeof chainView>
       const event = ESCROW_EVENTS[log.args.status];
       if (event && event !== "funded") receipts.push({ txHash: log.transactionHash, blockHash: log.blockHash, logIndex: log.logIndex, blockNumber: log.blockNumber.toString(), event,
         content: { recipient: log.args.recipient.toLowerCase(), resolutionHash: log.args.resolutionHash.slice(2), artifactHash: log.args.artifactHash.slice(2) } });
+    }
+    if (contractGeneration(task.profile).generation < 4) continue;
+    const later = { ...query, abi: competitionAbiV4 } as const;
+    const [proposed, retired] = await Promise.all([view.rpc.getContractEvents({ ...later, eventName: "Proposed" }), view.rpc.getContractEvents({ ...later, eventName: "AttestorRetired" })]);
+    for (const log of [...proposed, ...retired]) {
+      const base = { txHash: log.transactionHash, blockHash: log.blockHash, logIndex: log.logIndex, blockNumber: log.blockNumber.toString() };
+      if (log.eventName === "AttestorRetired") receipts.push({ ...base, event: "attestor-retired", content: { attestor: log.args.attestor.toLowerCase() } });
+      else receipts.push({ ...base, event: "proposed", content: { proposer: log.args.proposer.toLowerCase(), outcome: log.args.outcome, recipient: log.args.recipient.toLowerCase(),
+        resolutionHash: log.args.resolutionHash.slice(2), artifactHash: log.args.artifactHash.slice(2), readyAt: Number(log.args.readyAt) } });
     }
   }
   const anchor = (await view.rpc.getBlock({ blockNumber: to })).hash;
@@ -123,10 +136,12 @@ export async function reconcileChain(database: string | Pool, options: { taskIds
       // Another reconciler advanced this cursor since it was read: its result stands and this one is discarded.
       const raced = current.next_block !== item.cursor.next_block || current.anchor_hash !== item.cursor.anchor_hash;
       if (!raced) {
-        for (const entry of item.receipts) await client.query(`INSERT INTO vector_competitive_settlement_receipts (task_id,tx_hash,block_hash,block_number,event_index,event,content)
-          VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, [item.task.id, entry.txHash, entry.blockHash, entry.blockNumber, entry.logIndex, entry.event, JSON.stringify(entry.content)]);
+        const recorded: Receipt[] = [];
+        for (const entry of item.receipts) if ((await client.query(`INSERT INTO vector_competitive_settlement_receipts (task_id,tx_hash,block_hash,block_number,event_index,event,content)
+          VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, [item.task.id, entry.txHash, entry.blockHash, entry.blockNumber, entry.logIndex, entry.event, JSON.stringify(entry.content)])).rowCount) recorded.push(entry);
+        await announce(client, item.task, recorded);
         const { rows: [{ terminal }] } = await client.query<{ terminal: boolean }>(`SELECT EXISTS (SELECT FROM vector_competitive_settlement_receipts
-          WHERE task_id = $1 AND event <> 'funded') AS terminal`, [item.task.id]);
+          WHERE task_id = $1 AND event = ANY($2)) AS terminal`, [item.task.id, TERMINAL_EVENTS]);
         const complete = terminal && (item.observation?.status ?? 0) >= 2;
         if (item.to !== null) {
           await client.query(`UPDATE vector_competitive_chain_cursors SET next_block = $2, anchor_hash = $3, complete = $4, last_error = NULL, updated_at = clock_timestamp()
@@ -145,6 +160,19 @@ export async function reconcileChain(database: string | Pool, options: { taskIds
     } finally { client?.release(); }
   }
   return results;
+}
+
+/** Tells everybody involved that an outcome was announced, or that the reward moved. */
+async function announce(client: PoolClient, task: MarketTask, receipts: Receipt[]) {
+  const moves = receipts.filter(item => item.event !== "funded");
+  if (!moves.length) return;
+  const { rows } = await client.query<{ operator_id: string }>("SELECT DISTINCT operator_id FROM vector_competitive_submissions WHERE task_id = $1", [task.id]);
+  const recipients = [task.ownerId, task.draft.primaryReviewerId, task.draft.backupReviewerId, ...rows.map(row => row.operator_id)];
+  for (const { event, txHash, content } of moves) {
+    const { readyAt } = content as { readyAt?: number };
+    await notify(client, { taskId: task.id, kind: event === "proposed" ? "outcome-announced" : event === "attestor-retired" ? "attestor-withdrawn" : "settlement-recorded",
+      subject: txHash, recipients, detail: { event, txHash, ...(readyAt ? { readyAt: new Date(readyAt * 1000).toISOString() } : {}) } });
+  }
 }
 
 /**

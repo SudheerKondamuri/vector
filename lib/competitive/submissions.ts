@@ -291,6 +291,7 @@ export function sponsorAssessment(taskId: string, token: string, value: unknown)
     await currentSubmission(client, submissionId, taskId);
     const observation = await chain.observe(client, task);
     if (observation?.status !== 1) throw new PilotError(409, "The reward must remain confirmed during review.");
+    if (task.resolved) throw new PilotError(409, "The final resolution is already frozen.");
     const { submissionEnd, reviewSeconds } = chainTimes(task.draft);
     const now = BigInt(Math.floor(Date.now() / 1000));
     if (now >= submissionEnd + reviewSeconds || observation.timestamp >= submissionEnd + reviewSeconds) throw new PilotError(409, "The sponsor review window has ended.");

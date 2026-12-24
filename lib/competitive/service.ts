@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import type { MarketplaceScope } from "../marketplace-access.ts";
@@ -16,7 +17,7 @@ import { deliverableProblem } from "../work/deliver.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainAdmission, database } from "./admission.ts";
-import { chainChanged, chainView, inspectTasks, settleObservations, type ChainView, type Observation } from "./observation.ts";
+import { chainChanged, chainView, inspectTasks, observationTicket, settleObservations, type ChainView, type Observation } from "./observation.ts";
 
 type TaskRow = Pick<CompetitiveTask, "id" | "revision" | "state" | "draft"> & { createdAt: Date };
 type AccountState = Directory;
@@ -87,8 +88,13 @@ export async function chainTransaction<T, P = undefined>(
       } catch (error) { prepared = { error }; }
     }
   }
+  const chain = taskChain(snapshot, observed, prepared, admission.ticket, !options.readOnly);
+  return transaction(token, (client, current, accounts) => operation(client, current, accounts, chain), options.scope);
+}
+
+function taskChain<P>(snapshot: MarketTask | undefined, observed: Observation | PilotError | null, prepared: { value: P } | { error: unknown } | null, ticket: string, persist: boolean): TaskChain<P> {
   let settled: Promise<Observation | null> | undefined;
-  const chain: TaskChain<P> = {
+  return {
     observe(client, task) {
       settled ??= (async () => {
         // Funding rows are immutable, so the only possible change is a funding intent created by a concurrent request.
@@ -96,7 +102,7 @@ export async function chainTransaction<T, P = undefined>(
         if (!task.escrowKey) return null;
         if (observed instanceof PilotError) throw observed;
         if (!observed) throw chainChanged();
-        const conflicts = await settleObservations(client, admission.ticket, [{ taskId: task.id, observation: observed }], !options.readOnly);
+        const conflicts = await settleObservations(client, ticket, [{ taskId: task.id, observation: observed }], persist);
         if (conflicts.size) throw chainChanged();
         return observed;
       })();
@@ -108,7 +114,29 @@ export async function chainTransaction<T, P = undefined>(
       return prepared.value;
     },
   };
-  return transaction(token, (client, current, accounts) => operation(client, current, accounts, chain), options.scope);
+}
+
+/**
+ * `chainTransaction` for the deployment's own processes, which act by the committed rules and not for an account. The operation
+ * must lock the task itself (`marketTask`). Errors are thrown, whatever they are.
+ */
+export async function processTransaction<T>(taskId: string, operation: (client: PoolClient, chain: TaskChain<undefined>) => Promise<T>): Promise<T> {
+  const client = await database().connect();
+  try {
+    await client.query("BEGIN");
+    const ticket = await observationTicket(client);
+    await client.query("COMMIT");
+    const notBefore = performance.now();
+    const { rows: [snapshot] } = await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = $1`, [taskId]);
+    const observed = snapshot && fundingRecord(snapshot) ? (await inspectTasks([snapshot], notBefore)).get(taskId) ?? null : null;
+    await client.query("BEGIN");
+    const result = await operation(client, taskChain<undefined>(snapshot, observed, null, ticket, true));
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally { client.release(); }
 }
 
 async function taskFor(client: PoolClient, id: string, owner: string, lock = false): Promise<TaskRow> {
@@ -125,7 +153,7 @@ async function detail(client: PoolClient, task: TaskRow): Promise<CompetitiveTas
   const manifest = await client.query<{ digest: string; committed_at: Date }>("SELECT digest, committed_at FROM vector_competitive_manifests WHERE task_id = $1", [task.id]);
   const { rows: [status] } = await client.query<LifecycleRow>(`SELECT t.state, t.draft, ${lifecycleColumns} FROM vector_competitive_tasks t WHERE t.id = $1`, [task.id]);
   const lifecycle = lifecycleOf(status);
-  // When each appointed reviewer accepted the committed agreement (null: not yet). Funding needs both.
+  // When each appointed reviewer accepted the committed agreement (null: not yet). Funding needs both. Null for an agreement without reviewers.
   let reviewerAcceptance: CompetitiveTask["reviewerAcceptance"] = null;
   if (task.state === "committed" && task.draft.primaryReviewerId && task.draft.backupReviewerId) {
     const { rows } = await client.query<{ user_id: string; accepted_at: Date }>(
@@ -180,8 +208,8 @@ export function listTasks(token?: string) {
       const lifecycle = lifecycleOf({ ...row, state });
       return { id, state, title, createdAt, submissions, /** Proposals that the sponsor can choose from now. */ proposals: lifecycle.phase === "open" ? proposals : 0, lifecycle, actions: sponsorActions(lifecycle.phase) };
     }) };
-    let settlementReady = false;
-    try { settlementReady = Boolean(settlementProfile()); }
+    let profile: ReturnType<typeof settlementProfile> = null;
+    try { profile = settlementProfile(); }
     catch (error) { if (!(error instanceof PilotError)) throw error; }
     // Reviewer grant holders a sponsor can appoint. walletLinked tells the sponsor whether the reviewer can accept now
     // (acceptance needs a linked wallet, which becomes the reviewer's signing address in the escrow).
@@ -190,7 +218,7 @@ export function listTasks(token?: string) {
       [candidates.map(([id]) => id)]);
     const withWallet = new Set(linked.map(row => row.user_id));
     return {
-      tasks: items.rows, settlementReady, token: tokenDisplay(),
+      tasks: items.rows, settlementReady: Boolean(profile), /** Signs settled outcomes of new agreements. With one, a task that automatic checks decide needs no reviewers. */ attestor: profile?.attestor ?? null, token: tokenDisplay(),
       reviewers: candidates.map(([id, name]) => ({ id, name, walletLinked: withWallet.has(id) })),
     };
   });
@@ -257,8 +285,8 @@ export function commitDraft(id: string, revision: number, token?: string) {
     requireRevision(task, revision);
     if (task.state === "committed") return detail(client, task);
     editable(task, revision);
-    const terms = completeDraft(draftInput(task.draft));
     const settlement = settlementProfile();
+    const terms = completeDraft(draftInput(task.draft), Boolean(settlement?.attestor));
     if (!settlement) throw new PilotError(409, "An approved competitive settlement profile is required before commitment.");
     const reviewer = (id: string) => {
       if (id === actor.id || !hasReviewerGrant(accounts, id)) throw new PilotError(409, "Each reviewer must hold an active grant and be independent of the sponsor.");
@@ -303,7 +331,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
       // Which of these materials are accepted work of an earlier task. Its title stays with the sponsor.
       ...(origin?.materials.length ? { continues: { taskId: origin.taskId, manifestHash: origin.manifestHash, submissionId: origin.submissionId, materials: origin.materials } } : {}),
       selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
-      review: { reviewHours, challengeHours, primaryReviewerId: reviewer(primaryReviewerId), backupReviewerId: reviewer(backupReviewerId) },
+      review: { reviewHours, challengeHours, primaryReviewerId: primaryReviewerId ? reviewer(primaryReviewerId) : null, backupReviewerId: backupReviewerId ? reviewer(backupReviewerId) : null },
       settlement,
       verification,
       // Provisional MVP policies, fixed with the agreement. See lib/competitive/policies.ts.

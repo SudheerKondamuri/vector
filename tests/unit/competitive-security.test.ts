@@ -70,9 +70,19 @@ describe("per-task reservation terms (provisional policies per-task-reservation-
     expect(correctionsEnabled(agreementPolicies(draft({})))).toBe(true);
   });
   it("discloses the committed fallback time and its limitations in the agreement", () => {
-    // Policy sets @3 and @4 (escrow generation 3): the timeout refund opens after the 48-hour authorization and 72-hour recovery periods.
-    const policies = agreementPolicies(draft({}));
-    expect(policies).toMatchObject({ set: "vector-mvp-provisional@4", provisional: true, fallback: { id: "sponsor-refund-after-authorization-timeout@1", availableAt: "2030-01-06T02:00:00.000Z" },
+    // Policy set @4 (escrow generation 4): the refund opens five days after the challenge window, unless an outcome was announced.
+    const reviewed = { ...draft({}), primaryReviewerId: "reviewer-a", backupReviewerId: "reviewer-b" };
+    const attestor = `0x${"ef".repeat(20)}`;
+    const standing = agreementPolicies(reviewed, { version: 4, attestor });
+    expect(standing).toMatchObject({ set: "vector-mvp-provisional@4", provisional: true, fallback: { id: "sponsor-refund-after-timeout@1", availableAt: "2030-01-06T02:00:00.000Z" },
+      settlement: { id: "standing-outcome@1", attestor, reviewed: true, proposalHours: 48 }, selection: { id: "outcome-impact@1", unresolvedRefund: true } });
+    // The attestor's power and what remains when nobody acts are named in the agreement itself.
+    expect(standing.fallback.limitations.join(" ")).toContain(attestor);
+    expect(agreementPolicies(reviewed).fallback.limitations.join(" ")).toMatch(/names no attestor.*valid winner goes unpaid/);
+    expect(agreementPolicies(draft({}), { version: 4, attestor }).fallback.limitations.join(" ")).toMatch(/no reviewers/);
+    // Policy set @3 (escrow generation 3) is unchanged: 48 hours of authorization and 72 of recovery.
+    const policies = agreementPolicies(draft({}), { version: 3 });
+    expect(policies).toMatchObject({ set: "vector-mvp-provisional@3", provisional: true, fallback: { id: "sponsor-refund-after-authorization-timeout@1", availableAt: "2030-01-06T02:00:00.000Z" },
       settlement: { id: "reviewer-authorization-lanes@1", recoveryHours: 72 }, selection: { id: "outcome-impact@1", unresolvedRefund: true } });
     expect(policies.fallback.limitations.length).toBeGreaterThanOrEqual(3);
     // The historical @2 terms are unchanged for agreements on escrow generation 2.

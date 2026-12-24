@@ -11,6 +11,7 @@ import type { PoolClient } from "pg";
 import { poolFor } from "../platform/database.ts";
 import type { AgreementDraft } from "./types.ts";
 import { notify } from "./notifications.ts";
+import { announcedAt } from "./status.ts";
 import { authorityOf, stageAt } from "./lifecycle.ts";
 import { committedDraft } from "./funding.ts";
 
@@ -34,12 +35,24 @@ export async function sweepDeadlines(database = process.env.DATABASE_URL, atSeco
         AND (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1
       ORDER BY t.id LIMIT 500`, [atSeconds ?? null]);
     for (const row of rows) emitted += await sweepTask(client, row);
+    emitted += await sweepAnnounced(client, atSeconds);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
   } finally { client.release(); }
   return emitted;
+}
+
+/** Tells everybody involved when an announced outcome (escrow generation 4) can be executed. Anybody can then send it. */
+async function sweepAnnounced(client: PoolClient, atSeconds?: number) {
+  const { rows } = await client.query<{ id: string; readyAt: string; recipients: string[] }>(`SELECT * FROM (SELECT t.id, ${announcedAt("t")} AS "readyAt",
+      array_remove(array_cat(ARRAY[t.owner_id, t.draft->>'primaryReviewerId', t.draft->>'backupReviewerId'],
+        (SELECT array_agg(DISTINCT s.operator_id) FROM vector_competitive_submissions s WHERE s.task_id = t.id)), NULL) AS recipients
+      FROM vector_competitive_tasks t WHERE (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1) announced
+    WHERE "readyAt"::bigint <= coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint) LIMIT 500`, [atSeconds ?? null]);
+  for (const row of rows) await notify(client, { taskId: row.id, kind: "outcome-executable", subject: row.readyAt, recipients: row.recipients });
+  return rows.length;
 }
 
 async function sweepTask(client: PoolClient, task: Row) {

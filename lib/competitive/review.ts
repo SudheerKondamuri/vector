@@ -22,25 +22,32 @@
  * Upholding a rejection challenge on an automated criterion means exactly that invalidation and re-execution.
  * A selection computed from the committed rule cannot be overridden. Agreements committed before policies were
  * recorded keep their original rule: such challenges can only be dismissed.
+ *
+ * Standing outcomes (policy standing-outcome@1, @4): once the challenge window has closed, the worker freezes an outcome that the
+ * committed rules decide without anybody's help (`freezeEstablished`). What the sponsor left undecided counts as accepted where
+ * the agreement says so, a challenge lapses 48 hours after the window, and an agreement without reviewers answers a challenge by
+ * repeating the check once. Because freezing can follow right after the window, the primary reviewer may correct evidence and
+ * assess what the sponsor left open during it.
  */
 import { randomUUID } from "node:crypto";
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import type { Directory } from "./identity.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import { canonicalJson } from "../platform/canonical.ts";
 import { chainTimes, type MarketTask } from "./funding.ts";
-import { authorityOf, DAY, stageAt, stageSchedule, type Decision, type ReviewStage } from "./lifecycle.ts";
+import { authorityOf, DAY, stageAt, stageSchedule, type ChainDeadlines, type Decision, type ReviewStage } from "./lifecycle.ts";
 import { marketSnapshot, marketTask } from "./marketplace.ts";
 import { notify } from "./notifications.ts";
 import { analyzeSelection, selectWinner, type Candidate } from "./selection.ts";
-import { chainTransaction, type TaskChain } from "./service.ts";
+import { chainTransaction, processTransaction, type TaskChain } from "./service.ts";
 import { appointedReviewer, currentSubmission, entryTables, evidenceData, submissionColumns, submissionTables, type Submission } from "./submissions.ts";
-import { CORRECTION_BASES, correctionsEnabled, laneOf, participationLimits, selectionRuleOf, type CorrectionBasis } from "./policies.ts";
+import { CHALLENGE_LAPSE_HOURS, CORRECTION_BASES, correctionsEnabled, laneOf, participationLimits, selectionRuleOf, STANDING_SETTLEMENT_POLICY, standingTerms, type CorrectionBasis, type Lane } from "./policies.ts";
 import { MAX_ROUND_ATTEMPTS } from "./jobs.ts";
 
 export const day = DAY;
-type Source = "automated" | "sponsor" | "reviewer" | null;
+/** `silence`: the sponsor did not decide in time, and the agreement then counts the work as accepted. */
+type Source = "automated" | "sponsor" | "reviewer" | "silence" | null;
 type CriterionOutcome = { criterion: string; status: string; metric?: number; source?: Source; supersedes?: { source: "sponsor"; outcome: string }; escalated?: boolean };
 type JudgedSubmission = Candidate & { /** Absent for a first submission. */ revision?: number; bundleHash: string; payoutAddress: string; outcomes: CriterionOutcome[]; evidenceHash: string | null };
 type OutcomeDocument = { version: number; taskId: string; manifestHash: string; candidates: JudgedSubmission[]; winner: string | null;
@@ -50,8 +57,9 @@ type OutcomeDocument = { version: number; taskId: string; manifestHash: string; 
  * Objective lane (@3): version 2, `lane: "objective"`, with no reviewer or reason, so it is the same canonical document
  * (and digest) whichever reviewer holds authority when it is frozen. `unresolved-refund` (@3) returns the reward to the sponsor because
  * verification that could change the outcome was declared unrecoverable; `blocking` names those submissions.
+ * Under @4 both lanes use version 2 whenever the rules decide, and version 1 only when a reviewer chose among eligible entries.
  */
-export type ResolutionDocument = OutcomeDocument & { reviewerId?: string; reason?: string; lane?: "objective"; selectionPolicy?: string; blocking?: string[];
+export type ResolutionDocument = OutcomeDocument & { reviewerId?: string; reason?: string; lane?: Lane; selectionPolicy?: string; blocking?: string[];
   escrowKey: string; decision: Decision; recipient: string; artifactHash: string | null };
 type StoredDocument<T> = { content: Buffer; digest: string; createdAt: Date; document: T };
 type Dispute = { id: string; kind: "rejection" | "eligibility" | "selection"; submissionId: string; actorId: string; criterion: string | null;
@@ -60,7 +68,10 @@ type Dispute = { id: string; kind: "rejection" | "eligibility" | "selection"; su
 
 const missing = () => new PilotError(404, "The competition review record is unavailable to this account.");
 const conflict = (message: string) => new PilotError(409, message);
+const frozen = () => conflict("The final resolution is already frozen.");
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** The actor recorded when Vector acts by the committed rules alone. No account has this ID. */
+export const RULES_ACTOR = "vector:rules";
 const SPONSOR_CLOSED: ReviewStage[] = ["challenge", "primary", "backup", "recovery-primary", "recovery-backup", "unresolved"];
 
 function requiredId(value: unknown) {
@@ -80,14 +91,24 @@ export async function reviewClock<P>(client: PoolClient, task: MarketTask, chain
   if (!observation || (needsFunding && observation.status !== 1)) throw conflict("The task needs a confirmed funded escrow.");
   const { challengeEnd } = chainTimes(task.draft);
   const now = observation.timestamp;
-  return { now, stage: stageAt(task.draft, now), challengeEnd, chainStatus: observation.status, headTimestamp: observation.headTimestamp };
+  const deadlines: ChainDeadlines = { readyAt: observation.readyAt, extendedTo: observation.extendedTo };
+  return { now, stage: stageAt(task.draft, now, deadlines), challengeEnd, chainStatus: observation.status, headTimestamp: observation.headTimestamp, deadlines, observation };
+}
+type Clock = { stage: ReviewStage; now: bigint };
+
+/** Whether a challenge that nobody ruled on has lapsed (@4): the contested result then stands. */
+function lapsed(task: MarketTask, now: bigint) {
+  return standingTerms(task.policies) !== null && now >= chainTimes(task.draft).challengeEnd + BigInt(CHALLENGE_LAPSE_HOURS * 3600);
 }
 
+/** Under @4 the primary reviewer can already correct evidence and assess open criteria in the challenge window. */
+function earlyAuthority(task: MarketTask, stage: ReviewStage) { return stage === "challenge" && standingTerms(task.policies) ? "primary" as const : null; }
+
 /** The reviewer holding discretionary authority in this stage (dispute rulings, corrections, judgment-lane settlement). */
-export async function requireActiveReviewer(client: PoolClient, task: MarketTask, accounts: Directory, actor: string, stage: ReviewStage) {
-  const authority = authorityOf(stage);
+export async function requireActiveReviewer(client: PoolClient, task: MarketTask, accounts: Directory, actor: string, stage: ReviewStage, early = false) {
+  const authority = authorityOf(stage) ?? (early ? earlyAuthority(task, stage) : null);
   const appointed = authority === "primary" ? task.draft.primaryReviewerId : authority === "backup" ? task.draft.backupReviewerId : null;
-  if (appointed !== actor || !(await appointedReviewer(client, task, accounts, actor))) {
+  if (!appointed || appointed !== actor || !(await appointedReviewer(client, task, accounts, actor))) {
     throw new PilotError(403, "Only the currently appointed independent reviewer can act in this window.");
   }
 }
@@ -120,12 +141,21 @@ async function stored<T>(client: PoolClient, table: "resolutions" | "provisional
   return row ? { ...row, document: JSON.parse(row.content.toString("utf8")) as T } : null;
 }
 
-/** Judges every participant's latest submission. `rulings` includes independent reviewer assessments; `stage` marks overdue sponsor criteria. */
-async function candidates(client: PoolClient, task: MarketTask, rulings: boolean, stage?: ReviewStage): Promise<JudgedSubmission[]> {
-  const { rows: submissions } = await client.query<Submission & { evidence: Buffer | null; evidenceHash: string | null; invalidated: boolean; unrecoverable: boolean }>(
+/**
+ * Judges every participant's latest submission. `rulings` includes independent reviewer assessments; `clock` marks sponsor
+ * criteria that are overdue, or accepted by silence.
+ */
+async function candidates(client: PoolClient, task: MarketTask, rulings: boolean, clock?: Clock): Promise<JudgedSubmission[]> {
+  const terms = standingTerms(task.policies);
+  const sponsorClosed = Boolean(clock && SPONSOR_CLOSED.includes(clock.stage));
+  // Without reviewers nobody can declare verification unrecoverable: when its retries are used up, time does.
+  const givesUp = Boolean(clock && terms && !terms.reviewed && lapsed(task, clock.now));
+  const { rows: submissions } = await client.query<Submission & { evidence: Buffer | null; evidenceHash: string | null; invalidated: boolean; unrecoverable: boolean; exhausted: boolean; changesRequested: boolean }>(
     `SELECT ${submissionColumns}, e.content AS evidence, e.digest AS "evidenceHash",
        EXISTS (SELECT FROM vector_competitive_corrections c WHERE c.submission_id = s.id AND c.evidence_digest = e.digest) AS invalidated,
-       EXISTS (SELECT FROM vector_competitive_corrections c WHERE c.submission_id = s.id AND c.disposition = 'unrecoverable') AS unrecoverable
+       EXISTS (SELECT FROM vector_competitive_corrections c WHERE c.submission_id = s.id AND c.disposition = 'unrecoverable') AS unrecoverable,
+       EXISTS (SELECT FROM vector_competitive_jobs j WHERE j.submission_id = s.id AND j.status = 'unresolved') AS exhausted,
+       EXISTS (SELECT FROM vector_change_requests q WHERE q.submission_id = s.id) AS "changesRequested"
      FROM ${entryTables}
      LEFT JOIN LATERAL (SELECT content, digest FROM vector_competitive_evidence WHERE submission_id = s.id ORDER BY attempt DESC LIMIT 1) e ON true
      WHERE s.task_id = $1 ORDER BY s.created_at, s.id`, [task.id],
@@ -141,6 +171,8 @@ async function candidates(client: PoolClient, task: MarketTask, rulings: boolean
     // Invalidated or unrecoverable evidence never decides eligibility: its criteria are pending until a new receipt exists.
     const usable = submission.evidence && !submission.invalidated && !submission.unrecoverable;
     const automated = (usable ? JSON.parse(submission.evidence!.toString("utf8")).results : []) as CriterionOutcome[];
+    const checked = task.draft.criteria!.filter(item => item.method !== "sponsor-review@1").every(item => automated.find(result => result.criterion === item.id)?.status === "passed");
+    const silent = Boolean(terms?.silenceAccepts) && sponsorClosed && checked && !submission.changesRequested;
     const outcomes = task.draft.criteria!.map((criterion): CriterionOutcome => {
       if (criterion.method === "sponsor-review@1") {
         const id = `${submission.id}/${criterion.id}`;
@@ -148,11 +180,12 @@ async function candidates(client: PoolClient, task: MarketTask, rulings: boolean
         const bySponsor = sponsorMap.get(id);
         if (byReviewer) return { criterion: criterion.id, status: byReviewer, source: "reviewer", ...(bySponsor ? { supersedes: { source: "sponsor", outcome: bySponsor } } : {}) };
         if (bySponsor) return { criterion: criterion.id, status: bySponsor, source: "sponsor" };
-        return { criterion: criterion.id, status: "pending-human-review", source: null, ...(stage && SPONSOR_CLOSED.includes(stage) ? { escalated: true } : {}) };
+        if (silent) return { criterion: criterion.id, status: "passed", source: "silence" };
+        return { criterion: criterion.id, status: "pending-human-review", source: null, ...(sponsorClosed ? { escalated: true } : {}) };
       }
       const result = automated.find(item => item.criterion === criterion.id);
       if (result) return { ...result, source: "automated" };
-      const status = submission.unrecoverable ? "unresolved" : submission.invalidated ? "re-executing" : "not-evaluated";
+      const status = submission.unrecoverable || (givesUp && submission.exhausted) ? "unresolved" : submission.invalidated ? "re-executing" : "not-evaluated";
       return { criterion: criterion.id, status, source: "automated" };
     });
     const eligibility = outcomes.some(item => item.status === "failed") ? "ineligible"
@@ -181,10 +214,10 @@ function outcome(task: MarketTask, entries: JudgedSubmission[], selected?: strin
  * The challenge baseline: the sponsor-level outcome once sponsor review has closed. It is recorded on the first
  * state-changing action after that point (never by a read) and is immutable afterwards.
  */
-async function baseline(client: PoolClient, task: MarketTask, persist: boolean, stage?: ReviewStage) {
+async function baseline(client: PoolClient, task: MarketTask, persist: boolean, clock?: Clock) {
   const existing = await stored<OutcomeDocument>(client, "provisional", task.id);
   if (existing) return { document: existing.document, recorded: true, digest: existing.digest };
-  const document = outcome(task, await candidates(client, task, false, stage), (await nomination(client, task.id))?.id);
+  const document = outcome(task, await candidates(client, task, false, clock), (await nomination(client, task.id))?.id);
   if (persist) {
     await client.query("INSERT INTO vector_competitive_provisional (task_id,content) VALUES ($1,$2) ON CONFLICT DO NOTHING", [task.id, Buffer.from(canonicalJson(document))]);
     return { document: (await stored<OutcomeDocument>(client, "provisional", task.id))!.document, recorded: true, digest: null };
@@ -197,6 +230,7 @@ async function baseline(client: PoolClient, task: MarketTask, persist: boolean, 
  * criterion can be upheld only under the correction policy, and then only as invalidation and re-execution.
  */
 export function upholdable(task: Pick<MarketTask, "draft" | "policies">, item: Pick<Dispute, "kind" | "criterion">) {
+  if (standingTerms(task.policies)?.reviewed === false) return false;
   if (item.kind === "rejection") return automatedCriterion(task, item.criterion) ? correctionsEnabled(task.policies) : true;
   if (item.kind === "selection") return task.draft.selection?.method === "sponsor-choice";
   return true;
@@ -243,43 +277,50 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const full = sponsor || (human && await appointedReviewer(client, task, accounts, actor.id));
     const { rows: [entry] } = await client.query<{ id: string }>("SELECT id FROM vector_competitive_entries WHERE task_id=$1 AND operator_id=$2", [taskId, actor.id]);
     if (!full && !entry) throw missing();
-    const { stage, chainStatus, now } = await reviewClock(client, task, chain, false);
+    const { stage, chainStatus, now, deadlines, observation } = await reviewClock(client, task, chain, false);
+    const clock = { stage, now };
+    const terms = standingTerms(task.policies);
     const afterReview = SPONSOR_CLOSED.includes(stage);
-    const initial = afterReview ? await baseline(client, task, false, stage) : null;
+    const initial = afterReview ? await baseline(client, task, false, clock) : null;
     const record = await readResolution(client, taskId);
-    const cases = (await disputes(client, taskId)).map(item => ({ ...item, upholdable: upholdable(task, item) }));
-    const entries = await candidates(client, task, true, stage);
+    const cases = (await disputes(client, taskId)).map(item => ({ ...item, upholdable: upholdable(task, item), lapsed: !item.outcome && (Boolean(record && terms) || lapsed(task, now)) }));
+    const entries = await candidates(client, task, true, clock);
     const selected = await nomination(client, taskId);
     const supersession = nominationState(task, selected?.id, cases, entries);
     const reopened = supersession.superseded;
     const current = record ? null : outcome(task, entries, reopened ? undefined : selected?.id);
     // Participants see the provisional winner only from the challenge window, when they may contest it. Before that they
     // see their own entry only: who leads a competition that is still open is not disclosed.
-    const disclosed = full || !["submission", "sponsor-review"].includes(stage);
+    const disclosed = full || Boolean(record) || !["submission", "sponsor-review"].includes(stage);
     const relevant = (value: OutcomeDocument | null | undefined) => !value ? null : full ? value : {
       status: disclosed ? value.status : "pending", winner: disclosed ? value.winner : null,
       candidates: value.candidates.filter(item => item.id === entry?.id) };
     const authority = authorityOf(stage);
     const activeReviewer = full && !sponsor && ((authority === "primary" && task.draft.primaryReviewerId === actor.id) || (authority === "backup" && task.draft.backupReviewerId === actor.id));
+    // From the challenge window (@4) the primary reviewer can correct evidence and assess what the sponsor left open.
+    const evidenceReviewer = activeReviewer || (full && !sponsor && earlyAuthority(task, stage) !== null && task.draft.primaryReviewerId === actor.id);
     const lane = laneOf(task.policies);
     // Objective lane: either appointed reviewer may sign the frozen, mechanically determined resolution; freezing, like
     // corrections and rulings, stays with the reviewer holding authority in the stage.
     const authorizer = lane === "objective" ? full && !sponsor && authority !== null : activeReviewer;
     const freezable = !record && (current?.status !== "pending" || unresolvedRefund(task, entries, reopened ? undefined : selected?.id).length > 0);
-    const open = cases.filter(item => !item.outcome);
-    const pendingHuman = entries.some(item => item.outcomes.some(outcome => outcome.status === "pending-human-review"));
+    const open = cases.filter(item => !item.outcome && !item.lapsed);
+    const pendingHuman = entries.some(item => item.outcomes.some(outcome => outcome.status === "pending-human-review" || outcome.source === "silence"));
     const { mode, maxRevisions } = participationLimits(task.policies);
     const actions = {
-      requestChanges: sponsor && stage === "submission" && chainStatus === 1 && maxRevisions > 1 && entries.length > 0,
-      assess: sponsor && ["submission", "sponsor-review"].includes(stage) && entries.some(item => item.outcomes.some(outcome => outcome.source === null)),
-      nominate: sponsor && stage === "sponsor-review" && task.draft.selection?.method === "sponsor-choice" && !selected,
-      counter: sponsor && stage === "challenge" && cases.some(item => !item.counterargument),
-      challenge: !full && Boolean(entry) && stage === "challenge",
+      requestChanges: sponsor && !record && stage === "submission" && chainStatus === 1 && maxRevisions > 1 && entries.length > 0,
+      assess: sponsor && !record && ["submission", "sponsor-review"].includes(stage) && entries.some(item => item.outcomes.some(outcome => outcome.source === null)),
+      nominate: sponsor && !record && stage === "sponsor-review" && task.draft.selection?.method === "sponsor-choice" && !selected,
+      counter: sponsor && !record && stage === "challenge" && cases.some(item => !item.counterargument),
+      challenge: !full && !record && Boolean(entry) && stage === "challenge",
       rule: activeReviewer && !record && open.length > 0,
-      assessIndependently: activeReviewer && !record && pendingHuman,
+      assessIndependently: evidenceReviewer && !record && pendingHuman,
       finalize: activeReviewer && freezable && !open.length,
-      correct: activeReviewer && !record && correctionsEnabled(task.policies) && task.draft.criteria!.some(item => item.method !== "sponsor-review@1") && entries.length > 0,
+      correct: evidenceReviewer && !record && correctionsEnabled(task.policies) && task.draft.criteria!.some(item => item.method !== "sponsor-review@1") && entries.length > 0,
       sign: authorizer && Boolean(record) && chainStatus === 1,
+      /** The sponsor can have accepted work paid now (@4). It makes the outcome final. */
+      release: Boolean(sponsor && terms?.release && chainStatus === 1 && !observation.attestorRetired) && (record ? record.document.decision === "pay"
+        : await releasableOutcome(client, task, clock).then(() => true, (error: unknown) => { if (error instanceof PilotError && error.status === 409) return false; throw error; })),
     };
     const audit = includeAudit ? await auditHistory(client, taskId, full ? undefined : actor.id) : null;
     const { rows: corrections } = await client.query(`SELECT id, submission_id AS "submissionId", sequence, evidence_digest AS "invalidatedEvidence", disposition, basis,
@@ -296,7 +337,7 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
         coalesce(a.object_bytes, octet_length(a.content))::float8 AS "sizeBytes", CASE WHEN a.change IS NOT NULL THEN jsonb_build_object('added', a.change->'added', 'modified', a.change->'modified', 'deleted', jsonb_array_length(a.change->'deleted')) END AS change
       FROM vector_competitive_entries e JOIN vector_competitive_artifacts a ON a.submission_id = e.id WHERE e.task_id = $1 AND ($2::uuid IS NULL OR e.id = $2) ORDER BY a.name COLLATE "C"`, [taskId, full ? null : entry?.id ?? null]);
     const deliveries = Object.fromEntries(Map.groupBy(delivered, item => item.submissionId).entries().map(([id, items]) => [id, items.map(({ submissionId: _id, ...item }) => item)]));
-    return { stage, chainStatus, deliveries, choosesParticipant: sponsor && mode === "assigned", maxRevisions, revisions, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), manifestHash: task.digest,
+    return { stage, chainStatus, deliveries, choosesParticipant: sponsor && mode === "assigned", maxRevisions, revisions, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), reviewed: Boolean(task.draft.primaryReviewerId), ...(deadlines.extendedTo ? { reviewersActUntil: new Date(Number(deadlines.extendedTo) * 1000).toISOString() } : {}), manifestHash: task.digest,
       ownSubmission: entry?.id ?? null, title: task.draft.title, selection: task.draft.selection, criteria: task.draft.criteria,
       nomination: full && selected ? { ...selected, ...supersession } : null,
       role: sponsor ? "sponsor" : full ? "reviewer" : "participant", activeReviewer, actions,
@@ -357,6 +398,7 @@ export function nominateWinner(taskId: string, token: string, value: unknown) {
     if (task.draft.selection?.method !== "sponsor-choice" || (await reviewClock(client, task, chain)).stage !== "sponsor-review") {
       throw conflict("This agreement does not permit nomination at the current stage.");
     }
+    if (task.resolved) throw frozen();
     if (!(await candidates(client, task, false)).some(item => item.id === id && item.eligibility === "eligible")) throw conflict("Nominate an eligible submission.");
     const inserted = await client.query("INSERT INTO vector_competitive_nominations (task_id,submission_id,actor_id,reason) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [taskId, id, actor.id, reason]);
     if (!inserted.rowCount) throw conflict("A provisional sponsor nomination is already recorded.");
@@ -383,11 +425,19 @@ export function openDispute(taskId: string, token: string, value: unknown) {
     const task = await marketTask(client, taskId);
     const entry = await currentSubmission(client, submissionId, taskId);
     if (entry.operatorId !== actor.id) throw missing();
-    const { stage } = await reviewClock(client, task, chain);
-    if (stage !== "challenge") throw conflict("Disputes open in the committed challenge window.");
-    const snapshot = (await baseline(client, task, true, stage)).document;
+    const clock = await reviewClock(client, task, chain);
+    if (clock.stage !== "challenge") throw conflict("Disputes open in the committed challenge window.");
+    if (task.resolved) throw frozen();
+    const reviewed = standingTerms(task.policies)?.reviewed ?? true;
+    if (!reviewed) {
+      if (criterion === null) throw new PilotError(409, "This agreement has no reviewers. Only an automatic result of your own submission can be contested. The check then runs once more.", undefined, undefined, "no-reviewers");
+      if ((await client.query("SELECT FROM vector_competitive_corrections WHERE submission_id = $1", [submissionId])).rowCount) {
+        throw new PilotError(409, "The checks of this submission already ran once more. This agreement has no reviewers, so that result stands.", undefined, undefined, "already-repeated");
+      }
+    }
+    const snapshot = (await baseline(client, task, true, clock)).document;
     // Challenges are judged against the sponsor-level outcome as it stands now (verification retries may have completed since the baseline).
-    const live = outcome(task, await candidates(client, task, false, stage), (await nomination(client, taskId))?.id);
+    const live = outcome(task, await candidates(client, task, false, clock), (await nomination(client, taskId))?.id);
     const method = (id: string) => task.draft.criteria!.find(item => item.id === id)?.method;
     if (criterion !== null) {
       const own = live.candidates.find(item => item.id === submissionId)?.outcomes.find(item => item.criterion === criterion);
@@ -396,8 +446,8 @@ export function openDispute(taskId: string, token: string, value: unknown) {
       if (target.submissionId === submissionId) throw new PilotError(400, "Use a rejection challenge for your own submission.");
       if (live.winner !== target.submissionId) throw conflict("Only an assessment of the current provisional winner can be contested.");
       const contested = live.candidates.find(item => item.id === target!.submissionId)?.outcomes.find(item => item.criterion === target!.criterion);
-      if (method(target.criterion) !== "sponsor-review@1" || contested?.status !== "passed" || contested.source !== "sponsor") {
-        throw new PilotError(400, "An eligibility challenge must cite a human criterion that the sponsor passed on the provisional winner.");
+      if (method(target.criterion) !== "sponsor-review@1" || contested?.status !== "passed" || !["sponsor", "silence"].includes(contested.source!)) {
+        throw new PilotError(400, "An eligibility challenge must cite a human criterion that the sponsor accepted for the provisional winner.");
       }
     } else {
       if (live.winner === submissionId || snapshot.winner === submissionId) throw conflict("This submission already has the provisional selection.");
@@ -406,6 +456,12 @@ export function openDispute(taskId: string, token: string, value: unknown) {
     const inserted = await client.query(`INSERT INTO vector_competitive_disputes (id,task_id,submission_id,actor_id,criterion,target_submission_id,target_criterion,reason)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, [id, taskId, submissionId, actor.id, criterion, target?.submissionId ?? null, target?.criterion ?? null, reason]);
     if (!inserted.rowCount) throw conflict("This challenge is already recorded.");
+    if (!reviewed) {
+      const repeated = "This agreement has no reviewers. The checks run once more on the same files, and that result stands.";
+      const correction = await recordCorrection(client, task, RULES_ACTOR, { submissionId, disposition: "re-execute", basis: "contested-result", reason: repeated, disputeId: id });
+      await client.query("INSERT INTO vector_competitive_rulings (dispute_id,actor_id,outcome,reason) VALUES ($1,$2,'upheld',$3)", [id, RULES_ACTOR, repeated]);
+      return { id, kind: "rejection", effect: "re-execution-queued", correction };
+    }
     await notify(client, { taskId, kind: "dispute-opened", subject: id, recipients: [task.ownerId, ...reviewers(task)], detail: { disputeId: id, kind: criterion ? "rejection" : target ? "eligibility" : "selection" } });
     return { id, kind: criterion ? "rejection" : target ? "eligibility" : "selection" };
   });
@@ -420,7 +476,7 @@ export function counterDispute(taskId: string, token: string, value: unknown) {
     const task = await marketTask(client, taskId);
     const challenge = (await disputes(client, taskId)).find(item => item.id === id);
     if (task.ownerId !== actor.id || !challenge) throw missing();
-    if ((await reviewClock(client, task, chain)).stage !== "challenge") throw conflict("The counterargument window has closed.");
+    if ((await reviewClock(client, task, chain)).stage !== "challenge" || task.resolved) throw conflict("The counterargument window has closed.");
     const inserted = await client.query("INSERT INTO vector_competitive_counterarguments (dispute_id,actor_id,reason) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", [id, actor.id, reason]);
     if (!inserted.rowCount) throw conflict("The counterargument is already recorded.");
     await notify(client, { taskId, kind: "dispute-countered", subject: id, recipients: [challenge.actorId, ...reviewers(task)], detail: { disputeId: id } });
@@ -428,12 +484,12 @@ export function counterDispute(taskId: string, token: string, value: unknown) {
   });
 }
 
-async function canReview<P>(client: PoolClient, task: MarketTask, accounts: Directory, actor: string, chain: TaskChain<P>) {
-  const { stage } = await reviewClock(client, task, chain);
-  await requireActiveReviewer(client, task, accounts, actor, stage);
-  if (await readResolution(client, task.id)) throw conflict("The final resolution is already frozen.");
-  await baseline(client, task, true, stage);
-  return stage;
+async function canReview<P>(client: PoolClient, task: MarketTask, accounts: Directory, actor: string, chain: TaskChain<P>, early = false): Promise<Clock> {
+  const { stage, now } = await reviewClock(client, task, chain);
+  await requireActiveReviewer(client, task, accounts, actor, stage, early);
+  if (await readResolution(client, task.id)) throw frozen();
+  await baseline(client, task, true, { stage, now });
+  return { stage, now };
 }
 
 /** Records an independent assessment of a human criterion. An identical existing ruling is accepted; a different one conflicts. */
@@ -456,15 +512,15 @@ export function independentAssessment(taskId: string, token: string, value: unkn
   const reason = reasoning(input.reason);
   return chainTransaction(token, { taskId }, async (client, actor, accounts, chain) => {
     const task = await marketTask(client, taskId);
-    await canReview(client, task, accounts, actor.id, chain);
-    const target = (await candidates(client, task, true)).find(item => item.id === id)?.outcomes.find(item => item.criterion === input.criterion);
-    if (target?.status !== "pending-human-review") throw conflict("Use a challenge ruling to replace an assessment. This criterion is not pending.");
+    const clock = await canReview(client, task, accounts, actor.id, chain, true);
+    const target = (await candidates(client, task, true, clock)).find(item => item.id === id)?.outcomes.find(item => item.criterion === input.criterion);
+    if (target?.status !== "pending-human-review" && target?.source !== "silence") throw conflict("Use a challenge ruling to replace an assessment. This criterion is not pending.");
     await assess(client, task, id, input.criterion, input.outcome, actor.id, reason);
     return { recorded: true };
   });
 }
 
-type CorrectionRequest = { submissionId: string; disposition: "re-execute" | "unrecoverable"; basis: CorrectionBasis; reason: string; disputeId?: string };
+type CorrectionRequest = { submissionId: string; disposition: "re-execute" | "unrecoverable"; basis: CorrectionBasis | "contested-result"; reason: string; disputeId?: string };
 
 function correctionBasis(value: unknown): CorrectionBasis {
   if (typeof value !== "string" || !CORRECTION_BASES.includes(value as CorrectionBasis)) {
@@ -527,7 +583,7 @@ export async function correctVerification(taskId: string, token: string, value: 
   const request: CorrectionRequest = { submissionId, disposition: input.disposition, basis: correctionBasis(input.basis), reason: reasoning(input.reason) };
   return chainTransaction(token, { taskId }, async (client, actor, accounts, chain) => {
     const task = await marketTask(client, taskId);
-    await canReview(client, task, accounts, actor.id, chain);
+    await canReview(client, task, accounts, actor.id, chain, true);
     return { correction: await recordCorrection(client, task, actor.id, request) };
   });
 }
@@ -540,10 +596,11 @@ export function ruleOnDispute(taskId: string, token: string, value: unknown) {
   if (input.outcome !== "upheld" && input.outcome !== "dismissed") throw new PilotError(400, "Choose whether to uphold or dismiss the challenge.");
   return chainTransaction(token, { taskId }, async (client, actor, accounts, chain) => {
     const task = await marketTask(client, taskId);
-    await canReview(client, task, accounts, actor.id, chain);
+    const { now } = await canReview(client, task, accounts, actor.id, chain);
     const challenge = (await disputes(client, taskId)).find(item => item.id === id);
     if (!challenge) throw missing();
     if (challenge.outcome) throw conflict("This challenge has already been decided.");
+    if (lapsed(task, now)) throw new PilotError(409, "This challenge lapsed without a ruling, so the contested result stands.", undefined, undefined, "challenge-lapsed");
     let correction: Awaited<ReturnType<typeof recordCorrection>> | null = null;
     if (input.outcome === "upheld") {
       if (!upholdable(task, challenge)) {
@@ -577,10 +634,70 @@ function unresolvedRefund(task: MarketTask, entries: JudgedSubmission[], nominat
   return winner === undefined && blocking.length && blocking.every(id => unrecoverableEntry(entries.find(item => item.id === id)!)) ? blocking : [];
 }
 
+type Choice = { reviewer?: { id: string; reason: string | null }; selection?: string };
+
 /**
- * Freezes the final resolution. Judgment lane and agreements before @3: by the reviewer holding authority, with a reason;
- * under sponsor-choice it may select among eligible entries when no valid nomination stands. Objective lane: also by the
- * reviewer holding authority, but mechanically: no selection, and the reason is not part of the canonical document.
+ * The final resolution that the recorded evidence and decisions lead to at `clock`, or an error that says what is still open.
+ * It records nothing. The rules decide it alone, except that under sponsor-choice a reviewer may select among eligible
+ * entries when no valid nomination stands (`choice.selection`).
+ */
+export async function establishedOutcome(client: PoolClient, task: MarketTask, clock: Clock, choice: Choice = {}): Promise<ResolutionDocument> {
+  const { reviewer, selection } = choice;
+  const standing = standingTerms(task.policies) !== null;
+  const cases = await disputes(client, task.id);
+  if (!lapsed(task, clock.now) && cases.some(item => !item.outcome)) throw conflict("Resolve every open dispute before finalizing.");
+  const entries = await candidates(client, task, true, clock);
+  const preferred = (await nomination(client, task.id))?.id;
+  const { superseded } = nominationState(task, preferred, cases, entries);
+  const fallbackAllowed = task.draft.selection?.method === "sponsor-choice" && (!preferred || superseded);
+  if (selection && !fallbackAllowed) throw conflict("The committed selection cannot be overridden in this case.");
+  if (selection && !entries.some(item => item.id === selection && item.eligibility === "eligible")) throw conflict("Select an eligible submission.");
+  // Under outcome-impact@1 a reviewer may choose among conclusively eligible entries while others stay unresolved.
+  const othersMayWait = selectionRuleOf(task.policies) === "outcome-impact@1" || !entries.some(item => item.eligibility === "pending");
+  if (fallbackAllowed && !selection && entries.some(item => item.eligibility === "eligible") && othersMayWait) {
+    throw conflict("No valid sponsor nomination stands. Select an eligible submission and explain the choice against the declared selection rules.");
+  }
+  const nominated = selection ?? (superseded ? undefined : preferred);
+  const decided = outcome(task, entries, nominated);
+  const blocking = decided.status === "pending" ? unresolvedRefund(task, entries, nominated) : [];
+  if (decided.status === "pending" && !blocking.length) throw conflict("Eligibility or selection is still unresolved. A pending criterion cannot justify a refund.");
+  const winner = entries.find(item => item.id === decided.winner);
+  const settlement = { escrowKey: task.escrowKey!, decision: (winner ? "pay" : blocking.length ? "unresolved-refund" : "refund") as Decision,
+    recipient: winner?.payoutAddress ?? task.sponsor!, artifactHash: winner?.bundleHash ?? null };
+  const status = blocking.length ? "unresolved" as const : decided.status;
+  const lane = laneOf(task.policies);
+  return lane === "objective" || (standing && !selection)
+    ? { ...decided, version: 2, lane: lane!, selectionPolicy: selectionRuleOf(task.policies), status, ...(blocking.length ? { blocking } : {}), ...settlement }
+    : { ...decided, status, reviewerId: reviewer!.id, reason: reviewer!.reason!, ...(blocking.length ? { blocking } : {}), ...settlement };
+}
+
+/** The outcome that the sponsor may release now, or an error that says why not. */
+export async function releasableOutcome(client: PoolClient, task: MarketTask, clock: Clock) {
+  const { rows: [{ entries, working }] } = await client.query<{ entries: number; working: boolean }>(`SELECT (SELECT count(*)::int FROM vector_competitive_entries WHERE task_id = $1) AS entries,
+    EXISTS (SELECT FROM vector_competitive_reservations r WHERE r.task_id = $1 AND r.state = 'active' AND r.expires_at > clock_timestamp()) AS working`, [task.id]);
+  if (!entries) throw new PilotError(409, "There is no submission to pay for yet.", undefined, undefined, "nothing-accepted");
+  if (entries > 1 || working) throw new PilotError(409, "Somebody else has submitted or is working on this task. They can contest the outcome, so it is settled after the challenge window.", undefined, undefined, "others-involved");
+  const document = await establishedOutcome(client, task, clock).catch((error: unknown) => {
+    if (error instanceof PilotError && error.status === 409) throw new PilotError(409, "Accept the submission first. It must meet every requirement before it can be paid.", undefined, undefined, "nothing-accepted");
+    throw error;
+  });
+  if (document.decision !== "pay") throw new PilotError(409, "The submission does not meet every requirement, so it cannot be paid.", undefined, undefined, "nothing-accepted");
+  return document;
+}
+
+/** Records the final resolution. From here on nothing about the outcome can change; only its signature and execution are open. */
+export async function freeze(client: PoolClient, task: MarketTask, record: ResolutionDocument, by: { id: string; note?: string | null }) {
+  await client.query("INSERT INTO vector_competitive_resolutions (task_id,content) VALUES ($1,$2)", [task.id, Buffer.from(canonicalJson(record))]);
+  const { rows: operators } = await client.query<{ operator_id: string }>("SELECT operator_id FROM vector_competitive_submissions WHERE task_id = $1", [task.id]);
+  await notify(client, { taskId: task.id, kind: "resolution-finalized", subject: "final", recipients: [task.ownerId, ...reviewers(task), ...operators.map(item => item.operator_id)],
+    detail: { decision: record.decision, frozenBy: by.id, ...(by.note ? { note: by.note } : {}) } });
+  return { resolution: record, resolutionHash: (await readResolution(client, task.id))!.digest };
+}
+
+/**
+ * Freezes the final resolution at the request of the reviewer holding authority. Judgment lane and agreements before @3: with a
+ * reason. Objective lane: mechanically, without a selection, and the reason is not part of the canonical document. Under @4 the
+ * worker usually got there first (`freezeEstablished`); a reviewer is needed where somebody has to choose.
  */
 export function finalizeResolution(taskId: string, token: string, value: unknown) {
   const input = object(value);
@@ -590,43 +707,49 @@ export function finalizeResolution(taskId: string, token: string, value: unknown
     const task = await marketTask(client, taskId);
     const objective = laneOf(task.policies) === "objective";
     const reason = objective && input.reason === undefined ? null : reasoning(input.reason);
-    if (objective) {
-      // Freezing ends the evidence-correction stage, so it stays with the reviewer holding stage authority (the same
-      // rule as corrections and rulings); either reviewer may then sign the frozen resolution.
-      const { stage } = await reviewClock(client, task, chain);
-      await requireActiveReviewer(client, task, accounts, actor.id, stage);
-      if (await readResolution(client, task.id)) throw conflict("The final resolution is already frozen.");
-      if (selection) throw conflict("An objective-lane resolution follows the committed selection rule and cannot select a submission.");
-      await baseline(client, task, true, stage);
-    } else await canReview(client, task, accounts, actor.id, chain);
-    const cases = await disputes(client, taskId);
-    if (cases.some(item => !item.outcome)) throw conflict("Resolve every open dispute before finalizing.");
-    const entries = await candidates(client, task, true);
-    const preferred = (await nomination(client, taskId))?.id;
-    const { superseded } = nominationState(task, preferred, cases, entries);
-    const fallbackAllowed = task.draft.selection?.method === "sponsor-choice" && (!preferred || superseded);
-    if (selection && !fallbackAllowed) throw conflict("The committed selection cannot be overridden in this case.");
-    if (selection && !entries.some(item => item.id === selection && item.eligibility === "eligible")) throw conflict("Select an eligible submission.");
-    // Under outcome-impact@1 a reviewer may choose among conclusively eligible entries while others stay unresolved.
-    const othersMayWait = selectionRuleOf(task.policies) === "outcome-impact@1" || !entries.some(item => item.eligibility === "pending");
-    if (fallbackAllowed && !selection && entries.some(item => item.eligibility === "eligible") && othersMayWait) {
-      throw conflict("No valid sponsor nomination stands. Select an eligible submission and explain the choice against the declared selection rules.");
-    }
-    const nominated = selection ?? (superseded ? undefined : preferred);
-    const decided = outcome(task, entries, nominated);
-    const blocking = decided.status === "pending" ? unresolvedRefund(task, entries, nominated) : [];
-    if (decided.status === "pending" && !blocking.length) throw conflict("Eligibility or selection is still unresolved. A pending criterion cannot justify a refund.");
-    const winner = entries.find(item => item.id === decided.winner);
-    const settlement = { escrowKey: task.escrowKey!, decision: (winner ? "pay" : blocking.length ? "unresolved-refund" : "refund") as Decision,
-      recipient: winner?.payoutAddress ?? task.sponsor!, artifactHash: winner?.bundleHash ?? null };
-    const status = blocking.length ? "unresolved" as const : decided.status;
-    const record: ResolutionDocument = objective
-      ? { ...decided, version: 2, lane: "objective", selectionPolicy: selectionRuleOf(task.policies), status, ...(blocking.length ? { blocking } : {}), ...settlement }
-      : { ...decided, status, reviewerId: actor.id, reason: reason!, ...(blocking.length ? { blocking } : {}), ...settlement };
-    await client.query("INSERT INTO vector_competitive_resolutions (task_id,content) VALUES ($1,$2)", [taskId, Buffer.from(canonicalJson(record))]);
-    const { rows: operators } = await client.query<{ operator_id: string }>("SELECT operator_id FROM vector_competitive_submissions WHERE task_id = $1", [taskId]);
-    await notify(client, { taskId, kind: "resolution-finalized", subject: "final", recipients: [task.ownerId, ...reviewers(task), ...operators.map(item => item.operator_id)],
-      detail: { decision: record.decision, frozenBy: actor.id, ...(objective && reason ? { note: reason } : {}) } });
-    return { resolution: record, resolutionHash: (await readResolution(client, taskId))!.digest };
+    // Freezing ends the evidence-correction stage, so in both lanes it stays with the reviewer holding stage authority (the
+    // same rule as corrections and rulings); in the objective lane either reviewer may then sign the frozen resolution.
+    const clock = await canReview(client, task, accounts, actor.id, chain);
+    if (objective && selection) throw conflict("An objective-lane resolution follows the committed selection rule and cannot select a submission.");
+    const record = await establishedOutcome(client, task, clock, { reviewer: { id: actor.id, reason }, selection });
+    return freeze(client, task, record, { id: actor.id, note: record.reason ? null : reason });
   });
+}
+
+/**
+ * SQL: whether the challenge window of task `t` with manifest `m` has closed by the recorded chain head, or by the server clock
+ * where none is recorded. It only preselects tasks. What follows is decided by the chain itself.
+ */
+export const challengeClosed = `extract(epoch FROM (t.draft->>'submissionDeadline')::timestamptz) + ((t.draft->>'reviewHours')::int + (t.draft->>'challengeHours')::int) * 3600
+  <= coalesce((SELECT c.head_timestamp FROM vector_competitive_chain_clock c WHERE c.chain_id = (convert_from(m.content, 'UTF8')::jsonb->'settlement'->>'chainId')::integer), extract(epoch FROM statement_timestamp()))`;
+
+/**
+ * Freezes every outcome that the committed rules have decided by themselves (@4). The worker runs it. Tasks where somebody still
+ * has to act are left alone; reviewers can act on them until the time for that ends. Returns the tasks frozen.
+ */
+export async function freezeEstablished(pool: Pool, limit = 100) {
+  const { rows } = await pool.query<{ id: string }>(`SELECT t.id FROM vector_competitive_tasks t JOIN vector_competitive_manifests m ON m.task_id = t.id
+    WHERE t.state = 'committed' AND convert_from(m.content, 'UTF8')::jsonb->'policies'->'settlement'->>'id' = $1
+      AND NOT EXISTS (SELECT FROM vector_competitive_resolutions r WHERE r.task_id = t.id)
+      AND (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1
+      AND ${challengeClosed}
+    ORDER BY (t.draft->>'submissionDeadline')::timestamptz DESC LIMIT $2`, [STANDING_SETTLEMENT_POLICY, limit]);
+  const frozenTasks: string[] = [];
+  for (const { id } of rows) {
+    try {
+      await processTransaction(id, async (client, chain) => {
+        const task = await marketTask(client, id);
+        if (task.resolved) return;
+        const { stage, now, challengeEnd } = await reviewClock(client, task, chain);
+        if (now < challengeEnd || stage === "unresolved") return;
+        await baseline(client, task, true, { stage, now });
+        await freeze(client, task, await establishedOutcome(client, task, { stage, now }), { id: RULES_ACTOR });
+        frozenTasks.push(id);
+      });
+    } catch (error) {
+      // 409: something is still open. 503: the chain is unavailable; the next pass tries again.
+      if (!(error instanceof PilotError) || ![409, 503].includes(error.status)) throw error;
+    }
+  }
+  return frozenTasks;
 }

@@ -426,7 +426,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       };
       for (const [selection, lane] of [[{ method: "first-valid" }, 1], [{ method: "sponsor-choice", rules: "Clearest answer." }, 2]] as const) {
         const task = await fund({ selection });
-        expect(await fundingStatus(task.id, funder.session)).toMatchObject({ status: "awaiting-funding", label: "Local Anvil (disposable)" });
+        expect(await fundingStatus(task.id, funder.session)).toMatchObject({ status: "awaiting-funding", label: "Local Anvil (disposable), escrow generation 3" });
         const call = decodeFunctionData({ abi: competitionAbiV3, data: (await planFunding(task.id, funder.session)).funding.data });
         expect(call.functionName).toBe("fund");
         expect((call.args as readonly unknown[])[7]).toBe(lane);

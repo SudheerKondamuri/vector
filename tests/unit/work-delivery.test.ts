@@ -26,7 +26,7 @@ import { sha256 } from "../../lib/platform/canonical";
 import { poolFor } from "../../lib/platform/database";
 import { chainTimes } from "../../lib/competitive/funding";
 import { appoint, disposableSchema, person, seedPeople, testDatabaseUrl, type Person } from "../support/pg-fixture";
-import { mirrorEscrow, StubChain, stubProfileV3 } from "../support/stub-chain";
+import { mirrorEscrow, StubChain, stubProfileV4 } from "../support/stub-chain";
 
 const entry = (path: string, content = path, mode: "644" | "755" = "644"): TreeEntry => ({ path, mode, sizeBytes: content.length, sha256: sha256(content) });
 
@@ -108,9 +108,9 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
   beforeAll(async () => {
     ({ pool, database } = await disposableSchema(testDatabaseUrl!, "delivery"));
     root = await mkdtemp(join(tmpdir(), "vector-delivery-"));
-    chain.useGeneration3();
+    chain.useGeneration4();
     for (const [name, value] of Object.entries({ DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_OBJECT_STORE_DIR: join(root, "objects"), VECTOR_COMPETITIVE_RATE_LIMITS: '{"write":10000,"read":10000}', VECTOR_COMPETITIVE_RPC_URL: await chain.start(),
-      VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ id: stubProfileV3.id, version: stubProfileV3.version, chainId: 31337, contractAddress: stubProfileV3.contractAddress, tokenAddress: stubProfileV3.tokenAddress }) })) vi.stubEnv(name, value);
+      VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ id: stubProfileV4.id, version: stubProfileV4.version, chainId: 31337, contractAddress: stubProfileV4.contractAddress, tokenAddress: stubProfileV4.tokenAddress }) })) vi.stubEnv(name, value);
     await seedPeople(people, ["tasks:read", "reservations:write", "submissions:read", "submissions:write"]);
     for (const [index, who] of [alice, bob, carol].entries()) await pool.query("INSERT INTO vector_competitive_wallets (user_id, address) VALUES ($1, $2)", [who.id, `0x${String(index + 1).repeat(40)}`]);
     origin = join(root, "ledger");

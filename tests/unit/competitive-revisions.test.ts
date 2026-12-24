@@ -14,7 +14,7 @@ import { retryVerification } from "../../lib/competitive/verification";
 import { poolFor } from "../../lib/platform/database";
 import { evaluatePure } from "../../lib/verification/engine";
 import { appoint, disposableSchema, fixtureWallet, person, seedPeople, seedTask, testDatabaseUrl, type SeedOptions } from "../support/pg-fixture";
-import { mirrorEscrow, StubChain, stubProfileV3 } from "../support/stub-chain";
+import { mirrorEscrow, StubChain, stubProfileV4 } from "../support/stub-chain";
 
 const engine = { pure: async (input: Parameters<typeof evaluatePure>[0]) => evaluatePure(input), sandbox: async () => ({ kind: "infrastructure" as const, code: "sandbox-unavailable", message: "none" }), profile: () => null };
 const deliverables = [{ name: "answer.json", format: "json" }];
@@ -53,7 +53,7 @@ describe.skipIf(!testDatabaseUrl)("revisions on PostgreSQL", () => {
   const backup = person("rv-backup", true);
 
   async function listed(options: Partial<SeedOptions> = {}) {
-    const task = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, profile: stubProfileV3, deliverables, criteria: [automatic], participation: { maxRevisions: 3 }, ...options });
+    const task = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, profile: stubProfileV4, deliverables, criteria: [automatic], participation: { maxRevisions: 3 }, ...options });
     await mirrorEscrow(chain, pool, task, 1, options.selection?.method === "sponsor-choice" ? 2 : 1);
     for (const who of [primary, backup]) await appoint(pool, task.id, who.id);
     for (const who of [a, b, c]) await reserveSlot(task.id, who.session, task.manifestHash);
@@ -76,7 +76,7 @@ describe.skipIf(!testDatabaseUrl)("revisions on PostgreSQL", () => {
     for (const who of [a, b, c, primary, backup]) await pool.query("INSERT INTO vector_competitive_wallets (user_id, address) VALUES ($1, $2) ON CONFLICT DO NOTHING", [who.id, fixtureWallet(who.id)]);
   }, 30_000);
   afterAll(async () => { vi.unstubAllEnvs(); await chain.stop(); if (database) await poolFor(database).end(); });
-  beforeEach(() => { chain.reset(); chain.useGeneration3(); });
+  beforeEach(() => { chain.reset(); chain.useGeneration4(); });
 
   it("replaces failed work with a new submission that has its own time and evidence, and keeps the old one", async () => {
     const task = await listed();

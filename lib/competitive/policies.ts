@@ -13,9 +13,10 @@ import { PilotError } from "../platform/errors.ts";
 import { formatDuration, stageBoundaries } from "./lifecycle.ts";
 import type { AgreementDraft, ParticipationMode } from "./types.ts";
 
-/** The policy set sealed into new commitments (with settlement profiles of version 3, escrow generation 3). */
+/** The policy set sealed into new commitments (with settlement profiles of version 4, escrow generation 4). */
 export const POLICY_SET = "vector-mvp-provisional@4";
-/** The policy set of agreements on escrow generation 2 (committed 2026-12-09 to 2026-12-10). */
+/** The policy sets of agreements on escrow generation 3 (committed 2026-12-10 to 2026-12-24) and 2 (2026-12-09 to 2026-12-10). */
+export const LANE_POLICY_SET = "vector-mvp-provisional@3";
 export const LEGACY_POLICY_SET = "vector-mvp-provisional@2";
 /**
  * Policy sets this build honours. `@1` (committed 2026-12-05 to 2026-12-09) differs from `@2` only in participation:
@@ -23,17 +24,25 @@ export const LEGACY_POLICY_SET = "vector-mvp-provisional@2";
  * `per-task-participation-terms@3` also how often a participant may submit.
  * `@3` replaces settlement, fallback and selection (see agreementPolicies); correction and participation are unchanged.
  * `@4` replaces participation: `per-task-participation-terms@3` commits how people take part (`mode`), how long a reservation
- * can be extended, and how often a participant may submit.
+ * can be extended, and how often a participant may submit. It also replaces settlement and fallback: an established outcome
+ * stands unless a reviewer decides differently (`standing-outcome@1`, escrow generation 4, docs/VECTOR_SETTLEMENT_DESIGN.md).
  */
-export const POLICY_SETS = ["vector-mvp-provisional@1", LEGACY_POLICY_SET, "vector-mvp-provisional@3", POLICY_SET] as const;
+export const POLICY_SETS = ["vector-mvp-provisional@1", LEGACY_POLICY_SET, LANE_POLICY_SET, POLICY_SET] as const;
 export const SETTLEMENT_POLICY = "reviewer-signature@1";
 export const FALLBACK_POLICY = "sponsor-refund-after-reviewer-timeout@1";
 /** @3: objective lane (either reviewer) or judgment lane (primary, then backup), each with a 72-hour recovery period. */
 export const LANE_SETTLEMENT_POLICY = "reviewer-authorization-lanes@1";
 export const TIMEOUT_POLICY = "sponsor-refund-after-authorization-timeout@1";
-/** @3: unresolved verification blocks selection only when it could change the outcome (lib/competitive/selection.ts). */
+/** @4: an outcome that the agreement's rules establish is signed, announced on chain, and executed after 48 hours unless a reviewer settles differently. */
+export const STANDING_SETTLEMENT_POLICY = "standing-outcome@1";
+export const STANDING_TIMEOUT_POLICY = "sponsor-refund-after-timeout@1";
+/** @3 and @4: unresolved verification blocks selection only when it could change the outcome (lib/competitive/selection.ts). */
 export const SELECTION_POLICY = "outcome-impact@1";
 export const RECOVERY_HOURS = 72;
+/** @4: how long an announced outcome waits on chain before anybody can execute it. */
+export const PROPOSAL_HOURS = 48;
+/** @4: how long after the challenge window a challenge waits for a ruling before the contested result stands. */
+export const CHALLENGE_LAPSE_HOURS = 48;
 export const CORRECTION_POLICY = "reviewer-evidence-correction@1";
 export const PARTICIPATION_POLICY = "per-task-participation-terms@3";
 /** Sets @2 and @3: a committed reservation length, and one submission per participant. */
@@ -60,20 +69,31 @@ const RULES_V3 = {
   recoveryHours: RECOVERY_HOURS,
 } as const;
 
-/** Settlement profiles a deployment can select for new commitments. The deployment supplies the contract and token addresses. */
+/** Settlement rule texts of contract version 4 (`VectorCompetitionEscrow` generation 4). Each agreement's policies say how they apply to it. */
+const RULES_V4 = {
+  payoutRule: "The escrow pays the committed payout wallet of the winner. An appointed reviewer whose turn it is can sign that outcome, and it executes at once. Otherwise the outcome that the agreement's rules establish is signed by the attestor named in the agreement, or by the sponsor where none is named, announced on chain, and can be executed by anyone after 48 hours. In an agreement for one participant at a time, the sponsor and the attestor can also sign together to pay accepted work at once.",
+  refundRule: "The same signatures can return the reward to the sponsor when no submission was eligible, or when verification that could change the outcome stayed unresolved. The two refunds are recorded separately. A sponsor's own signature can only pay a participant.",
+  escalationRule: "Nothing is settled before the challenge window closes, except accepted work that the sponsor and the attestor release together. Then reviewers have turns for five days. Objective lane: either reviewer, throughout. Judgment lane: primary 24 hours, backup 24 hours, primary 36 hours, backup 36 hours. An announced outcome can be replaced by a reviewer during its whole 48-hour wait. If nothing was announced within the five days, anyone can return the reward to the sponsor, without a ruling on eligibility. After an announcement that is only possible 30 days after the outcome became executable.",
+  recoveryHours: RECOVERY_HOURS,
+} as const;
+
+/** Settlement profiles a deployment can select for new commitments. The deployment supplies the contract, token and attestor addresses. */
 export const SETTLEMENT_PROFILES = [
-  { id: "local-competitive", version: 3, chainId: 31337, label: "Local Anvil (disposable)", confirmations: 2, ...RULES_V3 },
-  { id: "base-sepolia-competitive", version: 3, chainId: 84532, label: "Base Sepolia testnet", confirmations: 10, ...RULES_V3 },
+  { id: "local-competitive", version: 4, chainId: 31337, label: "Local Anvil (disposable)", confirmations: 2, ...RULES_V4 },
+  { id: "base-sepolia-competitive", version: 4, chainId: 84532, label: "Base Sepolia testnet", confirmations: 10, ...RULES_V4 },
 ] as const;
 export type RegisteredProfile = typeof SETTLEMENT_PROFILES[number] | typeof LEGACY_SETTLEMENT_PROFILES[number];
 
 /**
  * Settle-only profiles. Agreements committed under them keep their committed rules and contract (generation 1 has the
- * 30-day `recoverUnresolved` instead of the reviewer-timeout refund; generation 2 has no lanes and no recovery period);
+ * 30-day `recoverUnresolved` instead of the reviewer-timeout refund; generation 2 has no lanes and no recovery period;
+ * generation 3 pays nobody without a reviewer's signature);
  * a deployment cannot select one for new commits. The rule texts are exactly those disclosed in the manifests committed
  * under the profile.
  */
 export const LEGACY_SETTLEMENT_PROFILES = [
+  { id: "local-competitive", version: 3, chainId: 31337, label: "Local Anvil (disposable), escrow generation 3", confirmations: 2, ...RULES_V3 },
+  { id: "base-sepolia-competitive", version: 3, chainId: 84532, label: "Base Sepolia testnet, escrow generation 3", confirmations: 10, ...RULES_V3 },
   { id: "local-competitive", version: 2, chainId: 31337, label: "Local Anvil (disposable), escrow generation 2", confirmations: 2, ...RULES_V2 },
   { id: "base-sepolia-competitive", version: 2, chainId: 84532, label: "Base Sepolia testnet, escrow generation 2", confirmations: 10, ...RULES_V2 },
   { id: "local-competitive-v1", version: 1, chainId: 31337, label: "Local Anvil (disposable), escrow generation 1", confirmations: 2,
@@ -134,12 +154,21 @@ export function confirmationDepth(profile: { id: string; version: number; chainI
 export interface Participation { mode: ParticipationMode; maxReservationsPerAccount: number | null; cooldownSeconds: number; reservationSeconds: number;
   /** The longest one reservation can last by extending it. Null: it cannot be extended. */ maxHoldSeconds: number | null; maxRevisions: number }
 export type Lane = "objective" | "judgment";
+/** How an established outcome is settled under @4. */
+export interface StandingTerms {
+  lane: Lane;
+  /** Who signs established outcomes besides reviewers: the deployment's attestor, or null (then the sponsor can sign payments in the judgment lane). */ attestor: string | null;
+  /** Whether independent reviewers were appointed. Only an objective agreement with an attestor can do without. */ reviewed: boolean;
+  proposalHours: number;
+  /** Work that the sponsor left undecided in the review window counts as accepted, if it passed every automatic check. */ silenceAccepts: boolean;
+  /** The sponsor can have accepted work paid at once. */ release: boolean;
+}
 export interface Policies {
   set: string;
   provisional: true;
-  /** `lane` and `recoveryHours` are present from policy set @3. */
-  settlement: { id: typeof SETTLEMENT_POLICY | typeof LANE_SETTLEMENT_POLICY; summary: string; lane?: Lane; recoveryHours?: number };
-  fallback: { id: typeof FALLBACK_POLICY | typeof TIMEOUT_POLICY; availableAt: string; summary: string; limitations: string[] };
+  /** `lane` and `recoveryHours` are present from policy set @3, the terms of a standing outcome from @4. */
+  settlement: { id: typeof SETTLEMENT_POLICY | typeof LANE_SETTLEMENT_POLICY | typeof STANDING_SETTLEMENT_POLICY; summary: string; lane?: Lane; recoveryHours?: number } & Partial<StandingTerms>;
+  fallback: { id: typeof FALLBACK_POLICY | typeof TIMEOUT_POLICY | typeof STANDING_TIMEOUT_POLICY; availableAt: string; summary: string; limitations: string[] };
   /** Present from policy set @3. Absent means `unresolved-blocks@1` (every unresolved entry blocks, except later ones under first-valid). */
   selection?: { id: typeof SELECTION_POLICY; unresolvedRefund: true; summary: string };
   correction: { id: typeof CORRECTION_POLICY; maxCorrectionsPerSubmission: number; bases: readonly string[]; summary: string };
@@ -159,17 +188,26 @@ export function settlementLane(draft: Pick<AgreementDraft, "criteria" | "selecti
 /** The committed lane; null for agreements before @3 (sequential primary then backup, no recovery period). */
 export function laneOf(policies: Policies | null): Lane | null { return policiesOf(policies)?.settlement.lane ?? null; }
 
+/** The committed terms of a standing outcome (@4); null for earlier agreements, where only a reviewer's signature settles. */
+export function standingTerms(policies: Policies | null): StandingTerms | null {
+  const settlement = policiesOf(policies)?.settlement;
+  if (settlement?.id !== STANDING_SETTLEMENT_POLICY) return null;
+  const { lane = "judgment", attestor = null, reviewed = true, proposalHours = PROPOSAL_HOURS, silenceAccepts = false, release = false } = settlement;
+  return { lane, attestor, reviewed, proposalHours, silenceAccepts, release };
+}
+
 /** The committed rule for unresolved entries (lib/competitive/selection.ts). */
 export function selectionRuleOf(policies: Policies | null) { return policiesOf(policies)?.selection ? "outcome-impact@1" as const : "unresolved-blocks@1" as const; }
 
 /**
- * The policy terms written into a manifest at commitment. A profile of version 3 seals @4; the generation 2 terms (@2) are
- * reproduced only for agreements on a generation 2 profile, which this build no longer commits (test fixtures use them).
+ * The policy terms written into a manifest at commitment. A profile of version 4 seals @4. The terms of generation 3 (@3) and 2
+ * (@2) are reproduced only for agreements on those profiles, which this build no longer commits (test fixtures use them).
  */
-export function agreementPolicies(draft: AgreementDraft, profile: { version: number } = { version: 3 }): Policies {
-  const current = profile.version >= 3;
-  const { backupEnd, terminalEnd } = stageBoundaries({ ...draft, recoveryHours: current ? RECOVERY_HOURS : undefined });
-  const availableAt = new Date(Number(current ? terminalEnd : backupEnd) * 1000).toISOString();
+export function agreementPolicies(draft: AgreementDraft, profile: { version: number; attestor?: string | null } = { version: 4 }): Policies {
+  const current = profile.version >= 4;
+  const lanes = profile.version >= 3;
+  const { backupEnd, terminalEnd } = stageBoundaries({ ...draft, recoveryHours: lanes ? RECOVERY_HOURS : undefined });
+  const availableAt = new Date(Number(lanes ? terminalEnd : backupEnd) * 1000).toISOString();
   const lane = settlementLane(draft);
   const max = draft.participation?.maxReservationsPerAccount ?? null;
   const cooldownSeconds = (draft.participation?.cooldownMinutes ?? 0) * 60;
@@ -199,8 +237,12 @@ export function agreementPolicies(draft: AgreementDraft, profile: { version: num
       summary: current ? `${taking} ${extending}${passingOn}${mode === "assigned" ? "" : ` ${limits}`} ${replacing}` : `${taking} ${limits}`,
     } as const,
   };
-  if (current) return {
-    set: POLICY_SET,
+  const selecting = { id: SELECTION_POLICY, unresolvedRefund: true,
+    summary: "An unresolved verification result blocks selection only when it could change the outcome under the committed rule and tie-break. When results that could change the outcome are declared unrecoverable, a reviewer may authorize an unresolved-verification refund to the sponsor, recorded separately from a no-winner refund.",
+  } as const;
+  if (current) return { set: POLICY_SET, provisional: true, ...standingPolicies(draft, lane, availableAt, profile.attestor ?? null), selection: selecting, ...shared };
+  if (lanes) return {
+    set: LANE_POLICY_SET,
     provisional: true,
     settlement: { id: LANE_SETTLEMENT_POLICY, lane, recoveryHours: RECOVERY_HOURS, summary: lane === "objective"
       ? "Objective lane: the outcome follows mechanically from the automated evidence and the committed selection rule. Once the challenge window has closed, no dispute is open and no unresolved result can change the outcome, the resolution is frozen and either appointed reviewer may authorize it by signature, for 48 hours and then a 72-hour recovery period. Disputes are still ruled by the primary, then the backup reviewer. Any party may execute the signed authorization. Vector holds no settlement key."
@@ -214,8 +256,7 @@ export function agreementPolicies(draft: AgreementDraft, profile: { version: num
         "A frozen resolution that names a winner is not paid unless a signed authorization is executed before the recovery period ends. Any party, including the winner, can execute it.",
       ],
     },
-    selection: { id: SELECTION_POLICY, unresolvedRefund: true,
-      summary: "An unresolved verification result blocks selection only when it could change the outcome under the committed rule and tie-break. When results that could change the outcome are declared unrecoverable, a reviewer may authorize an unresolved-verification refund to the sponsor, recorded separately from a no-winner refund." },
+    selection: selecting,
     ...shared,
   };
   return {
@@ -232,6 +273,41 @@ export function agreementPolicies(draft: AgreementDraft, profile: { version: num
       ],
     },
     ...shared,
+  };
+}
+
+/** Settlement and fallback under @4, in words that say who can move the reward, when, and what nobody guarantees. */
+function standingPolicies(draft: AgreementDraft, lane: Lane, availableAt: string, attestor: string | null): Pick<Policies, "settlement" | "fallback"> {
+  const reviewed = Boolean(draft.primaryReviewerId);
+  const mode = draft.participation?.mode ?? "open";
+  const automatic = (draft.criteria ?? []).some(item => item.method !== "sponsor-review@1");
+  const human = (draft.criteria ?? []).some(item => item.method === "sponsor-review@1");
+  // Silence can accept work of a participant the sponsor chose, or work that automatic checks vouch for. Never in a competition.
+  const silenceAccepts = human && (mode === "assigned" || (mode === "claim" && automatic));
+  const release = mode !== "open" && attestor !== null;
+  const deciding = lane === "objective" ? "The automatic checks and the selection rule decide the outcome."
+    : draft.selection?.method === "sponsor-choice" ? "The sponsor chooses among the submissions that meet every requirement, for the stated reasons." : "The sponsor decides what the automatic checks cannot.";
+  const silence = !human ? "" : silenceAccepts ? ` What the sponsor leaves undecided in the review window counts as accepted${automatic ? ", if the submission passed every automatic check" : ""}. A request for changes counts as a decision.`
+    : " What the sponsor leaves undecided in the review window goes to the reviewers.";
+  const contested = reviewed ? "A participant can contest a result in the challenge window, and a reviewer rules on it. A challenge without a ruling lapses 48 hours after the window, and the contested result stands."
+    : "A participant can contest an automatic result in the challenge window. The check is then repeated once, because this agreement has no reviewers.";
+  const settling = reviewed ? `Once the outcome is settled, a reviewer can sign it and it executes at once: ${lane === "objective" ? "either reviewer, for five days after the challenge window" : "the primary reviewer for 24 hours after the challenge window, the backup for the next 24, then the primary and the backup for 36 hours each"}.` : "";
+  const standing = attestor ? `${reviewed ? "If they stay silent it stands" : "Once the outcome is settled it stands"}: Vector's attestor signs it, it is announced on chain, and after 48 hours anyone can execute it.${reviewed ? " During that wait a reviewer can still settle instead, which replaces an announcement that differs from the outcome." : ""}`
+    : lane === "judgment" ? "If they stay silent, the sponsor can sign the payment to the winner. It is announced on chain, and after 48 hours anyone can execute it." : "";
+  const releasing = release ? " The sponsor can also have accepted work paid at once, together with the attestor, unless somebody else has submitted or is working on the task." : "";
+  const limitations = [
+    ...(attestor ? [`The escrow cannot check that a signed outcome is right. Vector's attestor (${attestor}) could announce a payment to any address except the parties'. ${reviewed ? "Reviewers can replace it for 48 hours, and Vector withdraws the attestor from the agreement if it did not sign the announcement itself." : "This agreement has no reviewers who could replace it. Vector withdraws the attestor from the agreement if it did not sign the announcement itself, and the reward then returns to the sponsor."}`]
+      : [`This agreement names no attestor. ${lane === "objective" ? "If both reviewers fail to act for five days after the challenge window, a valid winner goes unpaid." : "If the sponsor does not sign and both reviewers fail to act for five days after the challenge window, a valid winner goes unpaid."}`]),
+    ...(reviewed ? ["A dishonest reviewer could sign a wrong outcome in their turn, and it would execute at once. The sponsor appoints the reviewers. Check them before you take part."]
+      : ["Nobody can overrule an automatic result. A challenge only repeats the check."]),
+    ...(lane === "judgment" ? [`A participant whose work was wrongly rejected needs a reviewer who acts.${silenceAccepts ? "" : " If the sponsor leaves a decision open and both reviewers stay silent, the reward returns to the sponsor, whatever was submitted."}`] : []),
+  ];
+  return {
+    settlement: { id: STANDING_SETTLEMENT_POLICY, lane, recoveryHours: RECOVERY_HOURS, proposalHours: PROPOSAL_HOURS, attestor, reviewed, silenceAccepts, release,
+      summary: [`${deciding}${silence}`, contested, settling, `${standing}${releasing}`].map(item => item.trim()).filter(Boolean).join(" ") },
+    fallback: { id: STANDING_TIMEOUT_POLICY, availableAt,
+      summary: `If no outcome was announced or settled by ${availableAt}, anyone can return the full reward to the sponsor. That makes no ruling on eligibility. After an announcement it is only possible 30 days after the outcome became executable.`,
+      limitations },
   };
 }
 

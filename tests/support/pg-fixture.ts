@@ -8,6 +8,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import pg from "pg";
 import { keccak256, toHex } from "viem";
+import { fundingKey } from "../../lib/competitive/funding";
 import { agreementPolicies } from "../../lib/competitive/policies";
 import { buildCommitment, hiddenCommitment } from "../../lib/competitive/commitment";
 import type { AgreementDraft } from "../../lib/competitive/types";
@@ -42,7 +43,9 @@ export const fixtureWallet = (userId: string) => wallet(`wallet:${userId}`);
 export const fixtureProfile = { id: "local-fixture", version: 1, chainId: 31337, contractAddress: `0x${"c1".repeat(20)}`, tokenAddress: `0x${"7e".repeat(20)}` };
 
 export interface SeedOptions {
-  owner?: string; primary?: string; backup?: string;
+  owner?: string;
+  /** Reviewer accounts; `null` for both seals an agreement without reviewers (needs a version 4 profile with an attestor). */
+  primary?: string | null; backup?: string | null;
   deliverables: { name: string; format: string }[];
   criteria: { id: string; method: string; deliverable: string; description?: string; config?: unknown }[];
   selection?: Record<string, unknown>;
@@ -55,7 +58,7 @@ export interface SeedOptions {
   /** Settlement profile sealed into the manifest (defaults to an inert fixture profile with no enabled deployment). */
   profile?: Record<string, unknown>;
   /** Funding-intent wallets (default: deterministic addresses derived from the task id). */
-  wallets?: { sponsor: string; primary: string; backup: string };
+  wallets?: { sponsor: string; primary?: string; backup?: string };
   /** Stop after the manifest seal: no funding intent and no observation (a committed, unfunded task). */
   unfunded?: boolean;
   rewardAtomic?: string;
@@ -72,7 +75,7 @@ export async function seedTask(pool: pg.Pool, options: SeedOptions) {
   const owner = options.owner ?? "sponsor";
   const draft = { title: options.title ?? `Fixture ${id.slice(0, 8)}`, objective: "Fixture objective.", scope: "Fixture scope.", capacity: options.capacity ?? 5,
     submissionDeadline: options.deadline ?? "2030-01-01T00:00:00.000Z", reviewHours: options.reviewHours ?? 1, challengeHours: options.challengeHours ?? 1,
-    primaryReviewerId: options.primary ?? "reviewer-primary", backupReviewerId: options.backup ?? "reviewer-backup", rewardAtomic: options.rewardAtomic ?? "1000000",
+    primaryReviewerId: options.primary === undefined ? "reviewer-primary" : options.primary, backupReviewerId: options.backup === undefined ? "reviewer-backup" : options.backup, rewardAtomic: options.rewardAtomic ?? "1000000",
     deliverables: options.deliverables, criteria: options.criteria.map(item => ({ description: `Criterion ${item.id}.`, ...item })),
     selection: options.selection ?? { method: "first-valid" }, ...(options.participation ? { participation: options.participation } : {}) };
   await pool.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3)", [id, owner, JSON.stringify(draft)]);
@@ -98,13 +101,16 @@ export async function seedTask(pool: pg.Pool, options: SeedOptions) {
     review: { reviewHours, challengeHours, primaryReviewerId, backupReviewerId }, settlement: options.profile ?? fixtureProfile,
     ...(verification ? { verification: options.evaluator ? { ...verification, evaluator: options.evaluator } : verification } : {}),
     // Policies follow the profile's generation: @4 for a version 3 profile, the historical @2 otherwise.
-    ...(options.policies === null ? {} : { policies: agreementPolicies(draft as Parameters<typeof agreementPolicies>[0], (options.profile ?? fixtureProfile) as { version: number }) }) });
+    ...(options.policies === null ? {} : { policies: agreementPolicies(draft as Parameters<typeof agreementPolicies>[0], (options.profile ?? fixtureProfile) as { version: number; attestor?: string | null }) }) });
   await pool.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest)]);
   for (const [inputId, salt] of salts) await pool.query("INSERT INTO vector_competitive_hidden_salts (input_id, salt) VALUES ($1, $2)", [inputId, salt]);
   if (options.unfunded) return { id, draft, manifestHash: sha256(manifest) };
-  const wallets = options.wallets ?? { sponsor: wallet(`${id}:sponsor`), primary: wallet(`${id}:primary`), backup: wallet(`${id}:backup`) };
+  const wallets = { sponsor: wallet(`${id}:sponsor`), primary: wallet(`${id}:primary`), backup: wallet(`${id}:backup`), ...options.wallets };
+  const reviewed = draft.primaryReviewerId !== null;
   await pool.query(`INSERT INTO vector_competitive_funding (task_id, sponsor, primary_wallet, backup_wallet, escrow_key) VALUES ($1,$2,$3,$4,$5)`,
-    [id, wallets.sponsor.toLowerCase(), wallets.primary.toLowerCase(), wallets.backup.toLowerCase(), keccak256(toHex(id))]);
+    [id, wallets.sponsor.toLowerCase(), reviewed ? wallets.primary.toLowerCase() : null, reviewed ? wallets.backup.toLowerCase() : null,
+      // The attestor checks the escrow key against the sponsor and the manifest, as the contract derives it.
+      (options.profile as { version?: number } | undefined)?.version === 4 ? fundingKey(wallets.sponsor.toLowerCase() as `0x${string}`, sha256(manifest)) : keccak256(toHex(id))]);
   await pool.query("INSERT INTO vector_competitive_chain_observations (task_id, block_number, block_hash, status) VALUES ($1, 10, $2, 1)", [id, keccak256(toHex(`${id}:10`))]);
   return { id, draft, manifestHash: sha256(manifest) };
 }

@@ -41,11 +41,19 @@ export function stageBoundaries(draft: ScheduleTerms) {
     recoveryPrimaryEnd: backupEnd + recovery / BigInt(2), terminalEnd: backupEnd + recovery };
 }
 
-export function stageAt(draft: ScheduleTerms, now: bigint): ReviewStage {
+/** What a generation 4 escrow adds to the schedule: an announced outcome and the time left after a cancelled one, in Unix seconds. */
+export interface ChainDeadlines { readyAt?: bigint | null; extendedTo?: bigint | null }
+
+/** When settlement by a reviewer stops being possible. An announcement near the end, or its cancellation, moves it later. */
+export function settlementEnd(draft: ScheduleTerms, chain: ChainDeadlines = {}) {
+  return [chain.readyAt, chain.extendedTo].reduce<bigint>((end, at) => at && at > end ? at : end, stageBoundaries(draft).terminalEnd);
+}
+
+export function stageAt(draft: ScheduleTerms, now: bigint, chain?: ChainDeadlines): ReviewStage {
   const end = stageBoundaries(draft);
   return now < end.submissionEnd ? "submission" : now < end.reviewEnd ? "sponsor-review" : now < end.challengeEnd ? "challenge"
     : now < end.primaryEnd ? "primary" : now < end.backupEnd ? "backup" : now < end.recoveryPrimaryEnd ? "recovery-primary"
-      : now < end.terminalEnd ? "recovery-backup" : "unresolved";
+      : now < settlementEnd(draft, chain) ? "recovery-backup" : "unresolved";
 }
 
 /** When each stage ends; the recovery stages appear only for agreements with a recovery period. */
@@ -84,16 +92,16 @@ export function parseAmount(text: string, decimals: number) {
 }
 
 export const PHASES = ["draft", "awaiting-funding", "funding-unconfirmed", "funding-lapsed", "open", "sponsor-review", "challenge", "primary-review",
-  "backup-review", "recovery-review", "resolution-overdue", "resolved", "paid", "refunded", "unresolved-refunded", "timeout-refunded", "abandoned"] as const;
+  "backup-review", "recovery-review", "resolution-overdue", "resolved", "announced", "paid", "refunded", "unresolved-refunded", "timeout-refunded", "abandoned"] as const;
 export type Phase = typeof PHASES[number];
 
 export const PHASE_LABELS: Record<Phase, string> = {
   draft: "Draft", "awaiting-funding": "Committed, awaiting funding", "funding-unconfirmed": "Funding not yet confirmed", "funding-lapsed": "Deadline passed without funding",
   open: "Open for submissions", "sponsor-review": "Sponsor review", challenge: "Challenge window", "primary-review": "Independent review",
   "backup-review": "Backup reviewer", "recovery-review": "Recovery period: reviewers can still authorize",
-  "resolution-overdue": "Reviewers did not settle: timeout refund available", resolved: "Resolved, settlement pending",
+  "resolution-overdue": "Not settled in time: refund available", resolved: "Outcome final, settlement pending", announced: "Outcome announced, settlement pending",
   paid: "Paid to winner", refunded: "Refunded to sponsor: no eligible submission", "unresolved-refunded": "Refunded to sponsor: verification unresolved",
-  "timeout-refunded": "Refunded to sponsor after reviewer timeout", abandoned: "Abandoned",
+  "timeout-refunded": "Refunded to sponsor: not settled in time", abandoned: "Abandoned",
 };
 
 export interface LifecycleInput {
@@ -106,6 +114,8 @@ export interface LifecycleInput {
   escrowStatus: number | null;
   fundingPlanned: boolean;
   resolution: Decision | null;
+  /** When an announced outcome can be executed (generation 4); null without one. */
+  readyAt?: bigint | null;
   now: bigint;
   clock: "chain" | "observed-chain" | "server";
 }
@@ -126,8 +136,13 @@ export function deriveLifecycle(input: LifecycleInput) {
   else if (input.escrowStatus === 5) phase = "unresolved-refunded";
   else if (input.escrowStatus === 1) {
     const stage = stageAt(input.draft, input.now);
+    const announced = input.readyAt ?? null;
+    if (announced !== null) {
+      phase = "announced";
+      if (input.now < announced) nextDeadline = new Date(Number(announced) * 1000).toISOString();
+    }
     // From the terminal deadline no settlement is possible, frozen resolution or not: only the timeout refund.
-    if (stage === "unresolved") phase = "resolution-overdue";
+    else if (stage === "unresolved") phase = "resolution-overdue";
     else if (input.resolution) {
       phase = "resolved";
       nextDeadline = schedule.at(-1)?.endsAt ?? null;

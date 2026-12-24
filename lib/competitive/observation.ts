@@ -2,9 +2,9 @@ import { performance } from "node:perf_hooks";
 import type { Address, Hex } from "viem";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
-import { confirmationDepth, laneOf } from "./policies.ts";
+import { confirmationDepth, laneOf, participationLimits } from "./policies.ts";
 import { contractGeneration, escrowCodeMatches } from "./contracts.ts";
-import { chainTimes, competitionAbi, competitionAbiV3, competitionRpc, fundingRecord, LANE_CODES, type FundingRecord, type MarketTask, type Profile } from "./funding.ts";
+import { chainTimes, competitionAbi, competitionAbiV3, competitionAbiV4, competitionRpc, fundingRecord, LANE_CODES, ZERO_ADDRESS, type FundingRecord, type MarketTask, type Profile } from "./funding.ts";
 
 /**
  * Chain reads happen before any database transaction that locks marketplace rows.
@@ -24,6 +24,13 @@ export interface Observation {
   hash: Hex;
   timestamp: bigint;
   headTimestamp: bigint;
+  /** Generation 4, for this agreement's escrow. `readyAt`: when the announced outcome can be executed; null without one. */
+  readyAt?: bigint | null;
+  /** The digest that was announced. */
+  proposal?: Hex | null;
+  attestorRetired?: boolean;
+  /** Until when at least the others can act after the attestor cancelled an announcement; null otherwise. */
+  extendedTo?: bigint | null;
 }
 
 export interface ChainView {
@@ -101,11 +108,13 @@ function escrowIdentity(rpc: ReturnType<typeof competitionRpc>, profile: Profile
 /** Reads one escrow at the view's block. `at` is when the read completed, identical for every caller sharing it. */
 function escrowAt(view: ChainView, key: Hex) {
   return shared(`escrow|${deployment(view.profile)}|${view.block.hash}|${key}`, 0, async () => {
-    // Generation 3 returns the bound lane; earlier generations have none.
+    // Generation 3 returns the bound lane, generation 4 also what it adds; earlier generations have neither.
     const address = view.profile.contractAddress as Address;
-    const record: { sponsor: Address; manifest: Hex; reward: bigint; primary: Address; backup: Address; submissionEnd: bigint; challengeEnd: bigint; status: number; lane?: number } =
-      contractGeneration(view.profile).generation === 3
-        ? await view.rpc.readContract({ address, abi: competitionAbiV3, functionName: "getEscrow", args: [key], blockNumber: view.block.number })
+    const { generation } = contractGeneration(view.profile);
+    const record: { sponsor: Address; manifest: Hex; reward: bigint; primary: Address; backup: Address; submissionEnd: bigint; challengeEnd: bigint; status: number; lane?: number;
+      attestor?: Address; exclusive?: boolean; attestorRetired?: boolean; readyAt?: bigint; proposal?: Hex; extendedTo?: bigint } = generation === 4
+        ? await view.rpc.readContract({ address, abi: competitionAbiV4, functionName: "getEscrow", args: [key], blockNumber: view.block.number })
+        : generation === 3 ? await view.rpc.readContract({ address, abi: competitionAbiV3, functionName: "getEscrow", args: [key], blockNumber: view.block.number })
         : await view.rpc.readContract({ address, abi: competitionAbi, functionName: "getEscrow", args: [key], blockNumber: view.block.number });
     return { record, at: performance.now() };
   });
@@ -123,12 +132,16 @@ function evaluate(task: MarketTask, intent: FundingRecord, record: Escrow, view:
   const base = { block: view.block.number, hash: view.block.hash, timestamp: view.block.timestamp, headTimestamp: view.latest.timestamp };
   if (record.status === 0) return { status: 0, recorded: false, ...base };
   const { submissionEnd, challengeEnd } = chainTimes(task.draft);
+  const { generation } = contractGeneration(task.profile);
   const matches = record.sponsor.toLowerCase() === intent.sponsor && record.manifest === `0x${task.digest}`
-    && record.reward === BigInt(task.draft.rewardAtomic!) && record.primary.toLowerCase() === intent.primary
-    && record.backup.toLowerCase() === intent.backup && record.submissionEnd === submissionEnd && record.challengeEnd === challengeEnd
+    && record.reward === BigInt(task.draft.rewardAtomic!) && record.primary.toLowerCase() === (intent.primary ?? ZERO_ADDRESS)
+    && record.backup.toLowerCase() === (intent.backup ?? ZERO_ADDRESS) && record.submissionEnd === submissionEnd && record.challengeEnd === challengeEnd
     // Generation 3 binds the committed lane; an escrow funded with another lane is not this agreement's escrow.
-    && (contractGeneration(task.profile).generation !== 3 || record.lane === laneCode(task));
-  return { status: matches ? record.status : 0, recorded: true, ...base };
+    && (generation < 3 || record.lane === laneCode(task))
+    // Generation 4 also binds the attestor and whether one participant works at a time.
+    && (generation < 4 || (record.attestor!.toLowerCase() === (task.profile.attestor ?? ZERO_ADDRESS) && record.exclusive === (participationLimits(task.policies).mode !== "open")));
+  return { status: matches ? record.status : 0, recorded: true, ...base,
+    ...(matches && generation === 4 ? { readyAt: record.readyAt || null, proposal: record.readyAt ? record.proposal! : null, attestorRetired: record.attestorRetired!, extendedTo: record.extendedTo || null } : {}) };
 }
 
 function laneCode(task: MarketTask) {

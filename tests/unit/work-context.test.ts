@@ -15,7 +15,7 @@ import { handleCompetitiveRequest } from "../../lib/competitive/http";
 import { sha256 } from "../../lib/platform/canonical";
 import { poolFor } from "../../lib/platform/database";
 import { disposableSchema, person, seedPeople, testDatabaseUrl, type Person } from "../support/pg-fixture";
-import { mirrorEscrow, StubChain, stubProfileV3 } from "../support/stub-chain";
+import { mirrorEscrow, StubChain, stubProfileV4 } from "../support/stub-chain";
 
 type Files = Record<string, string | Buffer>;
 async function pack(files: Files, executable: string[] = []) {
@@ -152,9 +152,9 @@ describe.skipIf(!testDatabaseUrl)("materials on PostgreSQL", { timeout: 30_000 }
   beforeAll(async () => {
     ({ pool, database } = await disposableSchema(testDatabaseUrl!, "work"));
     root = await mkdtemp(join(tmpdir(), "vector-work-"));
-    chain.useGeneration3();
+    chain.useGeneration4();
     for (const [name, value] of Object.entries({ DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_OBJECT_STORE_DIR: root, VECTOR_COMPETITIVE_RATE_LIMITS: '{"write":10000,"read":10000}',
-      VECTOR_COMPETITIVE_RPC_URL: await chain.start(), VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ id: stubProfileV3.id, version: stubProfileV3.version, chainId: 31337, contractAddress: stubProfileV3.contractAddress, tokenAddress: stubProfileV3.tokenAddress }) })) vi.stubEnv(name, value);
+      VECTOR_COMPETITIVE_RPC_URL: await chain.start(), VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: JSON.stringify({ id: stubProfileV4.id, version: stubProfileV4.version, chainId: 31337, contractAddress: stubProfileV4.contractAddress, tokenAddress: stubProfileV4.tokenAddress }) })) vi.stubEnv(name, value);
     await seedPeople([sponsor, other, visitor, entrant, primary, backup]);
     await pool.query("INSERT INTO vector_competitive_wallets (user_id, address) VALUES ($1, $2)", [entrant.id, `0x${"ab".repeat(20)}`]);
   }, 30_000);

@@ -11,28 +11,32 @@
  *   ends, status 4 "TimeoutRefunded" (policy sponsor-refund-after-reviewer-timeout@1). Settle-only since policy set @3.
  * - generation 3 (`vector-competition-escrow/3`): the lane (objective or judgment) is bound at funding; a 72-hour
  *   recovery period follows the 48-hour authorization period; `refundAfterAuthorizationTimeout` opens 5 days after the
- *   challenge window; status 5 "UnresolvedRefunded" is a reviewer-authorized unresolved-verification refund.
+ *   challenge window; status 5 "UnresolvedRefunded" is a reviewer-authorized unresolved-verification refund. Settle-only
+ *   since policy set @4.
+ * - generation 4 (`vector-competition-escrow/4`): an outcome signed by the agreement's attestor (or, without one, by the
+ *   sponsor) is announced on chain and executable after 48 hours unless a reviewer settles first; `refundAfterTimeout` opens
+ *   5 days after the challenge window without an announcement, or 30 days after an announced outcome became executable.
  *
  * `escrowCodeMatches` compares deployed runtime code with lib/competitive/escrow-code.json, generated from the contract
  * sources by scripts/escrow-code.mjs, ignoring only the CBOR metadata trailer and the immutable token slots, which must
  * hold the configured token address.
  */
 import { encodeFunctionData, parseAbi, type Hex } from "viem";
-import { FALLBACK_POLICY, TIMEOUT_POLICY } from "./policies.ts";
+import { FALLBACK_POLICY, STANDING_TIMEOUT_POLICY, TIMEOUT_POLICY } from "./policies.ts";
 import escrowCode from "./escrow-code.json" with { type: "json" };
 
 const DAY = BigInt(86_400);
 
-export type GenerationNumber = 1 | 2 | 3;
+export type GenerationNumber = 1 | 2 | 3 | 4;
 export interface ContractGeneration {
   generation: GenerationNumber;
   /** The contract's VERSION() constant, or null for generation 1, which has none. */
   version: string | null;
   fallbackPolicy: string;
-  fallbackFunction: "recoverUnresolved" | "refundAfterReviewerTimeout" | "refundAfterAuthorizationTimeout";
+  fallbackFunction: "recoverUnresolved" | "refundAfterReviewerTimeout" | "refundAfterAuthorizationTimeout" | "refundAfterTimeout";
   /** The EIP-712 domain version of signed resolutions. */
-  domainVersion: "1" | "3";
-  /** Seconds after the challenge window ends when the terminal recovery opens. */
+  domainVersion: "1" | "3" | "4";
+  /** Seconds after the challenge window ends when the terminal recovery opens (generation 4: unless an outcome was announced). */
   fallbackDelay: bigint;
   fallbackSummary: string;
 }
@@ -47,6 +51,9 @@ export const CONTRACT_GENERATIONS: Record<GenerationNumber, ContractGeneration> 
   3: { generation: 3, version: "vector-competition-escrow/3", fallbackPolicy: TIMEOUT_POLICY, fallbackFunction: "refundAfterAuthorizationTimeout", domainVersion: "3",
     fallbackDelay: DAY * BigInt(5),
     fallbackSummary: "When neither the authorization period nor the recovery period ends in an executed settlement, anyone may return the reward to the sponsor (no eligibility ruling)." },
+  4: { generation: 4, version: "vector-competition-escrow/4", fallbackPolicy: STANDING_TIMEOUT_POLICY, fallbackFunction: "refundAfterTimeout", domainVersion: "4",
+    fallbackDelay: DAY * BigInt(5),
+    fallbackSummary: "When no outcome was announced or settled within five days after the challenge window, anyone may return the reward to the sponsor (no eligibility ruling)." },
 };
 
 /** The generation of a settlement profile version (profile version N runs contract generation N). */
@@ -56,7 +63,8 @@ export function contractGeneration(profile: { version: number }): ContractGenera
   return generation;
 }
 
-const recoveryAbi = parseAbi(["function recoverUnresolved(bytes32 id)", "function refundAfterReviewerTimeout(bytes32 id)", "function refundAfterAuthorizationTimeout(bytes32 id)"]);
+const recoveryAbi = parseAbi(["function recoverUnresolved(bytes32 id)", "function refundAfterReviewerTimeout(bytes32 id)", "function refundAfterAuthorizationTimeout(bytes32 id)",
+  "function refundAfterTimeout(bytes32 id)"]);
 
 /** The terminal recovery transaction of the agreement's own contract generation. */
 export function fallbackTransaction(profile: { version: number; contractAddress: string }, escrowKey: Hex) {

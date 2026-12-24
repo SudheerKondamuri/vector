@@ -15,7 +15,7 @@ import { completeDraft, draftInput } from "../../lib/competitive/validation";
 import { poolFor } from "../../lib/platform/database";
 import { evaluatePure } from "../../lib/verification/engine";
 import { appoint, disposableSchema, fixtureWallet, person, seedPeople, seedTask, testDatabaseUrl, type SeedOptions } from "../support/pg-fixture";
-import { mirrorEscrow, StubChain, stubProfileV3 } from "../support/stub-chain";
+import { mirrorEscrow, StubChain, stubProfileV4 } from "../support/stub-chain";
 
 const engine = { pure: async (input: Parameters<typeof evaluatePure>[0]) => evaluatePure(input), sandbox: async () => ({ kind: "infrastructure" as const, code: "sandbox-unavailable", message: "none" }), profile: () => null };
 const deliverables = [{ name: "answer.json", format: "json" as const }];
@@ -62,7 +62,7 @@ describe.skipIf(!testDatabaseUrl)("participation on PostgreSQL", () => {
   const backup = person("pt-backup", true);
 
   async function listed(participation: AgreementDraft["participation"], options: Partial<SeedOptions> = {}) {
-    const task = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, profile: stubProfileV3, deliverables, criteria: [automatic], capacity: 1, participation, ...options });
+    const task = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, profile: stubProfileV4, deliverables, criteria: [automatic], capacity: 1, participation, ...options });
     await mirrorEscrow(chain, pool, task, 1, options.criteria ? 2 : 1);
     for (const who of [primary, backup]) await appoint(pool, task.id, who.id);
     return { ...task, ...chainTimes(task.draft as unknown as AgreementDraft) };
@@ -99,7 +99,7 @@ describe.skipIf(!testDatabaseUrl)("participation on PostgreSQL", () => {
     for (const who of [a, b, c, primary, backup]) await pool.query("INSERT INTO vector_competitive_wallets (user_id, address) VALUES ($1, $2) ON CONFLICT DO NOTHING", [who.id, fixtureWallet(who.id)]);
   }, 30_000);
   afterAll(async () => { vi.unstubAllEnvs(); await chain.stop(); if (database) await poolFor(database).end(); });
-  beforeEach(() => { chain.reset(); chain.useGeneration3(); });
+  beforeEach(() => { chain.reset(); chain.useGeneration4(); });
 
   it("gives a claimed task to one participant, and to the next one when the claim ends", async () => {
     const task = await listed(claim);

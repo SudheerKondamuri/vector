@@ -13,7 +13,7 @@ import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wall
 import { decideProposal, listProposals, sendProposal, withdrawProposal } from "./proposals.ts";
 import { artifactChanges, artifactRepository, inspectSubmission, readArtifact, requestChanges, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
 import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
-import { fallbackPlan, settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
+import { announcementPlan, fallbackPlan, releasePlan, settlementPlan, reconcileSettlement, settlementStatus } from "./settlement.ts";
 import { admit, withAdmission, type RateClass } from "./admission.ts";
 import { retryVerification } from "./verification.ts";
 import { listNotifications, markNotificationsRead } from "./notifications.ts";
@@ -214,6 +214,10 @@ async function route(request: Request, token: string, external: boolean, path: s
       if (action === "plan" && method === "POST") {
         if (external) throw new PilotError(403, "Settlement signing requires a human reviewer session.");
         return json(await settlementPlan(id, token, await jsonBody(request)));
+      }
+      if ((action === "announce" || action === "release") && method === "POST") {
+        if (external) throw new PilotError(403, "Only the sponsor can sign this, in a browser session.");
+        return json(await (action === "announce" ? announcementPlan : releasePlan)(id, token, await jsonBody(request)));
       }
     }
     if (resource === "reviews" && id && uuid.test(id) && !inputId) {

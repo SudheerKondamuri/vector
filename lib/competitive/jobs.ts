@@ -78,8 +78,8 @@ async function parties(client: PoolClient, submissionId: string) {
   const { rows: [row] } = await client.query<{ taskId: string; ownerId: string; operatorId: string; manifest: Buffer }>(`SELECT s.task_id AS "taskId",
     t.owner_id AS "ownerId", s.operator_id AS "operatorId", m.content AS manifest FROM vector_competitive_submissions s
     JOIN vector_competitive_tasks t ON t.id = s.task_id JOIN vector_competitive_manifests m ON m.task_id = s.task_id WHERE s.id = $1`, [submissionId]);
-  const review = JSON.parse(row.manifest.toString("utf8")).review as { primaryReviewerId: string; backupReviewerId: string };
-  return { taskId: row.taskId, ownerId: row.ownerId, operatorId: row.operatorId, reviewers: [review.primaryReviewerId, review.backupReviewerId] };
+  const review = JSON.parse(row.manifest.toString("utf8")).review as { primaryReviewerId: string | null; backupReviewerId: string | null };
+  return { taskId: row.taskId, ownerId: row.ownerId, operatorId: row.operatorId, reviewers: [review.primaryReviewerId, review.backupReviewerId].filter(item => item !== null) };
 }
 
 /** Marks a job unresolved after its round is exhausted, escalating when no manual round remains. */
