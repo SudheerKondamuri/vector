@@ -528,7 +528,8 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     await act(id, "setup-check");
     await pool.query("UPDATE vector_setup_checks SET status = 'running', attempt = 3, lease_id = gen_random_uuid(), lease_until = clock_timestamp() - interval '1 second' WHERE status = 'queued'");
     expect(await work()).toBe(false);
-    expect(await state(id)).toMatchObject({ state: "done", problems: [expect.stringContaining("The worker stopped")] });
+    expect(await state(id)).toMatchObject({ state: "done", problems: [expect.stringContaining("was not run, because the worker stopped")] });
+    expect((await act(id, "commit")).body.code).toBe("setup-check-failed");
 
     // Two at a time for an account.
     const others = [await draft(), await draft()];
@@ -554,6 +555,10 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect((await call(sponsor, "PATCH", `tasks/${others[0]}`, { title: "Nothing decided yet" }, { "if-match": `"${(await now(others[0])).revision}"` })).status).toBe(200);
     expect(await work()).toBe(true);
     expect(await state(others[1])).toMatchObject({ state: "done" });
+    // Nor does it count as a check that worked once the criteria are back.
+    expect((await call(sponsor, "PATCH", `tasks/${others[0]}`, body(), { "if-match": `"${(await now(others[0])).revision}"` })).status).toBe(200);
+    expect(await state(others[0])).toMatchObject({ state: "done", problems: [expect.stringContaining("was not run")] });
+    expect((await act(others[0], "commit")).body.code).toBe("setup-check-failed");
     const committed = await act(id, "commit");
     expect(committed.status, JSON.stringify(committed.body)).toBe(200);
     const { manifest } = JSON.parse(`{"manifest":${await (await send(sponsor, "GET", `tasks/${id}/manifest`)).text()}}`);

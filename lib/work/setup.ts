@@ -76,6 +76,8 @@ const MANIFESTS: [RegExp, string][] = [[/\b(?:npm|npx|pnpm|yarn|bun)\b/, "packag
 export function judgeSetup(draft: AgreementDraft, results: SetupResult[]): Pick<SetupCheck, "problems" | "notices"> {
   const [problems, notices]: [string[], string[]] = [[], []];
   const criteria = draft.criteria ?? [];
+  // Only a result shows that a check works.
+  for (const { id, method } of criteria) if (adapter(method).check && !results.some(item => item.criterion === id && (item.baseline || item.example))) problems.push(`${label(id)} was not run, because the worker stopped. Run the setup check again.`);
   for (const { criterion: id, absent, baseline, example } of results) {
     if (absent) notices.push(`${label(id)}: the repository has no ${absent.join(", ")}. Protecting a path that does not exist means that nobody may add it. Check the spelling if you meant an existing one.`);
     if (baseline?.status === "execution-error") problems.push(baseline.code === "evaluator-material" || baseline.code === "input-integrity"
@@ -113,8 +115,9 @@ interface Row { id: string; status: "queued" | "running" | "done"; requestedAt: 
 export async function setupState(client: PoolClient, taskId: string, draft: AgreementDraft, configuration: string): Promise<SetupCheck> {
   const { rows: [row] } = await client.query<Row>(`SELECT id, status, requested_at AS "requestedAt", finished_at AS "finishedAt", results, logs FROM vector_setup_checks
     WHERE task_id = $1 AND configuration = $2 AND status <> 'superseded' ORDER BY requested_at DESC LIMIT 1`, [taskId, configuration]);
+  const { problems, notices } = judgeSetup(draft, row?.results ?? []);
   return { state: row?.status ?? "needed", requestedAt: row?.requestedAt.toISOString() ?? null, finishedAt: row?.finishedAt?.toISOString() ?? null,
-    results: row?.results ?? [], logs: row?.logs ?? [], ...judgeSetup(draft, row?.results ?? []) };
+    results: row?.results ?? [], logs: row?.logs ?? [], problems: row?.status === "done" ? problems : [], notices };
 }
 
 /** What a committed agreement says about the original repository: each check's result, and its score where it is one. */
@@ -150,11 +153,9 @@ async function claim(pool: Pool, seconds: number): Promise<Claimed | null> {
   return row ? { ...row, lease } : null;
 }
 
-/** Ends checks whose worker stopped too often, so the sponsor can start another. It runs before every claim, so it must succeed whatever the draft says by now. */
+/** Ends checks whose worker stopped too often. Without results, every check counts as not run (judgeSetup), so the sponsor has to start another. */
 async function abandon(pool: Pool) {
-  await pool.query(`UPDATE vector_setup_checks c SET status = 'done', finished_at = clock_timestamp(), lease_id = NULL, lease_until = NULL, logs = '[]',
-    results = coalesce((SELECT jsonb_agg(jsonb_build_object('criterion', item->>'id', 'baseline', jsonb_build_object('status', 'execution-error', 'code', 'worker-interrupted', 'summary', 'The worker stopped before it finished.')))
-      FROM vector_competitive_tasks t, jsonb_array_elements(CASE jsonb_typeof(t.draft->'criteria') WHEN 'array' THEN t.draft->'criteria' ELSE '[]' END) item WHERE t.id = c.task_id), '[]')
+  await pool.query(`UPDATE vector_setup_checks SET status = 'done', finished_at = clock_timestamp(), lease_id = NULL, lease_until = NULL, logs = '[]', results = '[]'
     WHERE status = 'running' AND lease_until <= clock_timestamp() AND attempt >= $1`, [SETUP_ATTEMPTS]);
 }
 

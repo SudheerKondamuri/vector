@@ -16,6 +16,12 @@ describe("setup check results", () => {
     expect(judge({ exit: 1 })).toEqual(clean);
   });
 
+  it("takes nothing for granted that did not run", () => {
+    for (const results of [[], [{ criterion: "tests" }], [{ criterion: "other", baseline: { status: "failed", summary: "" } }]] as SetupResult[][]) {
+      expect(judgeSetup(draft([tests(), person]), results).problems).toEqual([expect.stringContaining('"tests" was not run')]);
+    }
+  });
+
   it("stops a task that is already solved, unless something else decides", () => {
     expect(judge({ status: "passed" }).problems).toEqual([expect.stringContaining("already passes on the original repository")]);
     for (const [criteria, selection] of [[[tests(), person]], [[tests()], { method: "sponsor-choice", rules: "Best." }]] as [AgreementDraft["criteria"], AgreementDraft["selection"]][]) {
