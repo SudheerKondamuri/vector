@@ -111,6 +111,7 @@ export function mergeUnifiedWorkspaceTasks(input: {
             ? `/explore?task=${encodeURIComponent(entry.taskId)}`
             : `/workspace?view=task&task=${encodeURIComponent(entry.taskId)}`,
         outcome: entry.outcome,
+        agent: entry.agent,
         verificationStatus: entry.verification,
       });
     }

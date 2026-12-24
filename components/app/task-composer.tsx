@@ -405,7 +405,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
       )}
 
       {/* Steps */}
-      <div className="va-steps" role="tablist">
+      <nav className="va-steps" aria-label="Steps">
         {(
           [
             [1, "Brief"],
@@ -418,16 +418,15 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
           <button
             key={num}
             type="button"
-            role="tab"
             className="va-step-btn"
-            data-active={step === num}
+            aria-current={step === num ? "step" : undefined}
             onClick={() => setStep(num)}
           >
             <span className="va-step-num">{num}</span>
             <span style={{ fontSize: 13, fontWeight: 500 }}>{label}</span>
           </button>
         ))}
-      </div>
+      </nav>
 
       {/* Step 1: Brief & Deliverables */}
       {step === 1 && (

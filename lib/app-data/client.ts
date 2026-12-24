@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  AcceptedWork,
   AccessTerms,
   AdapterCapability,
   AgreementDraft,
@@ -418,6 +419,10 @@ export const vectorApi = {
   // ── Capabilities & Notifications ──────────────────────────────────────────
   listCapabilities(): Promise<{ adapters: AdapterCapability[]; environments: string[]; publicBrowsing: boolean }> {
     return requestJson("/api/marketplace/v2/capabilities");
+  },
+
+  listAcceptedWork(): Promise<{ work: AcceptedWork[]; incomplete: boolean }> {
+    return requestJson("/api/marketplace/v2/accepted-work");
   },
 
   listInbox(): Promise<Inbox> {

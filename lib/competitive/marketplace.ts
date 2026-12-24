@@ -322,7 +322,7 @@ async function taskView(client: PoolClient, task: MarketTask, actorId: string, {
   const proposal = participationLimits(task.policies).mode === "assigned" && role === "participant" ? await ownProposal(client, task.id, actorId) : null;
   const latest = reservation?.state === "consumed" ? await entryState(client, task, actorId) : null;
   const entry = latest && closed ? { ...latest, canRevise: false, ...CLOSED } : latest;
-  return { task: projected, lifecycle, reservation, eligibility, ...(entry ? { entry } : {}), ...(proposal ? { proposal } : {}), actions: participantActions(task, reservation, eligibility, entry, proposal) };
+  return { task: { ...projected, sponsorRecord: await sponsorRecord(client, task) }, lifecycle, reservation, eligibility, ...(entry ? { entry } : {}), ...(proposal ? { proposal } : {}), actions: participantActions(task, reservation, eligibility, entry, proposal) };
 }
 
 /**
@@ -456,19 +456,19 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
       const refusal = reservationRefusal(history, limits);
       if (refusal) throw refusal;
     }
-    return { reservation: await insertReservation(client, task, actor.id, address) };
+    return { reservation: await insertReservation(client, task, actor.id, address, { agent: actor.agent }) };
   });
 }
 
 /** Under the task lock, after every check. `proposalId` names the accepted proposal of an assigned task. */
-export async function insertReservation(client: PoolClient, task: MarketTask, operatorId: string, address: string, proposalId: string | null = null) {
+export async function insertReservation(client: PoolClient, task: MarketTask, operatorId: string, address: string, { proposalId = null, agent = null }: { proposalId?: string | null; agent?: string | null }) {
   // The escrow pays none of these, so nobody could be paid for work under this reservation.
   if ([task.profile.attestor, task.profile.contractAddress, task.profile.tokenAddress].includes(address.toLowerCase())) throw new PilotError(409, "The escrow cannot pay your linked wallet. It belongs to this deployment.");
   const { rows: [reservation] } = await client.query<Reservation>(`INSERT INTO vector_competitive_reservations
-    (id, task_id, operator_id, payout_address, expires_at, created_at, proposal_id)
-    SELECT $1, $2, $3, $4, least($5::timestamptz, now_at + make_interval(secs => $6)), now_at, $7
+    (id, task_id, operator_id, payout_address, expires_at, created_at, proposal_id, agent)
+    SELECT $1, $2, $3, $4, least($5::timestamptz, now_at + make_interval(secs => $6)), now_at, $7, $8
     FROM (SELECT clock_timestamp() AS now_at) instant WHERE $5::timestamptz > now_at RETURNING ${reservationColumns}`,
-  [randomUUID(), task.id, operatorId, address, task.draft.submissionDeadline, participationLimits(task.policies).reservationSeconds, proposalId]);
+  [randomUUID(), task.id, operatorId, address, task.draft.submissionDeadline, participationLimits(task.policies).reservationSeconds, proposalId, agent]);
   if (!reservation) throw new PilotError(409, "The submission deadline has passed.");
   return reservation;
 }
@@ -515,13 +515,22 @@ export const workRecord = (account: string) => `jsonb_build_object(
   'lapsed', (SELECT count(*) FROM vector_competitive_reservations l WHERE l.operator_id = ${account} AND (l.state = 'expired' OR (l.state = 'active' AND l.expires_at <= clock_timestamp()))))`;
 export type WorkRecord = { submitted: number; won: number; lapsed: number };
 
+/** What became of the rewards that a sponsor put into escrow for other tasks, from what was last recorded about the chain. */
+export async function sponsorRecord(client: PoolClient, task: MarketTask) {
+  const { rows: [record] } = await client.query<{ funded: number; paid: number; returned: number; unsettled: number }>(`SELECT count(*)::int AS funded, count(*) FILTER (WHERE seen.status = 2)::int AS paid,
+      count(*) FILTER (WHERE seen.status IN (3, 5))::int AS returned, count(*) FILTER (WHERE seen.status = 4)::int AS unsettled
+    FROM vector_competitive_tasks t CROSS JOIN LATERAL (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) seen
+    WHERE t.owner_id = $1 AND t.id <> $2 AND seen.status BETWEEN 1 AND 5`, [task.ownerId, task.id]);
+  return record;
+}
+
 export function participationHistory(token: string) {
   return transaction(token, async (client, actor) => {
-    const { rows } = await client.query<Reservation & LifecycleRow & { title: string; submissionId: string | null; revision: number | null; changesRequested: boolean; taskState: LifecycleRow["state"];
+    const { rows } = await client.query<Reservation & LifecycleRow & { title: string; agent: string | null; submissionId: string | null; revision: number | null; changesRequested: boolean; taskState: LifecycleRow["state"];
       verification: string | null; escalated: boolean | null; winner: string | null }>(`SELECT r.id, r.task_id AS "taskId",
       r.payout_address AS "payoutAddress", r.created_at AS "createdAt", r.expires_at AS "expiresAt",
       CASE WHEN r.state = 'active' AND r.expires_at <= clock_timestamp() THEN 'expired' ELSE r.state END AS state,
-      t.draft->>'title' AS title, t.draft, t.state AS "taskState", s.id AS "submissionId", s.revision, (SELECT count(*)::int FROM vector_change_requests c WHERE c.submission_id = s.id) > 0 AS "changesRequested", j.status AS verification, j.escalated_at IS NOT NULL AS escalated,
+      CASE WHEN s.id IS NULL THEN r.agent ELSE (SELECT d.agent FROM vector_competitive_submissions d WHERE d.id = s.id) END AS agent, t.draft->>'title' AS title, t.draft, t.state AS "taskState", s.id AS "submissionId", s.revision, (SELECT count(*)::int FROM vector_change_requests c WHERE c.submission_id = s.id) > 0 AS "changesRequested", j.status AS verification, j.escalated_at IS NOT NULL AS escalated,
       (SELECT convert_from(x.content, 'UTF8')::jsonb->>'winner' FROM vector_competitive_resolutions x WHERE x.task_id = t.id) AS winner, ${lifecycleColumns}
       FROM vector_competitive_reservations r JOIN vector_competitive_tasks t ON t.id=r.task_id
       LEFT JOIN vector_competitive_entries s ON s.reservation_id=r.id LEFT JOIN vector_competitive_jobs j ON j.submission_id = s.id

@@ -117,8 +117,8 @@ export async function submitArtifacts(taskId: string, token: string, value: unkn
     const reservation = await activeReservation(client, taskId, actor.id);
     if (!reservation || (!entry && reservation.state !== "active")) throw new PilotError(409, "Reserve an active submission slot first.");
     const id = randomUUID();
-    await client.query(`INSERT INTO vector_competitive_submissions (id, task_id, reservation_id, operator_id, bundle_hash, revision)
-      VALUES ($1,$2,$3,$4,$5,$6)`, [id, taskId, reservation.id, actor.id, bundleHash, (entry?.revision ?? 0) + 1]);
+    await client.query(`INSERT INTO vector_competitive_submissions (id, task_id, reservation_id, operator_id, bundle_hash, revision, agent)
+      VALUES ($1,$2,$3,$4,$5,$6,$7)`, [id, taskId, reservation.id, actor.id, bundleHash, (entry?.revision ?? 0) + 1, actor.agent ?? null]);
     for (const file of files) {
       if (file.large) await storeLarge(client, id, actor.id, file.large);
       else await client.query("INSERT INTO vector_competitive_artifacts (submission_id,name,format,content) VALUES ($1,$2,$3,$4)", [id, file.name, file.format, file.content]);
@@ -195,6 +195,7 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
       FROM vector_competitive_artifacts WHERE submission_id = $1 ORDER BY name COLLATE "C"`, [id]);
     const artifacts = rows.map(row => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)));
     const evidence = await evidenceData(client, id);
+    const { rows: [{ agent }] } = await client.query<{ agent: string | null }>("SELECT agent FROM vector_competitive_submissions WHERE id = $1", [id]);
     const { rows: [manifest] } = await client.query<{ content: Buffer; digest: string }>("SELECT content, digest FROM vector_competitive_manifests WHERE task_id = $1", [submission.taskId]);
     const committed = JSON.parse(manifest.content.toString("utf8"));
     // The participant never receives hidden evaluation material or the restricted diagnostics of criteria that used it;
@@ -211,7 +212,8 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
     const restricted = privileged ? (await client.query<{ attempt: number; content: Buffer; digest: string }>(`SELECT attempt, content, digest
       FROM vector_competitive_restricted_evidence WHERE submission_id = $1 ORDER BY attempt DESC`, [id])).rows
       .map(row => ({ attempt: row.attempt, digest: row.digest, ...JSON.parse(row.content.toString("utf8")) })) : [];
-    return { submission, artifacts, ...(await history(client, submission)), ...evidence, manifestHash: manifest.digest, ...(privileged && restricted.length ? { restricted } : {}),
+    // Only its own operator learns which of their agents delivered it.
+    return { submission, ...(agent && submission.operatorId === actor.id ? { agent } : {}), artifacts, ...(await history(client, submission)), ...evidence, manifestHash: manifest.digest, ...(privileged && restricted.length ? { restricted } : {}),
       ...(replay ? { manifest: committed, inputs, ...(hiddenSalts.length ? { hiddenSalts } : {}),
         ...(!privileged && hiddenNames.size ? { withheldInputs: [...hiddenNames].sort() } : {}) } : {}) };
   }, "submissions:read");

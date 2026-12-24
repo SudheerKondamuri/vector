@@ -10,7 +10,7 @@ import { PilotError, unavailable } from "../platform/errors.ts";
 import { known } from "../platform/report.ts";
 import { publicBrowsing } from "../platform/request.ts";
 import { admitVisitor, database } from "./admission.ts";
-import { discoveryFilter, discoveryOrder, participantActions, projection, type DiscoveryQuery, type Reservation, type ReservationEligibility } from "./marketplace.ts";
+import { discoveryFilter, discoveryOrder, participantActions, projection, sponsorRecord, type DiscoveryQuery, type Reservation, type ReservationEligibility } from "./marketplace.ts";
 import { marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { participationLimits } from "./policies.ts";
 import { lifecycleColumns, lifecycleOf, type LifecycleRow } from "./status.ts";
@@ -74,6 +74,6 @@ export async function browseTask(source: string | null, id: string) {
     if (!row || !isOpen(row)) throw new PilotError(404, "This task is not open, or does not exist. Sign in to see the tasks you take part in.");
     const assigned = participationLimits(row.policies).mode === "assigned";
     const eligibility: ReservationEligibility = { role: "participant", canReserve: false, reason: "sign-in", message: assigned ? "Sign in to send the sponsor a proposal." : "Sign in to take part." };
-    return { task: await visitorView(client, row), lifecycle: lifecycleOf(row), reservation: null as Reservation | null, eligibility, actions: participantActions(row, null, eligibility) };
+    return { task: { ...await visitorView(client, row), sponsorRecord: await sponsorRecord(client, row) }, lifecycle: lifecycleOf(row), reservation: null as Reservation | null, eligibility, actions: participantActions(row, null, eligibility) };
   });
 }

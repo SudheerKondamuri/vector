@@ -78,7 +78,7 @@ export function AppointmentPage({ detail: { task }, onBack }: { detail: TaskDeta
               {task.policies?.settlement.lane === "objective" && <><dt>Signing</dt><dd>Either reviewer can sign the outcome at any time until <span className="va-num">{formatShortTimestamp(last)}</span>.</dd></>}
             </dl>
           </section>
-          <TaskBody task={task} participant={false} />
+          <TaskBody task={task} role="reviewer" />
           <AgreementRecord task={task} load={async () => (await vectorApi.getDiscoveryManifest(task.id)).manifest} />
         </div>
         <aside className="va-task-side va-sticky" aria-label="Your answer">

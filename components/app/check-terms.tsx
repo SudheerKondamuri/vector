@@ -1,6 +1,7 @@
 import React from "react";
 import type { DiscoveryCriterion, OriginalResult, SubmissionEvidenceView } from "@/lib/app-data/types";
 import { hasCheckFields } from "./check-fields";
+import { CodeBlock } from "./status-primitives";
 
 type Settings = { environment?: string; timeoutSeconds?: number; protected?: string[]; dependencies?: string[]; commands?: string[]; tests?: { path: string }[]; build?: string; cases?: { command: string }[];
   format?: string; absoluteTolerance?: number; ignoreOrder?: boolean; run?: { command: string }; scorer?: { environment?: string; command: string }; minimum?: number; maximum?: number };
@@ -15,7 +16,7 @@ export function CheckTerms({ criterion, original }: { criterion: DiscoveryCriter
   const ends = [check.minimum !== undefined ? `at least ${check.minimum}` : "", check.maximum !== undefined ? `at most ${check.maximum}` : ""].filter(Boolean).join(" and ");
   return (
     <div className="va-check-terms">
-      {commands.length > 0 && <pre className="va-code-block">{commands.join("\n")}</pre>}
+      {commands.length > 0 && <CodeBlock label="Commands">{commands.join("\n")}</CodeBlock>}
       <ul>
         {check.environment && <li>Runs in the <span className="va-mono">{check.run || !check.scorer ? check.environment : check.scorer.environment ?? check.environment}</span> environment without a network, for at most {duration(check.timeoutSeconds ?? 300)}.</li>}
         {check.cases && <li>{check.cases.length === 1 ? "One case is" : `${check.cases.length} cases are`} compared with the expected output{check.format !== "text" && check.absoluteTolerance ? `, allowing a difference of ${check.absoluteTolerance}` : ""}{check.ignoreOrder ? ", in any order" : ""}.</li>}
@@ -42,7 +43,7 @@ export function CheckOutput({ criterion, submission }: { criterion: DiscoveryCri
   return (
     <details className="va-details" open={failed} style={{ marginTop: 8 }}>
       <summary>Output{restricted?.logs?.some(line => line.startsWith(start)) ? " (hidden from the participant)" : ""}</summary>
-      <pre className="va-code-block va-check-output" tabIndex={0} aria-label={`Output of ${criterion.id}`}>{lines.join("\n")}</pre>
+      <CodeBlock output label={`Output of ${criterion.id}`}>{lines.join("\n")}</CodeBlock>
     </details>
   );
 }

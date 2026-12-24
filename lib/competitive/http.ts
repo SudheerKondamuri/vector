@@ -25,6 +25,7 @@ import { browseCapabilities, browseTask, browseTasks, capabilities } from "./bro
 import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
 import { PART_BYTES } from "../storage/store.ts";
 import { startFollowUp } from "../work/follow-up.ts";
+import { acceptedWork } from "../work/library.ts";
 import { attachMaterial, createSnapshot, detachMaterial, readMaterial, repositoryTree, taskMaterials, type MaterialRead } from "../work/materials.ts";
 
 const prefix = "/api/marketplace/v2/";
@@ -179,6 +180,7 @@ async function route(request: Request, token: string, external: boolean, path: s
     // Authenticated like every other route: an unknown or revoked token is refused.
     if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => capabilities(), "tasks:read"));
     if (resource === "inbox" && !id && method === "GET") return json(await inbox(token, !external));
+    if (resource === "accepted-work" && !id && method === "GET") return json(await acceptedWork(token, !external));
     if (resource === "operations" && !id && method === "GET") return json(await operations(token));
     if (resource === "notifications" && !action) {
       if (!id && method === "GET") return json(await listNotifications(token, new URL(request.url).searchParams.get("unread") === "true"));

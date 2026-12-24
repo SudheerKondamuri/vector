@@ -308,7 +308,7 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
         { id: "settlement", name: "Payment" },
       ]} />
 
-      {tab === "task" && <AgreedTask taskId={taskId} participant={review.role === "participant"} />}
+      {tab === "task" && <AgreedTask taskId={taskId} role={review.role} />}
       {tab === "proposals" && <ProposalList taskId={taskId} open={review.stage === "submission"} onChanged={notify} />}
 
       {/* ── TAB 1: PURPOSE-BUILT VERIFICATION & EVIDENCE INSPECTOR ─────────── */}

@@ -511,6 +511,24 @@ async function apply(args: string[]) {
   } finally { base.close(); await rm(scratch, { recursive: true, force: true }); }
 }
 
+/** Brings the files of a submission home, each checked against the digest that was submitted and judged. */
+async function fetchWork(context: WorkContext, args: string[]) {
+  const { flags, rest: [submissionId] } = options(args, { "--output": true }, [1, 1]);
+  if (!/^[0-9a-f-]{36}$/i.test(submissionId)) throw new CliError("invalid_arguments", "Give the submission's ID. vector work accepted lists yours.");
+  const directory = resolve(flags.get("--output") ?? `vector-work-${submissionId.slice(0, 8)}`);
+  const { artifacts } = await context.request(`/submissions/${submissionId}`) as { artifacts: { name: string; format: string; sha256: string; sizeBytes: number; change?: { resultTree: string } }[] };
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const files: { name: string; format: string; path: string; sha256: string; next?: string }[] = [];
+  for (const { name, format, sha256: digest, sizeBytes, change } of artifacts) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name) || !/^[0-9a-f]{64}$/.test(digest)) throw new CliError("invalid_download", "The submission has a file that this CLI cannot store.", 7);
+    const path = join(directory, change ? `${name}.tar` : name);
+    if (!await exists(path)) await download(context, `/submissions/${submissionId}/artifacts/${encodeURIComponent(name)}`, path, { sizeBytes, sha256: digest });
+    else if ((await measure(path)).sha256 !== digest) throw new CliError("output_exists", `${path} already exists and is a different file. Choose another directory with --output.`);
+    files.push({ name, format, path, sha256: digest, ...(change ? { next: `vector work apply ${path} --repo PATH_TO_YOUR_REPOSITORY --tree ${change.resultTree}` } : {}) });
+  }
+  return { submissionId, directory, files };
+}
+
 export async function workCommand(context: WorkContext, action: string, args: string[]): Promise<Json> {
   if (action === "start") return start(context, args);
   if (action === "propose") return propose(context, args);
@@ -519,5 +537,7 @@ export async function workCommand(context: WorkContext, action: string, args: st
   if (action === "check") return check(context, args);
   if (action === "submit") return submit(context, args);
   if (action === "apply") return apply(args);
-  throw new CliError("invalid_command", "Use work propose, start, status, extend, check, submit or apply.");
+  if (action === "accepted") { options(args, {}, [0, 0]); return await context.request("/accepted-work"); }
+  if (action === "fetch") return fetchWork(context, args);
+  throw new CliError("invalid_command", "Use work propose, start, status, extend, check, submit, accepted, fetch or apply.");
 }

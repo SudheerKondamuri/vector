@@ -603,7 +603,8 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect((await act(id, "commit")).body).toMatchObject({ code: "setup-check-required", error: expect.stringContaining("not finished") });
     expect([await work(), await work()]).toEqual([true, false]);
     expect(plans).toHaveLength(1);
-    expect((await state(id)).notices).toEqual([expect.stringContaining("has no vitest.config.js. Protecting a path that does not exist")]);
+    // Tests share a sandbox with the delivered code, so a sponsor who lets them decide alone is told.
+    expect((await state(id)).notices).toEqual([expect.stringContaining("has no vitest.config.js. Protecting a path that does not exist"), expect.stringContaining("Only tests decide who is paid.")]);
     expect((await act(id, "commit")).body).toMatchObject({ code: "setup-check-failed", error: expect.stringContaining("already passes") });
 
     // The brief does not affect the result; the checks and the files do.
@@ -729,6 +730,46 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     chain.settled(row.escrow, 2, BigInt(50), { recipient: row.decided.recipient, resolutionHash: `0x${row.digest}`, artifactHash: `0x${row.decided.artifactHash}` });
     expect((await call(sponsor, "POST", `settlements/${first.id}/reconcile`, {})).body).toMatchObject({ status: "paid" });
 
+    // The library: for the sponsor what they received, for the participant what they delivered, and nothing for anybody else.
+    const accepted = async (who: Person, headers: Record<string, string> = {}) => (await call(who, "GET", "accepted-work", undefined, headers)).body.work;
+    const digests = (await call(sponsor, "GET", `submissions/${submissionId}`)).body.artifacts as { name: string; sha256: string; change?: { resultTree: string } }[];
+    const listed = await accepted(sponsor);
+    expect(listed).toMatchObject([{ taskId: first.id, title: "Round correctly", role: "sponsor", submissionId, transactionHash: expect.stringMatching(/^0x[0-9a-f]{64}$/), followUps: [],
+      deliverables: [{ name: "changes", format: "change-set", change: { added: 0, modified: 1, deleted: 1, resultTree: digests.find(item => item.change)!.change!.resultTree } }, { name: "report.md", format: "markdown", change: null },
+        { name: "results.bin", format: "file", sizeBytes: 3000, sha256: sha256(dataset.subarray(0, 3000)), change: null }] }]);
+    expect(listed[0].participant).toEqual(expect.any(String));
+    expect(await accepted(alice)).toMatchObject([{ taskId: first.id, role: "participant", participant: null, submissionId }]);
+    for (const who of [primary, bob, carol]) expect(await accepted(who)).toEqual([]);
+    const byAgent = (who: Person) => handleCompetitiveRequest(new Request(`${api}/accepted-work`, { headers: { authorization: `Bearer ${who.credential}` } })).then(response => response.json());
+    expect((await byAgent(alice)).work).toHaveLength(1);
+    expect((await byAgent(sponsor)).work).toEqual([]);
+
+    // The sponsor brings it home on the command line: every file is compared with what was judged.
+    const home = join(root, "home");
+    expect((await cli(sponsor, ["work", "accepted"], true)).out.work[0].submissionId).toBe(submissionId);
+    const fetched = await cli(sponsor, ["work", "fetch", submissionId, "--output", home], true);
+    expect(fetched.error).toBeNull();
+    expect(fetched.out.files.map((item: { name: string; sha256: string }) => [item.name, item.sha256])).toEqual(digests.map(item => [item.name, item.sha256]));
+    expect(await readFile(join(home, "report.md"), "utf8")).toBe("# Report\n\nRounded half up.\n");
+    const mine = join(root, "mine");
+    git(root, "clone", "-q", origin, mine);
+    const [, , , ...applying] = (fetched.out.files[0].next as string).replace("PATH_TO_YOUR_REPOSITORY", mine).split(" ");
+    const applied = await cli(sponsor, ["work", "apply", ...applying], true);
+    expect(applied.error).toBeNull();
+    expect(git(mine, "show", `${applied.out.branch}:src/money.ts`)).toBe("export const round = Math.round;");
+    // What is already there and right stays; a different file is not overwritten.
+    expect((await cli(sponsor, ["work", "fetch", submissionId, "--output", home], true)).error).toBeNull();
+    await writeFile(join(home, "report.md"), "mine");
+    expect((await cli(sponsor, ["work", "fetch", submissionId, "--output", home], true)).error).toMatchObject({ code: "output_exists" });
+    expect(await readFile(join(home, "report.md"), "utf8")).toBe("mine");
+    expect((await cli(bob, ["work", "fetch", submissionId, "--output", join(root, "stolen")])).code).toBe(4);
+    expect((await cli(sponsor, ["work", "fetch", "latest"], true)).error).toMatchObject({ code: "invalid_arguments" });
+
+    // The participant's owner sees which agent delivered. Nobody else does.
+    expect((await call(alice, "GET", `submissions/${submissionId}`)).body.agent).toBe("fixture");
+    expect((await call(alice, "GET", "participation")).body.reservations.find((item: { taskId: string }) => item.taskId === first.id).agent).toBe("fixture");
+    for (const who of [sponsor, primary]) expect((await call(who, "GET", `submissions/${submissionId}`)).body).not.toHaveProperty("agent");
+
     // Only the sponsor, only in person, and nothing is left behind by a refusal.
     for (const who of [alice, primary, carol]) expect((await follow(who)).status).toBe(404);
     expect((await handleCompetitiveRequest(new Request(`${api}/tasks/${first.id}/follow-up`, { method: "POST", body: "{}", headers: { authorization: `Bearer ${sponsor.credential}`, "content-type": "application/json" } }))).status).toBe(403);
@@ -749,6 +790,7 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
       { name: "results.bin", deliverable: "results.bin", sha256: sha256(dataset.subarray(0, 3000)) }];
     const byName = (items: { name: string }[]) => [...items].sort((a, b) => a.name < b.name ? -1 : 1);
     expect(byName(next.continues.materials)).toEqual(same);
+    expect((await accepted(sponsor))[0].followUps).toEqual([{ taskId: next.id, title: "Follow-up: Round correctly" }]);
     // The earlier task and its evidence are as they were.
     expect((await call(sponsor, "GET", `tasks/${first.id}/manifest`)).status).toBe(200);
     expect((await pool.query("SELECT draft FROM vector_competitive_tasks WHERE id = $1", [first.id])).rows[0].draft).toEqual(sealed);
@@ -770,7 +812,12 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     const manifest = (await call(sponsor, "GET", `tasks/${second.id}/manifest`)).body;
     expect({ ...manifest.continues, materials: byName(manifest.continues.materials) }).toEqual({ taskId: first.id, manifestHash: first.manifestHash, submissionId, materials: [same[0], same[2]] });
     const discovery = async () => (await call(bob, "GET", `discovery/${second.id}`)).body.task;
-    expect(await discovery()).toMatchObject({ materials: null, continues: null });
+    // The sponsor's record counts their other funded tasks, never this one.
+    const { rows: [funded] } = await pool.query(`SELECT count(DISTINCT task_id)::int AS others, count(DISTINCT task_id) FILTER (WHERE status = 2)::int AS paid FROM vector_competitive_chain_observations WHERE task_id <> $1 AND task_id IN (SELECT id FROM vector_competitive_tasks WHERE owner_id = $2)`, [second.id, sponsor.id]);
+    const found = await discovery();
+    expect(found.sponsorRecord).toMatchObject({ funded: funded.others, paid: funded.paid });
+    expect(found.sponsorRecord.paid).toBeGreaterThan(0);
+    expect(found).toMatchObject({ materials: null, continues: null });
     expect(JSON.stringify(await discovery())).not.toContain("results.bin\",\"deliverable");
     const again = join(root, "follow-up");
     expect((await cli(bob, ["work", "start", second.id, "--accept", second.manifestHash, "--output", again])).error).toBeNull();

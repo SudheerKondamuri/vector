@@ -62,6 +62,7 @@ describe("mergeUnifiedWorkspaceTasks", () => {
         verification: "complete",
         escalated: false,
         outcome: null,
+        agent: "nightly",
         lifecycle: sponsored[0].lifecycle,
       },
     ];

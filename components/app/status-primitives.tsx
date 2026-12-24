@@ -12,7 +12,18 @@ export interface Tab<T extends string> { id: T; name: string; /** What is behind
 export function Tabs<T extends string>({ label, tabs, active, onOpen }: { label: string; tabs: Tab<T>[]; active: T; onOpen: (id: T) => void }) {
   const bar = useRef<HTMLDivElement>(null);
   const width = tabs.map(tab => `${tab.id} ${tab.count ?? ""}`).join();
-  useEffect(() => { bar.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "center" }); }, [active, width]);
+  useEffect(() => {
+    // Sideways only: a phone sends "resize" while somebody scrolls down, and the page must not jump back up.
+    const show = () => {
+      const row = bar.current, open = row?.querySelector("[aria-selected=true]");
+      if (!row || !open) return;
+      const [outer, inner] = [row, open].map(item => item.getBoundingClientRect());
+      row.scrollLeft += inner.left - outer.left - (outer.width - inner.width) / 2;
+    };
+    show();
+    addEventListener("resize", show);
+    return () => removeEventListener("resize", show);
+  }, [active, width]);
   const move = (event: React.KeyboardEvent) => {
     const at = tabs.findIndex(tab => tab.id === active);
     const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 } as Record<string, number | undefined>)[event.key];
@@ -87,6 +98,11 @@ export function CriterionStatusLabel({ status }: { status: CriterionOutcomeStatu
   return <StatusIndicator label={info.label} tone={tone} />;
 }
 
+/** Text as it is. It scrolls where it does not fit, which works with the keyboard too. */
+export function CodeBlock({ label, output = false, style, children }: { label: string; /** What a check printed, in a box of limited height. */ output?: boolean; style?: React.CSSProperties; children: string }) {
+  return <pre role="group" aria-label={label} tabIndex={0} className={output ? "va-code-block va-check-output" : "va-code-block"} style={style}>{children}</pre>;
+}
+
 /** Commands or text to copy. The button has a row of its own, because lines scroll sideways and would pass under it. */
 export function Commands({ title, value, prose = false }: { title: string; value: string; prose?: boolean }) {
   return (
@@ -95,7 +111,7 @@ export function Commands({ title, value, prose = false }: { title: string; value
         <span className="va-label">{title}</span>
         <CopyTextButton value={value} />
       </div>
-      <pre className="va-code-block" style={prose ? { whiteSpace: "pre-wrap" } : undefined}>{value}</pre>
+      <CodeBlock label={title} style={prose ? { whiteSpace: "pre-wrap" } : undefined}>{value}</CodeBlock>
     </div>
   );
 }

@@ -155,7 +155,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
               }} />
             </section>
           )}
-          <TaskBody task={task} visitor={visitor} participant={eligibility.role === "participant"} />
+          <TaskBody task={task} visitor={visitor} role={eligibility.role} />
           {opened && eligibility.role === "participant" && (
             <section>
               <h2>Work with your own agent or tools</h2>

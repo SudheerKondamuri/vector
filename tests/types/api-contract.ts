@@ -17,6 +17,7 @@ import type * as settlement from "../../lib/competitive/settlement";
 import type * as setup from "../../lib/competitive/setup";
 import type * as submissions from "../../lib/competitive/submissions";
 import type * as wallet from "../../lib/competitive/wallet";
+import type * as library from "../../lib/work/library";
 
 type AnyKey<T> = T extends unknown ? keyof T : never;
 type Value<T, Key> = T extends unknown ? Key extends keyof T ? T[Key] : never : never;
@@ -57,6 +58,7 @@ export type Contract = [
   Complete<Check<"listProposals", typeof proposals.listProposals>>,
   Complete<Check<"sendProposal", typeof proposals.sendProposal>>,
   Complete<Check<"listInbox", typeof inbox.inbox>>,
+  Complete<Check<"listAcceptedWork", typeof library.acceptedWork>>,
   Complete<Check<"listNotifications", typeof notifications.listNotifications>>,
   Complete<Check<"operations", typeof operations.operations>>,
   Complete<Check<"listSponsoredTasks", typeof service.listTasks>>,

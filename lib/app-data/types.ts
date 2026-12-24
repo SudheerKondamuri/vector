@@ -114,6 +114,9 @@ export interface DiscoveryQuery {
 /** How the original repository did in the checks before the agreement was committed. */
 export interface OriginalResult { criterion: string; status: "passed" | "failed"; score?: number }
 
+/** Other tasks of the sponsor whose reward was in escrow: paid to a winner, returned because nothing qualified, returned because nobody settled in time. */
+export interface SponsorRecord { funded: number; paid: number; returned: number; unsettled: number }
+
 export interface DiscoveryTask {
   setupCheck?: { finishedAt: string; results: OriginalResult[] } | null;
   /** Materials that are accepted work of an earlier task. */
@@ -142,6 +145,8 @@ export interface DiscoveryTask {
   manifestHash: string;
   /** `unfunded` and `settled` are only shown to people of the agreement. */
   status: "unfunded" | "funded" | "settled";
+  /** What became of the sponsor's other funded tasks on this platform. Only in the view of one task. */
+  sponsorRecord?: SponsorRecord;
   policies: CommittedPolicies | null;
   sponsorName?: string;
   /** How the work is done, as the sponsor states it. Null for agreements made before manifest schema 5. */
@@ -239,7 +244,23 @@ export interface ParticipationEntry extends ReservationRecord {
   verification: "queued" | "running" | "complete" | "unresolved" | null;
   escalated: boolean | null;
   outcome: "won" | "not-selected" | null;
+  /** The credential whose agent took the place or delivered; null when the account's owner did it in a browser. */
+  agent: string | null;
   lifecycle: Lifecycle & { reward?: RewardDisplay | null };
+}
+
+/** Work that was accepted and paid for, for the sponsor who received it or the participant who delivered it. */
+export interface AcceptedWork {
+  taskId: string;
+  title: string;
+  role: "sponsor" | "participant";
+  submissionId: string;
+  participant: string | null;
+  recordedAt: string;
+  transactionHash: string;
+  reward: RewardDisplay;
+  deliverables: { name: string; format: DeliverableFormat; sha256: string; sizeBytes: number; change: { added: number; modified: number; deleted: number; resultTree: string } | null }[];
+  followUps: { taskId: string; title: string }[];
 }
 
 export interface SponsoredTaskSummary {
@@ -509,6 +530,8 @@ export interface SubmissionEvidenceView {
   submission: { id: string; taskId: string; revision: number; createdAt: string; operatorLabel?: string };
   /** Set once the participant has replaced this submission. */
   supersededBy: string | null;
+  /** Which of your own agents delivered it, by the name of its credential. */
+  agent?: string;
   changeRequest: ChangeRequest | null;
   manifestHash: string;
   artifacts: { name: string; format: DeliverableFormat; sha256: string; sizeBytes?: number;
@@ -703,6 +726,8 @@ export interface UnifiedWorkspaceTask {
   href: string;
   state?: "draft" | "committed" | "abandoned";
   outcome?: "won" | "not-selected" | null;
+  /** Which of the account's agents takes part. */
+  agent?: string | null;
   verificationStatus?: string | null;
   appointmentAccepted?: boolean;
   reviewerRole?: "primary" | "backup";

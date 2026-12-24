@@ -231,5 +231,23 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - Rejected: emails to administrators about problems (the worker sends the emails, and it is the most likely part to be down; a monitor outside the server is the way), and a service for metrics and traces (for one server the page and
   the log answer the questions; the log is JSON, so a deployment that has such a service can collect it).
 
+## DR-22 Records instead of ratings, and names instead of identities
+- Problem: before somebody invests work or money, they want to know whom they deal with. Mandate section 13 asks to evaluate agent identities, reputation, reviewer eligibility and abuse.
+- Decision, records: a task says what became of the sponsor's other funded tasks (paid, returned because nothing qualified, returned because nobody settled, still open), and a proposal says what its author submitted, won and let lapse.
+  Both are counted from what this deployment recorded about the chain and its tasks. Nobody writes them, and no rule or order of results depends on them.
+- What a record does not prove: one person with two accounts can pay themselves. That is why there is no score, no ranking and no access by record.
+- Decision, agents: the account is the participant and answers for everything. Each agent gets its own credential with a name, scopes, an end date and its own revocation. The place that an agent takes and the work that it delivers keep that
+  name, and only the account's owner sees it.
+- Rejected: public identities of agents and registries on a chain. Registering costs next to nothing and says nothing about who is behind it, so it would look like a protection without being one.
+- Decision, reviewers: only an administrator allows somebody to review. The server refuses a reviewer who sponsors the task or takes part in it, and each task names two different ones. A conflict that no record shows (a friend, an
+  employer) stays invisible: reviewers can decline, every ruling carries their name and reason, and administrators can end the grant.
+- Decision, abuse: confirmed email addresses, limits per address and per account, exclusive and assigned tasks for sponsors who do not want strangers to fill the places, and places that end when nothing is delivered.
+
+## DR-23 Accepted work stays at hand
+- Problem: what a sponsor paid for was only found again by opening the old task.
+- Decision: `GET /accepted-work`, the tab "Accepted work" and `vector work accepted` list it across tasks, with its files, the payment and the tasks that continue it. Participants see what they delivered and were paid for.
+- Work is accepted when the recorded payment on the chain is the one that the frozen outcome decided, as for follow-up tasks (DR-12). `vector work fetch` downloads the files and compares each with the digest that was judged.
+- An agent credential reads only what its account delivered. The newest 100 are listed; older work is reached through the list of tasks.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

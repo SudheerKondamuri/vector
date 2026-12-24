@@ -12,7 +12,8 @@
   --va-surface-active: #ebeef5;
   --va-ink: #111622;
   --va-ink-secondary: #4c5567;
-  --va-ink-muted: #768096;
+  /* Legible (4.5:1) on every light background here, for the smallest text too. */
+  --va-ink-muted: #616b82;
   --va-border: #e5e8ef;
   --va-border-strong: #cfd5e2;
   --va-accent: #2548e8;
@@ -215,8 +216,8 @@
 
 .va-unread-count {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 0;
+  right: -4px;
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
@@ -1046,7 +1047,7 @@
   background: var(--va-surface);
 }
 
-.va-step-btn[data-active="true"] {
+.va-step-btn[aria-current] {
   border-color: var(--va-accent);
   background: var(--va-accent-soft);
   color: var(--va-ink);
@@ -1066,7 +1067,7 @@
   flex-shrink: 0;
 }
 
-.va-step-btn[data-active="true"] .va-step-num {
+.va-step-btn[aria-current] .va-step-num {
   background: var(--va-accent);
   color: #ffffff;
 }
@@ -1424,6 +1425,10 @@
 .va-item-list > li:last-child {
   border-bottom: none;
 }
+.va-accepted { padding: 16px 0; border-bottom: 1px solid var(--va-border); }
+.va-accepted:last-child { border-bottom: 0; }
+.va-accepted-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 4px; }
+.va-accepted-title { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .va-bullets { margin: 0; padding-left: 18px; max-width: 72ch; font-size: 14.5px; line-height: 1.6; }
 .va-bullets > li + li { margin-top: 6px; }
 .va-tab-count[data-tone="warn"] { color: var(--va-warn); font-weight: 600; }

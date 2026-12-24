@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { vectorApi } from "@/lib/app-data/client";
 import type { SetupCheck, SetupOutcome, SponsoredTaskDetail } from "@/lib/app-data/types";
-import { StatusIndicator } from "./status-primitives";
+import { CodeBlock, StatusIndicator } from "./status-primitives";
 
 /** The setup check of the saved draft, followed while it runs. */
 export function useSetupCheck(task: SponsoredTaskDetail | null) {
@@ -72,7 +72,7 @@ export function SetupPanel({ setup, error, locked, busy, onRun }: { setup: Setup
                 {lines.length > 0 && (
                   <details className="va-details" style={{ marginTop: 8 }}>
                     <summary>Output</summary>
-                    <pre className="va-code-block va-check-output" tabIndex={0} aria-label={`Output of ${criterion}`}>{lines.join("\n")}</pre>
+                    <CodeBlock output label={`Output of ${criterion}`}>{lines.join("\n")}</CodeBlock>
                   </details>
                 )}
               </li>

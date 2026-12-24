@@ -72,6 +72,9 @@ export async function setupPlan(client: PoolClient, taskId: string, draft: Agree
 const label = (id: string) => `Check "${id}"`;
 const MANIFESTS: [RegExp, string][] = [[/\b(?:npm|npx|pnpm|yarn|bun)\b/, "package.json"], [/\bmake\b/, "Makefile"]];
 
+/** What code that deceives the tests does not pass: a person, a harness of our own, or an answer that never enters its sandbox. */
+const BEYOND_TESTS = ["sponsor-review@1", "node-test@1", "program-output@1", "score@1", "output-match@1"];
+
 /** What the results mean for committing this draft. */
 export function judgeSetup(draft: AgreementDraft, results: SetupResult[]): Pick<SetupCheck, "problems" | "notices"> {
   const [problems, notices]: [string[], string[]] = [[], []];
@@ -106,6 +109,9 @@ export function judgeSetup(draft: AgreementDraft, results: SetupResult[]): Pick<
     else for (const [tool, manifest] of MANIFESTS) {
       if (commands.some(command => tool.test(command)) && !guarded.includes(manifest)) notices.push(`${label(criterion.id)}: ${manifest} decides what its commands do, and participants may change it. Protect it if the work does not need to.`);
     }
+  }
+  if (criteria.some(item => item.method === "repository-tests@1") && selection?.method !== "sponsor-choice" && !criteria.some(item => BEYOND_TESTS.includes(item.method))) {
+    notices.push("Only tests decide who is paid. They run in one sandbox with the delivered code, which could end the test program early, and that looks like success. Add a check that compares the program's output or scores it, or a criterion that a person judges.");
   }
   return { problems, notices };
 }

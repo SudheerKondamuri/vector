@@ -7,6 +7,7 @@ import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { formatRelativeTime, formatShortTimestamp, mergeUnifiedWorkspaceTasks } from "@/lib/app-data/selectors";
 import type { Inbox, ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
+import { AcceptedWorkList } from "./accepted-work";
 import { AccountPanel } from "./account-panel";
 import { AdministrationPanel } from "./administration-panel";
 import { TaskComposer } from "./task-composer";
@@ -15,7 +16,7 @@ import { RestoreNotice, WaitingList } from "./waiting-list";
 import { TaskWorkbench } from "./task-workbench";
 import { phaseTone, ServiceConnectionNotice, StatusIndicator, Tabs } from "./status-primitives";
 
-type WorkspaceTab = "tasks" | "notifications" | "profile" | "administration" | "compose" | "task";
+type WorkspaceTab = "tasks" | "accepted" | "notifications" | "profile" | "administration" | "compose" | "task";
 type FilterBucket = "all" | "sponsor" | "participant" | "reviewer" | "terminal";
 
 export function WorkspaceView() {
@@ -34,8 +35,8 @@ export function WorkspaceView() {
       ? "compose"
       : (viewParam === "task" || appointment) && taskParam
         ? "task"
-        : viewParam === "notifications"
-          ? "notifications"
+        : viewParam === "notifications" || viewParam === "accepted"
+          ? viewParam
           : viewParam === "profile"
             ? "profile"
             : viewParam === "administration" && user?.isAdmin
@@ -175,11 +176,13 @@ export function WorkspaceView() {
 
       <Tabs label="Your workspace" active={activeView} onOpen={navigateView} tabs={[
         { id: "tasks", name: "Tasks", count: counts.all || undefined },
+        { id: "accepted", name: "Accepted work" },
         { id: "notifications", name: "Notifications", count: unreadCount || undefined },
         { id: "profile", name: "Account & wallet" },
         ...(user?.isAdmin ? [{ id: "administration" as const, name: "Administration", count: problems || undefined, attention: true }] : []),
       ]} />
 
+      {activeView === "accepted" && <AcceptedWorkList />}
       {activeView === "profile" && <AccountPanel />}
       {activeView === "administration" && <AdministrationPanel onCount={setProblems} />}
 
@@ -374,12 +377,13 @@ export function WorkspaceView() {
                           onClick={() => router.push(item.href)}
                         >
                           <td data-label="Task">
-                            <div className="va-row-title">{item.title}</div>
+                            <Link className="va-row-title" href={item.href} onClick={event => event.stopPropagation()}>{item.title}</Link>
                             <div className="va-row-meta">
                               <span className="va-mono">{item.taskId.slice(0, 8)}</span>
                               {item.submissionsCount !== null && (
                                 <span>{item.submissionsCount} submission{item.submissionsCount === 1 ? "" : "s"}</span>
                               )}
+                              {item.agent && <span>By your agent {item.agent}</span>}
                               {item.outcome && (
                                 <span>{item.outcome === "won" ? "Selected winner" : "Not selected"}</span>
                               )}

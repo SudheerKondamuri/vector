@@ -1,7 +1,7 @@
 import React from "react";
 import { formatChainLabel } from "@/lib/app-data/client";
 import { formatShortTimestamp } from "@/lib/app-data/selectors";
-import type { DiscoveryTask } from "@/lib/app-data/types";
+import type { DiscoveryTask, SponsorRecord } from "@/lib/app-data/types";
 import type { ReviewStage } from "@/lib/competitive/lifecycle";
 
 /** Stages of agreements made before policy set @4, whose payment always waits for a reviewer. */
@@ -37,7 +37,15 @@ function timeline({ policies, schedule, selection, mode }: DiscoveryTask) {
   return rows;
 }
 
-export function PaymentTerms({ task }: { task: DiscoveryTask }) {
+/** What participants can know about the sponsor from this platform's own records. It is not a rating. */
+export function sponsorText({ funded, paid, returned, unsettled }: SponsorRecord) {
+  if (!funded) return "This is the first task that this sponsor has funded here.";
+  const open = funded - paid - returned - unsettled;
+  const parts = [[paid, "paid a winner"], [returned, "returned the reward because no submission qualified"], [unsettled, "returned it because nobody settled the task in time"], [open, open === 1 ? "is still open" : "are still open"]] as const;
+  return `This sponsor has funded ${funded} other task${funded === 1 ? "" : "s"} here: ${parts.filter(([count]) => count).map(([count, what]) => `${count} ${what}`).join(", ")}.`;
+}
+
+export function PaymentTerms({ task, sponsor = false }: { task: DiscoveryTask; /** Whether the reader is the sponsor. */ sponsor?: boolean }) {
   const { policies } = task;
   const standing = policies?.settlement.id === "standing-outcome@1";
   return (
@@ -45,6 +53,7 @@ export function PaymentTerms({ task }: { task: DiscoveryTask }) {
       <p className="va-prose">
         <strong>{task.reward.display}</strong> {HELD[task.status]} in an escrow contract on {formatChainLabel(task.chainId)}. {winnerRule(task)}
         {task.selection.rules ? ` ${task.selection.rules}` : ""}
+        {task.sponsorRecord && !sponsor ? ` ${sponsorText(task.sponsorRecord)}` : ""}
       </p>
       <dl className="va-facts">
         {standing ? timeline(task).map(row => <React.Fragment key={row.what}><dt className="va-num">{row.at ? formatShortTimestamp(row.at) : "After that"}</dt><dd>{row.what}{row.more && <span className="va-hint"> {row.more}</span>}</dd></React.Fragment>)

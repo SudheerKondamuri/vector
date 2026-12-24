@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { vectorApi } from "@/lib/app-data/client";
-import type { AdapterId, DiscoveryTask } from "@/lib/app-data/types";
+import type { AdapterId, DiscoveryTask, TaskRole } from "@/lib/app-data/types";
 import { CheckTerms } from "./check-terms";
 import { formatName } from "./deliver-form";
 import { PaymentTerms } from "./payment-terms";
-import { CopyTextButton, HashDigest } from "./status-primitives";
+import { CodeBlock, CopyTextButton, HashDigest } from "./status-primitives";
 import { Feasibility, MaterialList, MaterialNames } from "./task-materials";
 
 const METHOD_NAMES: Record<AdapterId, string> = {
@@ -17,7 +17,7 @@ const METHOD_NAMES: Record<AdapterId, string> = {
 const methodName = (method: AdapterId) => METHOD_NAMES[method] ?? method;
 
 /** The agreement in the order in which somebody wants to know it: the work first, then how it is judged and paid. */
-export function TaskBody({ task, visitor = false, participant = true }: { task: DiscoveryTask; visitor?: boolean; participant?: boolean }) {
+export function TaskBody({ task, visitor = false, role = "participant" }: { task: DiscoveryTask; visitor?: boolean; role?: TaskRole }) {
   const { work } = task;
   const hidden = task.feasibility?.hiddenChecks ?? 0;
   return (
@@ -28,7 +28,7 @@ export function TaskBody({ task, visitor = false, participant = true }: { task: 
         <p className="va-prose">{task.scope}</p>
       </section>
       <section>
-        <h2>{participant ? "What you start from" : "What participants start from"}</h2>
+        <h2>{role === "participant" ? "What you start from" : "What participants start from"}</h2>
         {visitor && task.materials?.length ? <MaterialNames materials={task.materials} summary={work?.summary} />
           : task.materials ? (task.materials.length ? <MaterialList taskId={task.id} materials={task.materials} continues={task.continues} /> : <p className="va-prose">This task has no files. Everything needed is in the description.</p>)
             : task.feasibility?.count ? <Feasibility facts={task.feasibility} summary={work?.summary} /> : <p className="va-prose">This task has no files. Everything needed is in the description.</p>}
@@ -38,8 +38,8 @@ export function TaskBody({ task, visitor = false, participant = true }: { task: 
           <h2>Setup and testing</h2>
           <dl className="va-facts">
             {work.runtime && <><dt>Environment</dt><dd style={{ whiteSpace: "pre-line" }}>{work.runtime}</dd></>}
-            {work.setup && <><dt>Set up</dt><dd><pre className="va-code-block">{work.setup}</pre></dd></>}
-            {work.test && <><dt>Test</dt><dd><pre className="va-code-block">{work.test}</pre></dd></>}
+            {work.setup && <><dt>Set up</dt><dd><CodeBlock label="Set up">{work.setup}</CodeBlock></dd></>}
+            {work.test && <><dt>Test</dt><dd><CodeBlock label="Test">{work.test}</CodeBlock></dd></>}
           </dl>
           {(work.setup || work.test) && <p className="va-hint" style={{ margin: "10px 0 0" }}>The sponsor wrote these commands. Read them first, and run them where unfamiliar code can do no harm.</p>}
         </section>
@@ -71,7 +71,7 @@ export function TaskBody({ task, visitor = false, participant = true }: { task: 
       )}
       <section>
         <h2>How payment works</h2>
-        <PaymentTerms task={task} />
+        <PaymentTerms task={task} sponsor={role === "sponsor"} />
       </section>
     </>
   );
@@ -97,7 +97,7 @@ export function AgreementRecord({ task, load }: { task: DiscoveryTask; load?: ()
             <dt>Token contract</dt><dd className="va-mono">{task.tokenAddress}</dd>
             {task.policies && <><dt>Policy set</dt><dd className="va-mono">{task.policies.set}</dd></>}
           </dl>
-          {manifest && <pre className="va-code-block" style={{ maxHeight: 320 }}>{manifest}</pre>}
+          {manifest && <CodeBlock label="The agreement as JSON" style={{ maxHeight: 320 }}>{manifest}</CodeBlock>}
           {failed && <div className="va-callout" data-tone="fail" role="alert"><div>The document could not be loaded. Close this part and open it again.</div></div>}
         </div>
       </details>
@@ -106,7 +106,7 @@ export function AgreementRecord({ task, load }: { task: DiscoveryTask; load?: ()
 }
 
 /** The agreement for its people, on the page where they follow what became of it. */
-export function AgreedTask({ taskId, participant }: { taskId: string; participant: boolean }) {
+export function AgreedTask({ taskId, role }: { taskId: string; role: TaskRole }) {
   const [task, setTask] = useState<DiscoveryTask | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { vectorApi.getDiscoveryTask(taskId).then(result => setTask(result.task), failure => setError(failure instanceof Error ? failure.message : "The agreement could not be loaded.")); }, [taskId]);
@@ -114,7 +114,7 @@ export function AgreedTask({ taskId, participant }: { taskId: string; participan
   if (!task) return <div className="va-hint">Loading the agreement…</div>;
   return (
     <div className="va-task-body" style={{ maxWidth: 944 }}>
-      <TaskBody task={task} participant={participant} />
+      <TaskBody task={task} role={role} />
       <AgreementRecord task={task} load={async () => (await vectorApi.getDiscoveryManifest(taskId)).manifest} />
     </div>
   );

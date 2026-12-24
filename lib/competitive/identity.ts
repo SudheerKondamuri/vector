@@ -14,7 +14,7 @@ import { EXTERNAL_CREDENTIAL, MARKETPLACE_SCOPES, type MarketplaceScope } from "
 const SESSION_TOKEN = /^[a-zA-Z0-9_-]{43}$/;
 type Queryable = Pool | PoolClient;
 
-export interface Actor { id: string; name: string; email: string; createdAt: string; emailVerified: boolean; isAdmin?: true }
+export interface Actor { id: string; name: string; email: string; createdAt: string; emailVerified: boolean; isAdmin?: true; /** The name of the credential in use, for an agent. */ agent?: string }
 interface Principal { user: Actor; scopes: MarketplaceScope[] | null }
 /** The outcome of resolving a token: which kind it was and the principal, if it is currently valid. */
 export interface Lookup { external: boolean; principal: Principal | null }
@@ -30,10 +30,10 @@ function actor(row: { id: string; name: string; email: string; created_at: Date;
 export async function lookupToken(db: Queryable, token: string | undefined, lock = false): Promise<Lookup> {
   const share = lock ? " FOR SHARE" : "";
   if (token && EXTERNAL_CREDENTIAL.test(token)) {
-    const { rows: [row] } = await db.query(`SELECT a.id, a.name, a.email, a.created_at, a.role, a.email_verified_at IS NOT NULL AS verified, c.scopes
+    const { rows: [row] } = await db.query(`SELECT a.id, a.name, a.email, a.created_at, a.role, a.email_verified_at IS NOT NULL AS verified, c.scopes, c.name AS agent
       FROM vector_marketplace_credentials c JOIN vector_accounts a ON a.id = c.user_id
       WHERE c.token_hash = $1 AND c.revoked_at IS NULL AND c.expires_at > clock_timestamp()${share}`, [hash(token)]);
-    return { external: true, principal: row ? { user: actor(row), scopes: (row.scopes as string[]).filter((scope): scope is MarketplaceScope => (MARKETPLACE_SCOPES as readonly string[]).includes(scope)) } : null };
+    return { external: true, principal: row ? { user: { ...actor(row), agent: row.agent as string }, scopes: (row.scopes as string[]).filter((scope): scope is MarketplaceScope => (MARKETPLACE_SCOPES as readonly string[]).includes(scope)) } : null };
   }
   if (!token || !SESSION_TOKEN.test(token)) return { external: false, principal: null };
   const { rows: [row] } = await db.query(`SELECT a.id, a.name, a.email, a.created_at, a.role, a.email_verified_at IS NOT NULL AS verified

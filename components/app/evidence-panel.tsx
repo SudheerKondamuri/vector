@@ -3,7 +3,7 @@
 import React from "react";
 import type { SubmissionEvidenceView } from "@/lib/app-data/types";
 import { replayCommands } from "@/lib/app-data/cli-commands";
-import { CopyTextButton, HashDigest } from "./status-primitives";
+import { CodeBlock, CopyTextButton, HashDigest } from "./status-primitives";
 
 /** How the automatic results came about, for whoever wants to check them. The results themselves are shown with the requirements. */
 export function EvidencePanel({ submission, onExport }: { submission: SubmissionEvidenceView; onExport: () => void }) {
@@ -14,7 +14,7 @@ export function EvidencePanel({ submission, onExport }: { submission: Submission
       <summary>Evidence, and how to repeat the checks yourself</summary>
       <div className="va-stack-sm">
         <p className="va-hint" style={{ margin: 0, maxWidth: "72ch" }}>The bundle has the agreement, the work and every recorded result. With it, the command line repeats the automatic checks on your own computer.</p>
-        <pre className="va-code-block">{replayCommands(submission.submission.id)}</pre>
+        <CodeBlock label="Commands to check the evidence again">{replayCommands(submission.submission.id)}</CodeBlock>
         <div className="va-actions-row">
           <button type="button" className="va-btn va-btn-sm" onClick={onExport}>Download the bundle</button>
           <CopyTextButton value={replayCommands(submission.submission.id)} label="Copy the commands" />

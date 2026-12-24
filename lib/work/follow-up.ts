@@ -10,6 +10,7 @@ import { transaction } from "../competitive/service.ts";
 import { storageLimits } from "../storage/uploads.ts";
 import type { ChangeSummary } from "./changes.ts";
 import { resultArchive } from "./deliver.ts";
+import { PAID_OUTCOMES } from "./library.ts";
 import { buildSnapshot } from "./materials.ts";
 import { materialList } from "./records.ts";
 
@@ -18,8 +19,7 @@ type Delivered = { name: string; format: ArtifactFormat | "change-set" | "file";
 /** The winning submission, only when the recorded payment on the chain is the one that the frozen resolution decided. */
 async function acceptedSubmission(client: PoolClient, taskId: string, sponsorId: string) {
   const { rows: [task] } = await client.query<{ draft: AgreementDraft; submissionId: string | null }>(`SELECT t.draft, (SELECT (convert_from(r.content, 'UTF8')::jsonb->>'winner')::uuid
-      FROM vector_competitive_resolutions r JOIN vector_competitive_settlement_receipts p ON p.task_id = r.task_id AND p.event = 'paid' AND p.content->>'resolutionHash' = r.digest
-      WHERE r.task_id = t.id LIMIT 1) AS "submissionId"
+      FROM ${PAID_OUTCOMES} WHERE r.task_id = t.id LIMIT 1) AS "submissionId"
     FROM vector_competitive_tasks t WHERE t.id = $1 AND t.owner_id = $2`, [taskId, sponsorId]);
   if (!task) throw new PilotError(404, "Competitive task not found.");
   if (!task.submissionId) throw new PilotError(409, "A follow-up task starts from work that was accepted and paid. This task has none yet.", undefined, undefined, "not-paid");

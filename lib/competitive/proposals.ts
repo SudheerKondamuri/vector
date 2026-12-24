@@ -107,7 +107,7 @@ export async function decideProposal(taskId: string, token: string, value: unkno
     if (accept) {
       await client.query("UPDATE vector_competitive_reservations SET state = 'expired', closed_at = clock_timestamp() WHERE task_id = $1 AND state = 'active' AND expires_at <= clock_timestamp()", [taskId]);
       const wallet = await requireWallet(client, proposal.operatorId, "This participant is replacing their wallet");
-      reservation = await insertReservation(client, task, proposal.operatorId, wallet, proposalId);
+      reservation = await insertReservation(client, task, proposal.operatorId, wallet, { proposalId });
     }
     await notify(client, { taskId, kind: accept ? "proposal-accepted" : "proposal-declined", subject: proposalId, recipients: [proposal.operatorId], detail: { proposalId } });
     return { decided: accept ? "accepted" : "declined", ...(reservation ? { holdsUntil: reservation.expiresAt } : {}) };

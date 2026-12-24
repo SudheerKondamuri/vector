@@ -7,13 +7,20 @@ const tests = (config: object = {}) => ({ id: "tests", description: "Tests pass.
 const score = { id: "score", description: "Fast.", deliverable: "changes", method: "score@1" as const, config: { environment: "node", run: { command: "node main.js" }, scorer: { command: "node score.js", files: ["score.js"], example: "example.txt" } } };
 const person = { id: "review", description: "Readable.", deliverable: "changes", method: "sponsor-review@1" as const };
 const draft = (criteria: AgreementDraft["criteria"], selection: AgreementDraft["selection"] = { method: "first-valid" }): AgreementDraft => ({ criteria, selection });
-const judge = (baseline: Partial<SetupOutcome>, criteria = [tests()] as AgreementDraft["criteria"], selection?: AgreementDraft["selection"], more: Partial<SetupResult> = {}) =>
+const judge = (baseline: Partial<SetupOutcome>, criteria = [tests(), person] as AgreementDraft["criteria"], selection?: AgreementDraft["selection"], more: Partial<SetupResult> = {}) =>
   judgeSetup(draft(criteria, selection), [{ criterion: criteria![0].id, baseline: { status: "failed", summary: "It failed.", ...baseline }, ...more }]);
 const clean = { problems: [], notices: [] };
 
 describe("setup check results", () => {
   it("accepts checks that fail on the original repository", () => {
     expect(judge({ exit: 1 })).toEqual(clean);
+  });
+
+  it("says that delivered code can deceive tests, where nothing else decides", () => {
+    const alone = { problems: [], notices: [expect.stringContaining("Only tests decide who is paid")] };
+    expect(judge({ exit: 1 }, [tests()])).toEqual(alone);
+    expect(judge({ exit: 1 }, [tests(), { id: "format", description: "It applies.", deliverable: "changes", method: "patch-applies@1", config: { base: "a.js" } }])).toEqual(alone);
+    expect(judge({ exit: 1 }, [tests()], { method: "sponsor-choice", rules: "Best." })).toEqual(clean);
   });
 
   it("takes nothing for granted that did not run", () => {
@@ -23,14 +30,14 @@ describe("setup check results", () => {
   });
 
   it("stops a task that is already solved, unless something else decides", () => {
-    expect(judge({ status: "passed" }).problems).toEqual([expect.stringContaining("already passes on the original repository")]);
+    expect(judge({ status: "passed" }, [tests()]).problems).toEqual([expect.stringContaining("already passes on the original repository")]);
     for (const [criteria, selection] of [[[tests(), person]], [[tests()], { method: "sponsor-choice", rules: "Best." }]] as [AgreementDraft["criteria"], AgreementDraft["selection"]][]) {
       expect(judge({ status: "passed" }, criteria, selection)).toEqual({ problems: [], notices: [expect.stringContaining("not that the work was done")] });
     }
     const measured = { method: "best-measured", metric: "score", direction: "max" } as const;
     expect(judge({ status: "passed", metric: 0.7 }, [score], measured, { example: { status: "passed", summary: "Scored 1." } })).toEqual({ problems: [], notices: [expect.stringContaining("already qualifies with 0.7")] });
     expect(judge({ status: "failed", metric: 0.7 }, [score], measured)).toEqual(clean);
-    expect(judgeSetup(draft([tests(), { ...tests(), id: "more" }]), [{ criterion: "tests", baseline: { status: "passed", summary: "" } }, { criterion: "more", baseline: { status: "failed", summary: "", exit: 1 } }])).toEqual(clean);
+    expect(judgeSetup(draft([tests(), { ...tests(), id: "more" }, person]), [{ criterion: "tests", baseline: { status: "passed", summary: "" } }, { criterion: "more", baseline: { status: "failed", summary: "", exit: 1 } }])).toEqual(clean);
   });
 
   it("stops checks that cannot work for anybody", () => {
@@ -49,9 +56,9 @@ describe("setup check results", () => {
     expect(judge({ exit: 1, missing: { kind: "package", name: "numpy" } }).notices).toEqual([expect.stringContaining("numpy is missing")]);
     expect(judge({ exit: 1 }, undefined, undefined, { absent: ["spec"] }).notices).toEqual([expect.stringContaining("the repository has no spec")]);
     expect(judge({ limit: true, summary: "It did not finish." }).notices).toEqual([expect.stringContaining("reached a limit")]);
-    expect(judge({ exit: 1 }, [tests({ protected: undefined })]).notices).toEqual([expect.stringContaining("may change every file")]);
-    expect(judge({ exit: 1 }, [tests({ commands: ["npm test"] })]).notices).toEqual([expect.stringContaining("package.json decides")]);
-    expect(judge({ exit: 1 }, [tests({ commands: ["make check"], protected: ["test", "Makefile"] })])).toEqual(clean);
+    expect(judge({ exit: 1 }, [tests({ protected: undefined }), person]).notices).toEqual([expect.stringContaining("may change every file")]);
+    expect(judge({ exit: 1 }, [tests({ commands: ["npm test"] }), person]).notices).toEqual([expect.stringContaining("package.json decides")]);
+    expect(judge({ exit: 1 }, [tests({ commands: ["make check"], protected: ["test", "Makefile"] }), person])).toEqual(clean);
   });
 
   it("reads what went wrong from the result and the output", () => {

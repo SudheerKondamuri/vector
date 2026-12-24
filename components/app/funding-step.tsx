@@ -7,7 +7,7 @@ import { vectorApi } from "@/lib/app-data/client";
 import { formatShortTimestamp } from "@/lib/app-data/selectors";
 import type { FundingStatusView, ReviewerOption, SponsoredTaskDetail } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
-import { CopyTextButton, HashDigest } from "./status-primitives";
+import { CodeBlock, CopyTextButton, HashDigest } from "./status-primitives";
 
 type WalletStep = Parameters<NonNullable<Parameters<typeof vectorApi.fundTask>[1]>>[0];
 const ENDED: Partial<Record<FundingStatusView["status"], string>> = {
@@ -188,7 +188,7 @@ export function FundingStep({ task, reviewers, settlementReady, onTask }: {
             {task.manifestHash && <div><dt className="va-kv-label">Fingerprint (SHA-256)</dt><dd className="va-kv-val" style={{ margin: 0 }}><HashDigest hash={task.manifestHash} leading={16} trailing={8} /></dd></div>}
             {funding?.escrowKey && <div><dt className="va-kv-label">Number in the escrow contract</dt><dd className="va-kv-val" style={{ margin: 0 }}><HashDigest hash={funding.escrowKey} leading={16} trailing={8} /></dd></div>}
           </dl>
-          {terms && <><div><CopyTextButton value={terms} label="Copy the text" /></div><pre className="va-code-block" style={{ maxHeight: 280 }}>{terms}</pre></>}
+          {terms && <><div><CopyTextButton value={terms} label="Copy the text" /></div><CodeBlock label="The text of the agreement" style={{ maxHeight: 280 }}>{terms}</CodeBlock></>}
         </div>
       </details>
     </section>
