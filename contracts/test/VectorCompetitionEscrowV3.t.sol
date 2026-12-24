@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {VectorCompetitionEscrow} from "../src/VectorCompetitionEscrow.sol";
+import {VectorCompetitionEscrow} from "../legacy/VectorCompetitionEscrowV3.sol";
 import {CompetitionTestToken} from "./VectorCompetitionEscrowV2.t.sol";
 
 interface VmV3 {

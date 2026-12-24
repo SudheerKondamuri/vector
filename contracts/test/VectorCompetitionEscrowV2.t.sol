@@ -21,7 +21,7 @@ contract CompetitionTestToken {
         allowance[msg.sender][spender] = amount;
         return true;
     }
-    function transfer(address receiver, uint256 amount) external returns (bool) {
+    function transfer(address receiver, uint256 amount) external virtual returns (bool) {
         return transferFrom(msg.sender, receiver, amount);
     }
     function transferFrom(address from, address receiver, uint256 amount) public returns (bool) {

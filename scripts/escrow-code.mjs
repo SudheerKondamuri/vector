@@ -18,7 +18,8 @@ const OUTPUT = new URL("lib/competitive/escrow-code.json", ROOT);
 const GENERATIONS = [
   { generation: 1, source: "legacy/VectorCompetitionEscrowV1.sol", version: null },
   { generation: 2, source: "legacy/VectorCompetitionEscrowV2.sol", version: "vector-competition-escrow/2" },
-  { generation: 3, source: "src/VectorCompetitionEscrow.sol", version: "vector-competition-escrow/3" },
+  { generation: 3, source: "legacy/VectorCompetitionEscrowV3.sol", version: "vector-competition-escrow/3" },
+  { generation: 4, source: "src/VectorCompetitionEscrow.sol", version: "vector-competition-escrow/4" },
 ];
 
 function compile(path, content) {

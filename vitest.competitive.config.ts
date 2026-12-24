@@ -22,6 +22,8 @@ if (missing.length) throw new Error(`The competitive coverage gate needs ${missi
 export default defineConfig({
   test: {
     include: ["tests/unit/competitive-*.test.ts", "tests/unit/work-*.test.ts", "tests/unit/repository-checks.test.ts", "tests/unit/setup-check.test.ts", "tests/unit/sandbox-service.test.ts", "tests/unit/verification*.test.ts", "tests/unit/auth-throttle.test.ts"],
+    // As in vitest.config.ts: databases, archives and sandboxes next to each other, measured, on a busy machine.
+    testTimeout: 30_000,
     coverage: {
       provider: "v8",
       reporter: ["text", "json"],
