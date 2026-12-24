@@ -4,14 +4,16 @@
 FROM node:25-bookworm-slim AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci && npm cache clean --force
 
 FROM dependencies AS builder
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
+# The compiler and the build cache are only needed for building: 400 MB.
 RUN npm run build \
   && node scripts/evaluator-digest.mjs --check \
-  && npm prune --omit=dev
+  && npm prune --omit=dev \
+  && rm -r .next/cache node_modules/@next/swc-*
 
 FROM node:25-bookworm-slim AS runner
 WORKDIR /app

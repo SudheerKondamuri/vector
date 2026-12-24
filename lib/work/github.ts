@@ -11,7 +11,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream } from "node:stream/web";
 import { createGunzip } from "node:zlib";
-import { Parser, type ReadEntry } from "tar";
+import { entries } from "tar";
 import { PilotError } from "../platform/errors.ts";
 import { MAX_TREE_FILES, orderedTree, type TreeFile } from "./tar.ts";
 
@@ -80,8 +80,6 @@ export async function fetchCommit(repository: { owner: string; name: string }, c
   const cleanup = () => rm(directory, { recursive: true, force: true });
   const files: (TreeFile & { content: () => AsyncIterable<Uint8Array> })[] = [];
   const omitted: string[] = [];
-  let failure: PilotError | null = null;
-  const writes: Promise<unknown>[] = [];
   try {
     let unpacked = 0;
     // Counts what the archive expands to, so a small download cannot fill the disk.
@@ -89,21 +87,18 @@ export async function fetchCommit(repository: { owner: string; name: string }, c
       unpacked += chunk.length;
       done(unpacked > maxBytes ? refuse(413, `The repository is larger than ${Math.floor(maxBytes / 1048576)} MiB.`) : null, chunk);
     } });
-    const parser = new Parser({ strict: true, onReadEntry(entry: ReadEntry) {
-      // Every path is below one directory named after the repository and commit.
-      const path = entry.path.replace(/^[^/]+\//, "");
-      if (entry.type === "Directory" || !path || failure) { entry.resume(); return; }
-      if (entry.type !== "File") { if (omitted.length < 100) omitted.push(path); entry.resume(); return; }
-      if (files.length >= MAX_TREE_FILES) { failure = refuse(413, `The repository has more than ${MAX_TREE_FILES} files.`); entry.resume(); return; }
-      const spool = join(directory, String(files.length));
-      files.push({ path, mode: (entry.mode ?? 0) & 0o100 ? "755" : "644", sizeBytes: entry.size, content: () => createReadStream(spool) });
-      const written = pipeline(entry as unknown as Readable, createWriteStream(spool, { mode: 0o600, flags: "wx" }));
-      written.catch(() => undefined);
-      writes.push(written);
-    } });
-    await pipeline(Readable.fromWeb(response.body as ReadableStream), createGunzip(), bounded, parser as unknown as NodeJS.WritableStream, { signal });
-    await Promise.all(writes);
-    if (failure) throw failure;
+    await pipeline(Readable.fromWeb(response.body as ReadableStream), createGunzip(), bounded, async (archive: AsyncIterable<Uint8Array>) => {
+      for await (const entry of entries(archive, { strict: true })) {
+        // Every path is below one directory named after the repository and commit.
+        const path = entry.path.replace(/^[^/]+\//, "");
+        if (entry.type === "Directory" || !path) continue;
+        if (entry.type !== "File") { if (omitted.length < 100) omitted.push(path); continue; }
+        if (files.length >= MAX_TREE_FILES) throw refuse(413, `The repository has more than ${MAX_TREE_FILES} files.`);
+        const spool = join(directory, String(files.length));
+        files.push({ path, mode: (entry.mode ?? 0) & 0o100 ? "755" : "644", sizeBytes: entry.size, content: () => createReadStream(spool) });
+        await pipeline(Readable.fromWeb(entry.body as ReadableStream), createWriteStream(spool, { mode: 0o600, flags: "wx" }));
+      }
+    }, { signal });
     let ordered: typeof files;
     try { ordered = orderedTree(files); } catch (error) { throw refuse(422, (error as Error).message); }
     await requireExact(ordered, await gitTree(repository, commit));

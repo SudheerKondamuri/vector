@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type pg from "pg";
@@ -294,6 +294,25 @@ describe.skipIf(!testDatabaseUrl)("materials on PostgreSQL", { timeout: 30_000 }
       expect(status).toBe(201);
       expect(asked).toEqual([`https://codeload.github.com/octo/hello/tar.gz/${commit}`]);
       expect(made).toMatchObject({ treeDigest: (await readSnapshot(pieces(await pack(project)))).treeDigest, source: { kind: "github", url: "https://github.com/octo/hello", commit, onDefaultBranch: true, omitted: ["link.json"] } });
+    });
+
+    it("reads what Git itself writes: a header for the whole archive, long paths and executable files", async () => {
+      const files: Files = { "run.sh": "#!/bin/sh\n", [`${"deep/".repeat(12)}${"n".repeat(120)}.txt`]: "long\n", "empty": "" };
+      const directory = await mkdtemp(join(tmpdir(), "vector-git-"));
+      try {
+        for (const [path, content] of Object.entries(files)) { await mkdir(dirname(join(directory, path)), { recursive: true }); await writeFile(join(directory, path), content); }
+        await chmod(join(directory, "run.sh"), 0o755);
+        const git = (...args: string[]) => execFileSync("git", ["-C", directory, "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", ...args], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } });
+        git("init", "-q"); git("add", "."); git("commit", "-q", "-m", "first");
+        const body = git("archive", "--format=tar.gz", `--prefix=hello-${commit}/`, "HEAD");
+        github(() => new Response(new Uint8Array(body)), files);
+        const { status, body: { snapshot: made } } = await run();
+        expect(status).toBe(201);
+        expect(made.treeDigest).toBe((await readSnapshot(pieces(await pack(files, ["run.sh"])))).treeDigest);
+        // Half a download is not a smaller repository.
+        github(() => new Response(new Uint8Array(body.subarray(0, body.length - 30))), files);
+        expect((await run()).status).toBe(502);
+      } finally { await rm(directory, { recursive: true, force: true }); }
     });
 
     it("fixes a branch to the commit it names now", async () => {

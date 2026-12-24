@@ -8,6 +8,20 @@ permissions:
   contents: read
 
 jobs:
+  # Known vulnerabilities in what is shipped. A job of its own, so that a new report does not hide the results of the others.
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 25.x
+      - name: Look for known vulnerabilities in shipped packages
+        run: npm audit --omit=dev --audit-level=high
+
   application:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -43,7 +57,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
       - name: Set up Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
       - name: Run contract tests and invariants
         working-directory: contracts
         run: forge test -vvv
@@ -111,7 +125,7 @@ jobs:
           node-version: 25.x
           cache: npm
       - name: Set up Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
       - name: Install dependencies
         run: npm ci
       - name: Build production bundle
@@ -147,7 +161,7 @@ jobs:
           node-version: 25.x
           cache: npm
       - name: Set up Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
       - name: Install dependencies
         run: npm ci
       - name: Build and verify the compose stack

@@ -8,7 +8,7 @@ FROM node:25-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production VECTOR_COMPETITIVE_RPC_URL=http://127.0.0.1:8545
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --omit=optional && npm cache clean --force
 COPY --from=foundry /usr/local/bin/anvil /usr/local/bin/anvil
 COPY lib ./lib
 COPY scripts/hosted-chain.mjs scripts/anvil-chain.mjs scripts/rpc-gateway.mjs scripts/local-fixtures.mjs scripts/render-start.mjs ./scripts/
