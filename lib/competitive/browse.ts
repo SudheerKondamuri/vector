@@ -33,7 +33,7 @@ type Row = MarketTask & LifecycleRow;
  * an account, so neither is sent.
  */
 async function visitorView(client: PoolClient, task: Row) {
-  const { materials, ...rest } = await projection(client, task);
+  const { materials, ...rest } = await projection(client, task, task.escrowStatus);
   return { ...rest, continues: null, materials: materials && materials.map(({ id, kind, name, sizeBytes, repository }) =>
     ({ id, kind, name, sizeBytes, repository: repository && { fileCount: repository.fileCount } })) };
 }
@@ -74,6 +74,6 @@ export async function browseTask(source: string | null, id: string) {
     if (!row || !isOpen(row)) throw new PilotError(404, "This task is not open, or does not exist. Sign in to see the tasks you take part in.");
     const assigned = participationLimits(row.policies).mode === "assigned";
     const eligibility: ReservationEligibility = { role: "participant", canReserve: false, reason: "sign-in", message: assigned ? "Sign in to send the sponsor a proposal." : "Sign in to take part." };
-    return { task: await visitorView(client, row), reservation: null as Reservation | null, eligibility, actions: participantActions(row, null, eligibility) };
+    return { task: await visitorView(client, row), lifecycle: lifecycleOf(row), reservation: null as Reservation | null, eligibility, actions: participantActions(row, null, eligibility) };
   });
 }

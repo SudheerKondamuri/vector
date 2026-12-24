@@ -50,6 +50,8 @@ export interface InputDescriptor {
   visibility?: "public" | "hidden";
 }
 
+export interface Refusal { at: string; reason: string | null }
+
 export interface CompetitiveTask {
   id: string;
   revision: number;
@@ -65,6 +67,8 @@ export interface CompetitiveTask {
   continues?: Continuation | null;
   /** For a committed agreement: when the primary and backup reviewers accepted (null until they do). */
   reviewerAcceptance?: { primary: string | null; backup: string | null } | null;
+  /** A reviewer who declined, until they accept after all. The task cannot open with them. */
+  reviewerRefusals?: { primary: Refusal | null; backup: Refusal | null } | null;
   lifecycle?: import("./lifecycle.ts").Lifecycle & { reward: { atomic: string; display: string; symbol: string; decimals: number } | null };
   actions?: { edit: boolean; commit: boolean; fund: boolean; abandon: boolean; review: boolean; submissions: boolean };
 }

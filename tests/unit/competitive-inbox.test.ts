@@ -13,7 +13,8 @@ import { sweepDeadlines } from "../../lib/competitive/deadlines";
 import { inbox, type InboxItem } from "../../lib/competitive/inbox";
 import { runCompetitiveJob } from "../../lib/competitive/jobs";
 import { DAY } from "../../lib/competitive/lifecycle";
-import { extendSlot, reserveSlot, reviewAppointment } from "../../lib/competitive/marketplace";
+import { acceptAppointment, declineAppointment } from "../../lib/competitive/appointments";
+import { extendSlot, reserveSlot } from "../../lib/competitive/marketplace";
 import { sendProposal } from "../../lib/competitive/proposals";
 import { reconcileChain } from "../../lib/competitive/reconcile";
 import { counterDispute, finalizeResolution, freezeEstablished, independentAssessment, openDispute, reviewView, ruleOnDispute, type ResolutionDocument } from "../../lib/competitive/review";
@@ -110,10 +111,20 @@ describe.skipIf(!testDatabaseUrl)("the inbox", () => {
     const [appointment] = await waiting(task, primary);
     expect(appointment).toMatchObject({ role: "reviewer", due: iso(task.submissionEnd) });
     expect(appointment.text).not.toMatch(/linked wallet/);
-    await reviewAppointment(task.id, primary.session, true, task.manifestHash);
+    await acceptAppointment(task.id, primary.session, task.manifestHash);
     expect(await everybody(task)).toEqual([[], [], ["accept-appointment"], [], []]);
     await appoint(pool, task.id, backup.id);
     expect(await waiting(task, sponsor)).toMatchObject([{ action: "fund", expected: true, due: iso(task.submissionEnd), reward: { atomic: "1000000" } }]);
+
+    // A reviewer who declined is not asked again, and the sponsor learns that somebody else is needed.
+    const refused = await listed({ unfunded: true });
+    await acceptAppointment(refused.id, primary.session, refused.manifestHash);
+    await declineAppointment(refused.id, backup.session, "No time this month.");
+    expect(await everybody(refused)).toEqual([["replace-reviewer"], [], [], [], []]);
+    expect((await waiting(refused, sponsor))[0]).toMatchObject({ due: iso(refused.submissionEnd), expected: true, text: expect.stringMatching(new RegExp(`^${backup.id} declined\\.`)) });
+    // They may change their mind.
+    await appoint(pool, refused.id, backup.id);
+    expect(await everybody(refused)).toEqual([["fund"], [], [], [], []]);
 
     const lapsed = await listed({ unfunded: true, deadline: new Date(Date.now() - 1000).toISOString() });
     expect(await everybody(lapsed)).toEqual([["abandon?"], [], [], [], []]);

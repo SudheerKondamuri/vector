@@ -200,5 +200,13 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - Emails wait in their own table, and the worker sends them. A slow mail server holds up nobody. Links travel only over an encrypted connection, except to a mail server on the same machine.
 - Remains: creating an account and changing a profile still load all accounts, and an installation takes at most 10,000.
 
+## DR-19 A reviewer answers with a yes or a no, and a no means a new agreement
+- Problem: named reviewers are part of the committed terms, so nobody can be exchanged afterwards. A reviewer who was not available could only stay silent, and the sponsor had to type everything again.
+- Decision: a reviewer reads the whole agreement, then accepts, or declines with a reason that only the sponsor sees. After a no, the task cannot open. The sponsor copies its terms, inputs and materials into a new draft without
+  that reviewer, and the old task is cancelled at once. A reviewer who declined can still accept until then.
+- The committed terms never change, so what the other reviewer accepted stays what they accepted. They are asked again for the new agreement.
+- Everybody in an agreement can read it and its files for as long as it exists, without asking the chain: whoever held a place, the sponsor, and the reviewers. An agent credential only acts for a participant.
+- Sponsors see a participant's name and record (submitted to, won) with a proposal. It is counted from this deployment's own records, and there is no rating.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

@@ -7,8 +7,9 @@ import { parseStrictJson } from "../platform/canonical.ts";
 import { MAX_INPUT_BYTES } from "./types.ts";
 import { draftInput, inputMetadata, validateInputContent } from "./validation.ts";
 import { getSetupCheck, requestSetupCheck } from "./setup.ts";
-import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
-import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, extendSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
+import { abandonCommitment, addInput, commitDraft, copyTask, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
+import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, extendSlot, reserveSlot } from "./marketplace.ts";
+import { acceptAppointment, declineAppointment, readAppointment, reviewerAppointments } from "./appointments.ts";
 import { cancelWalletChange, linkWallet, replaceWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
 import { decideProposal, listProposals, sendProposal, withdrawProposal } from "./proposals.ts";
 import { artifactChanges, artifactRepository, inspectSubmission, readArtifact, requestChanges, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
@@ -148,7 +149,7 @@ async function route(request: Request, token: string, external: boolean, path: s
     if (resource === "discovery") {
       if (!id && method === "GET") return json(await discover(token, discoveryQuery(new URL(request.url).searchParams)));
       if (!id || !uuid.test(id)) throw new PilotError(404, "Competitive task not found.");
-      if (!action && method === "GET") return json(await discoverTask(id, token));
+      if (!action && method === "GET") return json(await discoverTask(id, token, !external));
       if (!inputId && action === "reserve" && method === "POST") {
         const body = await jsonBody(request);
         onlyKeys(body, ["manifestHash"]);
@@ -169,7 +170,7 @@ async function route(request: Request, token: string, external: boolean, path: s
         return json(result, result.created ? 201 : 200);
       }
       if (method === "GET" && ((!inputId && action === "manifest") || (action === "inputs" && inputId && uuid.test(inputId)))) {
-        const { file } = await participationInput(id, token, inputId);
+        const { file } = await participationInput(id, token, inputId, !external);
         return download(file.content, file.name, inputId ? "application/octet-stream" : "application/json; charset=utf-8", inputId ? undefined : file.digest);
       }
       throw new PilotError(404, "Competitive route not found.");
@@ -285,13 +286,18 @@ async function route(request: Request, token: string, external: boolean, path: s
     if (resource === "appointments" && !action) {
       if (!id && method === "GET") return json(await reviewerAppointments(token));
       if (id && uuid.test(id)) {
-        if (method === "GET") return json(await reviewAppointment(id, token, false));
+        if (method === "GET") return json(await readAppointment(id, token));
         if (method === "POST") {
           const body = await jsonBody(request);
           onlyKeys(body, ["manifestHash"]);
-          return json(await reviewAppointment(id, token, true, body.manifestHash));
+          return json(await acceptAppointment(id, token, body.manifestHash));
         }
       }
+    }
+    if (resource === "appointments" && id && uuid.test(id) && action === "decline" && !inputId && method === "POST") {
+      const body = await jsonBody(request);
+      onlyKeys(body, ["reason"]);
+      return json(await declineAppointment(id, token, body.reason));
     }
     if (resource !== "tasks" || (id && !uuid.test(id))) throw new PilotError(404, "Competitive route not found.");
     if (!id) {
@@ -320,6 +326,9 @@ async function route(request: Request, token: string, external: boolean, path: s
     } else if (action === "follow-up" && !inputId && method === "POST") {
       onlyKeys(await jsonBody(request), []);
       return json({ task: await getTask(await startFollowUp(id, token), token) }, 201);
+    } else if (action === "copy" && !inputId && method === "POST") {
+      onlyKeys(await jsonBody(request), []);
+      return json({ task: await copyTask(id, token) }, 201);
     } else if (action === "setup-check" && !inputId && (method === "GET" || method === "POST")) {
       if (method === "GET") return json({ setup: await getSetupCheck(id, token) });
       onlyKeys(await jsonBody(request), []);

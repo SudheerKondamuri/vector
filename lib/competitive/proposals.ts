@@ -8,7 +8,7 @@ import type { PoolClient } from "pg";
 import { object, onlyKeys } from "../platform/request.ts";
 import { PilotError } from "../platform/errors.ts";
 import type { MarketTask } from "./funding.ts";
-import { insertReservation, marketSnapshot, marketTask, participantConflict, requireOpen } from "./marketplace.ts";
+import { insertReservation, marketSnapshot, marketTask, participantConflict, requireOpen, workRecord } from "./marketplace.ts";
 import { notify } from "./notifications.ts";
 import { participationLimits } from "./policies.ts";
 import { chainTransaction, transaction } from "./service.ts";
@@ -75,11 +75,7 @@ export function listProposals(taskId: string, token: string) {
     requireAssigned(task);
     const { rows } = await client.query(`SELECT ${columns}, a.name AS "participant",
         CASE WHEN r.state = 'active' AND r.expires_at <= clock_timestamp() THEN 'expired' ELSE r.state END AS "reservation", r.expires_at AS "holdsUntil",
-        jsonb_build_object(
-          'submitted', (SELECT count(DISTINCT s.task_id) FROM vector_competitive_submissions s WHERE s.operator_id = p.operator_id),
-          'won', (SELECT count(*) FROM vector_competitive_resolutions x JOIN vector_competitive_submissions s ON s.task_id = x.task_id AND s.operator_id = p.operator_id
-            AND s.id::text = convert_from(x.content, 'UTF8')::jsonb->>'winner'),
-          'lapsed', (SELECT count(*) FROM vector_competitive_reservations l WHERE l.operator_id = p.operator_id AND (l.state = 'expired' OR (l.state = 'active' AND l.expires_at <= clock_timestamp())))) AS record
+        ${workRecord("p.operator_id")} AS record
       FROM vector_proposals p JOIN vector_accounts a ON a.id = p.operator_id LEFT JOIN vector_competitive_reservations r ON r.proposal_id = p.id
       WHERE p.task_id = $1 AND p.state <> 'withdrawn' ORDER BY (p.state = 'open') DESC, p.created_at LIMIT 200`, [taskId]);
     const { rows: [{ taken }] } = await client.query<{ taken: boolean }>("SELECT vector_competitive_slots_used($1) > 0 AS taken", [taskId]);

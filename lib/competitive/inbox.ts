@@ -20,7 +20,7 @@ import { lifecycleColumns, lifecycleOf, rewardDisplay, type LifecycleRow } from 
 import { linkedWallet, noWallet } from "./wallet.ts";
 
 export type InboxRole = "sponsor" | "participant" | "reviewer";
-export type InboxAction = "commit" | "fund" | "abandon" | "choose-participant" | "judge" | "choose-winner" | "answer-challenges" | "pay-now" | "sign-payment"
+export type InboxAction = "commit" | "fund" | "replace-reviewer" | "abandon" | "choose-participant" | "judge" | "choose-winner" | "answer-challenges" | "pay-now" | "sign-payment"
   | "submit" | "resubmit" | "retry-check" | "challenge" | "accept-appointment" | "rule" | "finalize" | "sign-settlement" | "send-transaction";
 
 export interface InboxItem {
@@ -46,7 +46,7 @@ const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const earliest = (...times: string[]) => times.sort()[0];
 
-type Row = MarketTask & LifecycleRow & { accepted: string[]; proposals: number };
+type Row = MarketTask & LifecycleRow & { accepted: string[]; declined: { id: string; name: string }[]; proposals: number };
 type Review = Awaited<ReturnType<typeof openReview>>;
 
 const SEND: Record<NonNullable<ChainState["next"]>["action"], [label: string, text: string]> = {
@@ -84,6 +84,9 @@ async function forSponsor(client: PoolClient, task: Row, phase: string, stage: R
   const appointed = [task.draft.primaryReviewerId, task.draft.backupReviewerId].filter((id): id is string => Boolean(id));
   if (phase === "funding-lapsed") return [{ action: "abandon", label: "Close the task", text: "Its deadline passed before the reward was in escrow, so nobody can take part any more.", due: null, expected: false }];
   if (phase === "awaiting-funding" || phase === "funding-unconfirmed") {
+    const [refusal] = task.declined;
+    if (refusal) return [{ action: "replace-reviewer", label: "Choose another reviewer", due: iso(submissionEnd), expected: true,
+      text: `${refusal.name} declined. The agreement names them, so the task cannot open. Copy its terms into a new draft and choose somebody else.` }];
     if (appointed.some(id => !task.accepted.includes(id))) return [];
     return [{ action: "fund", label: "Put the reward in escrow", due: iso(submissionEnd), expected: true,
       text: phase === "awaiting-funding" ? "Nobody can see the task or take part before that." : "Vector does not see a confirmed deposit yet. If you have not sent it, send it now. If you have, there is nothing to do." }];
@@ -151,10 +154,10 @@ async function forParticipant(client: PoolClient, task: Row, actorId: string, ph
 
 async function forReviewer(client: PoolClient, task: Row, actorId: string, phase: string, stage: ReviewStage, review: Review | null, state: ChainState | null): Promise<Found[]> {
   if (!task.accepted.includes(actorId)) {
-    if (phase !== "awaiting-funding") return [];
+    if (phase !== "awaiting-funding" || task.declined.some(item => item.id === actorId)) return [];
     const missing = (await linkedWallet(client, actorId)) ? "" : ` ${(await noWallet(client, actorId)).message}`;
-    return [{ action: "accept-appointment", label: "Accept your appointment as reviewer", due: iso(chainTimes(task.draft).submissionEnd), expected: true,
-      text: `Read the agreement first. The sponsor cannot put the reward in escrow before every reviewer has accepted.${missing}` }];
+    return [{ action: "accept-appointment", label: "Accept or decline to review", due: iso(chainTimes(task.draft).submissionEnd), expected: true,
+      text: `Read the agreement first. The task cannot open before every reviewer has accepted.${missing}` }];
   }
   if (!review || !state) return [];
   const terms = standingTerms(task.policies);
@@ -194,6 +197,8 @@ export function inbox(token: string, human: boolean) {
     const reviews = human && hasReviewerGrant(accounts, actor.id);
     const { rows } = await client.query<Row>(`SELECT ${marketColumns}, ${lifecycleColumns},
         coalesce((SELECT array_agg(a.user_id) FROM vector_competitive_appointments a WHERE a.task_id = t.id), '{}') AS accepted,
+        coalesce((SELECT json_agg(json_build_object('id', d.user_id, 'name', p.name) ORDER BY d.declined_at) FROM vector_appointment_refusals d JOIN vector_accounts p ON p.id = d.user_id
+          WHERE d.task_id = t.id AND NOT EXISTS (SELECT FROM vector_competitive_appointments a WHERE a.task_id = d.task_id AND a.user_id = d.user_id)), '[]') AS declined,
         CASE WHEN t.owner_id = $1 AND vector_competitive_slots_used(t.id) = 0 THEN (SELECT count(*)::int FROM vector_proposals p WHERE p.task_id = t.id AND p.state = 'open') ELSE 0 END AS proposals
       FROM ${marketTables} WHERE t.state = 'committed'
         AND coalesce((SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1), 0) < 2

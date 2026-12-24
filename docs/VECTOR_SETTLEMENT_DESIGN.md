@@ -30,6 +30,7 @@ Every task also needs two reviewers, even when nothing is left for a person to j
 | Several participants, and the sponsor is silent about them | Silence accepts nobody. Reviewers can decide. If they are silent too, the reward returns to the sponsor. |
 | Somebody contests a result, reviewers appointed | A reviewer rules. A challenge without a ruling lapses 48 hours after the challenge window, and the contested decision stands. |
 | Somebody contests an automatic result, no reviewers | The check runs once more. The second result is final. |
+| A check cannot be completed, and its result could change the outcome | With reviewers, one of them can order it again or declare it beyond repair. Without reviewers it counts as not completed 48 hours after the challenge window. The reward then returns to the sponsor, recorded as a check that could not be completed. |
 
 The first reviewer can correct evidence already during the challenge window, so that a correction does not race the automatic recording.
 

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { vectorApi } from "@/lib/app-data/client";
 import { formatShortTimestamp } from "@/lib/app-data/selectors";
 import type { FundingStatusView, ReviewerOption, SponsoredTaskDetail } from "@/lib/app-data/types";
@@ -15,6 +16,28 @@ const ENDED: Partial<Record<FundingStatusView["status"], string>> = {
   "unresolved-refunded": "The reward came back to you: a check could not be completed.",
   "timeout-refunded": "The reward came back to you: the outcome was not settled in time.",
 };
+
+/** Fixed terms cannot change. This makes a new draft with the same terms and files, and opens it. */
+export function CopyTerms({ task, replaces = false, primary = false, label, onError }: {
+  task: Pick<SponsoredTaskDetail, "id">; /** The new draft takes the place of this task, which is cancelled. */ replaces?: boolean; primary?: boolean; label: string; onError: (message: string) => void;
+}) {
+  const router = useRouter();
+  const { notify } = useVectorApp();
+  const [busy, setBusy] = useState(false);
+  const copy = async () => {
+    setBusy(true);
+    try {
+      const { task: draft } = await vectorApi.copyTask(task.id);
+      if (replaces) await vectorApi.abandonTask(task.id);
+      notify(replaces ? "New draft made. The old task was cancelled." : "New draft made.");
+      router.push(`/workspace?view=compose&task=${encodeURIComponent(draft.id)}${replaces ? "&step=reviewers" : ""}`);
+    } catch (failure) {
+      onError(failure instanceof Error ? failure.message : "The terms could not be copied.");
+      setBusy(false);
+    }
+  };
+  return <button type="button" className={primary ? "va-btn va-btn-primary" : "va-btn"} disabled={busy} onClick={() => void copy()}>{busy ? "One moment…" : label}</button>;
+}
 
 /** What is left between a committed agreement and an open task: the reviewers accept it, and the sponsor deposits the reward. */
 export function FundingStep({ task, reviewers, settlementReady, onTask }: {
@@ -79,6 +102,7 @@ export function FundingStep({ task, reviewers, settlementReady, onTask }: {
   const reward = task.lifecycle.reward?.display ?? "the reward";
   const lapsed = task.lifecycle.phase === "funding-lapsed";
   const waitingFor = accepted ? (["primary", "backup"] as const).filter(stage => !accepted[stage]) : [];
+  const refused = waitingFor.filter(stage => task.reviewerRefusals?.[stage]);
   const name = (stage: "primary" | "backup") => {
     const reviewer = stage === "primary" ? task.draft.primaryReviewerId : task.draft.backupReviewerId;
     return reviewers.find(item => item.id === reviewer)?.name ?? "A reviewer";
@@ -110,7 +134,8 @@ export function FundingStep({ task, reviewers, settlementReady, onTask }: {
             <li data-state={state(!waitingFor.length, true)}>
               {label("Both reviewers accept", !waitingFor.length, true)}
               {(["primary", "backup"] as const).map(stage => (
-                <span key={stage} className="va-hint">{name(stage)}: {accepted[stage] ? `accepted ${formatShortTimestamp(accepted[stage])}` : "has not answered yet"}</span>
+                <span key={stage} className="va-hint" style={{ overflowWrap: "anywhere" }}>{name(stage)}: {accepted[stage] ? `accepted ${formatShortTimestamp(accepted[stage])}`
+                  : refused.includes(stage) ? `declined ${formatShortTimestamp(task.reviewerRefusals![stage]!.at)}${task.reviewerRefusals![stage]!.reason ? `: “${task.reviewerRefusals![stage]!.reason}”` : ""}` : "has not answered yet"}</span>
               ))}
             </li>
           )}
@@ -130,6 +155,14 @@ export function FundingStep({ task, reviewers, settlementReady, onTask }: {
         </ol>
       )}
 
+      {refused.length > 0 && !lapsed && (
+        <div className="va-callout" data-tone="warn">
+          <div>
+            <div className="va-callout-title">{refused.length === 2 ? "Both reviewers declined" : `${name(refused[0])} declined`}</div>
+            The fixed terms name them, so this task cannot open. Choose somebody else in a new draft with the same terms and files. This task is then cancelled.
+          </div>
+        </div>
+      )}
       {!settlementReady && !open && !arrived && <div className="va-callout" data-tone="warn"><div>This deployment has no chain to hold rewards on, so nothing can be deposited. Its operator has to set one up.</div></div>}
       {step && <div className="va-callout" data-tone="infra" role="status"><div>{wallet[step]}</div></div>}
       {error && <div className="va-callout" data-tone="fail" role="alert"><div>{error}</div></div>}
@@ -140,6 +173,8 @@ export function FundingStep({ task, reviewers, settlementReady, onTask }: {
         {task.actions.fund && !arrived && !waitingFor.length && !(confirming && sent) && walletAddress && (
           <button type="button" className="va-btn va-btn-primary" disabled={busy || !settlementReady} onClick={() => void deposit()}>{busy ? "Waiting for your wallet…" : `Deposit ${reward}`}</button>
         )}
+        {refused.length > 0 && !lapsed && task.actions.abandon ? <CopyTerms task={task} replaces primary label="Choose another reviewer" onError={setError} />
+          : !arrived && <CopyTerms task={task} label="Copy into a new draft" primary={lapsed} onError={setError} />}
         {task.actions.abandon && !sent && !arrived && <button type="button" className="va-btn" disabled={busy} onClick={cancel}>{lapsed ? "Close the task" : "Cancel the task"}</button>}
       </div>
 

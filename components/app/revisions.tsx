@@ -20,8 +20,8 @@ export function ChangeRequestNote({ request, own }: { request: ChangeRequest; ow
 }
 
 /** The numbered submissions of one participant. Shown when there is more than one, or when the sponsor can still ask for another. */
-export function Revisions({ taskId, revisions, maxRevisions, shown, own, mayRequest, criteria, onShow, onRequested }: {
-  taskId: string; revisions: Revision[]; maxRevisions: number; shown: string; own: boolean; mayRequest: boolean; criteria: DiscoveryCriterion[];
+export function Revisions({ taskId, open, revisions, maxRevisions, shown, own, mayRequest, criteria, onShow, onRequested }: {
+  taskId: string; /** The task still takes submissions. */ open: boolean; revisions: Revision[]; maxRevisions: number; shown: string; own: boolean; mayRequest: boolean; criteria: DiscoveryCriterion[];
   onShow: (id: string) => void; onRequested: () => void;
 }) {
   const [asking, setAsking] = useState(false);
@@ -59,9 +59,9 @@ export function Revisions({ taskId, revisions, maxRevisions, shown, own, mayRequ
             ))}
           </div>
         )}
-        <span className="va-hint">Submission {item.revision}, sent {formatShortTimestamp(item.createdAt)}. {left > 0 ? `${left} more possible until the deadline.` : "No more are possible."}</span>
+        <span className="va-hint">Submission {item.revision}, sent {formatShortTimestamp(item.createdAt)}. {open && left > 0 ? `${left} more possible until the deadline.` : "No more are possible."}</span>
         {mayRequest && left > 0 && !current.changeRequest && !asking && item.id === current.id && <button type="button" className="va-btn va-btn-sm" onClick={() => setAsking(true)}>Request changes</button>}
-        {own && left > 0 && <Link href={`/explore?task=${encodeURIComponent(taskId)}`} className="va-btn va-btn-sm">Submit again</Link>}
+        {own && open && left > 0 && <Link href={`/explore?task=${encodeURIComponent(taskId)}`} className="va-btn va-btn-sm">Submit again</Link>}
       </div>
       {item.id !== current.id && <div className="va-callout" data-tone="warn"><div>This submission was replaced. It stays on record, but only the latest one can win.</div></div>}
       {item.changeRequest && <ChangeRequestNote request={item.changeRequest} own={own} />}

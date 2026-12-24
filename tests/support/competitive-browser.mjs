@@ -6,8 +6,8 @@ import { chromium } from "@playwright/test";
 
 /**
  * Browser end-to-end check of the competitive marketplace UI on the disposable stack (scripts/competitive-local.mjs
- * --browser-check): sign-in, an agreement built from a template and committed in the agreement builder, both reviewers
- * accepting in the browser, wallet-signed funding through an injected EIP-1193 fixture wallet, discovery, reservation,
+ * --browser-check): sign-in, an agreement built from a template and committed in the agreement builder, a reviewer who
+ * declines and a new draft without them, both reviewers accepting in the browser, wallet-signed funding through an injected EIP-1193 fixture wallet, discovery, reservation,
  * upload, evidence, and the settled history of the stack's already-paid task, at 1440, 768 and 390 px.
  */
 export async function verifyBrowser({ origin, accounts, chain, task, scratch, password }) {
@@ -71,16 +71,44 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await page.getByLabel("Second reviewer, if the first does not act").selectOption(backup.id);
     await page.getByRole("button", { name: "Commit the agreement" }).click();
     await page.getByRole("heading", { name: "Open the task" }).waitFor();
-    const { tasks } = await (await page.request.get("/api/marketplace/v2/tasks")).json();
-    const id = tasks.find(item => item.title === title).id;
+    const committed = async () => (await (await page.request.get("/api/marketplace/v2/tasks")).json()).tasks.filter(item => item.title === title && item.state === "committed").map(item => item.id);
+    const [refused] = await committed();
+
+    // The second reviewer declines. The terms are fixed, so the sponsor asks again with a copy of them.
+    const second = await createPage(backup);
+    await second.goto(`/workspace?view=profile&appointment=${refused}`);
+    await second.getByRole("heading", { name: title }).waitFor();
+    await second.getByRole("heading", { name: "How payment works" }).waitFor();
+    await noOverflow(second, "The reviewer's page");
+    await second.screenshot({ path: `${output}/appointment.png`, animations: "disabled", fullPage: true });
+    await second.getByRole("button", { name: "Decline…" }).click();
+    await second.getByLabel("Reason (optional)").fill("I am away that week.");
+    await second.getByRole("button", { name: "Decline", exact: true }).click();
+    await second.getByText("You wrote: I am away that week.").waitFor();
+    await page.goto(`/workspace?view=compose&task=${refused}`);
+    await page.getByText(/: declined .*I am away that week\./).waitFor();
+    await page.screenshot({ path: `${output}/reviewer-declined.png`, animations: "disabled", fullPage: true });
+    await page.getByRole("button", { name: "Choose another reviewer" }).click();
+    // The page of the old task shows the same fields. Only a draft can be committed.
+    const other = page.getByLabel("Second reviewer, if the first does not act");
+    await page.getByRole("button", { name: "Commit the agreement" }).waitFor();
+    assert.deepEqual([await page.getByLabel("First reviewer").inputValue(), await other.inputValue()], [primary.id, ""], "the copy keeps the reviewer who did not decline");
+    await other.selectOption(backup.id);
+    await page.getByRole("button", { name: "Commit the agreement" }).click();
+    await page.getByRole("heading", { name: "Open the task" }).waitFor();
+    const [id, ...more] = await committed();
+    assert.ok(id !== refused && !more.length, "the new agreement replaces the old one");
     const manifest = await page.request.get(`/api/marketplace/v2/tasks/${id}/manifest`);
     assert.equal(JSON.parse(await manifest.text()).policies.participation.reservationSeconds, 2700, "the reservation length is sealed in the manifest");
 
     for (const reviewer of [primary, backup]) {
-      const reviewPage = await createPage(reviewer);
-      await reviewPage.goto(`/workspace?view=profile&appointment=${id}`);
-      await reviewPage.getByRole("button", { name: "Accept appointment against this manifest" }).click();
-      await reviewPage.getByText("Reviewer appointment accepted.").waitFor();
+      const reviewPage = await createPage(reviewer, { width: 390, height: 844 });
+      await reviewPage.goto("/workspace");
+      await reviewPage.getByRole("link", { name: new RegExp(`Accept or decline to review.*${title}`) }).click();
+      await reviewPage.getByRole("button", { name: "Accept", exact: true }).click();
+      await reviewPage.getByText(/^You accepted on/).waitFor();
+      await noOverflow(reviewPage, "The reviewer's page at 390px");
+      await reviewPage.screenshot({ path: `${output}/appointment-390.png`, animations: "disabled", fullPage: true });
       await reviewPage.close();
     }
     await page.goto(`/workspace?view=compose&task=${id}`);
@@ -110,6 +138,27 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await audit.getByRole("tab", { name: "Payment" }).click();
     await audit.getByText("Paid", { exact: true }).first().waitFor();
     await audit.screenshot({ path: `${output}/review.png`, fullPage: true, animations: "disabled" });
+    // What was agreed stays readable for everybody whom it concerns, long after the task has closed.
+    for (const [index, account] of [primary, sponsor, a].entries()) {
+      const reader = await createPage(account);
+      await reader.goto(`/workspace?view=task&task=${task.id}&tab=task`);
+      await reader.getByRole("heading", { name: "What to deliver" }).waitFor();
+      await reader.getByText("Agreement record", { exact: true }).click();
+      await reader.locator("pre").filter({ hasText: `"taskId": "${task.id}"` }).waitFor();
+      if (!index) await reader.screenshot({ path: `${output}/agreed-task.png`, fullPage: true, animations: "disabled" });
+      await reader.goto(`/explore?task=${task.id}`);
+      await reader.getByText("Paid to winner", { exact: true }).waitFor();
+      await reader.getByText("was held in an escrow contract").waitFor();
+      if (account === a) await reader.screenshot({ path: `${output}/closed-task.png`, fullPage: true, animations: "disabled" });
+      await reader.close();
+    }
+    await participant.goto("/workspace?view=profile");
+    await participant.getByText(/^Submitted to \d+ tasks?, won \d+/).waitFor();
+    await participant.screenshot({ path: `${output}/account.png`, fullPage: true, animations: "disabled" });
+    const reviewer = await createPage(primary);
+    await reviewer.goto("/workspace?view=profile");
+    await reviewer.getByRole("heading", { name: "You review" }).waitFor();
+    await reviewer.screenshot({ path: `${output}/account-reviewer.png`, fullPage: true, animations: "disabled" });
     for (const width of [390, 768]) {
       const small = await createPage(a, { width, height: 844 });
       await small.goto(`/workspace?view=task&task=${id}`);

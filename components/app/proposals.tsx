@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { vectorApi } from "@/lib/app-data/client";
 import { formatRelativeTime, formatShortTimestamp } from "@/lib/app-data/selectors";
-import type { Proposal, ReceivedProposal } from "@/lib/app-data/types";
+import type { Proposal, ReceivedProposal, WorkRecord } from "@/lib/app-data/types";
 import { StatusIndicator } from "./status-primitives";
 
 const text = (failure: unknown, fallback: string) => failure instanceof Error ? failure.message : fallback;
@@ -51,7 +51,8 @@ export function ProposalForm({ taskId, manifestHash, proposal, allowed, onChange
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-function record({ submitted, won, lapsed }: ReceivedProposal["record"]) {
+/** What this platform has recorded about the work of an account. */
+export function recordText({ submitted, won, lapsed }: WorkRecord) {
   if (!submitted && !lapsed) return "No earlier work on Vector";
   return [`Submitted to ${plural(submitted, "task", "tasks")}`, `won ${won}`, ...(lapsed ? [`let ${plural(lapsed, "reservation", "reservations")} lapse`] : [])].join(", ");
 }
@@ -95,7 +96,7 @@ export function ProposalList({ taskId, open, onChanged }: { taskId: string; open
             {list.proposals.map(item => (
               <li key={item.id} style={{ display: "block" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "baseline" }}>
-                  <div><strong>{item.participant}</strong> <span className="va-hint">{record(item.record)}</span></div>
+                  <div><strong>{item.participant}</strong> <span className="va-hint">{recordText(item.record)}</span></div>
                   {item.state === "open" ? <span className="va-hint">{formatRelativeTime(item.createdAt)}</span> : <StatusIndicator label={status(item)[0]} tone={status(item)[1]} />}
                 </div>
                 <p className="va-prose" style={{ margin: "6px 0 0", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{item.message}</p>

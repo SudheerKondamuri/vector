@@ -4,6 +4,7 @@
  * An error names the missing fields.
  */
 import type { vectorApi } from "../../lib/app-data/client";
+import type * as appointments from "../../lib/competitive/appointments";
 import type * as browse from "../../lib/competitive/browse";
 import type * as inbox from "../../lib/competitive/inbox";
 import type * as marketplace from "../../lib/competitive/marketplace";
@@ -47,7 +48,11 @@ export type Contract = [
   Complete<Check<"extendSlot", typeof marketplace.extendSlot>>,
   Complete<Check<"listParticipation", typeof marketplace.participationHistory>>,
   Complete<Check<"getFundingStatus", typeof marketplace.fundingStatus>>,
-  Complete<Check<"listAppointments", typeof marketplace.reviewerAppointments>>,
+  Complete<Check<"listAppointments", typeof appointments.reviewerAppointments>>,
+  Complete<Check<"getAppointment", typeof appointments.readAppointment>>,
+  Complete<Check<"acceptAppointment", typeof appointments.acceptAppointment>>,
+  Complete<Check<"declineAppointment", typeof appointments.declineAppointment>>,
+  Complete<Check<"copyTask", In<"task", typeof service.copyTask>>>,
   Complete<Check<"listProposals", typeof proposals.listProposals>>,
   Complete<Check<"sendProposal", typeof proposals.sendProposal>>,
   Complete<Check<"listInbox", typeof inbox.inbox>>,

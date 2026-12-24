@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { createPublicClient, createWalletClient, http, parseAbi } from "viem";
@@ -22,7 +22,7 @@ import { rpcProxy } from "../tests/support/rpc-proxy.mjs";
 
 const run = promisify(execFile);
 const mode = process.argv[2] || "--serve";
-if (!["--serve", "--check", "--browser-check", "--work-check", "--payment-check", "--agent-check", "--account-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check|--payment-check|--agent-check|--account-check]");
+if (!["--serve", "--check", "--browser-check", "--work-check", "--payment-check", "--agent-check", "--account-check", "--pages-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check|--payment-check|--agent-check|--account-check|--pages-check]");
 const scratch = await mkdtemp(join(tmpdir(), "vector-competitive-"));
 const children = [];
 const proxies = [];
@@ -36,21 +36,23 @@ async function port() {
   return result;
 }
 
-function launch(command, args, env) {
-  const child = spawn(command, args, { env, detached: true, stdio: ["ignore", "ignore", "ignore"] });
-  children.push(child);
-  return new Promise((resolve, reject) => child.once("spawn", resolve).once("error", reject));
+/** Starts a process that keeps running. What it says goes into a file, which is shown when a run fails. */
+async function launch(command, args, env) {
+  const said = join(scratch, `process-${children.length}.log`);
+  const log = await open(said, "a", 0o600);
+  const child = spawn(command, args, { env, detached: true, stdio: ["ignore", log.fd, log.fd] });
+  children.push(Object.assign(child, { said, title: basename(args[0]?.startsWith("-") ? command : args[0]) }));
+  try { await new Promise((resolve, reject) => child.once("spawn", resolve).once("error", reject)); } finally { await log.close(); }
+  return child;
 }
 
-async function ready(name, probe) {
-  for (let tries = 0; tries < 120; tries++) {
+async function ready(name, probe, child) {
+  for (let tries = 0; tries < 120 && (child?.exitCode ?? null) === null; tries++) {
     try { if (await probe()) return; } catch { /* The disposable process is still starting. */ }
     await delay(500);
   }
-  throw new Error(`Timed out waiting for ${name}.`);
+  throw new Error(`${name} did not start${(child?.exitCode ?? null) === null ? " within a minute" : `: it ended with exit code ${child.exitCode}`}.`);
 }
-
-
 
 const stopped = new Promise(resolve => {
   process.once("SIGINT", resolve);
@@ -67,9 +69,9 @@ try {
   const databaseName = "vector_competitive_demo";
   // Disposable test accounts derive from the public Anvil mnemonic. Never use them on another network.
   const mnemonic = "test test test test test test test test test test test junk";
-  await launch(process.env.VECTOR_ANVIL_BINARY || "anvil", ["--host", "127.0.0.1", "--port", String(rpcPort), "--chain-id", "31337", "--silent", "--mnemonic", mnemonic], process.env);
+  const anvil = await launch(process.env.VECTOR_ANVIL_BINARY || "anvil", ["--host", "127.0.0.1", "--port", String(rpcPort), "--chain-id", "31337", "--silent", "--mnemonic", mnemonic], process.env);
   const chain = createPublicClient({ chain: foundry, transport: http(rpcUrl, { timeout: 2000 }) });
-  await ready("Anvil", async () => await chain.getChainId() === 31337);
+  await ready("Anvil", async () => await chain.getChainId() === 31337, anvil);
   const { stdout } = await run("docker", ["run", "--rm", "-d", "--label", "vector.demo=competitive", "--tmpfs", "/var/lib/postgresql/data",
     "-p", "127.0.0.1::5432", "-e", `POSTGRES_DB=${databaseName}`, "-e", `POSTGRES_PASSWORD=${databasePassword}`, "postgres:16-alpine"]);
   container = stdout.trim();
@@ -119,7 +121,7 @@ try {
     { ...environment, VECTOR_APP_ORIGIN: appOrigin, VECTOR_COMPETITIVE_RPC_URL: rpc });
   // Checks put each web process behind its own loopback RPC proxy so tests can slow one provider independently.
   if (mode !== "--serve") proxies.push(await rpcProxy(rpcUrl), await rpcProxy(rpcUrl));
-  await startWeb(webPort, origin, proxies[0]?.url);
+  const web = await startWeb(webPort, origin, proxies[0]?.url);
   await launch(process.execPath, ["worker/competitive.ts"], environment);
   const attestorEnvironment = { ...environment, VECTOR_ATTESTOR_KEY_FILE: attestorKey };
   // The checks call the attestor when a scenario needs it, so that they can also show what happens without it.
@@ -131,12 +133,12 @@ try {
     const { stdout: lines } = await run(process.execPath, ["worker/attestor.ts", "--once"], { env: attestorEnvironment });
     return lines.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line));
   };
-  await ready("the built Vector app", async () => (await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
+  await ready("The built Vector app", async () => (await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1500) })).ok, web);
   if (mode !== "--serve") {
     const otherPort = await port();
     const secondary = `http://127.0.0.1:${otherPort}`;
-    await startWeb(otherPort, secondary, proxies[1].url);
-    await ready("second Vector process", async () => (await fetch(`${secondary}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
+    const other = await startWeb(otherPort, secondary, proxies[1].url);
+    await ready("The second Vector process", async () => (await fetch(`${secondary}/api/health`, { signal: AbortSignal.timeout(1500) })).ok, other);
     const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database, tokenAddress, contractAddress, attestor, pass, attest, password, mailbox };
     const { verifyChecks, verifyFollowUp, verifyParticipation, verifyPayments, verifyWork } = await import("../tests/support/competitive-work.mjs");
     // Only what happens after the work is done: outcomes that stand without a response, and the payment screens.
@@ -153,13 +155,16 @@ try {
       await verifyMcp({ ...context, tokenAddress });
     } else if (mode !== "--work-check") {
       const verified = await verifyMarketplace(context);
-      await verifyConcurrency({ ...context, proxies });
-      await verifyPhase2({ ...context, tokenAddress });
-      await verifyPolicies({ ...context, tokenAddress });
-      await verifyStanding(context);
-      const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
-      await verifyMcp({ ...context, tokenAddress });
-      if (mode === "--browser-check") {
+      if (mode !== "--pages-check") {
+        await verifyConcurrency({ ...context, proxies });
+        await verifyPhase2({ ...context, tokenAddress });
+        await verifyPolicies({ ...context, tokenAddress });
+        await verifyStanding(context);
+        const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
+        await verifyMcp({ ...context, tokenAddress });
+      }
+      // The pages of one task from its draft to the payment, for every role.
+      if (mode === "--browser-check" || mode === "--pages-check") {
         const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
         await verifyBrowser({ ...context, ...verified });
       }
@@ -185,6 +190,12 @@ try {
     process.stdout.write(`Workspace ${origin}/workspace\nLocal demo login and wallet details ${accessPath}\nPress Ctrl+C to stop the disposable app, chain and database.\n`);
     await stopped;
   }
+} catch (error) {
+  for (const { title, said, exitCode } of children) {
+    const text = (await readFile(said, "utf8").catch(() => "")).trim();
+    if (text || exitCode !== null) process.stderr.write(`--- ${title}${exitCode === null ? "" : ` (ended with exit code ${exitCode})`}\n${text.slice(-2000)}\n`);
+  }
+  throw error;
 } finally {
   for (const child of children) if (child.pid && child.exitCode === null) {
     try { process.kill(-child.pid, "SIGTERM"); } catch { /* Already exited. */ }

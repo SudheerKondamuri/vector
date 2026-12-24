@@ -13,9 +13,8 @@ import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import { database } from "../competitive/admission.ts";
-import { activeReservation, marketSnapshot, requireOpen } from "../competitive/marketplace.ts";
+import { marketSnapshot, relation, requireOpen } from "../competitive/marketplace.ts";
 import { chainTransaction, editableTask, transaction } from "../competitive/service.ts";
-import { hasReviewerGrant } from "../competitive/identity.ts";
 import { measure, objectStore, PART_BYTES } from "../storage/store.ts";
 import { appendPart, beginUpload, completedUpload, completeUpload, storageLimits } from "../storage/uploads.ts";
 import { fetchCommit, githubRepository, onDefaultBranch, resolveCommit } from "./github.ts";
@@ -152,10 +151,9 @@ export function detachMaterial(taskId: string, materialId: string, revision: num
 }
 
 /**
- * The one rule for reading a task's materials. In a human session the sponsor always may, and an appointed reviewer with an
- * active grant may once the agreement is committed; an agent credential never carries those roles. A participant who holds or
- * used a reservation may. Anyone else may only while the task is open and its sponsor made the materials open. A refusal looks
- * like an unknown task.
+ * The one rule for reading a task's materials. In a human session the sponsor always may, also those of a draft. Of a committed
+ * agreement its insiders may (`relation`). Anyone else may only while the task is open and its sponsor made the materials open. A
+ * refusal looks like an unknown task.
  */
 async function reading<T>(taskId: string, token: string, human: boolean, operation: (client: PoolClient) => Promise<T>) {
   const owned = human && await transaction(token, async (client, actor) => {
@@ -165,8 +163,7 @@ async function reading<T>(taskId: string, token: string, human: boolean, operati
   if (owned) return owned.value;
   return chainTransaction(token, { scope: "tasks:read", taskId, readOnly: true }, async (client, actor, accounts, chain) => {
     const task = await marketSnapshot(client, taskId).catch(() => { throw missing(); });
-    const reviewer = human && hasReviewerGrant(accounts, actor.id) && [task.draft.primaryReviewerId, task.draft.backupReviewerId].includes(actor.id);
-    if (!reviewer && !(await activeReservation(client, taskId, actor.id))) {
+    if (!(await relation(client, task, actor.id, accounts, human)).insider) {
       if (task.draft.work?.access !== "open") throw missing();
       await requireOpen(client, task, chain).catch(error => { throw (error as PilotError).status === 409 ? missing() : error; });
     }

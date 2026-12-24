@@ -3,79 +3,29 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { formatChainLabel, isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
+import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { workCommands } from "@/lib/app-data/cli-commands";
 import { formatRelativeTime, formatShortTimestamp } from "@/lib/app-data/selectors";
 import { formatDuration } from "@/lib/competitive/lifecycle";
-import type { AdapterId, DiscoveryTask, TaskDetail } from "@/lib/app-data/types";
+import type { TaskDetail } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
-import { CheckTerms } from "./check-terms";
-import { DeliverForm, formatName } from "./deliver-form";
+import { DeliverForm } from "./deliver-form";
+import { oneAtATime } from "./payment-terms";
 import { ProposalForm } from "./proposals";
-import { Commands, CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
-import { Feasibility, MaterialList, MaterialNames } from "./task-materials";
-
-const METHOD_NAMES: Record<AdapterId, string> = {
-  "sponsor-review@1": "Judged by the sponsor", "artifact-format@1": "Format checked automatically", "json-array-length@1": "Number of entries checked automatically",
-  "json-schema@1": "Structure checked automatically (JSON Schema)", "csv-schema@1": "Structure checked automatically (CSV columns and types)", "numeric-metric@1": "Measured automatically",
-  "document-structure@1": "Document sections checked automatically", "patch-applies@1": "Checked automatically that the patch applies", "node-test@1": "Tests run automatically in a sandbox",
-  "repository-tests@1": "Commands run automatically on the repository", "program-output@1": "The program's output is compared automatically", "score@1": "Scored automatically",
-  "output-match@1": "Compared automatically with the expected output",
-};
-const methodName = (method: AdapterId) => METHOD_NAMES[method] ?? method;
-
-const STAGES: Record<string, string> = {
-  submission: "Submissions close", "sponsor-review": "Sponsor's review ends", challenge: "Challenges close", primary: "Primary reviewer's time ends", backup: "Backup reviewer's time ends",
-  "recovery-primary": "Extra time for the primary reviewer ends", "recovery-backup": "Extra time for the backup reviewer ends", unresolved: "Reviewer time ends",
-};
-
-const oneAtATime = (policies: DiscoveryTask["policies"]) => (policies?.participation.mode ?? "open") !== "open";
-
-function winnerRule({ selection, policies }: DiscoveryTask) {
-  if (oneAtATime(policies)) return "One participant works on this task at a time. The first submission that meets every requirement receives the whole reward.";
-  if (selection.method === "first-valid") return "The first submission that meets every requirement wins the whole reward.";
-  if (selection.method === "best-measured") return `Among submissions that meet every requirement, the one with the ${selection.direction === "max" ? "highest" : "lowest"} ${selection.metric ?? "measurement"} wins the whole reward.`;
-  return "The sponsor chooses one winner among the submissions that meet every requirement. The winner receives the whole reward.";
-}
-
-function Terms({ task }: { task: DiscoveryTask }) {
-  const { policies } = task;
-  return (
-    <div className="va-stack">
-      <p className="va-prose">
-        <strong>{task.reward.display}</strong> is held in an escrow contract on {formatChainLabel(task.chainId)}. {winnerRule(task)}
-        {task.selection.rules ? ` ${task.selection.rules}` : ""}
-      </p>
-      {policies && (
-        <>
-          <p className="va-prose">{policies.settlement.summary}{policies.selection ? ` ${policies.selection.summary}` : ""}</p>
-          <div className="va-callout" data-tone="warn">
-            <div>
-              <div className="va-callout-title">What can go wrong</div>
-              <div>{policies.fallback.summary}</div>
-              {policies.fallback.limitations.length > 0 && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{policies.fallback.limitations.map(item => <li key={item}>{item}</li>)}</ul>}
-            </div>
-          </div>
-        </>
-      )}
-      <dl className="va-facts">
-        {task.schedule.map(step => <React.Fragment key={step.stage}><dt>{STAGES[step.stage] ?? step.stage}</dt><dd className="va-num">{formatShortTimestamp(step.endsAt)}</dd></React.Fragment>)}
-      </dl>
-      {policies && <p className="va-hint" style={{ margin: 0 }}>{policies.participation.summary} {policies.correction.summary}</p>}
-    </div>
-  );
-}
+import { Commands, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
+import { AgreementRecord, TaskBody } from "./task-body";
 
 function Participation({ detail, busy, delivering, onReserve, onExtend, onRelease, onDeliver, onProposal }: {
   detail: TaskDetail; busy: boolean; delivering: boolean; onReserve: () => void; onExtend: () => void; onRelease: () => void; onDeliver: () => void; onProposal: (message: string) => Promise<void>;
 }) {
   const { enter, access } = useVectorApp();
-  const { task, reservation, eligibility, entry, proposal, actions } = detail;
+  const { task, lifecycle, reservation, eligibility, entry, proposal, actions } = detail;
   const terms = task.policies?.participation;
   const exclusive = oneAtATime(task.policies);
   // Extending counts from now, so it adds nothing right after the last time.
   const moreTime = actions.extend?.allowed && reservation && Date.parse(actions.extend.until!) - Date.parse(reservation.expiresAt) >= 60_000;
   const workspace = `/workspace?view=task&task=${encodeURIComponent(task.id)}`;
+  if (eligibility.reason === "closed") return <div>{eligibility.message} You had {exclusive ? "this task" : "a slot"}, but submitted nothing.</div>;
   if (reservation?.state === "active") {
     return (
       <div className="va-stack-sm">
@@ -95,7 +45,7 @@ function Participation({ detail, busy, delivering, onReserve, onExtend, onReleas
       <div className="va-stack-sm">
         <StatusIndicator label={entry && entry.maxRevisions > 1 ? `Submission ${entry.revision} of up to ${entry.maxRevisions} sent` : "Submitted"} tone="pass" />
         <Link href={workspace} className={entry?.canRevise ? "va-btn" : "va-btn va-btn-primary"}>See results</Link>
-        {entry && entry.maxRevisions > 1 && new Date(task.submissionDeadline) > new Date() && (
+        {entry && entry.maxRevisions > 1 && lifecycle.phase === "open" && (
           <>
             {entry.canRevise && !delivering && <button type="button" className="va-btn va-btn-primary" onClick={onDeliver}>Submit again</button>}
             <div className="va-hint">{entry.message}</div>
@@ -108,7 +58,7 @@ function Participation({ detail, busy, delivering, onReserve, onExtend, onReleas
     return (
       <div className="va-stack-sm">
         <div style={{ fontWeight: 600 }}>{eligibility.role === "sponsor" ? "You sponsor this task" : "You are a reviewer on this task"}</div>
-        <div className="va-hint">{eligibility.message}</div>
+        {lifecycle.phase === "open" && <div className="va-hint">{eligibility.message}</div>}
         <Link href={workspace} className="va-btn">Open task</Link>
       </div>
     );
@@ -162,7 +112,6 @@ export function TaskPage({ taskId }: { taskId: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [delivering, setDelivering] = useState(false);
-  const [manifest, setManifest] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -186,12 +135,11 @@ export function TaskPage({ taskId }: { taskId: string }) {
   if (loadError) return <div className="va-stack"><div>{back}</div><ServiceConnectionNotice title={loadError.unavailable ? "Tasks are unavailable right now" : "This task cannot be shown"} message={loadError.message} onRetry={() => void load()} busy={false} /></div>;
   if (!detail) return <div className="va-stack"><div>{back}</div><div className="va-hint">Loading task…</div></div>;
 
-  const { task, reservation, entry, eligibility } = detail;
+  const { task, lifecycle, reservation, entry, eligibility } = detail;
   const visitor = eligibility.reason === "sign-in";
-  const { work } = task;
   const commands = workCommands(task.id, task.manifestHash, task.policies?.participation.mode === "assigned" && !reservation);
-  const hidden = task.feasibility?.hiddenChecks ?? 0;
-  const active = reservation?.state === "active" || Boolean(entry?.canRevise);
+  const opened = lifecycle.phase === "open";
+  const active = opened && (reservation?.state === "active" || Boolean(entry?.canRevise));
   return (
     <div>
       <div style={{ marginBottom: 8 }}>{back}</div>
@@ -207,74 +155,17 @@ export function TaskPage({ taskId }: { taskId: string }) {
               }} />
             </section>
           )}
-          <section>
-            <h2>What to do</h2>
-            <p className="va-prose">{task.objective}</p>
-            <p className="va-prose">{task.scope}</p>
-          </section>
-          <section>
-            <h2>What you start from</h2>
-            {visitor && task.materials?.length ? <MaterialNames materials={task.materials} summary={work?.summary} /> : task.materials ? (task.materials.length ? <MaterialList taskId={task.id} materials={task.materials} continues={task.continues} /> : <p className="va-prose">This task has no files. Everything you need is in the description.</p>)
-              : task.feasibility?.count ? <Feasibility facts={task.feasibility} summary={work?.summary} /> : <p className="va-prose">This task has no files. Everything you need is in the description.</p>}
-          </section>
-          {(work?.runtime || work?.setup || work?.test) && (
+          <TaskBody task={task} visitor={visitor} participant={eligibility.role === "participant"} />
+          {opened && eligibility.role === "participant" && (
             <section>
-              <h2>Setup and testing</h2>
-              <dl className="va-facts">
-                {work.runtime && <><dt>Environment</dt><dd style={{ whiteSpace: "pre-line" }}>{work.runtime}</dd></>}
-                {work.setup && <><dt>Set up</dt><dd><pre className="va-code-block">{work.setup}</pre></dd></>}
-                {work.test && <><dt>Test</dt><dd><pre className="va-code-block">{work.test}</pre></dd></>}
-              </dl>
-              {(work.setup || work.test) && <p className="va-hint" style={{ margin: "10px 0 0" }}>The sponsor wrote these commands. Read them first, and run them where unfamiliar code can do no harm.</p>}
+              <h2>Work with your own agent or tools</h2>
+              <p className="va-prose" style={{ marginBottom: 10 }}>
+                The Vector CLI prepares a folder with everything above, checks your work offline and submits it. Install it and create a credential under <Link href="/developers" className="va-link">Developers</Link>.
+              </p>
+              <Commands title="In your terminal" value={commands} />
             </section>
           )}
-          <section>
-            <h2>What to deliver</h2>
-            <ul className="va-item-list">
-              {task.deliverables.map(item => <li key={item.name}><span className="va-mono">{item.name}</span><span className="va-hint">{formatName(item.format)}</span></li>)}
-            </ul>
-          </section>
-          <section>
-            <h2>How it is checked</h2>
-            <ul className="va-item-list">
-              {task.criteria.map(item => (
-                <li key={item.id} style={{ display: "block" }}>
-                  <div>{item.description}</div>
-                  <div className="va-hint">{methodName(item.method)} · <span className="va-mono">{item.deliverable}</span></div>
-                  <CheckTerms criterion={item} original={task.setupCheck?.results.find(result => result.criterion === item.id)} />
-                </li>
-              ))}
-            </ul>
-            {hidden > 0 && <p className="va-hint" style={{ margin: "8px 0 0" }}>Some checks use {hidden} hidden file{hidden === 1 ? "" : "s"} that participants cannot read. {hidden === 1 ? "It was" : "They were"} fixed with the agreement and cannot be changed.</p>}
-          </section>
-          <section>
-            <h2>How payment works</h2>
-            <Terms task={task} />
-          </section>
-          <section>
-            <h2>Work with your own agent or tools</h2>
-            <p className="va-prose" style={{ marginBottom: 10 }}>
-              The Vector CLI prepares a folder with everything above, checks your work offline and submits it. Install it and create a credential under <Link href="/developers" className="va-link">Developers</Link>.
-            </p>
-            <Commands title="In your terminal" value={commands} />
-          </section>
-          <section>
-            <details className="va-details" onToggle={event => {
-              if (event.currentTarget.open && !manifest && !visitor) void vectorApi.getDiscoveryManifest(task.id).then(result => setManifest(JSON.stringify(result.manifest, null, 2)), () => undefined);
-            }}>
-              <summary>Agreement record</summary>
-              <div className="va-stack-sm">
-                <div className="va-hint">Everything on this page is fixed by one document. Its fingerprint is what you accept, and the escrow contract holds the same one.</div>
-                <dl className="va-facts">
-                  <dt>Fingerprint</dt><dd><HashDigest hash={task.manifestHash} leading={16} trailing={8} /></dd>
-                  <dt>Task ID</dt><dd><CopyTextButton value={task.id} displayValue={task.id} /></dd>
-                  <dt>Token contract</dt><dd className="va-mono">{task.tokenAddress}</dd>
-                  {task.policies && <><dt>Policy set</dt><dd className="va-mono">{task.policies.set}</dd></>}
-                </dl>
-                {manifest && <pre className="va-code-block" style={{ maxHeight: 320 }}>{manifest}</pre>}
-              </div>
-            </details>
-          </section>
+          <AgreementRecord task={task} load={visitor ? undefined : async () => (await vectorApi.getDiscoveryManifest(task.id)).manifest} />
         </div>
         <aside className="va-task-side va-sticky" aria-label="Take part">
           <div className="va-pane va-pane-pad va-stack">
@@ -283,9 +174,10 @@ export function TaskPage({ taskId }: { taskId: string }) {
               <div className="va-hint">{oneAtATime(task.policies) ? "for accepted work" : "to one winner"}</div>
             </div>
             <dl className="va-facts" style={{ gridTemplateColumns: "auto 1fr", columnGap: 16 }}>
-              <dt>Closes</dt><dd className="va-num">{formatShortTimestamp(task.submissionDeadline)} <span className="va-hint">({formatRelativeTime(task.submissionDeadline)})</span></dd>
-              {oneAtATime(task.policies) ? <><dt>Who</dt><dd>{task.policies!.participation.mode === "assigned" ? "One person, chosen by the sponsor" : "One person at a time"}</dd></>
-                : <><dt>Slots</dt><dd className="va-num">{task.availableSlots} of {task.capacity} free</dd></>}
+              <dt>{opened ? "Closes" : "Deadline"}</dt><dd className="va-num">{formatShortTimestamp(task.submissionDeadline)} {opened && <span className="va-hint">({formatRelativeTime(task.submissionDeadline)})</span>}</dd>
+              {!opened ? <><dt>Now</dt><dd><StatusIndicator label={lifecycle.label} tone={phaseTone(lifecycle.phase)} /></dd></>
+                : oneAtATime(task.policies) ? <><dt>Who</dt><dd>{task.policies!.participation.mode === "assigned" ? "One person, chosen by the sponsor" : "One person at a time"}</dd></>
+                  : <><dt>Slots</dt><dd className="va-num">{task.availableSlots} of {task.capacity} free</dd></>}
             </dl>
             {actionError && <div className="va-callout" data-tone="fail" role="alert"><div>{actionError}</div></div>}
             <Participation detail={detail} busy={busy} delivering={delivering}

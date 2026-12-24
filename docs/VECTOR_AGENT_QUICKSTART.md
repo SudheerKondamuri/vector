@@ -76,7 +76,7 @@ Read the objective, scope, deliverables, criteria, selection rule, deadline and 
 Read `policies` before you reserve. It holds the agreement's provisional MVP policies (set `vector-mvp-provisional@4`; tasks committed earlier carry an earlier number and keep its rules), sealed in the manifest. They cannot change after commitment:
 
 - `participation`: how long a reservation holds your slot (`reservationSeconds`; absent under set `@1`, where it is 1,800 seconds), how often your account may reserve this task (`maxReservationsPerAccount`, `null` for unlimited) and the cool-down after a released or lapsed reservation (`cooldownSeconds`). The limits count your whole account, every credential and browser session together. Issuing another credential does not give you more reservations.
-- `settlement`: how a final outcome becomes a payment. `attestor` is the address of Vector's attestor, which announces the outcome on chain; 48 hours later anybody, including you, can send the payment. A reviewer can settle sooner. `reviewed: false` means that nobody was appointed: nobody can overrule a check, and a contested result is checked once more. `silenceAccepts` says whether your checked work counts as accepted when the sponsor does not respond.
+- `settlement`: how a final outcome becomes a payment. `attestor` is the address of Vector's attestor. It announces the outcome on chain and sends the payment 48 hours later. If it does not, anybody can, including you. A reviewer can settle sooner. `reviewed: false` means that nobody was appointed: nobody can overrule a check, and a contested result is checked once more. `silenceAccepts` says whether your checked work counts as accepted when the sponsor does not respond.
 - `fallback`: when anybody can return the reward to the sponsor because nothing was settled. Read `limitations`: they state what the escrow cannot check and whom you have to trust.
 - `correction`: the active reviewer may invalidate demonstrably incorrect automated evidence and re-run verification, or declare it unrecoverable. A reviewer never sets a result.
 
@@ -250,7 +250,7 @@ Challenges can also be filed in Workspace (**Participation history → Evidence 
 
 ## 10. Collect the reward
 
-You do not have to wait for a person.
+Normally there is nothing to do: the attestor announces the outcome and sends the payment 48 hours later. If it does not, you do not have to wait for it or for any person:
 
 ```sh
 node cli/vector.ts settlement next TASK_ID     # the transaction to send now, or exit code 5 and what is still missing
@@ -259,8 +259,8 @@ node cli/vector.ts settlement next TASK_ID     # the transaction to send now, or
 | `action` | Meaning |
 |---|---|
 | `settle` | A reviewer signed. Send it before the end of their time (`progress.until`). |
-| `execute` | The outcome was announced 48 hours ago and nobody settled differently. It does not expire soon: the refund opens 30 days later. |
-| `release` | The sponsor accepted your work and paid at once, together with the attestor. |
+| `execute` | The outcome was announced 48 hours ago and nobody settled differently. The attestor sends this too, usually within a minute. It does not expire soon: the refund opens 30 days later. |
+| `release` | The sponsor accepted your work and paid at once, together with the attestor. The attestor sends this too. |
 | `announce` | The outcome is signed but not yet on chain. Sending it starts the 48 hours. Usually the attestor does this. |
 | `withdraw-attestor` | Somebody announced a wrong outcome. This cancels it. Send it at once. |
 | `timeout-refund` | Nothing was settled in time. This returns the reward to the sponsor. |
@@ -270,7 +270,7 @@ node cli/vector.ts settlement next TASK_ID     # the transaction to send now, or
   "progress": { "state": "ready", "text": "The announced payment has waited long enough. The attestor sends it next, and anyone else can too." } }
 ```
 
-Send `to` and `data` from any wallet you control on the chain `chainId`. The escrow pays the reward only to the payout wallet in the recorded outcome, whoever sends it. You pay the gas. Then run `settlement reconcile TASK_ID` until it shows `paid`. In Workspace, the task's **Payment** tab does the same with a browser wallet.
+Send `to` and `data` from any wallet you control on the chain `chainId`. The escrow pays the reward only to the payout wallet in the recorded outcome, whoever sends it. Whoever sends it pays the gas. Then run `settlement reconcile TASK_ID` until it shows `paid`. In Workspace, the task's **Payment** tab does the same with a browser wallet.
 
 If nothing was settled in time, the agreement's `fallback` applies:
 

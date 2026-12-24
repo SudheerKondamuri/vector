@@ -134,6 +134,7 @@ async function start(context: WorkContext, args: string[]) {
   const task = seen.task as { manifestHash: string; title: string; reward?: { display: string }; submissionDeadline: string };
   let reservation = seen.reservation as { state: string; expiresAt: string } | null;
   if (reservation?.state === "consumed") throw new CliError("already_submitted", "You have already submitted to this task. See vector participation list.", 5);
+  if ((seen.eligibility as { reason?: string } | undefined)?.reason === "closed") throw new CliError("closed", "The time to submit has ended.", 5);
   if (!reservation && (seen.eligibility as { reason?: string } | undefined)?.reason === "assigned-by-sponsor") {
     const proposal = seen.proposal as { state: string } | undefined;
     throw new CliError("assigned_by_sponsor", proposal?.state === "open" ? "Your proposal is waiting for the sponsor. Start when it is accepted."
@@ -230,9 +231,9 @@ type Entry = { submissionId: string; revision: number; canRevise: boolean; messa
 /** The caller's latest submission, and whether the server would take another. */
 interface Open { entry?: Entry; actions?: { extend?: { allowed: boolean; until?: string } } }
 
-/** What the task page offers this account now. A closed task is no longer listed: nothing can be extended or replaced in it. */
+/** What the server lets this account do now. It answers for closed tasks too, in which nothing can be extended or replaced. */
 async function openTask(context: WorkContext, taskId: string) {
-  return await context.request(`/discovery/${taskId}`).catch(error => { if ((error as CliError).exitCode === 4) return {}; throw error; }) as Open;
+  return await context.request(`/discovery/${taskId}`) as Open;
 }
 
 async function status(context: WorkContext, args: string[]) {

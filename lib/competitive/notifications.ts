@@ -8,6 +8,9 @@ import { PilotError } from "../platform/errors.ts";
 import { transaction } from "./service.ts";
 
 export const NOTIFICATION_KINDS = {
+  "appointed": "A sponsor asks you to review this task. Read the agreement, then accept or decline.",
+  "appointment-accepted": "A reviewer accepted your agreement.",
+  "appointment-declined": "A reviewer declined. This task cannot open with them, so choose somebody else.",
   "proposal-received": "Somebody proposed to do this task. Choose who does it.",
   "proposal-accepted": "The sponsor chose you for this task. Your time to work on it has started.",
   "proposal-declined": "The sponsor declined your proposal.",

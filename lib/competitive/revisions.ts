@@ -13,7 +13,7 @@ export interface EntryState {
   maxRevisions: number;
   /** Whether a new revision would be accepted now, apart from the deadline. */
   canRevise: boolean;
-  reason: "last-revision" | "still-checking" | "already-valid" | "passed-on" | null;
+  reason: "last-revision" | "still-checking" | "already-valid" | "passed-on" | "closed" | null;
   /** With one participant at a time: this entry failed and has let go of the task, so somebody else can take it. */
   lapsed: boolean;
   message: string;

@@ -71,7 +71,8 @@ describe("per-task reservation terms (provisional policies per-task-reservation-
   });
   it("discloses the committed fallback time and its limitations in the agreement", () => {
     // Policy set @4 (escrow generation 4): the refund opens five days after the challenge window, unless an outcome was announced.
-    const reviewed = { ...draft({}), primaryReviewerId: "reviewer-a", backupReviewerId: "reviewer-b" };
+    const checked = { ...draft({}), criteria: [{ id: "shape", description: "Valid.", deliverable: "answer.json", method: "artifact-format@1" }] } as Parameters<typeof agreementPolicies>[0];
+    const reviewed = { ...checked, primaryReviewerId: "reviewer-a", backupReviewerId: "reviewer-b" };
     const attestor = `0x${"ef".repeat(20)}`;
     const standing = agreementPolicies(reviewed, { version: 4, attestor });
     expect(standing).toMatchObject({ set: "vector-mvp-provisional@4", provisional: true, fallback: { id: "sponsor-refund-after-timeout@1", availableAt: "2030-01-06T02:00:00.000Z" },
@@ -79,7 +80,13 @@ describe("per-task reservation terms (provisional policies per-task-reservation-
     // The attestor's power and what remains when nobody acts are named in the agreement itself.
     expect(standing.fallback.limitations.join(" ")).toContain(attestor);
     expect(agreementPolicies(reviewed).fallback.limitations.join(" ")).toMatch(/names no attestor.*valid winner goes unpaid/);
-    expect(agreementPolicies(draft({}), { version: 4, attestor }).fallback.limitations.join(" ")).toMatch(/no reviewers/);
+    const alone = agreementPolicies(checked, { version: 4, attestor });
+    expect(alone.fallback.limitations.join(" ")).toMatch(/Without reviewers, the reward then returns to the sponsor.*Nobody can overrule an automatic result/);
+    // What happens to a check that cannot be completed, and who can correct one, follows the reviewers that the agreement has.
+    for (const committed of [alone, standing]) expect(committed.fallback.limitations).toContain("If a check cannot be completed and its result could change the outcome, the reward goes back to the sponsor.");
+    expect([alone.selection!.summary, alone.correction.summary].join(" ")).toMatch(/still not completed 48 hours after the challenge window.*has no reviewers/);
+    expect([standing.selection!.summary, standing.correction.summary].join(" ")).toMatch(/a reviewer then declares it beyond repair.*the reviewer whose turn it is/);
+    expect(standing.correction).toMatchObject({ id: "reviewer-evidence-correction@1", maxCorrectionsPerSubmission: 2 });
     // Policy set @3 (escrow generation 3) is unchanged: 48 hours of authorization and 72 of recovery.
     const policies = agreementPolicies(draft({}), { version: 3 });
     expect(policies).toMatchObject({ set: "vector-mvp-provisional@3", provisional: true, fallback: { id: "sponsor-refund-after-authorization-timeout@1", availableAt: "2030-01-06T02:00:00.000Z" },

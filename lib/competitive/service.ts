@@ -14,7 +14,9 @@ import { checkImages, checksProblem } from "../work/checks.ts";
 import { sealedBaseline, setupPlan, setupState } from "../work/setup.ts";
 import { continuation, materialList } from "../work/records.ts";
 import { deliverableProblem } from "../work/deliver.ts";
-import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
+import { reviewerAnswers, type Answer } from "./appointments.ts";
+import { notify } from "./notifications.ts";
+import { lifecycleColumns, lifecycleOf, lifecycleRow, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainAdmission, database } from "./admission.ts";
 import { chainChanged, chainView, inspectTasks, observationTicket, settleObservations, type ChainView, type Observation } from "./observation.ts";
@@ -151,16 +153,10 @@ async function inputList(client: PoolClient, taskId: string) {
 
 async function detail(client: PoolClient, task: TaskRow): Promise<CompetitiveTask> {
   const manifest = await client.query<{ digest: string; committed_at: Date }>("SELECT digest, committed_at FROM vector_competitive_manifests WHERE task_id = $1", [task.id]);
-  const { rows: [status] } = await client.query<LifecycleRow>(`SELECT t.state, t.draft, ${lifecycleColumns} FROM vector_competitive_tasks t WHERE t.id = $1`, [task.id]);
-  const lifecycle = lifecycleOf(status);
-  // When each appointed reviewer accepted the committed agreement (null: not yet). Funding needs both. Null for an agreement without reviewers.
-  let reviewerAcceptance: CompetitiveTask["reviewerAcceptance"] = null;
-  if (task.state === "committed" && task.draft.primaryReviewerId && task.draft.backupReviewerId) {
-    const { rows } = await client.query<{ user_id: string; accepted_at: Date }>(
-      "SELECT user_id, accepted_at FROM vector_competitive_appointments WHERE task_id = $1", [task.id]);
-    const at = (id: string) => rows.find(row => row.user_id === id)?.accepted_at.toISOString() ?? null;
-    reviewerAcceptance = { primary: at(task.draft.primaryReviewerId), backup: at(task.draft.backupReviewerId) };
-  }
+  const lifecycle = lifecycleOf(await lifecycleRow(client, task.id));
+  const answers = task.state === "draft" ? null : await reviewerAnswers(client, task.id, task.draft);
+  const accepted = ({ state, at }: Answer) => state === "accepted" ? at : null;
+  const declined = ({ state, at, reason }: Answer) => state === "declined" ? { at: at!, reason } : null;
   return {
     ...task, createdAt: task.createdAt.toISOString(),
     manifestHash: manifest.rows[0]?.digest ?? null,
@@ -168,7 +164,9 @@ async function detail(client: PoolClient, task: TaskRow): Promise<CompetitiveTas
     inputs: await inputList(client, task.id),
     materials: await materialList(client, task.id),
     continues: await continuation(client, task.id),
-    reviewerAcceptance,
+    // When each reviewer accepted, or that they declined (null: no answer yet). Funding needs both to accept. Null for an agreement without reviewers.
+    reviewerAcceptance: answers && { primary: accepted(answers.primary), backup: accepted(answers.backup) },
+    reviewerRefusals: answers && { primary: declined(answers.primary), backup: declined(answers.backup) },
     lifecycle, actions: sponsorActions(lifecycle.phase),
   };
 }
@@ -234,6 +232,31 @@ export function createDraft(draft: AgreementDraft, token?: string) {
       `INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3::jsonb) RETURNING ${taskColumns}`, [randomUUID(), actor.id, JSON.stringify(draft)],
     );
     return detail(client, task);
+  });
+}
+
+/**
+ * A new draft with the terms and files of an agreement that the same sponsor committed earlier. Left out is what cannot be used
+ * again: a deadline that has passed, and reviewers who declined it or are no longer reviewers.
+ */
+export function copyTask(id: string, token?: string) {
+  return transaction(token, async (client, actor, accounts) => {
+    const source = await taskFor(client, id, actor.id);
+    if (source.state === "draft") throw new PilotError(409, "This is still a draft. Change it instead.");
+    const { submissionDeadline, primaryReviewerId, backupReviewerId, ...terms } = source.draft;
+    const answers = await reviewerAnswers(client, id, source.draft);
+    const usable = (reviewer: string | undefined, answer?: Answer) => reviewer && answer?.state !== "declined" && hasReviewerGrant(accounts, reviewer) ? reviewer : undefined;
+    const primary = usable(primaryReviewerId, answers?.primary), backup = usable(backupReviewerId, answers?.backup);
+    const draft: AgreementDraft = { ...terms, ...(submissionDeadline && Date.parse(submissionDeadline) > Date.now() ? { submissionDeadline } : {}),
+      ...(primary ? { primaryReviewerId: primary } : {}), ...(backup ? { backupReviewerId: backup } : {}) };
+    const copy = randomUUID();
+    await client.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3::jsonb)", [copy, actor.id, JSON.stringify(draft)]);
+    await client.query(`INSERT INTO vector_competitive_inputs (id, task_id, name, format, content, visibility)
+      SELECT gen_random_uuid(), $2, name, format, content, visibility FROM vector_competitive_inputs WHERE task_id = $1`, [id, copy]);
+    await client.query(`INSERT INTO vector_task_materials (id, task_id, kind, name, snapshot_id, object_sha256, size_bytes)
+      SELECT gen_random_uuid(), $2, kind, name, snapshot_id, object_sha256, size_bytes FROM vector_task_materials WHERE task_id = $1`, [id, copy]);
+    await client.query("INSERT INTO vector_follow_ups (task_id, submission_id) SELECT $2, submission_id FROM vector_follow_ups WHERE task_id = $1", [id, copy]);
+    return detail(client, await taskFor(client, copy, actor.id));
   });
 }
 
@@ -341,6 +364,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
     });
     await client.query("INSERT INTO vector_competitive_manifests (task_id, content) VALUES ($1, $2)", [id, Buffer.from(manifest, "utf8")]);
     for (const [inputId, salt] of salts) await client.query("INSERT INTO vector_competitive_hidden_salts (input_id, salt) VALUES ($1, $2)", [inputId, salt]);
+    await notify(client, { taskId: id, kind: "appointed", subject: "reviewer", recipients: [primaryReviewerId, backupReviewerId] });
     return detail(client, await taskFor(client, id, actor.id));
   });
 }

@@ -553,12 +553,10 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect((await cli(bob, ["work", "submit", wrong, "--revise"])).error).toMatchObject({ code: "conflict", message: expect.stringContaining("all 2 submissions") });
     expect((await cli(carol, ["work", "submit", wrong, "--revise"])).error).toBeTruthy();
     // A closed task still shows a participant what they did.
-    const { clock } = chain;
-    chain.at(chainTimes(ready.draft).submissionEnd);
+    await pool.query("INSERT INTO vector_competitive_chain_clock (chain_id, head_number, head_timestamp, observed_at) VALUES (31337, 1, $1, clock_timestamp())", [chainTimes(ready.draft).submissionEnd.toString()]);
     const closed = await cli(bob, ["work", "status", wrong]);
-    chain.clock = clock;
-    expect(closed.out, JSON.stringify(closed.error)).toMatchObject({ reservation: { submissionId: again.out.submission.id, revision: 2 } });
-    expect(closed.out).not.toHaveProperty("entry");
+    await pool.query("DELETE FROM vector_competitive_chain_clock");
+    expect(closed.out, JSON.stringify(closed.error)).toMatchObject({ reservation: { submissionId: again.out.submission.id, revision: 2 }, entry: { canRevise: false, reason: "closed" } });
   }, 180_000);
 
   it("commits checks that run commands only after trying them on the original repository", async () => {

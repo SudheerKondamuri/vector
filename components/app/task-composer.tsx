@@ -18,12 +18,12 @@ import { isLarge } from "@/lib/work/formats";
 import { useVectorApp } from "./app-provider";
 import { ComposerMaterials } from "./composer-materials";
 import { CheckFields, hasCheckFields, startingConfig } from "./check-fields";
-import { FundingStep } from "./funding-step";
+import { CopyTerms, FundingStep } from "./funding-step";
 import { ModeField, TimeAndTries, withMode } from "./participation-fields";
 import { PaymentTerms, SettlingFields } from "./settling-fields";
 import { SetupPanel, setupIssue, useSetupCheck } from "./setup-check";
 import { availableTemplates, TASK_TEMPLATES, type TaskTemplate } from "@/lib/app-data/templates";
-import { HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
+import { phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 const FORMAT_OPTIONS: [DeliverableFormat, string][] = [["change-set", "Changes to the repository"], ["markdown", "Markdown document"], ["json", "JSON"], ["csv", "CSV"], ["text", "Plain text"], ["unified-diff", "Unified diff"], ["file", "File of any type"]];
 
@@ -80,13 +80,8 @@ function followUpDraft(task: SponsoredTaskDetail): AgreementDraft {
   return { ...emptyDraft(), ...(change ? structuredClone(change) : {}), objective: "", scope: "", ...task.draft };
 }
 
-export function TaskComposer({
-  taskId,
-  onBack,
-}: {
-  taskId: string | null;
-  onBack: () => void;
-}) {
+/** `at`: the part that a link opens. Without one, a draft opens at its start. */
+export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at?: string | null; onBack: () => void }) {
   const { notify, reportTokenConfig } = useVectorApp();
 
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
@@ -136,6 +131,7 @@ export function TaskComposer({
   const loadContext = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
+    setActionError(null);
     setConflict(false);
     try {
       const [metaRes, capRes] = await Promise.all([
@@ -178,8 +174,10 @@ export function TaskComposer({
   /** The draft that this page created. Its address changes with it, but there is nothing to load again. */
   const created = useRef<string | null>(null);
   useEffect(() => {
-    if (!taskId || created.current !== taskId) void loadContext();
-  }, [loadContext, taskId]);
+    if (taskId && created.current === taskId) return;
+    setStep(at === "reviewers" ? 5 : 1);
+    void loadContext();
+  }, [at, loadContext, taskId]);
 
   const isLocked = task !== null && task.state !== "draft";
 
@@ -357,15 +355,7 @@ export function TaskComposer({
             {task ? task.draft.title || "Untitled draft" : "New task"}
           </h1>
           <div className="va-row-meta" style={{ marginTop: 4 }}>
-            {task ? (
-              <>
-                <StatusIndicator label={task.lifecycle.label} tone={phaseTone(task.lifecycle.phase)} />
-                <span className="va-mono">rev {task.revision}</span>
-                {task.manifestHash && <HashDigest hash={task.manifestHash} leading={10} trailing={6} />}
-              </>
-            ) : (
-              <span>Unsaved draft</span>
-            )}
+            {task ? <StatusIndicator label={task.lifecycle.label} tone={phaseTone(task.lifecycle.phase)} /> : <span>Unsaved draft</span>}
           </div>
         </div>
 
@@ -381,11 +371,11 @@ export function TaskComposer({
       {conflict && (
         <div className="va-callout" data-tone="warn" role="alert">
           <div>
-            <div className="va-callout-title">Draft revision changed elsewhere</div>
-            <div>Reload the latest server revision before saving or committing so no edits are overwritten.</div>
+            <div className="va-callout-title">This draft was changed somewhere else</div>
+            <div>Load the saved version before you go on. What you typed here since then is lost.</div>
           </div>
           <button type="button" className="va-btn va-btn-sm" onClick={() => void loadContext()}>
-            Reload latest revision
+            Load the saved version
           </button>
         </div>
       )}
@@ -396,9 +386,17 @@ export function TaskComposer({
         </div>
       )}
 
+      {task?.state === "abandoned" && (
+        <section className="va-pane va-pane-pad va-stack-sm">
+          <h2 className="va-section-title">You cancelled this task</h2>
+          <p className="va-hint" style={{ margin: 0, maxWidth: "68ch" }}>Nobody can take part in it. The terms below stay on record. To use them again, copy them into a new draft.</p>
+          <div><CopyTerms task={task} label="Copy into a new draft" onError={setActionError} /></div>
+        </section>
+      )}
+
       {task?.state === "committed" && (
         <>
-          <FundingStep task={task} reviewers={reviewers} settlementReady={settlementReady} onTask={setTask} />
+          <FundingStep task={task} reviewers={reviewers} settlementReady={settlementReady} onTask={next => setTask(shown => shown?.id === next.id ? next : shown)} />
           <h2 className="va-section-title" style={{ marginTop: 16 }}>The terms</h2>
         </>
       )}

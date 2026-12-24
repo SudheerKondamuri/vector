@@ -10,9 +10,10 @@ import {
   splitCriteriaByVerificationType,
   truncateHash,
 } from "@/lib/app-data/selectors";
-import type { ReviewView, SettlementView, SubmissionEvidenceView, VerificationCorrection } from "@/lib/app-data/types";
+import type { ReviewView, SettlementView, SubmissionEvidenceView, TaskDetail, VerificationCorrection } from "@/lib/app-data/types";
 import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
+import { AppointmentPage } from "./appointment-page";
 import { CheckOutput } from "./check-terms";
 import { CompareSubmissions, DecisionHistory, EligibilityLabel, Judgment, mayJudge } from "./compare-submissions";
 import { DeliveredWork } from "./delivered-work";
@@ -21,6 +22,7 @@ import { PaymentPanel } from "./payment-panel";
 import { ProposalList } from "./proposals";
 import { Revisions } from "./revisions";
 import { replayCommands } from "@/lib/app-data/cli-commands";
+import { AgreedTask } from "./task-body";
 import {
   CopyTextButton,
   CriterionStatusLabel,
@@ -29,7 +31,7 @@ import {
   StatusIndicator,
 } from "./status-primitives";
 
-const TABS = ["proposals", "evidence", "review", "settlement"] as const;
+const TABS = ["task", "proposals", "evidence", "review", "settlement"] as const;
 type WorkbenchTab = (typeof TABS)[number];
 
 const STAGE_LABELS: Record<ReviewView["stage"], string> = {
@@ -51,6 +53,7 @@ function stageDisplay(review: ReviewView, settlement: SettlementView) {
   if (settlement.status === "timeout-refunded") return "Refunded: not settled in time";
   if (settlement.status === "awaiting-reconciliation") return "Settled on chain";
   if (settlement.status === "unrecognized-chain-record") return "Chain record needs attention";
+  if (review.chainStatus === 0) return "Waiting for the deposit";
   if (review.resolution) return "Outcome final";
   return STAGE_LABELS[review.stage] ?? review.stage;
 }
@@ -67,6 +70,8 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
   const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
   const [review, setReview] = useState<ReviewView | null>(null);
   const [settlement, setSettlement] = useState<SettlementView | null>(null);
+  /** A task that this account reviews and that has not opened yet. */
+  const [unopened, setUnopened] = useState<TaskDetail | null>(null);
 
   const [selectedSubId, setSelectedSubId] = useState<string | null>(null);
   const [submission, setSubmission] = useState<SubmissionEvidenceView | null>(null);
@@ -88,11 +93,22 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
   const [finalizeSelection, setFinalizeSelection] = useState("");
   const [finalizeReason, setFinalizeReason] = useState("");
 
+  /** A task that is not open has no submissions to show. Its sponsor goes on to the draft or the deposit, a reviewer to their answer. */
+  const beforeOpening = useCallback(async () => {
+    const seen = await vectorApi.getDiscoveryTask(taskId).catch(() => null);
+    if (seen && seen.task.status !== "unfunded") return false;
+    if (seen?.eligibility.role === "reviewer") { setUnopened(seen); return true; }
+    if (!await vectorApi.getSponsoredTask(taskId).catch(() => null)) return false;
+    router.replace(`/workspace?view=compose&task=${encodeURIComponent(taskId)}`);
+    return true;
+  }, [router, taskId]);
+
   const loadHistory = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
       const res = await vectorApi.getReviewHistory(taskId);
+      if (res.review.chainStatus === 0 && await beforeOpening()) return;
       // On first load, open the tab holding the caller's pending action instead of always starting on evidence.
       if (!tabChosen.current) {
         tabChosen.current = true;
@@ -101,7 +117,8 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
         if (a.sign || a.release || (!terminal && ["ready", "signed", "unsigned", "refundable", "contradicted"].includes(res.settlement.progress.state))) setTab("settlement");
         else if (res.review.choosesParticipant && res.review.stage === "submission" && res.review.candidates.length === 0) setTab("proposals");
         else if (a.finalize || a.nominate || a.rule || a.counter || a.challenge) setTab("review");
-        // Judging starts with reading the work, so it opens on the submissions.
+        // Judging starts with reading the work, so it opens on the submissions. Before there are any, on what was agreed.
+        else if (!res.review.candidates.length) setTab("task");
       }
       setReview(res.review);
       setSettlement(res.settlement);
@@ -114,32 +131,15 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
         return res.review.resolution?.winner ?? res.review.candidates[0]?.id ?? null;
       });
     } catch (err) {
-      // A deep link (notification, shared URL) may point at a task that has no review record yet: send the sponsor to
-      // the agreement builder or funding step, and an appointed reviewer to the appointment they still have to accept.
-      const status = (err as { status?: number }).status;
-      if (status === 404 || status === 409) {
-        const [sponsored, appointments] = await Promise.all([
-          vectorApi.getSponsoredTask(taskId).catch(() => null),
-          vectorApi.listAppointments().catch(() => null),
-        ]);
-        const phase = sponsored?.task.lifecycle.phase;
-        if (sponsored && (sponsored.task.state !== "committed" || phase === "awaiting-funding" || phase === "funding-unconfirmed" || phase === "funding-lapsed")) {
-          router.replace(`/workspace?view=compose&task=${encodeURIComponent(taskId)}`);
-          return;
-        }
-        if (appointments?.appointments.some(item => item.id === taskId && !item.accepted)) {
-          router.replace(`/workspace?view=profile&appointment=${encodeURIComponent(taskId)}`);
-          return;
-        }
-      }
+      if (await beforeOpening()) return;
       setLoadError({
-        message: err instanceof Error ? err.message : "Unable to load task workbench.",
+        message: (err as { status?: number }).status === 404 ? "It was cancelled, or this account has no part in it." : err instanceof Error ? err.message : "Try again in a moment.",
         unavailable: isServiceUnavailableError(err),
       });
     } finally {
       setLoading(false);
     }
-  }, [reportChainId, router, taskId]);
+  }, [beforeOpening, reportChainId, taskId]);
 
   useEffect(() => {
     void loadHistory();
@@ -225,8 +225,10 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
 
   if (loading) {
-    return <div className="va-hint">Loading agreement workbench…</div>;
+    return <div className="va-hint">Loading task…</div>;
   }
+
+  if (unopened) return <AppointmentPage detail={unopened} onBack={onBack} />;
 
   if (loadError || !review || !settlement) {
     return (
@@ -237,8 +239,8 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
           </button>
         </div>
         <ServiceConnectionNotice
-          title={loadError?.unavailable ? "Verification & review storage is offline" : "Unable to load agreement workbench"}
-          message={loadError?.message || "Agreement history could not be retrieved."}
+          title={loadError?.unavailable ? "Tasks are unavailable right now" : "This task cannot be shown"}
+          message={loadError?.message ?? "Try again in a moment."}
           onRetry={() => void loadHistory()}
           busy={loading}
         />
@@ -281,8 +283,6 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
           <div className="va-row-meta" style={{ marginTop: 4 }}>
             <span>Your role: <strong style={{ color: "var(--va-ink)" }}>{review.role}</strong></span>
             <span>Stage: <strong style={{ color: "var(--va-ink)" }}>{stageDisplay(review, settlement)}</strong></span>
-            <span>{formatChainLabel(settlement.chainId)}</span>
-            <HashDigest hash={review.manifestHash} leading={8} trailing={6} />
           </div>
         </div>
         <div className="va-actions-row">
@@ -300,6 +300,9 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
       )}
 
       <div className="va-tabs" role="tablist">
+        <button type="button" role="tab" className="va-tab" data-active={tab === "task"} onClick={() => setTab("task")}>
+          The task
+        </button>
         {review.choosesParticipant && (
           <button type="button" role="tab" className="va-tab" data-active={tab === "proposals"} onClick={() => setTab("proposals")}>
             Proposals
@@ -318,6 +321,7 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
         </button>
       </div>
 
+      {tab === "task" && <AgreedTask taskId={taskId} participant={review.role === "participant"} />}
       {tab === "proposals" && <ProposalList taskId={taskId} open={review.stage === "submission"} onChanged={notify} />}
 
       {/* ── TAB 1: PURPOSE-BUILT VERIFICATION & EVIDENCE INSPECTOR ─────────── */}
@@ -357,7 +361,7 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
               </div>
 
               {selectedSubId && (
-                <Revisions key={selectedSubId} taskId={taskId} revisions={review.revisions[selectedSubId] ?? []} maxRevisions={review.maxRevisions} shown={earlierId ?? selectedSubId}
+                <Revisions key={selectedSubId} taskId={taskId} open={review.stage === "submission"} revisions={review.revisions[selectedSubId] ?? []} maxRevisions={review.maxRevisions} shown={earlierId ?? selectedSubId}
                   own={review.ownSubmission === selectedSubId} mayRequest={review.actions.requestChanges && selectedCandidate?.eligibility !== undefined && !(review.selection.method === "first-valid" && selectedCandidate.eligibility === "eligible")}
                   criteria={review.criteria} onShow={id => setEarlier(id === selectedSubId ? null : { of: selectedSubId, id })}
                   onRequested={() => { notify("Request sent. The participant can now read it."); void loadHistory(); }} />

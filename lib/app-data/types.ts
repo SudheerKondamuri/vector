@@ -5,7 +5,7 @@ import type { Continuation, Material, WorkTerms } from "@/lib/work/records";
 import type { SetupCheck, SetupOutcome } from "@/lib/work/setup";
 import type { Lifecycle, Phase, ReviewStage } from "@/lib/competitive/lifecycle";
 import type { MarketplaceScope } from "@/lib/marketplace-access";
-import type { MarketplaceProfile, PilotUser } from "@/lib/pilot-types";
+import type { PilotUser } from "@/lib/pilot-types";
 
 export type {
   AdapterId,
@@ -21,7 +21,6 @@ export type {
   Phase,
   ReviewStage,
   MarketplaceScope,
-  MarketplaceProfile,
   PilotUser,
 };
 
@@ -43,7 +42,7 @@ export interface CommittedPolicies {
   /** `lane` and `recoveryHours` from policy set @3. */
   settlement: { id: string; summary: string; lane?: "objective" | "judgment"; recoveryHours?: number;
     /** From policy set @4: who signs an outcome that nobody else settled, and whether there are reviewers. */
-    attestor?: string | null; reviewed?: boolean; silenceAccepts?: boolean; release?: boolean };
+    attestor?: string | null; reviewed?: boolean; silenceAccepts?: boolean; release?: boolean; proposalHours?: number };
   fallback: { id: string; availableAt: string; summary: string; limitations: string[] };
   /** From policy set @3: unresolved results block only when they could change the outcome. */
   selection?: { id: string; unresolvedRefund: boolean; summary: string };
@@ -141,7 +140,8 @@ export interface DiscoveryTask {
   chainId: number;
   tokenAddress: string;
   manifestHash: string;
-  status: "funded";
+  /** `unfunded` and `settled` are only shown to people of the agreement. */
+  status: "unfunded" | "funded" | "settled";
   policies: CommittedPolicies | null;
   sponsorName?: string;
   /** How the work is done, as the sponsor states it. Null for agreements made before manifest schema 5. */
@@ -188,7 +188,7 @@ export interface SignedWallet { address: string; message: string; signature: str
 export interface ReservationEligibility {
   role: TaskRole;
   canReserve: boolean;
-  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "wallet-required" | "wallet-changing" | "full" | "assigned-by-sponsor" | "reservation-limit" | "reservation-cooldown" | "sign-in" | null;
+  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "closed" | "wallet-required" | "wallet-changing" | "full" | "assigned-by-sponsor" | "reservation-limit" | "reservation-cooldown" | "sign-in" | null;
   message: string | null;
   retryAfter?: number;
 }
@@ -199,7 +199,7 @@ export interface Entry {
   revision: number;
   maxRevisions: number;
   canRevise: boolean;
-  reason: "last-revision" | "still-checking" | "already-valid" | "passed-on" | null;
+  reason: "last-revision" | "still-checking" | "already-valid" | "passed-on" | "closed" | null;
   message: string;
 }
 
@@ -212,11 +212,12 @@ export interface ReceivedProposal extends Proposal {
   participant: string;
   reservation: "active" | "consumed" | "released" | "expired" | null;
   holdsUntil: string | null;
-  record: { submitted: number; won: number; lapsed: number };
+  record: WorkRecord;
 }
+export interface WorkRecord { submitted: number; won: number; lapsed: number }
 export interface ParticipantActions { extend?: { allowed: boolean; reason: string | null; until?: string }; propose?: { allowed: boolean; reason: string | null } }
 /** One task as a participant sees it. */
-export interface TaskDetail { task: DiscoveryTask; reservation: ReservationRecord | null; eligibility: ReservationEligibility; entry?: Entry; proposal?: Proposal; actions: ParticipantActions }
+export interface TaskDetail { task: DiscoveryTask; lifecycle: Lifecycle; reservation: ReservationRecord | null; eligibility: ReservationEligibility; entry?: Entry; proposal?: Proposal; actions: ParticipantActions }
 /** The caller's latest proposal for a task, in their own list. */
 export interface SentProposal { taskId: string; title: string; state: Proposal["state"]; reply: string | null; createdAt: string; lifecycle: ParticipationEntry["lifecycle"] }
 
@@ -276,7 +277,10 @@ export interface SponsoredTaskDetail {
   policies?: CommittedPolicies | null;
   /** For a committed agreement: when the primary and backup reviewers accepted (null until they do). */
   reviewerAcceptance?: { primary: string | null; backup: string | null } | null;
+  /** Reviewers who declined and have not accepted since. */
+  reviewerRefusals?: { primary: Refusal | null; backup: Refusal | null } | null;
 }
+export interface Refusal { at: string; reason: string | null }
 
 export interface ReviewerOption {
   id: string;
@@ -290,8 +294,19 @@ export interface ReviewerAppointment {
   title: string;
   manifestHash: string;
   accepted: boolean;
+  declined: boolean;
   role: "primary" | "backup";
   lifecycle: Lifecycle & { reward?: RewardDisplay | null };
+}
+
+/** What a sponsor asks of a reviewer, and what the reviewer answered. The task itself comes with `getDiscoveryTask`. */
+export interface Appointment {
+  role: "primary" | "backup";
+  answer: { state: "pending" | "accepted" | "declined"; at: string | null; reason: string | null };
+  sponsorName: string;
+  wallet: string | null;
+  accept: { allowed: boolean; message: string | null };
+  manifestHash: string;
 }
 
 export interface FundingTransactionStep {

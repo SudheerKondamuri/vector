@@ -24,13 +24,14 @@ export function WorkspaceView() {
 
   const viewParam = searchParams.get("view");
   const createParam = searchParams.get("create");
-  const taskParam = searchParams.get("task");
-  const appointmentParam = searchParams.get("appointment");
+  // Links from before the task page asked the reviewer: `?view=profile&appointment=ID`.
+  const appointment = searchParams.get("appointment");
+  const taskParam = searchParams.get("task") ?? appointment;
 
   const activeView: WorkspaceTab =
     createParam === "1" || viewParam === "compose"
       ? "compose"
-      : viewParam === "task" && taskParam
+      : (viewParam === "task" || appointment) && taskParam
         ? "task"
         : viewParam === "notifications"
           ? "notifications"
@@ -135,6 +136,7 @@ export function WorkspaceView() {
     return (
       <TaskComposer
         taskId={taskParam}
+        at={searchParams.get("step")}
         onBack={() => navigateView("tasks")}
       />
     );
@@ -194,7 +196,7 @@ export function WorkspaceView() {
         </button>
       </div>
 
-      {activeView === "profile" && <AccountPanel initialAppointmentId={appointmentParam} />}
+      {activeView === "profile" && <AccountPanel />}
 
       {activeView === "notifications" && (
         <div className="va-stack">

@@ -45,7 +45,7 @@ npm run build                                   # needed before the local stack 
 PATH="$HOME/.foundry/bin:$PATH" forge test --root contracts
 PATH="$HOME/.foundry/bin:$PATH" node scripts/competitive-local.mjs --check          # disposable PostgreSQL and Anvil, API and CLI end to end
 PATH="$HOME/.foundry/bin:$PATH" node scripts/competitive-local.mjs --browser-check  # the same with Chromium, and every journey below
-# One journey: --work-check, --payment-check, --agent-check, --account-check. For hands-on use: --serve.
+# One journey: --work-check, --payment-check, --agent-check, --account-check, --pages-check. For hands-on use: --serve.
 node scripts/compose-verify.mjs                 # builds the images and checks the Compose deployment (--microvm for virtual machines)
 ```
 

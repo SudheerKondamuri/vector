@@ -51,9 +51,9 @@ export function discoveryQueryFor(filters: DiscoveryFilters, cursor?: string): D
 /** The page, and there the tab, where an item of the inbox can be done. */
 export function inboxHref({ taskId, action }: Pick<InboxItem, "taskId" | "action">): string {
   const id = encodeURIComponent(taskId);
-  if (["commit", "fund", "abandon"].includes(action)) return `/workspace?view=compose&task=${id}`;
+  if (["commit", "fund", "abandon", "replace-reviewer"].includes(action)) return `/workspace?view=compose&task=${id}`;
   if (action === "submit") return `/explore?task=${id}`;
-  if (action === "accept-appointment") return `/workspace?view=profile&appointment=${id}`;
+  if (action === "accept-appointment") return `/workspace?view=task&task=${id}`;
   const tab = action === "choose-participant" ? "proposals" : ["judge", "resubmit", "retry-check"].includes(action) ? "evidence"
     : ["pay-now", "sign-payment", "sign-settlement", "send-transaction"].includes(action) ? "settlement" : "review";
   return `/workspace?view=task&task=${id}&tab=${tab}`;
@@ -137,14 +137,12 @@ export function mergeUnifiedWorkspaceTasks(input: {
         title: appt.title,
         roles: ["reviewer"],
         phase: appt.lifecycle.phase,
-        phaseLabel: appt.lifecycle.label,
+        phaseLabel: appt.declined && ["awaiting-funding", "funding-lapsed"].includes(appt.lifecycle.phase) ? "You declined" : appt.lifecycle.label,
         terminal: appt.lifecycle.terminal,
         rewardDisplay: appt.lifecycle.reward?.display ?? "—",
         nextDeadline: appt.lifecycle.nextDeadline,
         submissionsCount: null,
-        href: !appt.accepted
-          ? `/workspace?view=profile&appointment=${encodeURIComponent(appt.id)}`
-          : `/workspace?view=task&task=${encodeURIComponent(appt.id)}`,
+        href: `/workspace?view=task&task=${encodeURIComponent(appt.id)}`,
         appointmentAccepted: appt.accepted,
         reviewerRole: appt.role,
       });

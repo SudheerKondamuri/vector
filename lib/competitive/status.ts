@@ -4,6 +4,7 @@
  * worker last recorded, projected to now (`clock: "observed-chain"`), or the database clock when no recent head is
  * recorded (`clock: "server"`); chain-checked views pass the confirmed chain timestamp (`clock: "chain"`).
  */
+import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import { deriveLifecycle, formatAmount, type Decision, type LifecycleInput } from "./lifecycle.ts";
 import type { AgreementDraft } from "./types.ts";
@@ -57,6 +58,11 @@ export function lifecycleOf(row: LifecycleRow, chainNow?: bigint) {
     clock: chainNow !== undefined ? "chain" : row.observedChainNow ? "observed-chain" : "server" });
   const reward = row.draft.rewardAtomic ? rewardDisplay(row.draft.rewardAtomic) : null;
   return { ...lifecycle, reward };
+}
+
+/** The stored state of one task, for `lifecycleOf`. */
+export async function lifecycleRow(client: PoolClient, taskId: string): Promise<LifecycleRow> {
+  return (await client.query<LifecycleRow>(`SELECT t.state, t.draft, ${lifecycleColumns} FROM vector_competitive_tasks t WHERE t.id = $1`, [taskId])).rows[0];
 }
 
 /** Sponsor actions permitted by the lifecycle. The server re-checks each one when it is requested. */

@@ -1424,6 +1424,8 @@
 .va-item-list > li:last-child {
   border-bottom: none;
 }
+.va-bullets { margin: 0; padding-left: 18px; max-width: 72ch; font-size: 14.5px; line-height: 1.6; }
+.va-bullets > li + li { margin-top: 6px; }
 /* What waits for the account, above its list of tasks. */
 .va-waiting { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 28px; }
 .va-waiting > .va-details { width: 100%; }

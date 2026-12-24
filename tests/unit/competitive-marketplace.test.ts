@@ -1,5 +1,5 @@
 /**
- * Marketplace discovery, reservations, appointments and funding against real PostgreSQL transactions and triggers.
+ * Marketplace discovery, reservations and funding against real PostgreSQL transactions and triggers.
  * Only the RPC boundary is replaced, by the loopback JSON-RPC stub in tests/support/stub-chain.ts: the observer, the
  * observation ordering and every database trigger run unchanged.
  */
@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { decodeFunctionData, erc20Abi, type Hex } from "viem";
 import { chainTimes, competitionAbi, competitionAbiV3, fundingKey } from "../../lib/competitive/funding";
-import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "../../lib/competitive/marketplace";
+import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot } from "../../lib/competitive/marketplace";
 import { poolFor } from "../../lib/platform/database";
 import { appoint, disposableSchema, fixtureProfile, fixtureWallet, person, seedPeople, seedTask, testDatabaseUrl, type SeedOptions } from "../support/pg-fixture";
 import { mirrorEscrow, StubChain, stubContract, stubProfile, stubProfileV3, stubToken } from "../support/stub-chain";
@@ -318,7 +318,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
   });
 
   describe("participant views", () => {
-    it("gives the committed manifest and inputs only to an operator holding a slot on an open task", async () => {
+    it("gives the committed manifest and inputs only to an operator who holds a slot, also after the task closed", async () => {
       const task = await listed({ inputs: [{ name: "data.json", format: "json", content: "[1,2,3]" }] });
       const { rows: [input] } = await pool.query("SELECT id FROM vector_competitive_inputs WHERE task_id = $1", [task.id]);
       await expect(participationInput(task.id, a.session)).rejects.toMatchObject({ status: 404 });
@@ -331,7 +331,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       await expect(participationInput(task.id, a.session, randomUUID())).rejects.toMatchObject({ status: 404 });
       await expect(participationInput(task.id, outsider.session)).rejects.toMatchObject({ status: 404 });
       chain.at(task.submissionEnd);
-      await expect(participationInput(task.id, a.session)).rejects.toMatchObject({ status: 409 });
+      expect((await participationInput(task.id, a.session)).file.digest).toBe(task.manifestHash);
     });
 
     it("lists an operator's own reservation history with the server-derived lifecycle", async () => {
@@ -342,37 +342,6 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
         submissionId: null, outcome: null, payoutAddress: fixtureWallet(agent.id), lifecycle: { phase: "open", clock: "server", reward: { display: "1.00 TEST" } } });
       expect((await participationHistory(outsider.session)).reservations.some(item => item.taskId === task.id)).toBe(false);
       await expect(participationHistory(reader.credential)).rejects.toMatchObject({ status: 403 });
-    });
-  });
-
-  describe("reviewer appointments", () => {
-    it("shows appointments only to granted reviewers named in the agreement and records acceptance of the exact manifest", async () => {
-      const first = person("mk-rev-first", true);
-      const second = person("mk-rev-second", true);
-      await seedPeople([first, second]);
-      const task = await seedTask(pool, { owner: sponsor.id, primary: first.id, backup: second.id, profile: stubProfile, deliverables, criteria: automatic, unfunded: true });
-      const named = await seedTask(pool, { owner: sponsor.id, primary: ungranted.id, backup: second.id, profile: stubProfile, deliverables, criteria: automatic, unfunded: true });
-
-      const listing = await reviewerAppointments(first.session);
-      expect(listing.appointments).toEqual([expect.objectContaining({ id: task.id, role: "primary", accepted: false, manifestHash: task.manifestHash,
-        title: task.draft.title, lifecycle: expect.objectContaining({ phase: "awaiting-funding" }) })]);
-      expect((await reviewerAppointments(second.session)).appointments.map(item => [item.id, item.role]).sort()).toEqual([[named.id, "backup"], [task.id, "backup"]].sort());
-      // A named account without an active reviewer grant has no appointments and cannot open or accept one.
-      expect(await reviewerAppointments(ungranted.session)).toEqual({ appointments: [] });
-      await expect(reviewAppointment(named.id, ungranted.session, false)).rejects.toMatchObject({ status: 404 });
-      await expect(reviewAppointment(task.id, outsider.session, false)).rejects.toMatchObject({ status: 404 });
-      await expect(reviewAppointment(task.id, sponsor.session, true, task.manifestHash)).rejects.toMatchObject({ status: 404 });
-
-      const opened = await reviewAppointment(task.id, first.session, false);
-      expect(opened).toMatchObject({ manifestHash: task.manifestHash, manifest: { taskId: task.id, review: { primaryReviewerId: first.id, backupReviewerId: second.id } } });
-      await expect(reviewAppointment(task.id, first.session, true, "f".repeat(64))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/exact committed agreement/) });
-      await expect(reviewAppointment(task.id, first.session, true, task.manifestHash)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/wallet/) });
-      await link(first.id);
-      await reviewAppointment(task.id, first.session, true, task.manifestHash);
-      await reviewAppointment(task.id, first.session, true, task.manifestHash);
-      expect((await reviewerAppointments(first.session)).appointments[0].accepted).toBe(true);
-      expect((await pool.query("SELECT user_id FROM vector_competitive_appointments WHERE task_id = $1", [task.id])).rows).toEqual([{ user_id: first.id }]);
-      await expect(pool.query("DELETE FROM vector_competitive_appointments WHERE task_id = $1", [task.id])).rejects.toThrow();
     });
   });
 

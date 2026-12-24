@@ -71,6 +71,7 @@ describe("mergeUnifiedWorkspaceTasks", () => {
         title: "Appointed Review Task",
         manifestHash: "0x1234",
         accepted: false,
+        declined: false,
         role: "primary",
         lifecycle: {
           phase: "awaiting-funding",
@@ -91,7 +92,7 @@ describe("mergeUnifiedWorkspaceTasks", () => {
     assert.ok(shared);
     assert.deepEqual(shared.roles, ["sponsor", "participant"]);
     const reviewOnly = merged.find(item => item.taskId === "t-review-only");
-    assert.deepEqual([reviewOnly?.roles, reviewOnly?.href], [["reviewer"], "/workspace?view=profile&appointment=t-review-only"]);
+    assert.deepEqual([reviewOnly?.roles, reviewOnly?.href], [["reviewer"], "/workspace?view=task&task=t-review-only"]);
   });
 });
 
@@ -112,7 +113,7 @@ describe("classifyCriterionOutcome & splitCriteriaByVerificationType", () => {
 
   it("links every waiting item to where it can be done", () => {
     const href = (action: string) => inboxHref({ taskId: "t 1", action });
-    assert.deepEqual(["commit", "fund", "submit", "accept-appointment"].map(href), ["/workspace?view=compose&task=t%201", "/workspace?view=compose&task=t%201", "/explore?task=t%201", "/workspace?view=profile&appointment=t%201"]);
+    assert.deepEqual(["commit", "fund", "replace-reviewer", "submit", "accept-appointment"].map(href), [...Array(3).fill("/workspace?view=compose&task=t%201"), "/explore?task=t%201", "/workspace?view=task&task=t%201"]);
     const tab = (action: string) => href(action).replace("/workspace?view=task&task=t%201&tab=", "");
     assert.deepEqual(["choose-participant", "judge", "resubmit", "retry-check"].map(tab), ["proposals", "evidence", "evidence", "evidence"]);
     assert.deepEqual(["choose-winner", "answer-challenges", "challenge", "rule", "finalize"].map(tab), Array(5).fill("review"));

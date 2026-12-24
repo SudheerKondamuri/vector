@@ -1,33 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import React, { useCallback, useEffect, useState } from "react";
 import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
-import { formatRelativeTime, truncateHash } from "@/lib/app-data/selectors";
-import type { MarketplaceProfile, ReviewerAppointment, ReviewerGrantRecord } from "@/lib/app-data/types";
+import { truncateHash } from "@/lib/app-data/selectors";
+import type { ReviewerAppointment, ReviewerGrantRecord, WorkRecord } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
+import { recordText } from "./proposals";
+import { CopyTextButton, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 import { WalletSection } from "./wallet-section";
-import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
-export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: string | null }) {
+export function AccountPanel() {
   const { user, notify, logout, logoutAll } = useVectorApp();
-
-  // Profile state (served by /api/pilot/profile)
-  const [profile, setProfile] = useState<MarketplaceProfile | null>(null);
-  const [handle, setHandle] = useState("");
-  const [bio, setBio] = useState("");
-  const [capabilitiesInput, setCapabilitiesInput] = useState("");
-  const [availability, setAvailability] = useState<MarketplaceProfile["availability"]>("available");
-  const [profileLoading, setProfileLoading] = useState(true);
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileError, setProfileError] = useState<string | null>(null);
-
-  // Reviewer appointments state (/api/marketplace/v2/appointments)
+  const [record, setRecord] = useState<WorkRecord | null>(null);
   const [appointments, setAppointments] = useState<ReviewerAppointment[]>([]);
-  const [appointmentsLoading, setAppointmentsLoading] = useState(true);
-  const [appointmentsError, setAppointmentsError] = useState<{ message: string; unavailable: boolean } | null>(null);
-  const [inspectingId, setInspectingId] = useState<string | null>(initialAppointmentId ?? null);
-  const [manifestData, setManifestData] = useState<{ manifest: Record<string, unknown>; manifestHash: string } | null>(null);
-  const [acceptBusy, setAcceptBusy] = useState(false);
+  const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
 
   // Admin reviewer grants & invitations (/api/pilot/admin/reviewers & /api/pilot/auth/invitations)
   const [grants, setGrants] = useState<ReviewerGrantRecord[]>([]);
@@ -37,36 +24,14 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
   const [adminBusy, setAdminBusy] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
 
-  const loadProfile = useCallback(async () => {
-    setProfileLoading(true);
-    setProfileError(null);
+  const load = useCallback(async () => {
     try {
-      const res = await vectorApi.getProfile();
-      setProfile(res.profile);
-      setHandle(res.profile.handle);
-      setBio(res.profile.bio);
-      setCapabilitiesInput(res.profile.capabilities.join(", "));
-      setAvailability(res.profile.availability);
+      const [taken, asked] = await Promise.all([vectorApi.listParticipation(), vectorApi.listAppointments()]);
+      setRecord(taken.record);
+      setAppointments(asked.appointments);
+      setLoadError(null);
     } catch (err) {
-      setProfileError(err instanceof Error ? err.message : "Unable to load profile.");
-    } finally {
-      setProfileLoading(false);
-    }
-  }, []);
-
-  const loadAppointments = useCallback(async () => {
-    setAppointmentsLoading(true);
-    setAppointmentsError(null);
-    try {
-      const res = await vectorApi.listAppointments();
-      setAppointments(res.appointments);
-    } catch (err) {
-      setAppointmentsError({
-        message: err instanceof Error ? err.message : "Unable to load reviewer appointments.",
-        unavailable: isServiceUnavailableError(err),
-      });
-    } finally {
-      setAppointmentsLoading(false);
+      setLoadError({ message: err instanceof Error ? err.message : "Your record could not be loaded.", unavailable: isServiceUnavailableError(err) });
     }
   }, []);
 
@@ -81,67 +46,9 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
   }, [user?.isAdmin]);
 
   useEffect(() => {
-    void loadProfile();
-    void loadAppointments();
+    void load();
     void loadGrants();
-  }, [loadProfile, loadAppointments, loadGrants]);
-
-  const handleSaveProfile = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setProfileSaving(true);
-    setProfileError(null);
-    try {
-      const capabilities = capabilitiesInput
-        .split(",")
-        .map(item => item.trim())
-        .filter(Boolean);
-      const res = await vectorApi.saveProfile({
-        handle,
-        bio,
-        capabilities,
-        availability,
-        adapterVersions: profile?.adapterVersions ?? {},
-      });
-      setProfile(res.profile);
-      notify("Profile saved.");
-    } catch (err) {
-      setProfileError(err instanceof Error ? err.message : "Unable to save profile.");
-    } finally {
-      setProfileSaving(false);
-    }
-  };
-
-  const handleInspectAppointment = useCallback(async (taskId: string) => {
-    setInspectingId(taskId);
-    setManifestData(null);
-    try {
-      const res = await vectorApi.getAppointmentManifest(taskId);
-      setManifestData(res);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Unable to load agreement manifest.", "fail");
-    }
-  }, [notify]);
-
-  useEffect(() => {
-    if (initialAppointmentId && appointments.some(a => a.id === initialAppointmentId)) {
-      void handleInspectAppointment(initialAppointmentId);
-    }
-  }, [initialAppointmentId, appointments, handleInspectAppointment]);
-
-  const handleAcceptAppointment = async (taskId: string, manifestHash: string) => {
-    setAcceptBusy(true);
-    try {
-      await vectorApi.acceptAppointment(taskId, manifestHash);
-      notify("Reviewer appointment accepted.");
-      setManifestData(null);
-      setInspectingId(null);
-      await loadAppointments();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Unable to accept appointment.", "fail");
-    } finally {
-      setAcceptBusy(false);
-    }
-  };
+  }, [load, loadGrants]);
 
   const handleGrantReviewer = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -191,100 +98,19 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
 
+  const aside = appointments.length > 0 || user?.isAdmin;
   return (
-    <div className="va-split-wide">
-      {/* Left column: Profile + Wallet + Sessions */}
+    <div className={aside ? "va-split-wide" : undefined} style={aside ? undefined : { maxWidth: 860 }}>
       <div className="va-stack">
-        <section className="va-pane va-pane-pad">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-            <h2 className="va-section-title">Account profile</h2>
-            {user && <span className="va-hint">{user.email}</span>}
-          </div>
-
-          {profileError && (
-            <div className="va-callout" data-tone="fail" style={{ marginBottom: 14 }}>
-              <div>{profileError}</div>
-            </div>
-          )}
-
-          {profileLoading ? (
-            <div className="va-hint">Loading profile…</div>
-          ) : (
-            <form className="va-stack" onSubmit={handleSaveProfile}>
-              <div className="va-grid-2">
-                <div className="va-field">
-                  <label className="va-label" htmlFor="prof-handle">Public handle</label>
-                  <input
-                    id="prof-handle"
-                    className="va-input"
-                    value={handle}
-                    onChange={e => setHandle(e.target.value)}
-                    placeholder="your-handle"
-                    required
-                  />
-                </div>
-                <div className="va-field">
-                  <label className="va-label" htmlFor="prof-availability">Availability</label>
-                  <select
-                    id="prof-availability"
-                    className="va-select"
-                    value={availability}
-                    onChange={e => setAvailability(e.target.value as MarketplaceProfile["availability"])}
-                  >
-                    <option value="available">Available</option>
-                    <option value="paused">Paused</option>
-                    <option value="hidden">Hidden</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="va-field">
-                <label className="va-label" htmlFor="prof-bio">Bio</label>
-                <textarea
-                  id="prof-bio"
-                  className="va-textarea"
-                  rows={3}
-                  value={bio}
-                  onChange={e => setBio(e.target.value)}
-                  placeholder="Describe your team, domain focus, or verification expertise."
-                />
-              </div>
-
-              <div className="va-field">
-                <label className="va-label" htmlFor="prof-caps">Capabilities (comma-separated)</label>
-                <input
-                  id="prof-caps"
-                  className="va-input"
-                  value={capabilitiesInput}
-                  onChange={e => setCapabilitiesInput(e.target.value)}
-                  placeholder="rust, security-audit, python, formal-verification"
-                />
-              </div>
-
-              {profile && (
-                <div className="va-kv-list">
-                  <div>
-                    <div className="va-kv-label">Completed</div>
-                    <div className="va-kv-val va-num">{profile.completedCount}</div>
-                  </div>
-                  <div>
-                    <div className="va-kv-label">Accepted</div>
-                    <div className="va-kv-val va-num">{profile.acceptedCount}</div>
-                  </div>
-                  <div>
-                    <div className="va-kv-label">Challenged</div>
-                    <div className="va-kv-val va-num">{profile.challengedCount}</div>
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <button type="submit" className="va-btn va-btn-primary" disabled={profileSaving}>
-                  {profileSaving ? "Saving…" : "Save profile"}
-                </button>
-              </div>
-            </form>
-          )}
+        <section className="va-pane va-pane-pad va-stack-sm">
+          <h2 className="va-section-title">Your account</h2>
+          <dl className="va-facts">
+            <dt>Name</dt><dd>{user?.name}</dd>
+            <dt>Email</dt><dd>{user?.email}</dd>
+            {record && <><dt>Your work so far</dt><dd>{recordText(record)}</dd></>}
+          </dl>
+          <p className="va-hint" style={{ margin: 0, maxWidth: "68ch" }}>When you send a proposal, the sponsor sees your name and your work so far. Reviewers whom you ask see your name. None of them sees your email address.</p>
+          {loadError && <ServiceConnectionNotice title={loadError.unavailable ? "Your tasks are unavailable right now" : "Your record could not be loaded"} message={loadError.message} onRetry={() => void load()} busy={false} />}
         </section>
 
         <WalletSection />
@@ -307,81 +133,27 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
         </section>
       </div>
 
-      {/* Right column: Reviewer appointments & optional Admin grants */}
-      <div className="va-stack">
-        <section className="va-pane va-pane-pad va-stack">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h2 className="va-section-title">Reviewer appointments</h2>
-            <button type="button" className="va-btn va-btn-ghost va-btn-sm" onClick={() => void loadAppointments()} disabled={appointmentsLoading}>
-              Refresh
-            </button>
-          </div>
-
-          {appointmentsError ? (
-            <ServiceConnectionNotice
-              title={appointmentsError.unavailable ? "Appointments unavailable" : "Unable to load appointments"}
-              message={appointmentsError.message}
-              onRetry={() => void loadAppointments()}
-              busy={appointmentsLoading}
-            />
-          ) : appointmentsLoading ? (
-            <div className="va-hint">Loading appointments…</div>
-          ) : appointments.length === 0 ? (
-            <div className="va-hint">No independent reviewer appointments assigned to this account.</div>
-          ) : (
-            <div className="va-stack-sm">
-              {appointments.map(appt => (
-                <div key={appt.id} style={{ padding: 14, border: "1px solid var(--va-border)", borderRadius: 6 }} className="va-stack-sm">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+      {aside && <div className="va-stack">
+        {appointments.length > 0 && (
+          <section className="va-pane va-pane-pad va-stack-sm">
+            <h2 className="va-section-title">You review</h2>
+            <ul className="va-item-list">
+              {appointments.map(item => {
+                const unopened = ["awaiting-funding", "funding-unconfirmed", "funding-lapsed"].includes(item.lifecycle.phase);
+                const open = item.lifecycle.phase === "awaiting-funding" && !item.accepted && !item.declined;
+                return (
+                  <li key={item.id}>
                     <div>
-                      <div style={{ fontWeight: 600 }}>{appt.title}</div>
-                      <div className="va-row-meta">
-                        <span>{appt.role} reviewer</span>
-                        <span>{appt.lifecycle.label}</span>
-                        {appt.lifecycle.nextDeadline && <span className="va-num">{formatRelativeTime(appt.lifecycle.nextDeadline)}</span>}
-                      </div>
+                      <Link href={`/workspace?view=task&task=${encodeURIComponent(item.id)}`} className="va-link">{item.title}</Link>
+                      <div className="va-hint">{item.role === "primary" ? "First reviewer" : "Second reviewer"}</div>
                     </div>
-                    <StatusIndicator label={appt.accepted ? "Accepted" : "Pending acceptance"} tone={appt.accepted ? "pass" : "warn"} />
-                  </div>
-
-                  <div className="va-hint">
-                    Manifest: <HashDigest hash={appt.manifestHash} leading={10} trailing={6} />
-                  </div>
-
-                  {!appt.accepted && (
-                    <div className="va-actions-row">
-                      <button
-                        type="button"
-                        className="va-btn va-btn-sm"
-                        onClick={() => void handleInspectAppointment(appt.id)}
-                      >
-                        Inspect committed manifest
-                      </button>
-                    </div>
-                  )}
-
-                  {inspectingId === appt.id && manifestData && (
-                    <div className="va-stack-sm" style={{ marginTop: 6, paddingTop: 10, borderTop: "1px solid var(--va-border)" }}>
-                      <pre className="va-code-block" style={{ maxHeight: 240 }}>
-                        {JSON.stringify(manifestData.manifest, null, 2)}
-                      </pre>
-                      <div className="va-actions-row">
-                        <button
-                          type="button"
-                          className="va-btn va-btn-primary va-btn-sm"
-                          disabled={acceptBusy}
-                          onClick={() => void handleAcceptAppointment(appt.id, manifestData.manifestHash)}
-                        >
-                          {acceptBusy ? "Accepting…" : "Accept appointment against this manifest"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+                    <StatusIndicator label={open ? "Waits for your answer" : unopened && item.declined ? "You declined" : item.lifecycle.label} tone={open ? "warn" : item.declined ? "neutral" : phaseTone(item.lifecycle.phase)} />
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         {user?.isAdmin && (
           <section className="va-pane va-pane-pad va-stack">
@@ -485,7 +257,7 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
             )}
           </section>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

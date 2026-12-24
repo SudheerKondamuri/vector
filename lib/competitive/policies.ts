@@ -245,7 +245,15 @@ export function agreementPolicies(draft: AgreementDraft, profile: { version: num
   const selecting = { id: SELECTION_POLICY, unresolvedRefund: true,
     summary: "An unresolved verification result blocks selection only when it could change the outcome under the committed rule and tie-break. When results that could change the outcome are declared unrecoverable, a reviewer may authorize an unresolved-verification refund to the sponsor, recorded separately from a no-winner refund.",
   } as const;
-  if (current) return { set: POLICY_SET, provisional: true, ...standingPolicies(draft, lane, availableAt, profile.attestor ?? null), selection: selecting, ...shared };
+  if (current) {
+    const reviewed = Boolean(draft.primaryReviewerId);
+    return { set: POLICY_SET, provisional: true, ...standingPolicies(draft, lane, availableAt, profile.attestor ?? null), participation: shared.participation,
+      selection: { ...selecting, summary: `A check that cannot be completed holds the outcome up only if its result could change it under the selection rule. ${reviewed ? "If a reviewer then declares it beyond repair"
+        : "If it is still not completed 48 hours after the challenge window"}, the reward goes back to the sponsor. That is recorded as a check that could not be completed, not as failed work.` },
+      correction: { ...shared.correction, summary: reviewed
+        ? "From the challenge window on, the reviewer whose turn it is can set aside an automatic result that is demonstrably wrong, and the check runs again on the same files. They can also declare that it cannot be completed. They cannot set a result themselves. Every result and correction is kept."
+        : "This agreement has no reviewers, so nobody can correct an automatic result. A check that a participant contests runs once more on the same files. Every result is kept." } };
+  }
   if (lanes) return {
     set: LANE_POLICY_SET,
     provisional: true,
@@ -307,6 +315,7 @@ function standingPolicies(draft: AgreementDraft, lane: Lane, availableAt: string
       : [`This agreement names no attestor. ${lane === "objective" ? "If both reviewers fail to act for five days after the challenge window, a valid winner goes unpaid." : "If the sponsor does not sign and both reviewers fail to act for five days after the challenge window, a valid winner goes unpaid."}`]),
     ...(reviewed ? ["A dishonest reviewer could sign a wrong outcome in their turn, and it would execute at once. The sponsor appoints the reviewers. Check them before you take part."]
       : ["Nobody can overrule an automatic result. Contesting it only repeats the check."]),
+    ...(automatic ? ["If a check cannot be completed and its result could change the outcome, the reward goes back to the sponsor."] : []),
     ...(lane === "judgment" ? [`A participant whose work was wrongly rejected needs a reviewer who acts.${silenceAccepts ? "" : " If the sponsor leaves a decision open and both reviewers stay silent, the reward returns to the sponsor, whatever was submitted."}`] : []),
   ];
   return {

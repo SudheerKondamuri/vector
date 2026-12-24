@@ -5,13 +5,13 @@ import type {
   AdapterCapability,
   AgreementDraft,
   ApiCredentialRecord,
+  Appointment,
   ArtifactFormat,
   DiscoveryQuery,
   DiscoveryTask,
   FundingPlanResponse,
   FundingStatusView,
   InboxItem,
-  MarketplaceProfile,
   MarketplaceScope,
   NotificationItem,
   ParticipationEntry,
@@ -19,10 +19,10 @@ import type {
   Proposal,
   ReceivedProposal,
   ReservationRecord,
+  ReviewView,
   ReviewerAppointment,
   ReviewerGrantRecord,
   ReviewerOption,
-  ReviewView,
   SentProposal,
   SettlementTransaction,
   SettlementView,
@@ -36,6 +36,7 @@ import type {
   VerificationCorrection,
   WalletNetwork,
   WalletStatus,
+  WorkRecord,
 } from "./types";
 
 export class VectorApiError extends Error {
@@ -337,27 +338,7 @@ export const vectorApi = {
     return requestJson("/api/pilot/auth/invitations", { method: "POST", body: JSON.stringify({ email }) });
   },
 
-  // ── Profile, API credentials, admin reviewer grants (/api/pilot/*) ────────
-  getProfile(): Promise<{ profile: MarketplaceProfile }> {
-    return requestJson("/api/pilot/profile");
-  },
-
-  saveProfile(input: {
-    handle: string;
-    bio: string;
-    capabilities: string[];
-    availability: MarketplaceProfile["availability"];
-    adapterVersions?: Record<string, string>;
-  }): Promise<{ profile: MarketplaceProfile }> {
-    return requestJson("/api/pilot/profile", {
-      method: "PATCH",
-      body: JSON.stringify({
-        ...input,
-        adapterVersions: input.adapterVersions ?? {},
-      }),
-    });
-  },
-
+  // ── API credentials, admin reviewer grants (/api/pilot/*) ─────────────────
   listApiCredentials(): Promise<{ tokens: ApiCredentialRecord[] }> {
     return requestJson("/api/pilot/auth/api-tokens");
   },
@@ -517,7 +498,7 @@ export const vectorApi = {
     });
   },
 
-  listParticipation(): Promise<{ reservations: ParticipationEntry[]; proposals: SentProposal[] }> {
+  listParticipation(): Promise<{ reservations: ParticipationEntry[]; proposals: SentProposal[]; record: WorkRecord }> {
     return requestJson("/api/marketplace/v2/participation");
   },
 
@@ -624,6 +605,11 @@ export const vectorApi = {
     return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/follow-up`, { method: "POST", body: "{}" });
   },
 
+  /** The terms and files of an agreement as a new draft. */
+  copyTask(taskId: string): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/copy`, { method: "POST", body: "{}" });
+  },
+
   abandonTask(taskId: string): Promise<{ task: SponsoredTaskDetail }> {
     return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/abandon`, {
       method: "POST",
@@ -687,15 +673,16 @@ export const vectorApi = {
     return requestJson("/api/marketplace/v2/appointments");
   },
 
-  getAppointmentManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string }> {
+  getAppointment(taskId: string): Promise<Appointment> {
     return requestJson(`/api/marketplace/v2/appointments/${encodeURIComponent(taskId)}`);
   },
 
-  async acceptAppointment(taskId: string, manifestHash: string): Promise<void> {
-    await requestJson(`/api/marketplace/v2/appointments/${encodeURIComponent(taskId)}`, {
-      method: "POST",
-      body: JSON.stringify({ manifestHash }),
-    });
+  acceptAppointment(taskId: string, manifestHash: string): Promise<Appointment> {
+    return requestJson(`/api/marketplace/v2/appointments/${encodeURIComponent(taskId)}`, { method: "POST", body: JSON.stringify({ manifestHash }) });
+  },
+
+  declineAppointment(taskId: string, reason: string): Promise<Appointment> {
+    return requestJson(`/api/marketplace/v2/appointments/${encodeURIComponent(taskId)}/decline`, { method: "POST", body: JSON.stringify(reason.trim() ? { reason } : {}) });
   },
 
   // ── Submissions, Evidence, Review, Disputes, Corrections & Settlement ─────

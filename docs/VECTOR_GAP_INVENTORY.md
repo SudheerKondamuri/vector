@@ -89,8 +89,13 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Evidence: `completeDraft()` requires `primaryReviewerId` and `backupReviewerId`, and `planFunding()` requires both to accept.
 - Remains: tasks that people judge, and deployments without an attestor, still need two reviewers.
 
-### VG-14 The task page explains the protocol, not the work — high — in progress (with each phase)
+### VG-14 The task page explains the protocol, not the work — high — closed (Phase 5, DR-19)
 - Evidence: see VG-02; `task-workbench.tsx` leads with provenance, policies and settlement.
+- Closed: one view of a task (`components/app/task-body.tsx`) for everybody, before, during and after the work: what to do, what it starts from, what to deliver, how it is checked, time and attempts, how payment works and
+  what can go wrong. The exact rules, the fingerprint and the document itself are at the end, closed until somebody opens them.
+- Closed: the people of an agreement can read it for as long as it exists. Before, a task disappeared for its own participants when it closed.
+- Found on the way: a reviewer could only accept. One who did not want to act had to stay silent, and the sponsor could not see why the task did not open. Reviewers see the whole agreement before they answer, and can decline with
+  a reason. The sponsor copies the terms and files into a new draft and names somebody else.
 
 ### VG-15 No signed-out browsing — medium — fixed in 5.1, off by default (DR-14)
 - Evidence: `discover()` and `discoverTask()` require an account.
