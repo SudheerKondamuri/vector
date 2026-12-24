@@ -16,6 +16,7 @@ import { appointedReviewer } from "./submissions.ts";
 import { authorityOf, chainTimes, DAY, settlementEnd, stageAt, stageBoundaries, stageEnd, type ChainDeadlines, type Decision } from "./lifecycle.ts";
 import { confirmationDepth, laneOf, SETTLEMENT_POLICY, standingTerms } from "./policies.ts";
 import { contractGeneration, fallbackTransaction } from "./contracts.ts";
+import { rewardDisplay } from "./status.ts";
 
 const zero = `0x${"0".repeat(64)}` as Hex;
 const unavailable = () => new PilotError(409, "A final resolution and fresh chain confirmation are required.");
@@ -186,7 +187,16 @@ async function settlementView(client: PoolClient, task: MarketTask, observation:
   const fallbackOpen = open && observation!.headTimestamp >= fallbackAt;
   const standing = await standingView(client, task, resolution, observation);
   const progress = progressOf({ task, status, decision: resolution?.document.decision ?? null, observation, standing, authorizedUntil: live ? iso(BigInt(live.validUntil)) : null, refundable: fallbackOpen });
-  return { status, progress, events, history: history.map(item => ({ ...item, event: shown(item.event) })), resolutionHash: resolution?.digest ?? null, confirmations: confirmationDepth(task.profile), chainId: task.profile.chainId,
+  // The one transaction that brings the money to its end from here, for whoever wants to send it. In this order: stop a wrong
+  // announcement, pay or refund now, announce, and only then the refund that ignores the outcome.
+  const calls = standing?.transactions;
+  const next = calls?.withdrawAttestor ? { action: "withdraw-attestor" as const, transaction: calls.withdrawAttestor }
+    : live ? { action: "settle" as const, transaction: executionCall(task.profile, resolutionTypedData(task.profile, resolution!.document, resolution!.digest), live.signature) }
+    : calls?.release ? { action: "release" as const, transaction: calls.release }
+    : calls?.execute ? { action: "execute" as const, transaction: calls.execute }
+    : calls?.announce ? { action: "announce" as const, transaction: calls.announce }
+    : fallbackOpen ? { action: "timeout-refund" as const, transaction: fallbackCall(task) } : null;
+  return { status, reward: rewardDisplay(task.draft.rewardAtomic!), progress, next, events, history: history.map(item => ({ ...item, event: shown(item.event) })), resolutionHash: resolution?.digest ?? null, confirmations: confirmationDepth(task.profile), chainId: task.profile.chainId,
     policy: task.policies?.settlement.id ?? SETTLEMENT_POLICY, lane: laneOf(task.policies),
     authorization: live ? { stage: live.stage, reviewerId: live.reviewerId, signer: live.signer, validUntil: iso(BigInt(live.validUntil)),
       transaction: executionCall(task.profile, resolutionTypedData(task.profile, resolution!.document, resolution!.digest), live.signature) } : null,

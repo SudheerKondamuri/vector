@@ -121,11 +121,13 @@ vector review adjudicate TASK_ID --request DECISION.json
 vector escrow finalize TASK_ID
 vector escrow refund TASK_ID
 vector escrow timeout TASK_ID
-vector settlement status TASK_ID                Competitive: recorded receipts and live escrow status (read-only)
+vector settlement status TASK_ID                Competitive: where the reward is (progress), signatures, transactions (read-only)
+vector settlement next TASK_ID                  Competitive: the unsigned transaction that pays, announces or refunds now. Any
+                                               party can send it with their own wallet; the escrow pays only the recorded
+                                               outcome. Exit code 5 with the reason while there is nothing to send
 vector settlement reconcile TASK_ID             Competitive: scan the escrow's events now and record receipts
-vector settlement fallback TASK_ID              Competitive: the unsigned reviewer-timeout refund transaction, available
-                                               to any party once both reviewer windows ended without settlement.
-                                               It pays only the sponsor. Broadcast it with your own wallet.
+vector settlement fallback TASK_ID              Competitive: the unsigned refund transaction, available to any party when
+                                               nothing was settled in time. It pays only the sponsor
 vector notification list [--unread]
 vector notification read NOTIFICATION_ID [NOTIFICATION_ID ...]
 vector capability list                          Competitive: verification methods this deployment can run
@@ -435,7 +437,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "escrow inspect": [], "escrow approve": [], "escrow fund": [], "escrow finalize": [], "escrow refund": [], "escrow timeout": [],
       "submission commit": [], "proposal create": ["--request"], "review attest": ["--request"], "review adjudicate": ["--request"],
       "review correct": ["--submission", "--disposition", "--basis", "--reason"], "settlement fallback": [],
-      "settlement status": [], "settlement reconcile": [], "notification list": ["--unread"], "notification read": [], "capability list": [],
+      "settlement status": [], "settlement next": [], "settlement reconcile": [], "notification list": ["--unread"], "notification read": [], "capability list": [],
     };
     const command = `${family} ${action}`;
     if (!Object.hasOwn(commands, command)) throw new CliError("invalid_command", "Unknown command. Use --help for supported commands");
@@ -691,10 +693,15 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       if (competitive && flags.has("--summary")) emit({ submissionId: id, verdict: verdictSummary(status) });
       else emit(competitive ? { verdict: verdictSummary(status), ...status } : status);
     }
-    else if (["submission retry", "settlement status", "settlement reconcile", "settlement fallback", "review correct", "notification list", "notification read", "capability list"].includes(command)) {
+    else if (["submission retry", "settlement status", "settlement next", "settlement reconcile", "settlement fallback", "review correct", "notification list", "notification read", "capability list"].includes(command)) {
       if (!competitive) throw new CliError("invalid_arguments", "Use the explicit /api/marketplace/v2 endpoint for this command.");
       if (command === "submission retry") emit(await request(`${submissionPath}/retry`, "POST", { reason: required("--reason") }));
       else if (command === "settlement status") emit(await request(`/settlements/${encodeURIComponent(id)}`));
+      else if (command === "settlement next") {
+        const { status, progress, next, chainId } = await request(`/settlements/${encodeURIComponent(id)}`) as { status: string; progress: { state: string; text: string; until?: string }; next: { action: string; transaction: { to: string; data: string } } | null; chainId: number };
+        if (!next) throw new CliError(progress.state === "settled" ? "already-settled" : "nothing-to-send", `${progress.text}${progress.until ? ` (${progress.until})` : ""}`, 5);
+        emit({ action: next.action, chainId, transaction: next.transaction, progress });
+      }
       else if (command === "settlement reconcile") emit(await request(`/settlements/${encodeURIComponent(id)}/reconcile`, "POST", {}));
       else if (command === "settlement fallback") emit(await request(`/settlements/${encodeURIComponent(id)}/fallback`, "POST", {}));
       else if (command === "review correct") {

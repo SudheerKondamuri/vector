@@ -50,6 +50,11 @@ export const RESERVATION_POLICY = "per-task-reservation-terms@2";
 export const LEGACY_PARTICIPATION_POLICY = "per-task-reservation-limits@1";
 /** Reservation length when the sponsor sets none, and the fixed length under `per-task-reservation-limits@1`. */
 export const DEFAULT_RESERVATION_MINUTES = 30;
+/** Least and most of every number a sponsor can set in a new agreement. The server enforces them and the composer shows them. */
+export const TERM_LIMITS = {
+  capacity: [1, 1000], reviewHours: [1, 720], challengeHours: [1, 720],
+  maxReservationsPerAccount: [1, 1000], cooldownMinutes: [0, 1440], reservationMinutes: [5, 10_080], maxHoldMinutes: [5, 43_200], maxRevisions: [1, 10],
+} as const satisfies Record<string, readonly [number, number]>;
 export const MAX_CORRECTIONS_PER_SUBMISSION = 2;
 export const CORRECTION_BASES = ["replay-mismatch", "environment-defect", "adapter-defect", "infrastructure-defect"] as const;
 export type CorrectionBasis = typeof CORRECTION_BASES[number];
@@ -290,23 +295,25 @@ function standingPolicies(draft: AgreementDraft, lane: Lane, availableAt: string
   const silence = !human ? "" : silenceAccepts ? ` What the sponsor leaves undecided in the review window counts as accepted${automatic ? ", if the submission passed every automatic check" : ""}. A request for changes counts as a decision.`
     : " What the sponsor leaves undecided in the review window goes to the reviewers.";
   const contested = reviewed ? "A participant can contest a result in the challenge window, and a reviewer rules on it. A challenge without a ruling lapses 48 hours after the window, and the contested result stands."
-    : "A participant can contest an automatic result in the challenge window. The check is then repeated once, because this agreement has no reviewers.";
-  const settling = reviewed ? `Once the outcome is settled, a reviewer can sign it and it executes at once: ${lane === "objective" ? "either reviewer, for five days after the challenge window" : "the primary reviewer for 24 hours after the challenge window, the backup for the next 24, then the primary and the backup for 36 hours each"}.` : "";
-  const standing = attestor ? `${reviewed ? "If they stay silent it stands" : "Once the outcome is settled it stands"}: Vector's attestor signs it, it is announced on chain, and after 48 hours anyone can execute it.${reviewed ? " During that wait a reviewer can still settle instead, which replaces an announcement that differs from the outcome." : ""}`
-    : lane === "judgment" ? "If they stay silent, the sponsor can sign the payment to the winner. It is announced on chain, and after 48 hours anyone can execute it." : "";
+    : "A participant can contest an automatic result in the challenge window. The check then runs once more, and that result stands, because this agreement has no reviewers.";
+  const settling = reviewed ? `Once the outcome is final, a reviewer can sign it, and the reward moves at once: ${lane === "objective" ? "either reviewer, for five days after the challenge window" : "the primary reviewer for 24 hours after the challenge window, the backup for the next 24, then each for another 36 hours in the same order"}.` : "";
+  const standing = attestor ? `${reviewed ? "If they stay silent, the outcome stands" : "Once the outcome is final, it stands"}: Vector's attestor signs it and announces it on chain, and 48 hours later anyone can send the payment or refund.${reviewed ? " Until then a reviewer can still settle instead." : ""}`
+    : lane === "judgment" ? "If they stay silent, the sponsor can sign the payment to the winner. It is announced on chain, and 48 hours later anyone can send it." : "";
   const releasing = release ? " The sponsor can also have accepted work paid at once, together with the attestor, unless somebody else has submitted or is working on the task." : "";
   const limitations = [
-    ...(attestor ? [`The escrow cannot check that a signed outcome is right. Vector's attestor (${attestor}) could announce a payment to any address except the parties'. ${reviewed ? "Reviewers can replace it for 48 hours, and Vector withdraws the attestor from the agreement if it did not sign the announcement itself." : "This agreement has no reviewers who could replace it. Vector withdraws the attestor from the agreement if it did not sign the announcement itself, and the reward then returns to the sponsor."}`]
+    ...(attestor ? [`The escrow cannot check that a signed outcome is right. Whoever has the attestor's key (${attestor}) could announce a payment to themselves. The attestor watches for announcements that it did not sign and cancels them. ${
+      reviewed ? "A reviewer can also settle the right outcome before the 48 hours end. If neither happens, the wrong payment goes through."
+        : "Without reviewers, the reward then returns to the sponsor, even if there is a winner. If the attestor is not running, the wrong payment goes through."}`]
       : [`This agreement names no attestor. ${lane === "objective" ? "If both reviewers fail to act for five days after the challenge window, a valid winner goes unpaid." : "If the sponsor does not sign and both reviewers fail to act for five days after the challenge window, a valid winner goes unpaid."}`]),
     ...(reviewed ? ["A dishonest reviewer could sign a wrong outcome in their turn, and it would execute at once. The sponsor appoints the reviewers. Check them before you take part."]
-      : ["Nobody can overrule an automatic result. A challenge only repeats the check."]),
+      : ["Nobody can overrule an automatic result. Contesting it only repeats the check."]),
     ...(lane === "judgment" ? [`A participant whose work was wrongly rejected needs a reviewer who acts.${silenceAccepts ? "" : " If the sponsor leaves a decision open and both reviewers stay silent, the reward returns to the sponsor, whatever was submitted."}`] : []),
   ];
   return {
     settlement: { id: STANDING_SETTLEMENT_POLICY, lane, recoveryHours: RECOVERY_HOURS, proposalHours: PROPOSAL_HOURS, attestor, reviewed, silenceAccepts, release,
       summary: [`${deciding}${silence}`, contested, settling, `${standing}${releasing}`].map(item => item.trim()).filter(Boolean).join(" ") },
     fallback: { id: STANDING_TIMEOUT_POLICY, availableAt,
-      summary: `If no outcome was announced or settled by ${availableAt}, anyone can return the full reward to the sponsor. That makes no ruling on eligibility. After an announcement it is only possible 30 days after the outcome became executable.`,
+      summary: `If nothing was announced or settled by ${availableAt.slice(0, 10)} at ${availableAt.slice(11, 16)} UTC, anyone can return the full reward to the sponsor. That says nothing about the submissions. After an announcement, this is only possible 30 days after the payment could have been sent.`,
       limitations },
   };
 }

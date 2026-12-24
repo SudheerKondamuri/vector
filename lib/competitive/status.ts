@@ -42,15 +42,20 @@ export type LifecycleRow = { state: LifecycleInput["state"]; draft: AgreementDra
   /** The task chain's last recorded head time projected to now; null when none was recorded in the last 10 minutes. */
   observedChainNow?: string | null };
 
-export function lifecycleOf(row: LifecycleRow, chainNow?: bigint) {
+/** A reward as people read it, and exactly. */
+export function rewardDisplay(atomic: string) {
   const { symbol, decimals } = tokenDisplay();
+  return { atomic, display: formatAmount(atomic, decimals, symbol), symbol, decimals };
+}
+
+export function lifecycleOf(row: LifecycleRow, chainNow?: bigint) {
   const draft = row.recoveryHours ? { ...row.draft, recoveryHours: row.recoveryHours } : row.draft;
   const decisions: Decision[] = ["pay", "refund", "unresolved-refund"];
   const lifecycle = deriveLifecycle({ state: row.state, draft, escrowStatus: row.escrowStatus, fundingPlanned: row.fundingPlanned,
     resolution: decisions.includes(row.resolutionDecision as Decision) ? row.resolutionDecision as Decision : null, readyAt: row.readyAt ? BigInt(row.readyAt) : null,
     now: chainNow ?? BigInt(row.observedChainNow ?? row.serverNow),
     clock: chainNow !== undefined ? "chain" : row.observedChainNow ? "observed-chain" : "server" });
-  const reward = row.draft.rewardAtomic ? { atomic: row.draft.rewardAtomic, display: formatAmount(row.draft.rewardAtomic, decimals, symbol), symbol, decimals } : null;
+  const reward = row.draft.rewardAtomic ? rewardDisplay(row.draft.rewardAtomic) : null;
   return { ...lifecycle, reward };
 }
 

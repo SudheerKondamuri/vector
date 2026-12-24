@@ -327,13 +327,13 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
       reason, actor_id AS "actorId", dispute_id AS "disputeId", created_at AS "createdAt" FROM vector_competitive_corrections
       WHERE task_id = $1 AND ($2::uuid IS NULL OR submission_id = $2) ORDER BY created_at, sequence`, [taskId, full ? null : entry?.id ?? null]);
     // Every submission of the participants shown, by the ID of the latest one.
-    const { rows: history } = maxRevisions === 1 ? { rows: [] } : await client.query<{ entry: string; id: string; revision: number; createdAt: Date; changeRequest: object | null }>(`SELECT e.id AS entry, s.id, s.revision, s.created_at AS "createdAt",
+    const { rows: history } = maxRevisions === 1 ? { rows: [] } : await client.query<{ entry: string; id: string; revision: number; createdAt: Date; changeRequest: { message: string; criteria: string[]; createdAt: string } | null }>(`SELECT e.id AS entry, s.id, s.revision, s.created_at AS "createdAt",
         CASE WHEN c.submission_id IS NOT NULL THEN jsonb_build_object('message', c.message, 'criteria', c.criteria, 'createdAt', c.created_at) END AS "changeRequest"
       FROM vector_competitive_entries e JOIN vector_competitive_submissions s ON s.reservation_id = e.reservation_id LEFT JOIN vector_change_requests c ON c.submission_id = s.id
       WHERE e.task_id = $1 AND ($2::uuid IS NULL OR e.id = $2) ORDER BY e.created_at, s.revision`, [taskId, full ? null : entry?.id ?? null]);
     const revisions = Object.fromEntries(Map.groupBy(history, item => item.entry).entries().map(([id, items]) => [id, items.map(({ entry: _entry, ...item }) => item)]));
     // What each participant shown delivered, in short, to compare them at a glance.
-    const { rows: delivered } = await client.query<{ submissionId: string; name: string; format: string; sizeBytes: number; change: object | null }>(`SELECT a.submission_id AS "submissionId", a.name, a.format,
+    const { rows: delivered } = await client.query<{ submissionId: string; name: string; format: string; sizeBytes: number; change: { added: number; modified: number; deleted: number } | null }>(`SELECT a.submission_id AS "submissionId", a.name, a.format,
         coalesce(a.object_bytes, octet_length(a.content))::float8 AS "sizeBytes", CASE WHEN a.change IS NOT NULL THEN jsonb_build_object('added', a.change->'added', 'modified', a.change->'modified', 'deleted', jsonb_array_length(a.change->'deleted')) END AS change
       FROM vector_competitive_entries e JOIN vector_competitive_artifacts a ON a.submission_id = e.id WHERE e.task_id = $1 AND ($2::uuid IS NULL OR e.id = $2) ORDER BY a.name COLLATE "C"`, [taskId, full ? null : entry?.id ?? null]);
     const deliveries = Object.fromEntries(Map.groupBy(delivered, item => item.submissionId).entries().map(([id, items]) => [id, items.map(({ submissionId: _id, ...item }) => item)]));

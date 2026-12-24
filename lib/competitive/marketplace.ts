@@ -11,9 +11,9 @@ import { contractGeneration } from "./contracts.ts";
 import { chainTransaction, transaction, type TaskChain } from "./service.ts";
 import { chainAdmission, database } from "./admission.ts";
 import { inspectTasks, settleObservations, type ChainView, type Observation } from "./observation.ts";
-import { formatAmount, stageSchedule } from "./lifecycle.ts";
+import { stageSchedule } from "./lifecycle.ts";
 import { cursorStart } from "./reconcile.ts";
-import { lifecycleColumns, lifecycleOf, tokenDisplay, type LifecycleRow } from "./status.ts";
+import { lifecycleColumns, lifecycleOf, rewardDisplay, type LifecycleRow } from "./status.ts";
 import { linkedWallet } from "./wallet.ts";
 import { PARTICIPATION_MODES, type ParticipationMode } from "./types.ts";
 import { ownProposal, type Proposal } from "./proposals.ts";
@@ -162,11 +162,10 @@ export function fundingStatus(id: string, token: string) {
 async function projection(client: PoolClient, task: MarketTask) {
   const { rows: [{ used }] } = await client.query<{ used: number }>("SELECT vector_competitive_slots_used($1) AS used", [task.id]);
   const { title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic } = task.draft;
-  const { symbol, decimals } = tokenDisplay();
   const work = task.draft.work ?? null;
   const materials = await materialList(client, task.id, { inputs: true });
   return { id: task.id, title, objective, scope, work, ...(await visibleMaterials(client, task.id, materials, work?.access === "open")), deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic,
-    reward: { atomic: rewardAtomic!, display: formatAmount(rewardAtomic!, decimals, symbol), symbol, decimals },
+    reward: rewardDisplay(rewardAtomic!),
     schedule: stageSchedule(task.draft), mode: taskMode(criteria!),
     chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: Math.max(0, capacity! - used), status: "funded",
     // The committed policy terms, disclosed before reservation exactly as sealed in the manifest (null: committed before policies).
@@ -474,7 +473,7 @@ export function releaseSlot(id: string, token: string) {
 
 export function participationHistory(token: string) {
   return transaction(token, async (client, actor) => {
-    const { rows } = await client.query<Reservation & LifecycleRow & { title: string; submissionId: string | null; taskState: LifecycleRow["state"];
+    const { rows } = await client.query<Reservation & LifecycleRow & { title: string; submissionId: string | null; revision: number | null; changesRequested: boolean; taskState: LifecycleRow["state"];
       verification: string | null; escalated: boolean | null; winner: string | null }>(`SELECT r.id, r.task_id AS "taskId",
       r.payout_address AS "payoutAddress", r.created_at AS "createdAt", r.expires_at AS "expiresAt",
       CASE WHEN r.state = 'active' AND r.expires_at <= clock_timestamp() THEN 'expired' ELSE r.state END AS state,
@@ -483,7 +482,7 @@ export function participationHistory(token: string) {
       FROM vector_competitive_reservations r JOIN vector_competitive_tasks t ON t.id=r.task_id
       LEFT JOIN vector_competitive_entries s ON s.reservation_id=r.id LEFT JOIN vector_competitive_jobs j ON j.submission_id = s.id
       WHERE r.operator_id = $1 ORDER BY r.created_at DESC LIMIT 100`, [actor.id]);
-    const { rows: proposals } = await client.query<LifecycleRow & { taskId: string; title: string; proposal: Proposal["state"] }>(`SELECT DISTINCT ON (p.task_id) p.task_id AS "taskId",
+    const { rows: proposals } = await client.query<LifecycleRow & { taskId: string; title: string; proposal: Proposal["state"]; reply: string | null; createdAt: Date }>(`SELECT DISTINCT ON (p.task_id) p.task_id AS "taskId",
       t.draft->>'title' AS title, p.state AS proposal, p.reply, p.created_at AS "createdAt", t.draft, t.state, ${lifecycleColumns}
       FROM vector_proposals p JOIN vector_competitive_tasks t ON t.id = p.task_id
       WHERE p.operator_id = $1 AND p.state <> 'withdrawn' ORDER BY p.task_id, p.created_at DESC LIMIT 100`, [actor.id]);

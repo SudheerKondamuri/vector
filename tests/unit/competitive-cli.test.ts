@@ -175,6 +175,19 @@ describe("competitive API commands", () => {
     expect(data.output().status).toBe("awaiting-reconciliation");
   });
 
+  it("gives the transaction to send now, or says what is missing", async () => {
+    const data = await setup();
+    const transaction = { to: `0x${"1".repeat(40)}`, data: "0xabcd" };
+    const ready = { status: "confirmed", chainId: 31337, progress: { state: "ready", text: "Anyone can send it now." }, next: { action: "execute", transaction }, standing: {} };
+    expect(await runCli(["settlement", "next", taskId], { ...data.options, fetch: ok(ready) })).toBe(0);
+    expect(data.output()).toEqual({ action: "execute", chainId: 31337, transaction, progress: ready.progress });
+    const waiting = await setup();
+    const until = "2030-01-03T00:00:00.000Z";
+    expect(await runCli(["settlement", "next", taskId], { ...waiting.options, fetch: ok({ ...ready, next: null, progress: { state: "announced", text: "Announced on chain.", until } }) })).toBe(5);
+    expect(waiting.stderr.join("")).toContain("nothing-to-send");
+    expect(waiting.stderr.join("")).toContain(until);
+  });
+
   it("lists all or unread notifications", async () => {
     const data = await setup(); const fetcher = ok({ notifications: [] });
     expect(await runCli(["notification", "list"], { ...data.options, fetch: fetcher })).toBe(0);

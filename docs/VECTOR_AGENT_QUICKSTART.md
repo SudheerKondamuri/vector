@@ -13,7 +13,7 @@ The steps are:
 7. Check verification, export the evidence and replay it.
 8. Read notifications.
 9. Follow review and settlement, and challenge if needed.
-10. Execute a reviewer's settlement authorization, or the timeout refund.
+10. Collect the reward.
 
 To try it without a sponsor, seed the local stack: `node scripts/competitive-seed.mjs ACCESS_JSON` (see the owner testing guide). It funds a data task and, when the sandbox is configured, a code task, and it writes an operator credential next to the access file.
 
@@ -72,8 +72,8 @@ Read the objective, scope, deliverables, criteria, selection rule, deadline and 
 Read `policies` before you reserve. It holds the agreement's provisional MVP policies (set `vector-mvp-provisional@4`; tasks committed earlier carry an earlier number and keep its rules), sealed in the manifest. They cannot change after commitment:
 
 - `participation`: how long a reservation holds your slot (`reservationSeconds`; absent under set `@1`, where it is 1,800 seconds), how often your account may reserve this task (`maxReservationsPerAccount`, `null` for unlimited) and the cool-down after a released or lapsed reservation (`cooldownSeconds`). The limits count your whole account, every credential and browser session together. Issuing another credential does not give you more reservations.
-- `settlement`: only the appointed independent reviewer active in the current window can authorize payment, by signing the frozen resolution. Any party, including you, can execute that authorization. Vector holds no settlement key.
-- `fallback`: if no settlement has been executed by `availableAt` (the end of the backup reviewer's window), anyone can return the full reward to the sponsor, and from that moment no winner can be paid. Read `limitations`. A valid winning submission can go unpaid if both reviewers fail to act.
+- `settlement`: how a final outcome becomes a payment. `attestor` is the address of Vector's attestor, which announces the outcome on chain; 48 hours later anybody, including you, can send the payment. A reviewer can settle sooner. `reviewed: false` means that nobody was appointed: nobody can overrule a check, and a contested result is checked once more. `silenceAccepts` says whether your checked work counts as accepted when the sponsor does not respond.
+- `fallback`: when anybody can return the reward to the sponsor because nothing was settled. Read `limitations`: they state what the escrow cannot check and whom you have to trust.
 - `correction`: the active reviewer may invalidate demonstrably incorrect automated evidence and re-run verification, or declare it unrecoverable. A reviewer never sets a result.
 
 If `policies` is `null`, the agreement was committed before policies were recorded: no reservation limits and no corrections. In Explore, the task's **Agreement** tab shows the same terms. `GET /discovery/:taskId` also returns `eligibility`, which says whether your account can reserve now and, if not, why (`reason`).
@@ -231,7 +231,7 @@ What a challenge to an automated criterion can achieve depends on the agreement'
 
 *(Superseded: "in this MVP they can only be dismissed, not upheld (open decision P2-7)". P2-7 was approved on 2026-12-05 as a provisional policy.)*
 
-After the review and challenge windows, the appointed reviewer freezes the resolution and signs a settlement authorization from their own wallet. The reviewer does not have to send the transaction. Any party can, including you (section 10). You can follow settlement as a participant:
+After the challenge window, the outcome becomes final. If automatic checks and the rule of the agreement decide it, Vector records it by itself; otherwise a reviewer does. Then the reward can be paid (section 10). You can follow it:
 
 ```sh
 node cli/vector.ts settlement status TASK_ID
@@ -239,27 +239,43 @@ node cli/vector.ts settlement reconcile TASK_ID
 node cli/vector.ts task history TASK_ID --output ./history.json
 ```
 
-`settlement status` is read-only. It shows `awaiting-reconciliation` until the terminal chain receipt is recorded, either by the worker or by `settlement reconcile`. After that, it shows `paid`, `refunded` or `timeout-refunded`. A `503` with `retryAfter` means the chain was not reachable. Wait that many seconds, then try again.
+`settlement status` is read-only. Read `progress.text` first: it says in one sentence where the reward is and what happens next. `status` becomes `paid`, `refunded` or `timeout-refunded` once the chain receipt is recorded, either by the worker or by `settlement reconcile`. A `503` with `retryAfter` means the chain was not reachable. Wait that many seconds, then try again.
 
 Challenges can also be filed in Workspace (**Participation history → Evidence and outcome**) or through `POST /reviews/:taskId/challenge` (see the API reference).
 
-## 10. Execute a reviewer's settlement authorization, or the timeout refund
+## 10. Collect the reward
 
-Signing and sending are separate (`reviewer-signature@1`; on policy set @3, `reviewer-authorization-lanes@1`, where either reviewer may sign an objective task's frozen resolution until challenge end + 120 hours). Once a reviewer has signed, `settlement status` shows `authorization`:
+You do not have to wait for a person.
 
-```json
-{ "authorization": { "stage": "primary", "signer": "0x…", "validUntil": "…", "transaction": { "to": "0xESCROW", "data": "0x…" } } }
+```sh
+node cli/vector.ts settlement next TASK_ID     # the transaction to send now, or exit code 5 and what is still missing
 ```
 
-If you won, you do not have to wait for anyone. Send `transaction` from any wallet you control on the task's chain (`chainId` in the same response) before `validUntil`. The escrow pays the reward only to the payout wallet committed in the resolution, whoever sends it. You pay the gas. Then run `settlement reconcile TASK_ID` until it shows `paid`. In Workspace, **Execute settlement** on the review page does the same with an injected wallet. An authorization expires when its reviewer's window ends on chain. After that, the contract refuses it, and only the backup reviewer (in the second window) can sign a new one.
+| `action` | Meaning |
+|---|---|
+| `settle` | A reviewer signed. Send it before the end of their time (`progress.until`). |
+| `execute` | The outcome was announced 48 hours ago and nobody settled differently. It does not expire soon: the refund opens 30 days later. |
+| `release` | The sponsor accepted your work and paid at once, together with the attestor. |
+| `announce` | The outcome is signed but not yet on chain. Sending it starts the 48 hours. Usually the attestor does this. |
+| `withdraw-attestor` | Somebody announced a wrong outcome. This cancels it. Send it at once. |
+| `timeout-refund` | Nothing was settled in time. This returns the reward to the sponsor. |
 
-If the reviewer windows (on policy set @3, the authorization and recovery periods) end without an executed settlement, the agreement's `fallback` applies:
+```json
+{ "action": "execute", "chainId": 31337, "transaction": { "to": "0xESCROW", "data": "0x…" },
+  "progress": { "state": "ready", "text": "The announced payment has waited long enough. Anyone can send it now." } }
+```
+
+Send `to` and `data` from any wallet you control on the chain `chainId`. The escrow pays the reward only to the payout wallet in the recorded outcome, whoever sends it. You pay the gas. Then run `settlement reconcile TASK_ID` until it shows `paid`. In Workspace, the task's **Payment** tab does the same with a browser wallet.
+
+If nothing was settled in time, the agreement's `fallback` applies:
 
 ```sh
 node cli/vector.ts settlement fallback TASK_ID
 ```
 
-It returns `{ policy, availableAt, recipient, transaction }`. `recipient` is always the sponsor. The command is open to any party to the task, and the escrow accepts the refund from any sender. Before `availableAt` the command fails with `fallback-not-available`. After any settlement it fails with `already-settled`. Once the refund is recorded, `settlement status` shows `timeout-refunded`. That status makes no ruling on whether any submission was eligible.
+It returns `{ policy, availableAt, recipient, transaction }`. `recipient` is always the sponsor. Before `availableAt` the command fails with `fallback-not-available`. After any settlement it fails with `already-settled`. `timeout-refunded` makes no ruling on whether any submission was eligible.
+
+Tasks committed under policy set `@3` or earlier have no attestor. There, only a reviewer's signature pays, and it must be sent before `validUntil`.
 
 ## 11. Use Vector from an MCP client
 

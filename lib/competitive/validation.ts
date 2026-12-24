@@ -6,7 +6,7 @@ import { ARTIFACT_FORMATS, CRITERION_METHODS, DELIVERABLE_FORMATS, PARTICIPATION
 import { automatedCriterion } from "./evaluation.ts";
 import { adapter } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
-import { DEFAULT_RESERVATION_MINUTES, deployableProfile, localChainHost } from "./policies.ts";
+import { DEFAULT_RESERVATION_MINUTES, deployableProfile, localChainHost, TERM_LIMITS } from "./policies.ts";
 
 const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection", "participation", "work"];
 export const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -47,9 +47,9 @@ export function draftInput(value: unknown): AgreementDraft {
   for (const key of ["primaryReviewerId", "backupReviewerId"] as const) {
     if (raw[key] !== undefined) draft[key] = text(raw[key], key, 80, identifier);
   }
-  if (raw.capacity !== undefined) draft.capacity = integer(raw.capacity, "capacity", 1, 1000);
+  if (raw.capacity !== undefined) draft.capacity = integer(raw.capacity, "capacity", ...TERM_LIMITS.capacity);
   for (const key of ["reviewHours", "challengeHours"] as const) {
-    if (raw[key] !== undefined) draft[key] = integer(raw[key], key, 1, 720);
+    if (raw[key] !== undefined) draft[key] = integer(raw[key], key, ...TERM_LIMITS[key]);
   }
   if (raw.submissionDeadline !== undefined) {
     const value = text(raw.submissionDeadline, "submission deadline", 24, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
@@ -99,15 +99,11 @@ export function draftInput(value: unknown): AgreementDraft {
     onlyKeys(limits, ["mode", "maxReservationsPerAccount", "cooldownMinutes", "reservationMinutes", "maxHoldMinutes", "maxRevisions"]);
     const participation: NonNullable<AgreementDraft["participation"]> = {};
     if (limits.mode !== undefined && limits.mode !== null) participation.mode = choice(limits.mode, PARTICIPATION_MODES, "way to take part");
-    if (limits.maxReservationsPerAccount !== undefined && limits.maxReservationsPerAccount !== null) {
-      participation.maxReservationsPerAccount = integer(limits.maxReservationsPerAccount, "reservations per account", 1, 1000);
+    for (const [key, field] of [["maxReservationsPerAccount", "reservations per account"], ["cooldownMinutes", "re-reservation cool-down in minutes"], ["reservationMinutes", "reservation duration in minutes"],
+      ["maxHoldMinutes", "longest total reservation in minutes"], ["maxRevisions", "submissions per participant"]] as const) {
+      const [least, most] = TERM_LIMITS[key];
+      if (limits[key] !== undefined && limits[key] !== null) participation[key] = integer(limits[key], field, least, most);
     }
-    if (limits.cooldownMinutes !== undefined && limits.cooldownMinutes !== null) participation.cooldownMinutes = integer(limits.cooldownMinutes, "re-reservation cool-down in minutes", 0, 1440);
-    if (limits.reservationMinutes !== undefined && limits.reservationMinutes !== null) {
-      participation.reservationMinutes = integer(limits.reservationMinutes, "reservation duration in minutes", 5, 10080);
-    }
-    if (limits.maxHoldMinutes !== undefined && limits.maxHoldMinutes !== null) participation.maxHoldMinutes = integer(limits.maxHoldMinutes, "longest total reservation in minutes", 5, 43_200);
-    if (limits.maxRevisions !== undefined && limits.maxRevisions !== null) participation.maxRevisions = integer(limits.maxRevisions, "submissions per participant", 1, 10);
     draft.participation = participation;
   }
   if (raw.work !== undefined) {

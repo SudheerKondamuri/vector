@@ -67,7 +67,17 @@ These specific codes replace the generic ones:
 |---|---|---|
 | `reservation-limit` | 409 | The account has used the reservations this task's agreement allows (`policies.participation.maxReservationsPerAccount`). Every session and credential of the account counts. |
 | `reservation-cooldown` | 429 | The agreement's cool-down after a released or lapsed reservation (`policies.participation.cooldownSeconds`) is still running. `retryAfter` gives the remaining seconds. |
-| `fallback-not-available` | 409 | The reviewer-timeout refund is not open yet. The message names the time it opens (the end of the backup reviewer's window). |
+| `fallback-not-available` | 409 | The refund without a signature is not open yet. The message names the time it opens. |
+| `not-final` | 409 | There is no final outcome to announce yet. |
+| `attestor-announces` | 409 | The agreement names an attestor, so the sponsor cannot announce. |
+| `payment-only` | 409 | The sponsor can only announce a payment, not a refund. |
+| `already-announced` | 409 | An outcome was already announced on chain. The first one stands. |
+| `not-in-agreement` | 409 | This agreement does not allow paying at once. |
+| `nothing-accepted` | 409 | No work was accepted, so there is nothing to pay for yet. |
+| `others-involved` | 409 | Somebody else still has a part in this task, so the outcome cannot be closed early. |
+| `attestor-withdrawn` | 409 | The attestor withdrew from this agreement. A reviewer or the refund ends it. |
+| `no-reviewers` | 409 | The agreement has no reviewers, so nobody can rule or correct. |
+| `already-repeated` | 409 | Without reviewers, a contested automatic result is checked once more only once. |
 | `already-settled` | 409 | The escrow has already left the funded state (paid, refunded or timeout-refunded). |
 | `correction-not-available` | 409 | The agreement was committed without the correction policy, so its automated evidence cannot be corrected. |
 | `correction-limit` | 409 | The submission has used the corrections its agreement allows (2). |
@@ -91,7 +101,7 @@ Two `503` cases are transient and carry `retryAfter`. If a concurrent request re
 | Phase | Label | Phase | Label |
 |---|---|---|---|
 | `draft` | Draft | `backup-review` | Backup reviewer |
-| `awaiting-funding` | Committed, awaiting funding | `resolution-overdue` | Reviewers did not settle: timeout refund available |
+| `awaiting-funding` | Committed, awaiting funding | `resolution-overdue` | Not settled in time: refund available |
 | `funding-unconfirmed` | Funding not yet confirmed | `resolved` | Resolved, settlement pending |
 | `funding-lapsed` | Deadline passed without funding | `paid` | Paid to winner |
 | `open` | Open for submissions | `refunded` | Refunded to sponsor |
@@ -128,11 +138,13 @@ Paths are relative to `/api/marketplace/v2`. Columns: **Scope** is the credentia
 
 ```json
 { "set": "vector-mvp-provisional@4", "provisional": true,
-  "settlement":    { "id": "reviewer-authorization-lanes@1", "lane": "objective", "recoveryHours": 72, "summary": "…" },
-  "fallback":      { "id": "sponsor-refund-after-authorization-timeout@1", "availableAt": "ISO time", "summary": "…", "limitations": ["…"] },
+  "settlement":    { "id": "standing-outcome@1", "lane": "objective", "recoveryHours": 72, "proposalHours": 48, "attestor": "0x… or null", "reviewed": true, "silenceAccepts": false, "release": false, "summary": "…" },
+  "fallback":      { "id": "sponsor-refund-after-timeout@1", "availableAt": "ISO time", "summary": "…", "limitations": ["…"] },
   "correction":    { "id": "reviewer-evidence-correction@1", "maxCorrectionsPerSubmission": 2, "bases": ["replay-mismatch", "environment-defect", "adapter-defect", "infrastructure-defect"], "summary": "…" },
   "participation": { "id": "per-task-participation-terms@3", "reservationSeconds": 1800, "maxReservationsPerAccount": 2, "cooldownSeconds": 0, "mode": "open", "maxHoldSeconds": null, "maxRevisions": 3, "summary": "…" } }
 ```
+
+In `settlement`, `attestor` is the address that may announce an outcome, `reviewed` says whether reviewers were appointed, `silenceAccepts` whether a silent sponsor accepts checked work, and `release` whether sponsor and attestor together can pay before the deadline. Agreements under policy set `@3` and earlier carry the settlement and fallback IDs of their time and keep those rules.
 
 `maxReservationsPerAccount` is `null` when unlimited. Agreements committed under the earlier set `vector-mvp-provisional@1` carry `per-task-reservation-limits@1`, which has no `reservationSeconds` field; their reservations last 30 minutes. Both sets remain valid and are read from the manifest as committed. These are provisional MVP policies (see the [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md), Section 6). An agreement naming a policy set the server does not know is refused with `409`. `Reservation` is `{ id, taskId, payoutAddress, createdAt, expiresAt, state }`. `state` is `active`, `consumed`, `released` or `expired`.
 
@@ -241,10 +253,12 @@ Notification kinds are listed in `lib/competitive/notifications.ts` (`NOTIFICATI
 
 | Method and path | Scope | Class | Notes |
 |---|---|---|---|
-| `GET /settlements/:taskId` | `submissions:read` | read | `{ status, events, history, resolutionHash, confirmations, chainId, policy, authorization, authorizations, fallback, reconciliation }`. Read-only. |
+| `GET /settlements/:taskId` | `submissions:read` | read | `{ status, reward, progress, next, events, history, resolutionHash, confirmations, chainId, policy, lane, authorization, authorizations, fallback, standing, reconciliation }`. Read-only. |
 | `POST /settlements/:taskId/reconcile` | `submissions:read` | write | Runs one bounded reconciliation pass for this task, then returns the same view as the GET. The server ignores the request body. |
 | `POST /settlements/:taskId/plan` | human only | write | Body `{ signature? }`. Without a signature, it returns the EIP-712 `typedData` for the frozen resolution, the expected signer `from`, `expiresAt` and `resolutionHash`. With the active reviewer wallet's signature, it verifies the signature and records it as that stage's settlement authorization. It then returns `{ from, expiresAt, resolutionHash, authorized: true, transaction: { to, data } }` and notifies the sponsor and entrants (`settlement-authorized`). Only the currently active appointed reviewer may call it. A credential gets `403`. A signature for the wrong wallet or resolution gets `403`. After the stage ends it returns `409`. |
-| `POST /settlements/:taskId/fallback` | `submissions:read` | write | Reviewer-timeout refund (`sponsor-refund-after-reviewer-timeout@1`). Returns `{ policy, availableAt, recipient, transaction: { to, data } }`, where `recipient` is the sponsor's wallet. Errors: `409 fallback-not-available` before the backup reviewer's window ends; `409 already-settled` once the escrow has left the funded state; `409` when there is no confirmed funded escrow. The server ignores the request body. |
+| `POST /settlements/:taskId/announce` | human only | write | Sponsor, in a judgment-lane agreement without an attestor. Body `{ signature? }`. Without a signature it returns the EIP-712 `Proposal` to sign. With it, the signature is stored and `standing.transactions.announce` can be sent. |
+| `POST /settlements/:taskId/release` | human only | write | Sponsor, when one participant at a time takes part and their work was accepted. Body `{ signature? }`. Signing makes the outcome final and asks the attestor to confirm. Once it has, `standing.transactions.release` pays at once. |
+| `POST /settlements/:taskId/fallback` | `submissions:read` | write | The refund that needs no signature. Returns `{ policy, availableAt, recipient, transaction: { to, data } }`, where `recipient` is always the sponsor's wallet. Errors: `409 fallback-not-available` too early; `409 already-settled` once the escrow has left the funded state; `409` when there is no confirmed funded escrow. The server ignores the request body. |
 
 Status, reconcile and fallback are open to an operator that submitted to the task and, over a human session, to the sponsor and accepted appointed reviewers. Anyone else gets `404`. Reconcile needs only `submissions:read` by design: it records public chain events that the worker records anyway (every 15 seconds), never a party's decision, and it is charged to the write budget.
 
@@ -260,12 +274,15 @@ Status, reconcile and fallback are open to an operator that submitted to the tas
 The other fields:
 
 - `confirmations` is the confirmation depth in use: the profile's (2 on local Anvil, 10 on Base Sepolia) or a higher `VECTOR_COMPETITIVE_CONFIRMATIONS`. `chainId` is the task's chain.
-- `policy` is `reviewer-signature@1`.
+- `progress` is `{ state, text, until? }`: where the reward is, in one sentence, and when that changes by itself. `state` is `unconfirmed`, `held`, `undecided`, `unsigned`, `signed`, `announced`, `contradicted`, `release-requested`, `ready`, `refundable`, `settled` or `unread`.
+- `next` is the one transaction that moves the money on from here, `{ action, transaction: { to, data } }`, or `null` when there is nothing to send. `action` is `settle`, `execute` or `release` (these pay or refund by the recorded outcome), `announce` (starts the 48 hours), `withdraw-attestor` (cancels a wrong announcement) or `timeout-refund`. Any party may send it.
+- `policy` is the settlement policy of the agreement: `standing-outcome@1` under policy set `@4`.
+- `standing` is `null` before policy set `@4`. Otherwise it describes the way without a reviewer: `{ attestor, attestorWithdrawn, reviewed, silenceAccepts, proposer, signed, announced: { readyAt, matches } | null, releaseRequested, releaseAgreed, transactions, … }`. `transactions` holds only what the contract accepts now: `announce`, `execute`, `release` or `withdrawAttestor`. **Any party may send them.** `matches: false` means that somebody announced something else than the recorded outcome.
 - `authorization` is the live reviewer authorization, or `null`: `{ stage, reviewerId, signer, validUntil, transaction: { to, data } }`. It is present while the escrow is funded, the authorization matches the frozen resolution and its stage has not ended on chain. **Any party may send `transaction`** from its own wallet (for example the winner). The reviewer does not need to broadcast it, and Vector never does.
 - `authorizations` lists every recorded authorization, `{ stage, reviewerId, signer, resolutionDigest, validUntil, recordedAt }`, without the signature.
 - `fallback` is `{ policy, availableAt, available, transaction? }`. `transaction` is included only while the refund is available and the escrow is still funded.
 
-**Escrow generations.** Every settlement profile names one registered escrow generation, and the contract's deployed code is checked against it before any chain read is trusted (`escrow-mismatch`). Profiles `local-competitive` v2 and `base-sepolia-competitive` v2 use generation 2 (`vector-competition-escrow/2`, with `refundAfterReviewerTimeout`). Agreements committed against the earlier local profile `local-competitive-v1` (generation 1) keep their committed semantics: reviewers settle them the same way, and their fallback is `legacy-unresolved-recovery@1`, which calls `recoverUnresolved` and opens 30 days after the backup reviewer's window. Its terminal status is reported as `timeout-refunded`. For those agreements `fallback.policy` names the legacy policy and `fallback-not-available` names its later time.
+**Escrow generations.** Every settlement profile names one registered escrow generation, and the contract's deployed code is checked against it before any chain read is trusted (`escrow-mismatch`). New agreements need a version 4 profile (`vector-competition-escrow/4`, described in [VECTOR_SETTLEMENT_DESIGN.md](VECTOR_SETTLEMENT_DESIGN.md)). Profiles of version 1 to 3 only settle agreements that were funded on them. Version 3 uses generation 3, with authorization lanes and a refund five days after the challenge window. Profiles `local-competitive` v2 and `base-sepolia-competitive` v2 use generation 2 (`vector-competition-escrow/2`, with `refundAfterReviewerTimeout`). Agreements committed against the earlier local profile `local-competitive-v1` (generation 1) keep their committed semantics: reviewers settle them the same way, and their fallback is `legacy-unresolved-recovery@1`, which calls `recoverUnresolved` and opens 30 days after the backup reviewer's window. Its terminal status is reported as `timeout-refunded`. For those agreements `fallback.policy` names the legacy policy and `fallback-not-available` names its later time.
 
 `reconciliation` is `{ scannedThrough, complete, lastError, updatedAt }`, or `null`. Reconcile returns `409` when the task has no funding intent. It returns `503` when the chain is unavailable (with `retryAfter: 5`) or when a reorganization was detected below the cursor (no `retryAfter`; an operator must review it). If another process is already reconciling the task, the call still succeeds and returns the current view.
 
@@ -281,7 +298,7 @@ The other fields:
 | `POST /reviews/:taskId/assessment` | human only | write | Active reviewer. Body `{ submissionId, criterion, outcome: "passed" \| "failed", reason }`, for a pending human criterion. |
 | `POST /reviews/:taskId/rule` | human only | write | Active reviewer. Body `{ disputeId, outcome: "upheld" \| "dismissed", reason, basis? }`. Response: `{ recorded: true, effect }`, where `effect` is `none`, `eligibility-restored`, `eligibility-removed`, `nomination-superseded` or `re-execution-queued`. Upholding a rejection challenge on an automated criterion requires `basis` (a correction basis). It records a re-execute correction and returns it as `correction`; it never passes the criterion. Can return `override-not-authorized`, `correction-not-available` and `correction-limit`. |
 | `POST /reviews/:taskId/corrections` | human only | write | Active reviewer, during their window, before the resolution is frozen. Body `{ submissionId, disposition: "re-execute" \| "unrecoverable", basis, reason }`. `basis` is `replay-mismatch`, `environment-defect`, `adapter-defect` or `infrastructure-defect`. Response: `{ correction: { id, submissionId, sequence, invalidatedEvidence, disposition, effect } }`, where `effect` is `re-execution-queued` or `verification-unresolved`. `re-execute` invalidates the current receipt and re-queues the same bytes. `unrecoverable` leaves verification unresolved. A correction carries no result: a body with any other field returns `400`. `409` while verification is still running, after an unrecoverable declaration, when the current receipt is already invalidated, when the task has no automated criteria or when the evaluation attempts are used up. Also `correction-not-available` and `correction-limit`. |
-| `POST /reviews/:taskId/finalize` | human only | write | Active reviewer, once every dispute is decided. Body `{ reason, selection? }`. Freezes the resolution. Response: `{ resolution, resolutionHash }`. |
+| `POST /reviews/:taskId/finalize` | human only | write | Active reviewer, once every dispute is decided. Body `{ reason, selection? }`. Freezes the resolution. Response: `{ resolution, resolutionHash }`. Under policy set `@4` it is only needed when a person still has to decide: the worker records every outcome that follows from the rules, and then this returns `409`. |
 
 Every reason must be 12 to 2,000 characters. A write in the wrong stage, a duplicate decision or an already frozen resolution returns `409`. If someone other than the active appointed reviewer tries a reviewer action, the API returns `403`.
 
@@ -313,7 +330,7 @@ A credential calling any of these routes gets `403`. Writes must be same-origin.
 | `DELETE /tasks/:id/materials/:materialId` | write | `If-Match` required. Response: `{ task }`. |
 | `GET /tasks/:id/setup-check` | read | `{ setup }`, or `{ setup: null }` when no criterion runs commands. `setup` is `{ state, requestedAt, finishedAt, results, problems, notices, logs }`. `state` is `needed`, `queued`, `running` or `done`, for the checks exactly as the draft has them now. Each result has the `criterion` with its `baseline` on the original repository and, for a scorer, the `example`. |
 | `POST /tasks/:id/setup-check` | write | `If-Match` required, body `{}`. Runs the task's own checks on the original repository. Returns `202` with `{ setup }`; read it again until `state` is `done`. `429` when two of the account's setup checks are still running, or after forty in a day. |
-| `POST /tasks/:id/commit` | write | `If-Match` required, body `{}`. Seals the canonical manifest, including the deployment's settlement profile and the `policies` block (policy set `vector-mvp-provisional@4`, with the draft's `participation` terms). It needs a complete draft, two independent reviewers who hold grants, and a registered settlement profile. A stale `If-Match` returns `409 revision-conflict`. Response: `{ task }`. |
+| `POST /tasks/:id/commit` | write | `If-Match` required, body `{}`. Seals the canonical manifest, including the deployment's settlement profile and the `policies` block (policy set `vector-mvp-provisional@4`, with the draft's `participation` terms). It needs a complete draft, a version 4 settlement profile, and two independent reviewers who hold grants. When automatic checks decide everything and the deployment has an attestor, the draft may also name no reviewers. A stale `If-Match` returns `409 revision-conflict`. Response: `{ task }`. |
 | `POST /tasks/:id/follow-up` | write | Body `{}`. For a paid task: creates a new draft whose materials are the winning submission (the repository with its changes applied, files and documents). Response: `201 { task }`. `task.continues` is `{ taskId, title, manifestHash, submissionId, materials: [{ name, deliverable, sha256 or treeDigest }] }` and names only what is still exactly the accepted work. Commitment seals it in the manifest, without the title. |
 | `POST /tasks/:id/abandon` | write | Body `{}`. Allowed only for an unfunded commitment. Response: `{ task }`. |
 | `GET /tasks/:id/manifest` | read | Manifest bytes, with `X-Vector-Manifest-SHA256`. |

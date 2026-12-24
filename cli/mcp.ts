@@ -68,7 +68,7 @@ export const TOOLS = [
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId", "submissionId", "reason"], properties: {
       taskId: id, submissionId: id, criterion: { type: "string" }, reason: { type: "string", minLength: 12, maxLength: 2000 },
       target: { type: "object", additionalProperties: false, required: ["submissionId", "criterion"], properties: { submissionId: id, criterion: { type: "string" } } } } } },
-  { name: "get_settlement", description: "Settlement status and history: resolution, reviewer authorization, transactions and confirmed payout or refund.",
+  { name: "get_settlement", description: "Where the reward is: progress.text says it in one sentence, progress.until when that changes. next is the unsigned transaction that anyone can send now from their own wallet, or null. Also the signatures, transactions and terms.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
 ] as const;
 
