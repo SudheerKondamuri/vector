@@ -15,6 +15,7 @@ function firstFile(files: { path: string }[]) {
 
 export function SourceNote({ source }: { source: SnapshotSource }) {
   if (source.kind === "folder") return <>Uploaded by the sponsor as a folder.</>;
+  if (source.kind === "accepted") return <>Accepted work from an earlier task of this sponsor, assembled by Vector.</>;
   const commit = <span className="va-mono" title={source.commit}>{source.commit.slice(0, 12)}</span>;
   const place = source.url ? <a href={source.url} target="_blank" rel="noreferrer noopener" className="va-link">{source.url.replace(/^https:\/\//, "")}</a> : null;
   return (
@@ -52,7 +53,7 @@ function Repository({ taskId, item }: { taskId: string; item: Material }) {
   );
 }
 
-function Document({ taskId, item }: { taskId: string; item: Material }) {
+function Document({ taskId, item, accepted }: { taskId: string; item: Material; accepted: boolean }) {
   const [open, setOpen] = useState(false);
   const url = materialUrl(taskId, item.id);
   return (
@@ -60,7 +61,7 @@ function Document({ taskId, item }: { taskId: string; item: Material }) {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16 }}>
         <div style={{ minWidth: 0 }}>
           <div className="va-mono" style={{ overflowWrap: "anywhere" }}>{item.name}</div>
-          <div className="va-hint">{formatBytes(item.sizeBytes)}{item.format ? ` · ${item.format}` : ""}</div>
+          <div className="va-hint">{formatBytes(item.sizeBytes)}{item.format ? ` · ${item.format}` : ""}{accepted ? " · accepted work from an earlier task of this sponsor" : ""}</div>
         </div>
         <div className="va-actions-row" style={{ flexWrap: "nowrap" }}>
           <button type="button" className="va-btn va-btn-sm" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Close" : "View"}</button>
@@ -72,13 +73,13 @@ function Document({ taskId, item }: { taskId: string; item: Material }) {
   );
 }
 
-/** Everything the work starts from, readable in place. */
-export function MaterialList({ taskId, materials }: { taskId: string; materials: Material[] }) {
+/** Everything the work starts from, readable in place. `continues` names what is accepted work of an earlier task. */
+export function MaterialList({ taskId, materials, continues }: { taskId: string; materials: Material[]; continues?: { name: string }[] | null }) {
   const documents = materials.filter(isDocument);
   return (
     <div className="va-stack">
       {materials.filter(item => item.kind === "repository").map(item => <Repository key={item.id} taskId={taskId} item={item} />)}
-      {documents.length > 0 && <ul className="va-item-list">{documents.map(item => <Document key={item.id} taskId={taskId} item={item} />)}</ul>}
+      {documents.length > 0 && <ul className="va-item-list">{documents.map(item => <Document key={item.id} taskId={taskId} item={item} accepted={continues?.some(entry => entry.name === item.name) ?? false} />)}</ul>}
     </div>
   );
 }

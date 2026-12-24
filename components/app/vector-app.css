@@ -672,6 +672,25 @@
   background: var(--va-accent-soft);
 }
 
+/* Submissions by requirement: the participant stays in view while the requirements scroll. */
+.va-compare th[scope="col"] { white-space: normal; vertical-align: bottom; min-width: 150px; }
+.va-compare-need { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; max-width: 220px; }
+.va-compare tbody th { position: sticky; left: 0; z-index: 1; padding: 13px 14px; font-size: inherit; color: var(--va-ink); background: var(--va-bg); vertical-align: top; }
+.va-compare tbody tr[data-selected="true"] th { background: var(--va-accent-soft); }
+.va-compare tbody td { vertical-align: top; }
+
+/* On a phone each row of a table is read from top to bottom, with the column names beside the values. */
+@media (max-width: 720px) {
+  .va-table-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .va-table-stack, .va-table-stack tbody, .va-table-stack tr { display: block; }
+  .va-table-stack tbody tr { padding: 14px 0; border-bottom: 1px solid var(--va-border); }
+  .va-table-stack tbody tr[data-selected="true"] { padding-inline: 10px; }
+  .va-table-stack tbody th { display: block; position: static; padding: 0 0 8px; border: 0; }
+  .va-table-stack tbody td { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 2px 12px; padding: 5px 0; border: 0; overflow-wrap: anywhere; }
+  .va-table-stack tbody td::before { content: attr(data-label); grid-row: 1 / span 4; font-size: 12px; color: var(--va-ink-muted); }
+  .va-table-stack tbody td > * { grid-column: 2; }
+}
+
 .va-row-title {
   font-weight: 600;
   font-size: 14px;
@@ -1480,6 +1499,7 @@
     margin-bottom: 10px;
   }
 }
+.va-root button.va-link { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
 .va-root .va-link {
   color: var(--va-accent);
   text-decoration: underline;

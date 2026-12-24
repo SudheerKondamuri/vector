@@ -21,6 +21,7 @@ import { capabilityList } from "../verification/adapters.ts";
 import { checkEnvironmentNames, sandboxConfigured } from "../verification/profile.ts";
 import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
 import { PART_BYTES } from "../storage/store.ts";
+import { startFollowUp } from "../work/follow-up.ts";
 import { attachMaterial, createSnapshot, detachMaterial, readMaterial, repositoryTree, taskMaterials, type MaterialRead } from "../work/materials.ts";
 
 const prefix = "/api/marketplace/v2/";
@@ -282,6 +283,9 @@ async function route(request: Request, token: string, external: boolean, path: s
       return json(method === "GET" ? await listProposals(id, token) : await decideProposal(id, token, await jsonBody(request)));
     } else if (action === "change-requests" && !inputId && method === "POST") {
       return json(await requestChanges(id, token, await jsonBody(request)), 201);
+    } else if (action === "follow-up" && !inputId && method === "POST") {
+      onlyKeys(await jsonBody(request), []);
+      return json({ task: await getTask(await startFollowUp(id, token), token) }, 201);
     } else if (action === "setup-check" && !inputId && (method === "GET" || method === "POST")) {
       if (method === "GET") return json({ setup: await getSetupCheck(id, token) });
       onlyKeys(await jsonBody(request), []);

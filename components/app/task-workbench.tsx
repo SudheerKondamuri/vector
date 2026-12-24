@@ -6,6 +6,7 @@ import {
   classifyCriterionOutcome,
   formatRelativeTime,
   formatShortTimestamp,
+  participantName,
   splitCriteriaByVerificationType,
   truncateHash,
 } from "@/lib/app-data/selectors";
@@ -13,6 +14,7 @@ import type { ReviewView, SettlementView, SubmissionEvidenceView, VerificationCo
 import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
 import { CheckOutput } from "./check-terms";
+import { CompareSubmissions, DecisionHistory, EligibilityLabel, Judgment, mayJudge } from "./compare-submissions";
 import { DeliveredWork } from "./delivered-work";
 import { ProposalList } from "./proposals";
 import { Revisions } from "./revisions";
@@ -68,9 +70,6 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
 
   // Action form state
   const [retryReason, setRetryReason] = useState("");
-  const [assessCriterion, setAssessCriterion] = useState("");
-  const [assessOutcome, setAssessOutcome] = useState<"passed" | "failed">("passed");
-  const [assessReason, setAssessReason] = useState("");
   const [nominateId, setNominateId] = useState("");
   const [nominateReason, setNominateReason] = useState("");
   const [challengeCriterion, setChallengeCriterion] = useState("");
@@ -106,10 +105,8 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
         if (res.review.ownSubmission && res.review.candidates.some(c => c.id === res.review.ownSubmission)) {
           return res.review.ownSubmission;
         }
-        return res.review.candidates[0]?.id ?? null;
+        return res.review.resolution?.winner ?? res.review.candidates[0]?.id ?? null;
       });
-      const firstHuman = res.review.criteria.find(c => c.method === "sponsor-review@1");
-      if (firstHuman && !assessCriterion) setAssessCriterion(firstHuman.id);
     } catch (err) {
       // A deep link (notification, shared URL) may point at a task that has no review record yet: send the sponsor to
       // the agreement builder or funding step, and an appointed reviewer to the appointment they still have to accept.
@@ -136,7 +133,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
     } finally {
       setLoading(false);
     }
-  }, [assessCriterion, reportChainId, router, taskId]);
+  }, [reportChainId, router, taskId]);
 
   useEffect(() => {
     void loadHistory();
@@ -246,7 +243,24 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
   // Once the escrow has left the funded state, signing and the timeout refund no longer apply.
   const escrowSettled = ["awaiting-reconciliation", "paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(settlement.status);
 
-  const humanCriteria = review.criteria.filter(c => c.method === "sponsor-review@1");
+  const name = (id: string) => participantName(review, id);
+  const toJudge = earlierId ? [] : criteriaSplit.human.filter(item => mayJudge(review, item.outcome));
+  const judge = (criterion: string, outcome: "passed" | "failed", reason: string) => runAction(async () => {
+    const decision = { submissionId: selectedSubId!, criterion, outcome, reason };
+    await (review.actions.assessIndependently ? vectorApi.recordReviewerAssessment(taskId, decision) : vectorApi.recordSponsorAssessment(taskId, decision));
+  }, "Decision recorded.");
+  const followUp = async () => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const { task } = await vectorApi.startFollowUp(taskId);
+      notify("New draft created from the accepted work.");
+      router.push(`/workspace?view=compose&task=${encodeURIComponent(task.id)}`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "The new task could not be created.");
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="va-stack">
@@ -312,19 +326,26 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
             </div>
           ) : (
             <>
-              <div className="va-segmented" role="tablist" aria-label="Select submission">
-                {review.candidates.map((cand, idx) => (
+              {review.role === "sponsor" && settlement.status === "paid" && selectedSubId === review.resolution?.winner && (
+                <div className="va-callout" data-tone="pass">
+                  <div style={{ flex: 1 }}>
+                    <div className="va-callout-title">You accepted and paid for this work</div>
+                    <div>Download it below, bring it into your repository, or start another task from it.</div>
+                  </div>
+                  <button type="button" className="va-btn va-btn-primary va-btn-sm" disabled={busy} onClick={() => void followUp()}>Start a follow-up task</button>
+                </div>
+              )}
+              <div className="va-segmented" role="group" aria-label="Select submission">
+                {review.candidates.map(cand => (
                   <button
                     key={cand.id}
                     type="button"
                     className="va-seg-btn"
                     data-active={cand.id === selectedSubId}
+                    aria-pressed={cand.id === selectedSubId}
                     onClick={() => setSelectedSubId(cand.id)}
                   >
-                    <span className="va-mono">#{idx + 1} {cand.id.slice(0, 8)}</span>
-                    <span style={{ color: cand.eligibility === "eligible" ? "var(--va-pass)" : cand.eligibility === "ineligible" ? "var(--va-fail)" : "var(--va-warn)" }}>
-                      · {cand.eligibility}
-                    </span>
+                    {name(cand.id)} <EligibilityLabel value={cand.eligibility} />
                   </button>
                 ))}
               </div>
@@ -343,13 +364,13 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 <DeliveredWork
                   taskId={taskId}
                   submission={submission}
-                  entries={review.candidates.map((cand, idx) => ({ id: cand.id, label: `#${idx + 1} ${cand.id.slice(0, 8)}` }))}
+                  entries={review.candidates.map(cand => ({ id: cand.id, label: name(cand.id) }))}
                   onError={setActionError}
                 />
-                {!earlierId && (review.actions.assess || review.actions.assessIndependently) && humanCriteria.length > 0 && (
+                {toJudge.length > 0 && (
                   <div className="va-callout" data-tone="accent">
-                    <div style={{ flex: 1 }}>{humanCriteria.length === 1 ? "One requirement is" : `${humanCriteria.length} requirements are`} yours to judge for this submission.</div>
-                    <button type="button" className="va-btn va-btn-primary va-btn-sm" onClick={() => setTab("review")}>Record your judgment</button>
+                    <div style={{ flex: 1 }}>{toJudge.length === 1 ? "One requirement is" : `${toJudge.length} requirements are`} yours to decide for this submission, after you have read the work.</div>
+                    <a className="va-btn va-btn-sm" href="#decide">Go to the decision</a>
                   </div>
                 )}
                 <div className="va-split-wide">
@@ -443,7 +464,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                     </section>
 
                     {/* Human Review Criteria */}
-                    <section className="va-pane va-pane-pad va-stack-sm">
+                    <section id="decide" className="va-pane va-pane-pad va-stack-sm" style={{ scrollMarginTop: 80 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                         <h2 className="va-section-title">Human review criteria</h2>
                         <span className="va-hint">{criteriaSplit.human.length} human-assessed</span>
@@ -472,6 +493,9 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                                   <div className="va-hint" style={{ marginTop: 4, color: "var(--va-accent)" }}>
                                     Independent reviewer ({reviewerNote.outcome}, superseding): {reviewerNote.reason}
                                   </div>
+                                )}
+                                {toJudge.some(item => item.criterion.id === criterion.id) && (
+                                  <Judgment key={`${selectedSubId}-${criterion.id}`} name={name(selectedSubId!)} about={criterion.id} busy={busy} onRecord={(result, reason) => judge(criterion.id, result, reason)} />
                                 )}
                               </div>
                             );
@@ -574,154 +598,38 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
       {/* ── TAB 2: REVIEW, DISPUTES & CHRONOLOGICAL AUDIT TRAIL ───────────── */}
       {tab === "review" && (
         <div className="va-stack">
-          {/* Candidate comparison matrix */}
-          <section className="va-pane va-pane-pad va-stack-sm">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-              <h2 className="va-section-title">Candidate eligibility & outcome matrix</h2>
-              <div className="va-hint">
-                Selection rule: <strong>{review.selection.method}</strong>
-                {review.resolution?.winner
-                  ? ` · Final winner ${review.resolution.winner.slice(0, 8)}`
-                  : review.nomination
-                    ? ` · Nominated ${review.nomination.id.slice(0, 8)}`
-                    : ""}
-              </div>
-            </div>
-
-            <div className="va-table-wrap">
-              <table className="va-table">
-                <thead>
-                  <tr>
-                    <th>Submission</th>
-                    <th>Eligibility</th>
-                    {review.criteria.map(crit => (
-                      <th key={crit.id}>{crit.id}</th>
-                    ))}
-                    <th>Submitted</th>
-                    <th>Outcome</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {review.candidates.map(cand => (
-                    <tr key={cand.id}>
-                      <td className="va-mono">{cand.id.slice(0, 8)}</td>
-                      <td>
-                        <StatusIndicator
-                          label={cand.eligibility}
-                          tone={cand.eligibility === "eligible" ? "pass" : cand.eligibility === "ineligible" ? "fail" : "warn"}
-                        />
-                      </td>
-                      {review.criteria.map(crit => {
-                        const out = cand.outcomes.find(o => o.criterion === crit.id);
-                        return (
-                          <td key={crit.id}>
-                            <CriterionStatusLabel status={out?.status ?? "not-evaluated"} />
-                          </td>
-                        );
-                      })}
-                      <td className="va-num" style={{ color: "var(--va-ink-muted)" }}>{formatShortTimestamp(cand.at)}</td>
-                      <td>
-                        {cand.id === (review.resolution?.winner ?? review.current?.winner) ? (
-                          <StatusIndicator label={review.resolution ? "Winner (frozen)" : "Computed winner"} tone="pass" />
-                        ) : (
-                          <span className="va-hint">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          <CompareSubmissions review={review} onOpen={id => { setSelectedSubId(id); setTab("evidence"); }} />
 
           {/* Role-specific action controls strictly gated by backend permissions */}
           <div className="va-grid-2">
-            {(review.actions.assess || review.actions.assessIndependently) && humanCriteria.length > 0 && (
-              <form
-                className="va-pane va-pane-pad va-stack-sm"
-                onSubmit={e => {
-                  e.preventDefault();
-                  const targetSub = selectedSubId || review.candidates[0]?.id;
-                  if (!targetSub) return;
-                  void runAction(
-                    () =>
-                      review.actions.assessIndependently
-                        ? vectorApi.recordReviewerAssessment(taskId, {
-                            submissionId: targetSub,
-                            criterion: assessCriterion || humanCriteria[0].id,
-                            outcome: assessOutcome,
-                            reason: assessReason,
-                          })
-                        : vectorApi.recordSponsorAssessment(taskId, {
-                            submissionId: targetSub,
-                            criterion: assessCriterion || humanCriteria[0].id,
-                            outcome: assessOutcome,
-                            reason: assessReason,
-                          }),
-                    "Human criterion assessment recorded.",
-                  );
-                }}
-              >
-                <h3 className="va-section-title">
-                  {review.actions.assessIndependently ? "Independent reviewer assessment" : "Sponsor human-criterion assessment"}
-                </h3>
-                <div className="va-grid-2">
-                  <select className="va-select va-mono" value={selectedSubId ?? ""} onChange={e => setSelectedSubId(e.target.value)}>
-                    {review.candidates.map(c => (
-                      <option key={c.id} value={c.id}>{c.id.slice(0, 10)}</option>
-                    ))}
-                  </select>
-                  <select className="va-select" value={assessCriterion} onChange={e => setAssessCriterion(e.target.value)}>
-                    {humanCriteria.map(c => (
-                      <option key={c.id} value={c.id}>{c.id}</option>
-                    ))}
-                  </select>
-                </div>
-                <select className="va-select" value={assessOutcome} onChange={e => setAssessOutcome(e.target.value as "passed" | "failed")}>
-                  <option value="passed">Passed</option>
-                  <option value="failed">Failed</option>
-                </select>
-                <textarea
-                  className="va-textarea"
-                  rows={2}
-                  required
-                  placeholder="Provide factual rationale referencing the submitted deliverable…"
-                  value={assessReason}
-                  onChange={e => setAssessReason(e.target.value)}
-                />
-                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Record assessment</button>
-              </form>
-            )}
-
             {review.actions.nominate && (
               <form
                 className="va-pane va-pane-pad va-stack-sm"
                 onSubmit={e => {
                   e.preventDefault();
-                  const winnerId = nominateId || review.candidates.find(c => c.eligibility === "eligible")?.id;
-                  if (!winnerId) return;
                   void runAction(
-                    () => vectorApi.nominateWinner(taskId, { submissionId: winnerId, reason: nominateReason }).then(() => setNominateReason("")),
-                    "Winner nomination recorded.",
+                    () => vectorApi.nominateWinner(taskId, { submissionId: nominateId, reason: nominateReason }).then(() => setNominateReason("")),
+                    "Your choice is recorded.",
                   );
                 }}
               >
-                <h3 className="va-section-title">Nominate winner</h3>
-                <select className="va-select va-mono" value={nominateId} onChange={e => setNominateId(e.target.value)}>
-                  <option value="">Select eligible submission…</option>
+                <h3 className="va-section-title">Choose the winner</h3>
+                <select className="va-select" aria-label="Winner" required value={nominateId} onChange={e => setNominateId(e.target.value)}>
+                  <option value="">Choose a submission that meets every requirement</option>
                   {review.candidates.filter(c => c.eligibility === "eligible").map(c => (
-                    <option key={c.id} value={c.id}>{c.id.slice(0, 12)}</option>
+                    <option key={c.id} value={c.id}>{name(c.id)}</option>
                   ))}
                 </select>
                 <textarea
                   className="va-textarea"
                   rows={2}
                   required
-                  placeholder="Explain why this eligible submission is selected…"
+                  aria-label="Why this submission"
+                  placeholder="Why this submission, under the rules you set? Participants can contest the choice."
                   value={nominateReason}
                   onChange={e => setNominateReason(e.target.value)}
                 />
-                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Submit nomination</button>
+                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Record your choice</button>
               </form>
             )}
 
@@ -784,9 +692,9 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 <h3 className="va-section-title">Automated evidence correction</h3>
                 <div className="va-hint">Only for demonstrably incorrect automated evidence. It re-runs verification of the same bytes or leaves the result unresolved; it never sets a result.</div>
                 <label className="va-label" htmlFor="correction-submission">Submission</label>
-                <select id="correction-submission" className="va-select va-mono" value={selectedSubId} onChange={e => setSelectedSubId(e.target.value)}>
+                <select id="correction-submission" className="va-select" value={selectedSubId} onChange={e => setSelectedSubId(e.target.value)}>
                   {review.candidates.map(c => (
-                    <option key={c.id} value={c.id}>{c.id.slice(0, 8)} · {c.eligibility}</option>
+                    <option key={c.id} value={c.id}>{name(c.id)}</option>
                   ))}
                 </select>
                 <div className="va-grid-2">
@@ -835,7 +743,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 <h3 className="va-section-title">Finalize resolution</h3>
                 <div className="va-hint">
                   {review.current?.winner
-                    ? <>Computed from the committed rule ({review.selection.method}): winner <span className="va-mono">{review.current.winner.slice(0, 8)}</span>. Freezing records this outcome for settlement.</>
+                    ? <>Computed from the committed rule ({review.selection.method}): the winner is {name(review.current.winner)}. Freezing records this outcome for settlement.</>
                     : review.current?.status === "pending"
                       ? "Verification that could change the outcome was declared unrecoverable. Freezing records an unresolved-verification refund to the sponsor, kept separate from a no-winner refund."
                       : "No eligible submission: the frozen resolution refunds the sponsor."}
@@ -848,10 +756,10 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                 {review.selection.method === "sponsor-choice" && (!review.nomination || review.nomination.superseded) && (
                   <>
                     <label className="va-label" htmlFor="finalize-selection">Winner (no valid sponsor nomination stands)</label>
-                    <select id="finalize-selection" className="va-select va-mono" value={finalizeSelection} onChange={e => setFinalizeSelection(e.target.value)}>
+                    <select id="finalize-selection" className="va-select" value={finalizeSelection} onChange={e => setFinalizeSelection(e.target.value)}>
                       <option value="">Use computed outcome</option>
                       {review.candidates.filter(c => c.eligibility === "eligible").map(c => (
-                        <option key={c.id} value={c.id}>{c.id.slice(0, 8)}</option>
+                        <option key={c.id} value={c.id}>{name(c.id)}</option>
                       ))}
                     </select>
                   </>
@@ -884,8 +792,8 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                         <div>
                           <strong>{d.kind} challenge</strong>{" "}
-                          <span className="va-mono" style={{ color: "var(--va-ink-muted)" }}>
-                            submission {d.submissionId.slice(0, 8)}{d.criterion ? ` · ${d.criterion}` : ""}
+                          <span style={{ color: "var(--va-ink-muted)" }}>
+                            {name(d.submissionId)}{d.criterion ? ` · ${d.criterion}` : ""}
                           </span>
                         </div>
                         <StatusIndicator
@@ -984,35 +892,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
           </section>
 
           {/* Decision Audit Trail */}
-          {review.audit && review.audit.decisions.length > 0 && (
-            <section className="va-pane va-pane-pad va-stack-sm">
-              <h2 className="va-section-title">Decision audit trail</h2>
-              <div className="va-table-wrap">
-                <table className="va-table">
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Action</th>
-                      <th>Subject</th>
-                      <th>Outcome</th>
-                      <th>Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {review.audit.decisions.map((dec, idx) => (
-                      <tr key={idx}>
-                        <td className="va-num" style={{ whiteSpace: "nowrap", color: "var(--va-ink-muted)" }}>{formatShortTimestamp(dec.at)}</td>
-                        <td className="va-mono">{dec.kind}</td>
-                        <td className="va-mono">{truncateHash(dec.subject, 10, 4)}</td>
-                        <td>{dec.outcome || "—"}</td>
-                        <td style={{ color: "var(--va-ink-secondary)" }}>{dec.reason || "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
+          {review.audit?.decisions && review.audit.decisions.length > 0 && <DecisionHistory review={review} decisions={review.audit.decisions} />}
         </div>
       )}
 
@@ -1026,7 +906,7 @@ export function TaskWorkbench({ taskId, onBack }: { taskId: string; onBack: () =
               <h2 className="va-section-title">
                 {review.resolution
                   ? review.resolution.winner
-                    ? `Winner ${review.resolution.winner.slice(0, 8)}`
+                    ? `Winner: ${name(review.resolution.winner)}`
                     : review.resolution.status === "unresolved"
                       ? "Verification unresolved (sponsor refund)"
                       : "No eligible winner (refund)"

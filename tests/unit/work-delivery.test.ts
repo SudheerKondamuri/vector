@@ -25,7 +25,7 @@ import { changeSetBlob } from "../../lib/app-data/work";
 import { sha256 } from "../../lib/platform/canonical";
 import { poolFor } from "../../lib/platform/database";
 import { chainTimes } from "../../lib/competitive/funding";
-import { disposableSchema, person, seedPeople, testDatabaseUrl, type Person } from "../support/pg-fixture";
+import { appoint, disposableSchema, person, seedPeople, testDatabaseUrl, type Person } from "../support/pg-fixture";
 import { mirrorEscrow, StubChain, stubProfileV3 } from "../support/stub-chain";
 
 const entry = (path: string, content = path, mode: "644" | "755" = "644"): TreeEntry => ({ path, mode, sizeBytes: content.length, sha256: sha256(content) });
@@ -638,6 +638,91 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect(await state(plain)).toBeNull();
     expect((await act(plain, "setup-check")).status).toBe(409);
   }, 60_000);
+
+  it("starts a new task from accepted and paid work, and says which materials are exactly that work", async () => {
+    const { clock } = chain;
+    const { body: { task: draft } } = await call(sponsor, "POST", "tasks", { ...standard(), title: "Round correctly", work: { access: "participants", summary: "A small ledger library.", setup: "npm ci", test: "npm test" } });
+    expect((await cli(sponsor, ["material", "add", draft.id, "--repo", origin], true)).error).toBeNull();
+    const first = await commitAndFund(draft.id);
+    const directory = join(root, "accepted");
+    expect((await cli(alice, ["work", "start", first.id, "--accept", first.manifestHash, "--output", directory])).error).toBeNull();
+    await put(directory, { "repo/src/money.ts": "export const round = Math.round;\n", "deliverables/report.md": "# Report\n\nRounded half up.\n", "deliverables/results.bin": dataset.subarray(0, 3000) });
+    git(join(directory, "repo"), "rm", "-q", "src/old.ts");
+    const submissionId = (await cli(alice, ["work", "submit", directory])).out.submission.id as string;
+    while (await runCompetitiveJob(database, { workerId: "delivery-test" })) { /* drain */ }
+    const follow = (who: Person, id = first.id, body: unknown = {}) => call(who, "POST", `tasks/${id}/follow-up`, body);
+    const drafts = async () => Number((await pool.query("SELECT count(*) FROM vector_competitive_tasks")).rows[0].count);
+    const before = await drafts();
+
+    // Delivered, judged and chosen is not yet paid.
+    expect(await follow(sponsor)).toMatchObject({ status: 409, body: { code: "not-paid" } });
+    for (const criterion of ["review", "results"]) expect((await call(sponsor, "POST", `tasks/${first.id}/assessments`, { submissionId, criterion, outcome: "passed", reason: "Correct in every example." })).status).toBeLessThan(300);
+    const { rows: [{ draft: sealed }] } = await pool.query("SELECT draft FROM vector_competitive_tasks WHERE id = $1", [first.id]);
+    const times = chainTimes(sealed);
+    chain.at(times.submissionEnd + BigInt(10));
+    expect((await call(sponsor, "POST", `reviews/${first.id}/nominate`, { submissionId, reason: "The only one, and it is right." })).status).toBe(200);
+    chain.at(times.challengeEnd + BigInt(10));
+    await appoint(pool, first.id, primary.id);
+    const final = await call(primary, "POST", `reviews/${first.id}/finalize`, { reason: "The sponsor chose the eligible submission." });
+    expect(final.status, JSON.stringify(final.body)).toBe(200);
+    expect(await follow(sponsor)).toMatchObject({ status: 409, body: { code: "not-paid" } });
+
+    const { rows: [row] } = await pool.query(`SELECT r.digest, f.escrow_key AS escrow, convert_from(r.content, 'UTF8')::jsonb AS decided FROM vector_competitive_resolutions r JOIN vector_competitive_funding f USING (task_id) WHERE r.task_id = $1`, [first.id]);
+    chain.escrows.get(row.escrow)!.status = 2;
+    chain.settled(row.escrow, 2, BigInt(50), { recipient: row.decided.recipient, resolutionHash: `0x${row.digest}`, artifactHash: `0x${row.decided.artifactHash}` });
+    expect((await call(sponsor, "POST", `settlements/${first.id}/reconcile`, {})).body).toMatchObject({ status: "paid" });
+
+    // Only the sponsor, only in person, and nothing is left behind by a refusal.
+    for (const who of [alice, primary, carol]) expect((await follow(who)).status).toBe(404);
+    expect((await handleCompetitiveRequest(new Request(`${api}/tasks/${first.id}/follow-up`, { method: "POST", body: "{}", headers: { authorization: `Bearer ${sponsor.credential}`, "content-type": "application/json" } }))).status).toBe(403);
+    expect((await follow(sponsor, first.id, { title: "x" })).status).toBe(400);
+    expect(await drafts()).toBe(before);
+
+    const created = await follow(sponsor);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const next = created.body.task;
+    const { body: seen } = await call(sponsor, "GET", `submissions/${submissionId}`);
+    const { change } = seen.artifacts.find((item: { name: string }) => item.name === "changes");
+    expect(next).toMatchObject({ state: "draft", draft: { title: "Follow-up: Round correctly", work: { access: "participants", test: "npm test" } }, inputs: [{ name: "report.md" }],
+      continues: { taskId: first.id, title: "Round correctly", manifestHash: first.manifestHash, submissionId } });
+    expect(next.draft).not.toHaveProperty("rewardAtomic");
+    const repository = next.materials.find((item: { repository?: object }) => item.repository);
+    expect(repository).toMatchObject({ name: "ledger", repository: { treeDigest: change.resultTree, source: { kind: "accepted", taskId: first.id, submissionId } } });
+    const same = [{ name: "ledger", deliverable: "changes", treeDigest: change.resultTree }, { name: "report.md", deliverable: "report.md", sha256: sha256("# Report\n\nRounded half up.\n") },
+      { name: "results.bin", deliverable: "results.bin", sha256: sha256(dataset.subarray(0, 3000)) }];
+    const byName = (items: { name: string }[]) => [...items].sort((a, b) => a.name < b.name ? -1 : 1);
+    expect(byName(next.continues.materials)).toEqual(same);
+    // The earlier task and its evidence are as they were.
+    expect((await call(sponsor, "GET", `tasks/${first.id}/manifest`)).status).toBe(200);
+    expect((await pool.query("SELECT draft FROM vector_competitive_tasks WHERE id = $1", [first.id])).rows[0].draft).toEqual(sealed);
+    await expect(pool.query("UPDATE vector_follow_ups SET submission_id = submission_id WHERE task_id = $1", [next.id])).rejects.toThrow();
+
+    // Exchanging a document ends the claim for that document only.
+    const revision = async () => (await call(sponsor, "GET", `tasks/${next.id}`)).body.task.revision as number;
+    expect((await call(sponsor, "DELETE", `tasks/${next.id}/inputs/${next.inputs[0].id}`, undefined, { "if-match": `"${await revision()}"` })).status).toBeLessThan(300);
+    expect((await handleCompetitiveRequest(new Request(`${api}/tasks/${next.id}/inputs`, { method: "POST", body: "# Other\n", headers: { cookie: `vector_pilot_session=${sponsor.session}`, origin: "http://localhost", host: "localhost",
+      "if-match": `"${await revision()}"`, "content-type": "application/octet-stream", "x-vector-input-name": "report.md", "x-vector-input-format": "markdown" } }))).status).toBe(201);
+    const { body: { task: edited } } = await call(sponsor, "GET", `tasks/${next.id}`);
+    expect(byName(edited.continues.materials)).toEqual([same[0], same[2]]);
+
+    // Commitment seals it. Participants read names only where they may see the materials.
+    chain.clock = clock;
+    const terms2 = { ...standard(), title: "Round everywhere", work: { access: "participants", summary: "The same library.", test: "npm test" } };
+    expect((await call(sponsor, "PATCH", `tasks/${next.id}`, terms2, { "if-match": `"${edited.revision}"` })).status).toBe(200);
+    const second = await commitAndFund(next.id);
+    const manifest = (await call(sponsor, "GET", `tasks/${second.id}/manifest`)).body;
+    expect({ ...manifest.continues, materials: byName(manifest.continues.materials) }).toEqual({ taskId: first.id, manifestHash: first.manifestHash, submissionId, materials: [same[0], same[2]] });
+    const discovery = async () => (await call(bob, "GET", `discovery/${second.id}`)).body.task;
+    expect(await discovery()).toMatchObject({ materials: null, continues: null });
+    expect(JSON.stringify(await discovery())).not.toContain("results.bin\",\"deliverable");
+    const again = join(root, "follow-up");
+    expect((await cli(bob, ["work", "start", second.id, "--accept", second.manifestHash, "--output", again])).error).toBeNull();
+    expect(byName((await discovery()).continues)).toEqual([same[0], same[2]]);
+    expect(await readFile(join(again, "repo/src/money.ts"), "utf8")).toBe("export const round = Math.round;\n");
+    expect(existsSync(join(again, "repo/src/old.ts"))).toBe(false);
+    expect((await readFile(join(again, "materials/results.bin"))).equals(dataset.subarray(0, 3000))).toBe(true);
+    chain.clock = clock;
+  }, 90_000);
 
   it("refuses agreements whose deliverables cannot be produced or checked", async () => {
     const commit = async (body: object) => { const { body: { task: draft } } = await call(sponsor, "POST", "tasks", body); return call(sponsor, "POST", `tasks/${draft.id}/commit`, {}, { "if-match": `"${draft.revision}"` }); };

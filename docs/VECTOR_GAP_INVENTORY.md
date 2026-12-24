@@ -48,7 +48,7 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Fix: a new contract generation and policy version. Funded agreements keep their terms.
 - Accept: with every reviewer absent, an unchallenged objective winner is paid.
 
-### VG-07 The sponsor cannot consume the work — critical — closed for reading, comparing and applying (Phase 1); follow-up tasks in Phase 3
+### VG-07 The sponsor cannot consume the work — critical — fixed in 1.4 and 3.3 (DR-12)
 - Evidence: `components/app/task-workbench.tsx` lists artifacts with one Download button. No diff, preview, comparison or integration path.
 - Accept: the sponsor reads a diff, downloads a verified change, and applies it to their repository with digests that match.
 

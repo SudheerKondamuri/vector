@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useState } from "react";
 import { vectorApi, VectorApiError } from "@/lib/app-data/client";
 import { formatBytes, uploadBlob, workApi, type Progress } from "@/lib/app-data/work";
@@ -89,6 +90,14 @@ export function ComposerMaterials({ task, work, locked, ensureTask, onTask, onWo
         <h2 className="va-section-title">What participants start from</h2>
         <div className="va-hint">Add the code, data or documents the work needs. They are fixed when you commit, so everyone works from the same version.</div>
       </div>
+      {task?.continues && (
+        <div className="va-callout">
+          <div>
+            This task follows <Link className="va-link" href={`/workspace?view=task&task=${encodeURIComponent(task.continues.taskId)}`}>{task.continues.title}</Link>.{" "}
+            {task.continues.materials.length ? "It starts from the work you accepted there. Add or remove files as this task needs." : "The work you accepted there is no longer attached."}
+          </div>
+        </div>
+      )}
 
       {!locked && !repository && (
         <div className="va-stack-sm">
@@ -167,7 +176,7 @@ export function ComposerMaterials({ task, work, locked, ensureTask, onTask, onWo
       {task && materials.length > 0 && (
         <details className="va-details" open={locked}>
           <summary>What participants will see</summary>
-          <MaterialList key={materials.map(item => item.id).join()} taskId={task.id} materials={materials} />
+          <MaterialList key={materials.map(item => item.id).join()} taskId={task.id} materials={materials} continues={task.continues?.materials} />
         </details>
       )}
       {locked && secret.length > 0 && <div className="va-hint">Hidden from participants: {secret.map(item => item.name).join(", ")}</div>}

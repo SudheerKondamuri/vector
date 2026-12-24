@@ -163,7 +163,9 @@ async function projection(client: PoolClient, task: MarketTask) {
     schedule: stageSchedule(task.draft), mode: taskMode(criteria!),
     chainId: task.profile.chainId, tokenAddress: task.profile.tokenAddress, manifestHash: task.digest, availableSlots: Math.max(0, capacity! - used), status: "funded",
     // The committed policy terms, disclosed before reservation exactly as sealed in the manifest (null: committed before policies).
-    policies: task.policies, setupCheck: task.setupCheck };
+    policies: task.policies, setupCheck: task.setupCheck,
+    // Named like the materials themselves: only to those who may see them.
+    continues: work?.access === "open" ? task.continues?.materials ?? null : null };
 }
 
 /**
@@ -295,7 +297,10 @@ export function discoverTask(id: string, token: string) {
     const projected = await projection(client, task);
     const eligibility = await reservationEligibility(client, task, actor.id, reservation, projected.availableSlots);
     const proposal = participationLimits(task.policies).mode === "assigned" && eligibility.role === "participant" ? await ownProposal(client, id, actor.id) : null;
-    if (!projected.materials && reservation) projected.materials = await materialList(client, id, { inputs: true });
+    if (!projected.materials && reservation) {
+      projected.materials = await materialList(client, id, { inputs: true });
+      projected.continues = task.continues?.materials ?? null;
+    }
     const entry = reservation?.state === "consumed" ? await entryState(client, task, actor.id) : null;
     return { task: projected, reservation, eligibility, ...(entry ? { entry } : {}), ...(proposal ? { proposal } : {}), actions: participantActions(task, reservation, eligibility, entry, proposal) };
   });

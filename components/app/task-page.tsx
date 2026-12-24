@@ -195,7 +195,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
           </section>
           <section>
             <h2>What you start from</h2>
-            {task.materials ? (task.materials.length ? <MaterialList taskId={task.id} materials={task.materials} /> : <p className="va-prose">This task has no files. Everything you need is in the description.</p>)
+            {task.materials ? (task.materials.length ? <MaterialList taskId={task.id} materials={task.materials} continues={task.continues} /> : <p className="va-prose">This task has no files. Everything you need is in the description.</p>)
               : task.feasibility?.count ? <Feasibility facts={task.feasibility} summary={work?.summary} /> : <p className="va-prose">This task has no files. Everything you need is in the description.</p>}
           </section>
           {(work?.runtime || work?.setup || work?.test) && (

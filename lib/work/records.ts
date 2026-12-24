@@ -1,7 +1,7 @@
 /** Shapes and queries for work context that the agreement code needs. No service imports, so either side may use it. */
 import type { PoolClient } from "pg";
 
-export type SnapshotSource = { kind: "folder" } | { kind: "git"; commit: string; url?: string; omitted?: string[] } | { kind: "github"; commit: string; url: string; /** False: not confirmed, and possibly from a fork. */ onDefaultBranch: boolean; omitted?: string[] };
+export type SnapshotSource = { kind: "folder" } | { kind: "git"; commit: string; url?: string; omitted?: string[] } | { kind: "accepted"; taskId: string; submissionId: string } | { kind: "github"; commit: string; url: string; /** False: not confirmed, and possibly from a fork. */ onDefaultBranch: boolean; omitted?: string[] };
 
 /** What the sponsor says about doing the work. Fixed with the agreement. */
 export interface WorkTerms {
@@ -35,6 +35,24 @@ export async function materialList(client: PoolClient, taskId: string, { inputs 
     list.push(...documents.rows);
   }
   return list;
+}
+
+/** Which of a task's materials are, byte for byte, work that was accepted in an earlier task of the same sponsor. */
+export interface Continuation { taskId: string; title: string; manifestHash: string; submissionId: string; materials: { name: string; deliverable: string; sha256?: string; treeDigest?: string }[] }
+
+/** Compares digests, so it stays true whatever was attached, removed or replaced since the draft was made. Hidden inputs are never named. */
+export async function continuation(client: PoolClient, taskId: string): Promise<Continuation | null> {
+  const { rows: [origin] } = await client.query<Omit<Continuation, "materials">>(`SELECT s.task_id AS "taskId", t.draft->>'title' AS title, m.digest AS "manifestHash", s.id AS "submissionId"
+    FROM vector_follow_ups f JOIN vector_competitive_submissions s ON s.id = f.submission_id JOIN vector_competitive_tasks t ON t.id = s.task_id
+    JOIN vector_competitive_manifests m ON m.task_id = s.task_id WHERE f.task_id = $1`, [taskId]);
+  if (!origin) return null;
+  const { rows: delivered } = await client.query<{ name: string; digest: string; tree: string | null }>(`SELECT name, digest, change->>'resultTree' AS tree
+    FROM vector_competitive_artifacts WHERE submission_id = $1`, [origin.submissionId]);
+  const materials = (await materialList(client, taskId, { inputs: true })).flatMap(item => {
+    const same = delivered.find(work => item.repository ? work.tree === item.repository.treeDigest : !work.tree && work.digest === item.sha256);
+    return same ? [{ name: item.name, deliverable: same.name, ...(item.repository ? { treeDigest: item.repository.treeDigest } : { sha256: item.sha256 }) }] : [];
+  });
+  return { ...origin, materials };
 }
 
 /** The file types of a repository by size, for a feasibility card that names no path. */

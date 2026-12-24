@@ -97,6 +97,12 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
     }
     return { id, task };
   }
+  /** How the workbench names the participant behind a submission: numbered by their first submission. */
+  const participant = async (viewer, id, submission) => {
+    const { candidates, revisions } = await api(viewer, "GET", `marketplace/v2/reviews/${id}`);
+    const started = item => Date.parse(revisions[item.id]?.[0]?.createdAt ?? item.at);
+    return new RegExp(`^Participant ${candidates.sort((x, y) => started(x) - started(y)).findIndex(item => item.id === submission) + 1}\\b`);
+  };
   const place = join(scratch, name);
   await rm(place, { recursive: true, force: true });
   await mkdir(place);
@@ -115,7 +121,7 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
       const { message } = await api(account, "POST", "marketplace/v2/wallet/challenge", { address: account.key.address });
       await api(account, "POST", "marketplace/v2/wallet/link", { signature: await account.key.signMessage({ message }) });
     }
-    const result = await body({ output, place, open, api, shot, commitAndFund, cliFor, sponsor, primary, backup, a, b });
+    const result = await body({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b });
     assert.deepEqual(errors, []);
     return result;
   } catch (error) {
@@ -135,7 +141,7 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
  * The participants are scripted; their solutions are real and run against the project's tests.
  */
 export async function verifyWork({ title = "Fix tax rounding on invoices", ...context }) {
-  return stage(context, "work-demonstration", async ({ output, place, open, api, shot, commitAndFund, cliFor, sponsor, a, b }) => {
+  return stage(context, "work-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, a, b }) => {
     // ── The sponsor describes the work and attaches the project ──────────────────────────────────────────────────────
     const compose = await open(sponsor);
     await compose.goto("/workspace?view=compose");
@@ -209,7 +215,7 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
     await shot(review, "delivered");
     const { submissions } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}/submissions`);
     const first = submissions.find(item => item.id !== other).id;
-    await review.getByRole("button", { name: new RegExp(first.slice(0, 8)) }).click();
+    await review.getByRole("button", { name: await participant(sponsor, id, first) }).click();
     await review.getByLabel("Compare with").selectOption(other);
     await review.getByRole("navigation", { name: "Files that differ" }).getByRole("button", { name: /rounding\.js/ }).click();
     await review.getByText("Rounds half away from zero.").waitFor();
@@ -252,7 +258,7 @@ const SHALLOW = { "src/money.js": SOLUTIONS.first["src/money.js"] };
  * browser. One participant submits a plausible but wrong fix, one a right fix that was checked locally first.
  */
 export async function verifyChecks({ title = "Make invoice totals follow the rounding rules", ...context }) {
-  return stage(context, "checks-demonstration", async ({ output, place, open, api, shot, commitAndFund, cliFor, sponsor, a, b }) => {
+  return stage(context, "checks-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, a, b }) => {
     const compose = await open(sponsor);
     await compose.goto("/workspace?view=compose");
     await compose.getByRole("button", { name: /Code change checked by your tests/ }).click();
@@ -342,7 +348,7 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
 
     const review = await open(sponsor);
     await review.goto(`/workspace?view=task&task=${id}`);
-    await review.getByRole("button", { name: new RegExp(early.slice(0, 8)) }).click();
+    await review.getByRole("button", { name: await participant(sponsor, id, early) }).click();
     await review.getByText(/hidden from the participant/).first().waitFor();
     await shot(review, "check-results");
     await review.setViewportSize({ width: 390, height: 844 });
@@ -378,7 +384,7 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     assert.deepEqual(submissions.map(item => item.id), [late, again], "the replaced submission is no longer an entry, and the new one comes later");
     assert.deepEqual(await outcomes(again), [["tests", "passed"], ["invoice", "passed"]]);
     await review.reload();
-    await review.getByRole("button", { name: new RegExp(again.slice(0, 8)) }).click();
+    await review.getByRole("button", { name: await participant(sponsor, id, again) }).click();
     await review.getByRole("button", { name: "Submission 1", exact: true }).click();
     await review.getByText("This submission was replaced.").waitFor();
     await shot(review, "revisions", false);
@@ -493,5 +499,113 @@ export async function verifyParticipation({ title = "Explain the March outage to
     await manage.getByText("Submitted", { exact: true }).waitFor();
     process.stdout.write(`One participant at a time verified: a task offered for proposals in the browser, two private proposals, one chosen and one declined with a reason, more time taken, and the report submitted. Screenshots ${output}.\n`);
     return { id };
+  });
+}
+
+/**
+ * The end of a competition judged by people, and the task that follows it: the sponsor decides each requirement next to the
+ * work, compares, and chooses. A reviewer confirms, the winner is paid on the chain, and the accepted repository becomes the
+ * start of a new task that another participant can work on. `done` is the task that verifyWork left open.
+ */
+export async function verifyFollowUp({ done, title = "Add discounts to the corrected invoices", ...context }) {
+  const { chain } = context;
+  return stage(context, "follow-up-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, primary, b }) => {
+    const { id, first, other } = done;
+    const view = account => api(account, "GET", `marketplace/v2/reviews/${id}`);
+    const advance = async at => {
+      await chain.request({ method: "evm_setNextBlockTimestamp", params: [`0x${BigInt(Math.floor(Date.parse(at) / 1000) + 1).toString(16)}`] });
+      for (let block = 0; block < 3; block++) await chain.request({ method: "evm_mine" });
+    };
+    const ends = async stage => (await view(sponsor)).schedule.find(item => item.stage === stage).endsAt;
+
+    // ── Each requirement is decided next to the work ───────────────────────────────────────────────────────────────
+    const review = await open(sponsor);
+    await review.goto(`/workspace?view=task&task=${id}`);
+    const decide = async (submission, requirement, meets, reason) => {
+      const who = await participant(sponsor, id, submission);
+      await review.getByRole("button", { name: who }).click();
+      const form = review.locator("form").filter({ has: review.locator(`#reason-${requirement}`) });
+      await form.getByRole("button", { name: meets ? "Meets it" : "Does not meet it", exact: true }).click();
+      await form.getByLabel(/^Why\?/).fill(reason);
+      if (submission === first && requirement === "behaviour") await shot(review, "decide-requirement", false);
+      await form.getByRole("button", { name: "Record decision" }).click();
+      await form.waitFor({ state: "detached" });
+    };
+    await decide(first, "behaviour", true, "Every example in docs/rounding.md gives the expected amount.");
+    await decide(first, "scope", true, "Only src and test changed, and all tests pass.");
+    await decide(other, "behaviour", true, "The amounts are right, and the new tests cover credit notes.");
+    await decide(other, "scope", false, "It adds a new file for one function that money.js could hold.");
+    await review.getByRole("tab", { name: "Review & disputes" }).click();
+    const table = review.getByRole("region", { name: "Submissions by requirement" });
+    await table.getByText("Meets every requirement").waitFor();
+    await table.getByText("Fails a requirement").waitFor();
+    await table.getByText("0 added", { exact: false }).or(table.getByText("1 added", { exact: false })).first().waitFor();
+    await shot(review, "compare-submissions");
+    for (const [width, height] of [[820, 1180], [390, 844]]) {
+      await review.setViewportSize({ width, height });
+      await shot(review, `compare-submissions-${width}`);
+    }
+    await review.setViewportSize({ width: 1440, height: 1000 });
+
+    // ── The sponsor chooses, a reviewer confirms, and the winner is paid ────────────────────────────────────────────
+    await advance(await ends("submission"));
+    await review.reload();
+    await review.getByRole("tab", { name: "Review & disputes" }).click();
+    await review.getByLabel("Winner", { exact: true }).selectOption(first);
+    await review.getByLabel("Why this submission").fill("It meets every requirement and is the smallest change.");
+    await shot(review, "choose-winner");
+    await review.getByRole("button", { name: "Record your choice" }).click();
+    await review.getByRole("button", { name: "Record your choice" }).waitFor({ state: "detached" });
+    await advance(await ends("challenge"));
+    const confirm = await open(primary);
+    await confirm.goto(`/workspace?view=task&task=${id}`);
+    await confirm.getByRole("tab", { name: "Review & disputes" }).click();
+    await confirm.getByText(/the winner is Participant \d/).waitFor();
+    await shot(confirm, "reviewer-confirms");
+    await api(primary, "POST", `marketplace/v2/reviews/${id}/finalize`, { reason: "The sponsor chose the only submission that meets every requirement." });
+    const { typedData } = await api(primary, "POST", `marketplace/v2/settlements/${id}/plan`, {});
+    const { transaction } = await api(primary, "POST", `marketplace/v2/settlements/${id}/plan`, { signature: await primary.key.signTypedData(typedData) });
+    assert.equal((await fetch(`${context.origin}/api/marketplace/v2/tasks/${id}/follow-up`, { method: "POST", body: "{}", headers: { cookie: `vector_pilot_session=${sponsor.session}`, origin: context.origin, "content-type": "application/json" } })).status, 409, "work that is not paid starts nothing");
+    await chain.waitForTransactionReceipt({ hash: await sponsor.client.sendTransaction(transaction) });
+    for (let block = 0; block < 3; block++) await chain.request({ method: "evm_mine" });
+    assert.equal((await api(sponsor, "POST", `marketplace/v2/settlements/${id}/reconcile`, {})).status, "paid");
+
+    // ── The accepted repository starts the next task ────────────────────────────────────────────────────────────────
+    await review.goto(`/workspace?view=task&task=${id}`);
+    await review.getByText("You accepted and paid for this work").waitFor();
+    await shot(review, "accepted-work", false);
+    await review.getByRole("button", { name: "Start a follow-up task" }).click();
+    await review.waitForURL(/view=compose&task=/);
+    await review.getByLabel("Task title").fill(title);
+    await review.getByLabel("Objective").fill("Customers with a contract pay less. Read the discount from the contract and take it off each line before tax.");
+    await review.getByLabel(/Scope/).fill("Change src/ and add tests. Keep the rounding as it is now.");
+    await review.getByRole("button", { name: /Next: Materials/ }).click();
+    await review.getByText("It starts from the work you accepted there.").waitFor();
+    await review.getByText("What participants will see").click();
+    await review.getByText("Accepted work from an earlier task of this sponsor", { exact: false }).first().waitFor();
+    await shot(review, "follow-up-materials");
+    await review.setViewportSize({ width: 390, height: 844 });
+    await shot(review, "follow-up-materials-390");
+    await review.setViewportSize({ width: 1440, height: 1000 });
+    await review.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
+    await review.getByRole("button", { name: /Next: Selection & schedule/ }).click();
+    const next = await commitAndFund(review, title, "20");
+    const { continues } = await api(sponsor, "GET", `marketplace/v2/tasks/${next.id}/manifest`);
+    assert.deepEqual([continues.taskId, continues.submissionId], [id, first]);
+    const { artifacts } = await api(sponsor, "GET", `marketplace/v2/submissions/${first}`);
+    assert.equal(continues.materials.find(item => item.treeDigest).treeDigest, artifacts.find(item => item.name === "changes").change.resultTree, "the new task starts from exactly the work that was paid for");
+
+    // ── Somebody else continues from it ─────────────────────────────────────────────────────────────────────────────
+    const reader = await open(b);
+    await reader.goto(`/explore?task=${next.id}`);
+    await reader.getByText("Accepted work from an earlier task of this sponsor", { exact: false }).first().waitFor();
+    await shot(reader, "follow-up-task");
+    const theirs = join(place, "next");
+    const cli = await cliFor(b);
+    await cli("work", "start", next.id, "--accept", next.task.manifestHash, "--output", theirs);
+    await tests(join(theirs, "repo"));
+    assert.match(await readFile(join(theirs, "repo/test/rounding.test.js"), "utf8"), /a credit note cancels its invoice/, "the winner's tests are part of the new start");
+    process.stdout.write(`Comparison and follow-up verified: requirements decided next to the work, submissions compared, one chosen and paid on the chain, and its repository made the start of a new funded task that another participant prepared. Screenshots ${output}\n`);
+    return { id: next.id };
   });
 }

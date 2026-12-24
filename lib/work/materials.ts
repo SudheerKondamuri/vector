@@ -2,7 +2,7 @@
  * Work context: what a participant works from. A task has at most one repository snapshot, any number of large files and its
  * small text inputs. This module attaches them to drafts and decides who may read them; the committed manifest seals them.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ import { database } from "../competitive/admission.ts";
 import { activeReservation, marketSnapshot, requireOpen } from "../competitive/marketplace.ts";
 import { chainTransaction, editableTask, transaction } from "../competitive/service.ts";
 import { hasReviewerGrant } from "../competitive/identity.ts";
-import { objectStore, PART_BYTES } from "../storage/store.ts";
+import { measure, objectStore, PART_BYTES } from "../storage/store.ts";
 import { appendPart, beginUpload, completedUpload, completeUpload, storageLimits } from "../storage/uploads.ts";
 import { fetchCommit, githubRepository, onDefaultBranch, resolveCommit } from "./github.ts";
 import { materialList, type SnapshotSource } from "./records.ts";
@@ -78,27 +78,20 @@ async function snapshotUpload(token: string, uploadId: unknown, source: Snapshot
   }, "submissions:write");
 }
 
-let importing = 0;
-async function importCommit(token: string, value: Record<string, unknown>) {
-  onlyKeys(value, ["repository", "commit"]);
-  const repository = githubRepository(value.repository);
-  if (value.commit !== undefined && typeof value.commit !== "string") throw new PilotError(400, "Name a branch, a tag or a commit.");
+let building = 0;
+/** Makes a snapshot from an archive that Vector itself assembles. It takes the same upload path a client uses, so the same limits and cleanup apply. */
+export async function buildSnapshot<T extends { content: AsyncIterable<Uint8Array>; source: SnapshotSource }>(token: string, assemble: () => Promise<T>, done?: (made: T) => Promise<void>) {
   await transaction(token, async () => undefined, "submissions:write");
-  if (importing >= 2) throw new PilotError(503, "Other repositories are being imported. Retry shortly.", undefined, 10, "import-busy");
-  importing++;
+  if (building >= 2) throw new PilotError(503, "Other repositories are being prepared. Retry shortly.", undefined, 10, "import-busy");
+  building++;
   const directory = await mkdtemp(join(tmpdir(), "vector-archive-"));
-  let cleanup: (() => Promise<void>) | undefined;
+  let made: T | undefined;
   try {
-    const commit = await resolveCommit(repository, value.commit as string || "HEAD");
-    const tree = await fetchCommit(repository, commit, Math.min(storageLimits().objectBytes, 512 * 1024 * 1024));
-    cleanup = tree.cleanup;
+    made = await assemble();
     const path = join(directory, "archive");
-    await pipeline(Readable.from(writeArchive(tree.files, file => file.content())), createWriteStream(path, { mode: 0o600 }));
-    const hash = createHash("sha256");
-    let sizeBytes = 0;
-    for await (const chunk of createReadStream(path)) { hash.update(chunk as Buffer); sizeBytes += (chunk as Buffer).length; }
-    // The same upload path a client uses, so the same limits and cleanup apply.
-    const upload = await beginUpload(token, { sizeBytes, sha256: hash.digest("hex") });
+    await pipeline(Readable.from(made.content), createWriteStream(path, { mode: 0o600 }));
+    const { sha256, sizeBytes } = await measure(createReadStream(path) as AsyncIterable<Buffer>);
+    const upload = await beginUpload(token, { sizeBytes, sha256 });
     const file = await open(path, "r");
     try {
       for (let offset = 0; offset < sizeBytes; offset += PART_BYTES) {
@@ -107,12 +100,24 @@ async function importCommit(token: string, value: Record<string, unknown>) {
       }
     } finally { await file.close(); }
     await completeUpload(upload.id, token);
-    return await snapshotUpload(token, upload.id, { kind: "github", url: repository.url, commit, onDefaultBranch: await onDefaultBranch(repository, commit), ...(tree.omitted.length ? { omitted: tree.omitted } : {}) });
+    return await snapshotUpload(token, upload.id, made.source);
   } finally {
-    importing--;
-    await cleanup?.();
+    building--;
+    if (made) await done?.(made);
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+async function importCommit(token: string, value: Record<string, unknown>) {
+  onlyKeys(value, ["repository", "commit"]);
+  const repository = githubRepository(value.repository);
+  if (value.commit !== undefined && typeof value.commit !== "string") throw new PilotError(400, "Name a branch, a tag or a commit.");
+  return buildSnapshot(token, async () => {
+    const commit = await resolveCommit(repository, value.commit as string || "HEAD");
+    const { files, omitted, cleanup } = await fetchCommit(repository, commit, Math.min(storageLimits().objectBytes, 512 * 1024 * 1024));
+    const source: SnapshotSource = { kind: "github", url: repository.url, commit, onDefaultBranch: await onDefaultBranch(repository, commit), ...(omitted.length ? { omitted } : {}) };
+    return { content: writeArchive(files, file => file.content()), source, cleanup };
+  }, ({ cleanup }) => cleanup());
 }
 
 export function attachMaterial(taskId: string, revision: number, body: Record<string, unknown>, token: string) {

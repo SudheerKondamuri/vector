@@ -74,6 +74,7 @@ These specific codes replace the generic ones:
 | `verification-unrecoverable` | 409 | A retry was requested for a verification that the reviewer declared unrecoverable. It stays unresolved. |
 | `override-not-authorized` | 409 | A reviewer tried to uphold a challenge that may only be dismissed: a challenge to a selection computed from the committed rule, or, in an agreement committed without policies, a challenge to an automated result. Under `reviewer-evidence-correction@1` an automated result is corrected, not overridden. |
 | `revision-conflict` | 409 | The draft changed since the revision named in `If-Match`. Reload the draft and review the latest revision. Other `409` refusals on draft routes (incomplete draft, reviewer without a grant, no settlement profile) use `conflict`. |
+| `not-paid` | 409 | A follow-up task was requested for a task whose winner has not been paid yet, or that had no winner. |
 | `setup-check-required` | 409 | The criteria that run commands have not been tried on the original repository as they are now, or the setup check has not finished. Request `POST /tasks/:id/setup-check` and wait for `done`. |
 | `setup-check-failed` | 409 | The setup check found that the checks cannot work, or that the original repository already passes them all. The message says which. |
 | `escrow-mismatch` | 503 | The deployed escrow contract at the settlement profile's address is not the registered contract: its runtime code (immutable values masked) does not match `lib/competitive/escrow-code.json`, or its `VERSION()` differs. Funding, reconciliation and settlement are refused until the configuration is corrected. |
@@ -164,6 +165,8 @@ The sponsor can ask for changes: `POST /tasks/:id/change-requests` with `{ submi
 | `DELETE /discovery/:id/proposal` | `reservations:write` | Withdraws your open proposal. |
 | `GET /tasks/:id/proposals` | session, sponsor | `{ proposals, taken }`. Each has `participant`, `message`, `state`, `reply`, `reservation`, `holdsUntil` and `record` (`submitted`, `won`, `lapsed`). |
 | `POST /tasks/:id/proposals` | session, sponsor | Body `{ proposalId, decision: "accept" \| "decline", reply? }`. Accepting starts the participant's reservation. The other proposals stay open. |
+
+`GET /discovery/:id` names materials that are accepted work of an earlier task of the same sponsor in `continues`, once you may see the materials.
 
 `GET /discovery/:id` returns your latest `proposal`, and `GET /participation` lists your `proposals` beside your reservations. The participant is notified with `proposal-accepted` or `proposal-declined`, the sponsor with `proposal-received`.
 
@@ -310,7 +313,8 @@ A credential calling any of these routes gets `403`. Writes must be same-origin.
 | `DELETE /tasks/:id/materials/:materialId` | write | `If-Match` required. Response: `{ task }`. |
 | `GET /tasks/:id/setup-check` | read | `{ setup }`, or `{ setup: null }` when no criterion runs commands. `setup` is `{ state, requestedAt, finishedAt, results, problems, notices, logs }`. `state` is `needed`, `queued`, `running` or `done`, for the checks exactly as the draft has them now. Each result has the `criterion` with its `baseline` on the original repository and, for a scorer, the `example`. |
 | `POST /tasks/:id/setup-check` | write | `If-Match` required, body `{}`. Runs the task's own checks on the original repository. Returns `202` with `{ setup }`; read it again until `state` is `done`. `429` when two of the account's setup checks are still running, or after forty in a day. |
-| `POST /tasks/:id/commit` | write | `If-Match` required, body `{}`. Seals the canonical manifest, including the deployment's settlement profile and the `policies` block (policy set `vector-mvp-provisional@2`, with the draft's `participation` terms). It needs a complete draft, two independent reviewers who hold grants, and a registered settlement profile. A stale `If-Match` returns `409 revision-conflict`. Response: `{ task }`. |
+| `POST /tasks/:id/commit` | write | `If-Match` required, body `{}`. Seals the canonical manifest, including the deployment's settlement profile and the `policies` block (policy set `vector-mvp-provisional@4`, with the draft's `participation` terms). It needs a complete draft, two independent reviewers who hold grants, and a registered settlement profile. A stale `If-Match` returns `409 revision-conflict`. Response: `{ task }`. |
+| `POST /tasks/:id/follow-up` | write | Body `{}`. For a paid task: creates a new draft whose materials are the winning submission (the repository with its changes applied, files and documents). Response: `201 { task }`. `task.continues` is `{ taskId, title, manifestHash, submissionId, materials: [{ name, deliverable, sha256 or treeDigest }] }` and names only what is still exactly the accepted work. Commitment seals it in the manifest, without the title. |
 | `POST /tasks/:id/abandon` | write | Body `{}`. Allowed only for an unfunded commitment. Response: `{ task }`. |
 | `GET /tasks/:id/manifest` | read | Manifest bytes, with `X-Vector-Manifest-SHA256`. |
 | `GET /tasks/:id/funding` | read | `{ status, escrowKey?, enabled, chainId, label }`. `status` is `awaiting-funding`, `awaiting-confirmation`, `confirmed`, `paid`, `refunded` or `timeout-refunded`. Read-only. |

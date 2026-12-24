@@ -1,4 +1,4 @@
-import type { Material, WorkTerms } from "../work/records.ts";
+import type { Continuation, Material, WorkTerms } from "../work/records.ts";
 import { LARGE_FORMATS, type LargeFormat } from "../work/formats.ts";
 import { ADAPTER_IDS, ARTIFACT_FORMATS, type ArtifactFormat } from "../verification/methods.ts";
 
@@ -61,6 +61,8 @@ export interface CompetitiveTask {
   inputs: InputDescriptor[];
   /** The repository snapshot and large files (lib/work). Small text inputs are in `inputs`. */
   materials: Material[];
+  /** For a follow-up task: the accepted work it started from, and which attachments are still exactly that work. */
+  continues?: Continuation | null;
   /** For a committed agreement: when the primary and backup reviewers accepted (null until they do). */
   reviewerAcceptance?: { primary: string | null; backup: string | null } | null;
   lifecycle?: import("./lifecycle.ts").Lifecycle & { reward: { atomic: string; display: string; symbol: string; decimals: number } | null };

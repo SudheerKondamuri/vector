@@ -20,7 +20,7 @@ import { ComposerMaterials } from "./composer-materials";
 import { CheckFields, hasCheckFields, startingConfig } from "./check-fields";
 import { ModeField, TimeAndTries, withMode } from "./participation-fields";
 import { SetupPanel, setupIssue, useSetupCheck } from "./setup-check";
-import { availableTemplates, type TaskTemplate } from "@/lib/app-data/templates";
+import { availableTemplates, TASK_TEMPLATES, type TaskTemplate } from "@/lib/app-data/templates";
 import { CopyTextButton, HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 const FORMAT_OPTIONS: [DeliverableFormat, string][] = [["change-set", "Changes to the repository"], ["markdown", "Markdown document"], ["json", "JSON"], ["csv", "CSV"], ["text", "Plain text"], ["unified-diff", "Unified diff"], ["file", "File of any type"]];
@@ -71,6 +71,13 @@ function emptyDraft(): AgreementDraft {
   };
 }
 
+/** A follow-up task that has not been written yet: its materials are there, and everything else starts like a new task. */
+const unwritten = (task: SponsoredTaskDetail | null) => task?.state === "draft" && Boolean(task.continues) && !task.draft.deliverables;
+function followUpDraft(task: SponsoredTaskDetail): AgreementDraft {
+  const change = task.materials.some(item => item.kind === "repository") && TASK_TEMPLATES.find(item => item.id === "repository-change")!.draft;
+  return { ...emptyDraft(), ...(change ? structuredClone(change) : {}), objective: "", scope: "", ...task.draft };
+}
+
 const FUNDING_LABELS: Record<FundingStatusView["status"], string> = {
   "awaiting-funding": "Awaiting funding",
   "awaiting-confirmation": "Deposit sent, awaiting confirmations",
@@ -113,7 +120,7 @@ export function TaskComposer({
   /** Replaces the brief, deliverables, criteria and selection of the unsaved draft; schedule, reward and reviewers are kept. */
   const applyTemplate = (template: TaskTemplate) => {
     setDraft(prev => {
-      const next = { ...prev, ...structuredClone(template.draft) };
+      const next = { ...prev, ...structuredClone(template.draft), ...(task ? { title: prev.title } : {}) };
       // A template that ranks results or lets the sponsor choose needs several participants.
       return next.selection?.method === "first-valid" || !prev.participation?.mode ? next : withMode(next, "open");
     });
@@ -156,10 +163,11 @@ export function TaskComposer({
       if (taskId) {
         const detailRes = await vectorApi.getSponsoredTask(taskId);
         setTask(detailRes.task);
-        setDraft(detailRes.task.draft);
+        const loaded = unwritten(detailRes.task) ? followUpDraft(detailRes.task) : detailRes.task.draft;
+        setDraft(loaded);
         setRewardInput(atomicToInputText(detailRes.task.draft.rewardAtomic, metaRes.token.decimals));
         const cfgMap: Record<number, string> = {};
-        (detailRes.task.draft.criteria ?? []).forEach((c, idx) => {
+        (loaded.criteria ?? []).forEach((c, idx) => {
           if (c.config !== undefined) cfgMap[idx] = JSON.stringify(c.config, null, 2);
         });
         setConfigTextByIdx(cfgMap);
@@ -487,7 +495,7 @@ export function TaskComposer({
       {/* Step 1: Brief & Deliverables */}
       {step === 1 && (
         <div className="va-pane va-pane-pad va-stack">
-          {!task && (
+          {(!task || unwritten(task)) && (
             <div className="va-stack-sm" style={{ paddingBottom: 12, borderBottom: "1px solid var(--va-border)" }}>
               <div>
                 <h2 className="va-section-title" style={{ fontSize: 14 }}>Start from a template</h2>

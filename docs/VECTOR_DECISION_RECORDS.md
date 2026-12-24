@@ -114,7 +114,8 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
   submission deadline. A lapsed place cannot be revived. An interrupted agent finds its place, its directory and its uploads again and continues.
 - The place becomes free when the time ends without a submission, or when a submission failed and none may follow, or none followed within one reservation
   length. Work that is being checked, that has no result, or that waits for the sponsor's judgment keeps its place, because that delay is not the participant's.
-- Once somebody newer has the task, the earlier participant cannot replace their failed submission. Their evidence stays on record.
+- After a failure the time to replace the work starts when its checks are done, and a later judgment never extends it. Only a new accepted submission takes the task back.
+- Once somebody else has the task, nobody before them can replace their failed submission, whoever had it first. Their evidence stays on record.
 - Against squatting: a claim task must limit how often one account may claim it. An account has one place, whatever number of credentials it uses.
 - A proposal accepts the exact agreement (its hash). Its author and the sponsor can read it, nobody else. An account can send three for each task, one at a time. The
   sponsor sees the author's name and what this platform has recorded: tasks submitted to, tasks won, places that lapsed. It is a count, not a score.
@@ -122,6 +123,17 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - The database enforces the number of places, the length, and that an assigned place has an accepted proposal.
 - Not done: bids with a price (the reward is in escrow before anybody proposes), and paying for partial work.
 - Known limit: an accepted result is still paid only after the submission deadline and the review periods. Phase 4 decides whether tasks with one participant can close earlier.
+
+## DR-12 A new task can start from accepted work
+- Problem: after payment the work left Vector. Continuing it meant downloading, assembling and uploading it again, and nobody could tell whether it was still the same work.
+- Decision: the sponsor of a paid task can start a new draft from the winning submission. Vector assembles the repository with the accepted changes, keeps large files
+  as they are stored, and attaches the documents. The sponsor writes the new task like any other. Nothing changes in the earlier one.
+- Paid means recorded on the chain, for exactly the result that was frozen. Until then the request is refused (`not-paid`), because the winner has not been paid for it.
+- The link is proved, not claimed. The new agreement seals `continues`: the earlier task, its agreement hash, the submission, and the digests of the materials that are
+  still exactly the accepted work. If the sponsor exchanges a file, that file is no longer named.
+- Participants see a note beside those materials, where they may see the materials. The earlier task's title is not sealed or shown, because it may be private.
+- Only one earlier task, and only by its own sponsor. Hidden check material is never carried over. The sponsor attaches it again if the new task needs it.
+- Not done: tasks that wait for each other, or that fund themselves when an earlier one ends. That would commit money to work nobody has seen yet.
 
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

@@ -10,6 +10,8 @@ import type {
   SentProposal,
   SponsoredTaskSummary,
   UnifiedWorkspaceTask,
+  CandidateView,
+  ReviewView,
 } from "./types";
 
 export interface DiscoveryFilters {
@@ -189,6 +191,15 @@ export function mergeUnifiedWorkspaceTasks(input: {
     if (b.nextDeadline) return 1;
     return a.title.localeCompare(b.title);
   });
+}
+
+/** Participants stay unnamed while their work is judged: they are numbered by their first submission, so another submission changes no number. */
+export function participantName(review: Pick<ReviewView, "candidates" | "ownSubmission" | "revisions">, submissionId: string) {
+  const entry = review.candidates.find(item => item.id === submissionId || review.revisions[item.id]?.some(earlier => earlier.id === submissionId));
+  if (!entry) return `Submission ${submissionId.slice(0, 8)}`;
+  if (entry.id === review.ownSubmission) return "Your submission";
+  const started = (item: CandidateView) => Date.parse(review.revisions[item.id]?.[0]?.createdAt ?? item.at);
+  return `Participant ${[...review.candidates].sort((x, y) => started(x) - started(y)).indexOf(entry) + 1}`;
 }
 
 export function classifyCriterionOutcome(status: CriterionOutcomeStatus): {

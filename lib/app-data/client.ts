@@ -532,6 +532,11 @@ export const vectorApi = {
     return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/setup-check`, { method: "POST", headers: { "If-Match": `"${revision}"` }, body: "{}" });
   },
 
+  /** Starts a new draft from the work that was accepted and paid in this task. */
+  startFollowUp(taskId: string): Promise<{ task: SponsoredTaskDetail }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/follow-up`, { method: "POST", body: "{}" });
+  },
+
   abandonTask(taskId: string): Promise<{ task: SponsoredTaskDetail }> {
     return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/abandon`, {
       method: "POST",

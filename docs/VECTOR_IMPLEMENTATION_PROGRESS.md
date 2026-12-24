@@ -20,6 +20,7 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 | 2.3 Pre-funding checks | done | `setup-check.test.ts`: 5 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
 | 3.1 Revisions | done | `competitive-revisions.test.ts`: 7 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
 | 3.2 Participation | done | `competitive-participation.test.ts`: 9 passed; `work-delivery.test.ts`: 11 passed; three browser journeys on the full stack |
+| 3.3 Comparison and follow-up | done | `work-delivery.test.ts`: 12 passed; four browser journeys on the full stack |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
@@ -98,6 +99,17 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
   one chosen, one declined with a reason, more time, and a report submitted. Screens inspected at 1440 and 390 px. Participants are scripted.
 - Compose in virtual-machine mode (`compose-verify.mjs --microvm`) passed on 2026-12-24, which completes 2.2.
 - Known limit: accepted work of a single participant is still paid only after the submission deadline and the review periods (Phase 4).
+
+## 3.3 Comparison and follow-up tasks (2026-12-24)
+- The sponsor decides each requirement on the same page as the work, and sees all submissions against all requirements in one table: result, what was delivered, when.
+  Participants are numbered by their first submission. Every decision so far is listed in plain words.
+- After payment the sponsor can start a new task from the accepted work with one button (DR-12). The new agreement seals which materials are exactly that work.
+- Tests: `work-delivery.test.ts` (refused before payment and for others, digests, an exchanged file, the sealed link, what participants see) and a fourth browser journey in
+  `competitive-local.mjs --work-check`: two submissions judged and compared, one chosen, confirmed by a reviewer, paid on the chain, continued in a new funded task, and prepared by
+  another participant with the CLI. Participants are scripted. Screens inspected at 1440, 820 and 390 px.
+- Three findings of the automated security review on 3.2 were real and are fixed, each with a test that failed before: two people could hold a one-person task after both had failed;
+  a later judgment by the sponsor could give the task back to failed work; and the time to replace failed work could pass while it was still being checked.
+- The time limit of unit tests is 30 seconds now. Two tests that pass alone ran into the old limit of 5 seconds when all suites ran together.
 
 ## Working notes
 - `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.

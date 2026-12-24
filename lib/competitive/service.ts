@@ -11,7 +11,7 @@ import { buildCommitment, HIDDEN_SALT_BYTES, hiddenCommitment, MANIFEST_SCHEMA }
 import { sandboxProfile, type SandboxProfile } from "../verification/profile.ts";
 import { checkImages, checksProblem } from "../work/checks.ts";
 import { sealedBaseline, setupPlan, setupState } from "../work/setup.ts";
-import { materialList } from "../work/records.ts";
+import { continuation, materialList } from "../work/records.ts";
 import { deliverableProblem } from "../work/deliver.ts";
 import { lifecycleColumns, lifecycleOf, sponsorActions, tokenDisplay, type LifecycleRow } from "./status.ts";
 import { chainTimes, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
@@ -139,6 +139,7 @@ async function detail(client: PoolClient, task: TaskRow): Promise<CompetitiveTas
     committedAt: manifest.rows[0]?.committed_at.toISOString() ?? null,
     inputs: await inputList(client, task.id),
     materials: await materialList(client, task.id),
+    continues: await continuation(client, task.id),
     reviewerAcceptance,
     lifecycle, actions: sponsorActions(lifecycle.phase),
   };
@@ -290,6 +291,7 @@ export function commitDraft(id: string, revision: number, token?: string) {
     const setup = plan && await setupState(client, id, task.draft, plan.configuration);
     if (setup && setup.state !== "done") throw new PilotError(409, setup.state === "needed" ? "Run the setup check first. It tries these checks on the original repository." : "The setup check has not finished yet.", undefined, undefined, "setup-check-required");
     if (setup?.problems.length) throw new PilotError(409, setup.problems.join(" "), undefined, undefined, "setup-check-failed");
+    const origin = await continuation(client, id);
     const manifest = canonicalJson({
       schemaVersion: MANIFEST_SCHEMA,
       taskId: id,
@@ -298,6 +300,8 @@ export function commitDraft(id: string, revision: number, token?: string) {
       inputs,
       work: work ?? { access: "participants" },
       materials,
+      // Which of these materials are accepted work of an earlier task. Its title stays with the sponsor.
+      ...(origin?.materials.length ? { continues: { taskId: origin.taskId, manifestHash: origin.manifestHash, submissionId: origin.submissionId, materials: origin.materials } } : {}),
       selection: { ...agreement.selection, tieBreak: ["submission-time", "submission-id"] },
       review: { reviewHours, challengeHours, primaryReviewerId: reviewer(primaryReviewerId), backupReviewerId: reviewer(backupReviewerId) },
       settlement,

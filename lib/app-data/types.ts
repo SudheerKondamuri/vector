@@ -1,7 +1,7 @@
 import type { AdapterId, ArtifactFormat } from "@/lib/verification/methods";
 import type { AgreementDraft, DeliverableFormat, InputDescriptor } from "@/lib/competitive/types";
 import type { ChangeSummary } from "@/lib/work/changes";
-import type { Material, WorkTerms } from "@/lib/work/records";
+import type { Continuation, Material, WorkTerms } from "@/lib/work/records";
 import type { SetupCheck, SetupOutcome } from "@/lib/work/setup";
 import type { Lifecycle, Phase, ReviewStage } from "@/lib/competitive/lifecycle";
 import type { MarketplaceScope } from "@/lib/marketplace-access";
@@ -115,6 +115,8 @@ export interface OriginalResult { criterion: string; status: "passed" | "failed"
 
 export interface DiscoveryTask {
   setupCheck?: { finishedAt: string; results: OriginalResult[] } | null;
+  /** Materials that are accepted work of an earlier task. */
+  continues?: { name: string }[] | null;
   id: string;
   title: string;
   objective: string;
@@ -239,6 +241,7 @@ export interface SponsoredTaskDetail {
   committedAt: string | null;
   inputs: InputDescriptor[];
   materials: Material[];
+  continues?: Continuation | null;
   lifecycle: Lifecycle & { reward: RewardDisplay | null };
   actions: SponsoredTaskSummary["actions"];
   policies?: CommittedPolicies | null;
@@ -308,6 +311,8 @@ export interface CandidateView {
   id: string;
   operatorLabel?: string;
   at: string;
+  /** Absent for a first submission. */
+  revision?: number;
   eligibility: "eligible" | "ineligible" | "pending";
   metric?: number;
   outcomes: CriterionOutcomeView[];
@@ -379,6 +384,8 @@ export interface ReviewView {
   /** Every submission of a participant, by the ID of the latest. Empty when a participant submits once. */
   revisions: Record<string, Revision[]>;
   candidates: CandidateView[];
+  /** What each participant delivered, by the ID of the latest submission. */
+  deliveries: Record<string, { name: string; format: DeliverableFormat; sizeBytes: number; change: { added: number; modified: number; deleted: number } | null }[]>;
   actions: {
     requestChanges: boolean;
     assess: boolean;
