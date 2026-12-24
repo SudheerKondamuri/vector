@@ -120,7 +120,7 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
     it("requires a same-origin request for every human write and accepts credentials without one", async () => {
       const task = await listed();
       const release = `${api}/discovery/${task.id}/release`;
-      const refused = { status: 403, body: { code: "forbidden", error: "Mutations require a same-origin request." } };
+      const refused = { status: 403, body: { code: "forbidden", error: `This request came from another address. Open Vector at ${origin}.` } };
       expect(await call(release, { method: "POST", token: outsider.session, body: {}, sameOrigin: false })).toMatchObject(refused);
       expect(await call(release, { method: "POST", token: outsider.session, body: {}, sameOrigin: false, headers: { origin: "http://evil.example" } })).toMatchObject(refused);
       expect(await call(release, { method: "POST", token: outsider.session, body: {}, headers: { "sec-fetch-site": "cross-site" } })).toMatchObject(refused);
@@ -131,10 +131,10 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
 
       // A misconfigured canonical origin refuses writes; without one, only a loopback Host is trusted.
       vi.stubEnv("VECTOR_APP_ORIGIN", `${origin}/path`);
-      expect(await call(release, { method: "POST", token: outsider.session, body: {} })).toMatchObject({ status: 403, body: { error: expect.stringMatching(/not configured/) } });
+      expect(await call(release, { method: "POST", token: outsider.session, body: {} })).toMatchObject({ status: 403, body: { error: expect.stringMatching(/VECTOR_APP_ORIGIN is not an origin/) } });
       vi.stubEnv("VECTOR_APP_ORIGIN", undefined);
       expect((await call(release, { method: "POST", token: outsider.session, body: {}, headers: { host: "127.0.0.1:3000" } })).status).toBe(200);
-      expect(await call(release, { method: "POST", token: outsider.session, body: {}, headers: { host: "vector.example" } })).toMatchObject({ status: 403, body: { error: expect.stringMatching(/not configured/) } });
+      expect(await call(release, { method: "POST", token: outsider.session, body: {}, headers: { host: "vector.example" } })).toMatchObject({ status: 403, body: { error: expect.stringMatching(/does not know its own address/) } });
     });
 
     it("enforces credential scopes and keeps human-only routes away from credentials", async () => {

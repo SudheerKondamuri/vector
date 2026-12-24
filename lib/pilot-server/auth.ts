@@ -41,10 +41,16 @@ const inviteOnly = () => signUpTerms() === "invitation";
 
 function createToken(): string { return randomBytes(32).toString("base64url"); }
 
+/** Queued emails hold links that sign somebody in, so a deployment seals them with a secret of its own. */
+function outboxKey() {
+  const secret = process.env.SESSION_SECRET;
+  if (process.env.NODE_ENV === "production" && (secret?.length ?? 0) < 32) throw new Error("SESSION_SECRET needs at least 32 characters.");
+  return createHash("sha256").update(secret || "development-only-vector-outbox-key").digest();
+}
+
 function seal(value: Record<string, string>): string {
-  const key = createHash("sha256").update(process.env.SESSION_SECRET || "development-only-vector-outbox-key").digest();
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const cipher = createCipheriv("aes-256-gcm", outboxKey(), iv);
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
   return `${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${ciphertext.toString("base64url")}`;
 }
@@ -52,8 +58,7 @@ function seal(value: Record<string, string>): string {
 export function openOutboxPayload(value: string): Record<string, string> {
   const [ivText, tagText, ciphertextText] = value.split(".");
   if (!ivText || !tagText || !ciphertextText) throw new Error("Invalid outbox payload");
-  const key = createHash("sha256").update(process.env.SESSION_SECRET || "development-only-vector-outbox-key").digest();
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivText, "base64url"));
+  const decipher = createDecipheriv("aes-256-gcm", outboxKey(), Buffer.from(ivText, "base64url"));
   decipher.setAuthTag(Buffer.from(tagText, "base64url"));
   const parsed = JSON.parse(Buffer.concat([decipher.update(Buffer.from(ciphertextText, "base64url")), decipher.final()]).toString("utf8")) as unknown;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.values(parsed).some(item => typeof item !== "string")) throw new Error("Invalid outbox payload");

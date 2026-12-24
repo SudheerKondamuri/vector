@@ -31,13 +31,13 @@ export function canonicalOrigin(request: Request): string {
     const actual = new URL(`${url.protocol}//${authority}`);
     if (!["localhost", "127.0.0.1", "[::1]"].includes(actual.hostname) || actual.host !== authority || actual.pathname !== "/" || actual.username || actual.password) throw new Error("Unconfigured host");
     return actual.origin;
-  } catch { throw new PilotError(403, "This host is not configured for the private pilot application."); }
+  } catch { throw new PilotError(403, expected ? "VECTOR_APP_ORIGIN is not an origin such as https://vector.example.com." : "This server does not know its own address. Set VECTOR_APP_ORIGIN to the address that people open."); }
 }
 
 export function requireSameOrigin(request: Request): void {
   const origin = request.headers.get("origin");
   const expected = canonicalOrigin(request);
-  if (!origin || origin !== expected || request.headers.get("sec-fetch-site") === "cross-site") throw new PilotError(403, "Mutations require a same-origin request.");
+  if (!origin || origin !== expected || request.headers.get("sec-fetch-site") === "cross-site") throw new PilotError(403, `This request came from another address. Open Vector at ${expected}.`);
 }
 
 export function cookieToken(request: Request): string | undefined {

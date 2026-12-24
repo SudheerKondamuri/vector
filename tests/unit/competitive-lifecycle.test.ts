@@ -85,6 +85,17 @@ describe("competitive configuration report", () => {
     expect(configurationReport({ DATABASE_URL: secret, VECTOR_COMPETITIVE_RPC_URL: "http://127.0.0.1:8545" })).toMatchObject({ ok: true, problems: [] });
   });
 
+  it("asks a deployment for a secret of its own and for the address that people open", () => {
+    const base = { DATABASE_URL: "postgresql://localhost/vector", NODE_ENV: "production" };
+    const problems = (env: Record<string, string>) => configurationReport({ ...base, ...env }).problems.map(line => line.split(":")[0]);
+    expect(problems({})).toEqual(["SESSION_SECRET"]);
+    expect(problems({ SESSION_SECRET: "short" })).toEqual(["SESSION_SECRET"]);
+    const SESSION_SECRET = "a-secret-that-is-long-enough-1234567890";
+    for (const VECTOR_APP_ORIGIN of ["https://vector.example.com", "http://127.0.0.1:3000"]) expect(problems({ SESSION_SECRET, VECTOR_APP_ORIGIN })).toEqual([]);
+    for (const VECTOR_APP_ORIGIN of ["vector.example.com", "https://vector.example.com/", "http://vector.example.com"]) expect(problems({ SESSION_SECRET, VECTOR_APP_ORIGIN })).toEqual(["VECTOR_APP_ORIGIN"]);
+    expect(configurationReport({ DATABASE_URL: "postgresql://localhost/vector" })).toMatchObject({ ok: true });
+  });
+
   it("checks the RPC against the registered profile's chain and refuses retired deployment-wide reservation limits", async () => {
     const profile = (id: string, chainId: number) => JSON.stringify({ id, version: 4, chainId, contractAddress: `0x${"1".repeat(40)}`, tokenAddress: `0x${"2".repeat(40)}` });
     const base = { DATABASE_URL: "postgresql://localhost/vector" };

@@ -21,6 +21,12 @@ export function configurationReport(env: Record<string, string | undefined> = pr
     try { return run(); } catch (error) { problems.push(`${name}: ${(error as Error).message}`); return undefined; }
   };
   if (!env.DATABASE_URL) problems.push("DATABASE_URL: required for competitive storage.");
+  if (env.NODE_ENV === "production" && (env.SESSION_SECRET?.length ?? 0) < 32) problems.push("SESSION_SECRET: needs at least 32 random characters. It protects queued emails, whose links sign people in.");
+  if (env.VECTOR_APP_ORIGIN) check("VECTOR_APP_ORIGIN", () => {
+    const { origin, protocol, hostname } = new URL(env.VECTOR_APP_ORIGIN!);
+    if (origin !== env.VECTOR_APP_ORIGIN) throw new Error("must be an origin such as https://vector.example.com, without a path or a final slash.");
+    if (protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) throw new Error("must use https, except on this machine.");
+  });
   const profile = check("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", () => settlementProfile(env.VECTOR_COMPETITIVE_SETTLEMENT_PROFILE));
   if (profile === null) notes.push("No settlement profile: drafts can be saved but not committed.");
   else if (profile && !(profile as { attestor: string | null }).attestor) notes.push("The settlement profile names no attestor: every task needs two reviewers, and an outcome needs a reviewer's or the sponsor's signature.");

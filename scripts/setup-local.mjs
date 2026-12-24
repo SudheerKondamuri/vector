@@ -208,7 +208,7 @@ const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
 function printReady(manifest) {
   const customEnv = manifest.envFile !== join(project, ".env.local");
   console.log(`Local Vector services are ready.\nEnvironment: ${manifest.envFile}\nOperator access: ${join(manifest.dataDirectory, "local-access.txt")}\nApp URL: http://127.0.0.1:${manifest.ports.app}\n`);
-  console.log(customEnv ? `Start web: node --env-file=${shellQuote(manifest.envFile)} node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port ${manifest.ports.app}\nStart worker: node --env-file=${shellQuote(manifest.envFile)} --no-warnings worker/index.ts` : `Start web: npm run dev -- --port ${manifest.ports.app}\nStart worker (second terminal): npm run worker`);
+  console.log(customEnv ? `Start web: node --env-file=${shellQuote(manifest.envFile)} node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port ${manifest.ports.app}\nStart worker: node --env-file=${shellQuote(manifest.envFile)} worker/competitive.ts` : `Start web: npm run dev -- --port ${manifest.ports.app}\nStart worker (second terminal): npm run worker`);
   if (manifest.email?.status === "ready") console.log(`Local email inbox: http://127.0.0.1:${manifest.ports.email}\nInvitation, verification and password recovery messages stay in this local inbox; they are not sent to the internet.`);
   else console.log("Configured SMTP delivers invitations, verification and password recovery messages.");
   console.log("The initial operator is already verified. Local test wallets/tokens have no real value.");
