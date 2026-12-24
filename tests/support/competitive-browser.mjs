@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { connectWallet } from "./fixture-wallet.mjs";
+import { watchPage } from "./page-watch.mjs";
 import { chromium } from "@playwright/test";
 
 /**
@@ -22,7 +23,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     contexts.push(context);
     if (account) await context.addCookies([{ name: "vector_pilot_session", value: account.session, url: origin }]);
     const page = await context.newPage();
-    page.on("pageerror", error => errors.push(error.message));
+    watchPage(page, errors);
     if (inject) await connectWallet(page, account, chain);
     return page;
   }

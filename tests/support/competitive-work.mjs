@@ -4,6 +4,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { connectWallet } from "./fixture-wallet.mjs";
+import { watchPage } from "./page-watch.mjs";
 import { chromium } from "@playwright/test";
 import pg from "pg";
 
@@ -62,7 +63,7 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
     // Without an account: somebody who has not signed in.
     if (account) await context.addCookies([{ name: "vector_pilot_session", value: account.session, url: origin }]);
     const page = await context.newPage();
-    page.on("pageerror", error => errors.push(error.message));
+    watchPage(page, errors);
     if (wallet) await connectWallet(page, account, chain);
     return page;
   }

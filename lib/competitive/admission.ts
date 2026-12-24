@@ -83,7 +83,7 @@ export async function admit(token: string | undefined, rate?: RateClass): Promis
   } finally {
     client?.release();
   }
-  if (retry) throw new PilotError(429, "Too many marketplace requests for this account. Retry after the indicated delay.", undefined, retry);
+  if (retry) throw new PilotError(429, `Too many requests from this account. Try again in ${retry} seconds.`, undefined, retry);
   return admission;
 }
 
@@ -108,7 +108,7 @@ export async function admitToAccounts(token: string | undefined) {
   const { lookup, principal } = await admit(token);
   if (!principal) throw new PilotError(401, lookup.external ? "The marketplace credential is invalid, expired or revoked." : "Sign in to continue.");
   const retry = await charge([`accounts:${principal}`, rateLimits().discovery]);
-  if (retry) throw new PilotError(429, "Too many requests for this account. Retry after the indicated delay.", undefined, retry);
+  if (retry) throw new PilotError(429, `Too many requests from this account. Try again in ${retry} seconds.`, undefined, retry);
 }
 
 /** All visitors together may use this many times one address's budget. */
@@ -121,7 +121,7 @@ const VISITOR_SHARE = 20;
 export async function admitVisitor(source: string | null) {
   const { discovery } = rateLimits();
   const retry = await charge(...(source ? [[`visitor:${source}`, discovery] as [string, number]] : []), ["visitor:all", discovery * VISITOR_SHARE]);
-  if (retry) throw new PilotError(429, "Too many requests without an account. Retry after the indicated delay, or sign in.", undefined, retry);
+  if (retry) throw new PilotError(429, `Too many requests without an account. Try again in ${retry} seconds, or sign in.`, undefined, retry);
 }
 
 export function withAdmission<T>(admission: Admission, operation: () => Promise<T>) {

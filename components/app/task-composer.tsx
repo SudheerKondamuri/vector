@@ -128,6 +128,9 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
   const [publicTasks, setPublicTasks] = useState(false);
   const [configTextByIdx, setConfigTextByIdx] = useState<Record<number, string>>({});
 
+  // The same function for every render: the funding step loads again whenever this changes.
+  const showTask = useCallback((next: SponsoredTaskDetail) => setTask(shown => shown?.id === next.id ? next : shown), []);
+
   const loadContext = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
@@ -396,7 +399,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
 
       {task?.state === "committed" && (
         <>
-          <FundingStep task={task} reviewers={reviewers} settlementReady={settlementReady} onTask={next => setTask(shown => shown?.id === next.id ? next : shown)} />
+          <FundingStep task={task} reviewers={reviewers} settlementReady={settlementReady} onTask={showTask} />
           <h2 className="va-section-title" style={{ marginTop: 16 }}>The terms</h2>
         </>
       )}
