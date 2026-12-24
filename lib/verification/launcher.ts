@@ -30,7 +30,9 @@ export interface RunPlan {
 }
 export interface StepReport { exit: number; stdout: Buffer; stderr: Buffer; truncated: boolean }
 export type RunReport =
-  | { kind: "ran"; ended: "completed" | "time-limit" | "memory-limit"; steps: StepReport[] }
+  | { kind: "ran"; ended: "completed" | "time-limit" | "memory-limit"; steps: StepReport[];
+    /** What the command printed that a limit stopped. It is not among the steps. */
+    cut?: StepReport }
   /** The files do not fit. `archive` is the position of the one that did not. */
   | { kind: "no-space"; archive: number }
   /** An earlier archive brought this path, and a later one refuses it. */
@@ -99,17 +101,15 @@ export const launcherOver = (open: OpenSandbox): Launcher => async plan => {
       }
     }
 
-    const deadline = AbortSignal.timeout(plan.timeoutMs);
+    const deadline = Date.now() + plan.timeoutMs;
     const steps: StepReport[] = [];
     for (const { command, stdin } of plan.steps) {
-      let run: ExecResult;
-      try { run = await box.exec(["env", ...CHECK_ENV, "sh", "-c", command], { cwd: WORKSPACE, signal: deadline, limit: OUTPUT_BYTES, ...(stdin ? { input: Readable.from([stdin]) } : {}) }); }
-      catch (error) {
-        if (deadline.aborted) return { kind: "ran", ended: "time-limit", steps };
-        throw error;
-      }
-      if (run.outOfMemory) return { kind: "ran", ended: "memory-limit", steps };
-      steps.push({ exit: run.code, stdout: run.stdout, stderr: run.stderr, truncated: run.truncated });
+      const left = deadline - Date.now();
+      if (left <= 0) return { kind: "ran", ended: "time-limit", steps };
+      const run = await box.exec(["env", ...CHECK_ENV, "sh", "-c", command], { cwd: WORKSPACE, timeoutMs: left, limit: OUTPUT_BYTES, ...(stdin ? { input: Readable.from([stdin]) } : {}) });
+      const step = { exit: run.code, stdout: run.stdout, stderr: run.stderr, truncated: run.truncated };
+      if (run.timedOut || run.outOfMemory) return { kind: "ran", ended: run.timedOut ? "time-limit" : "memory-limit", steps, cut: step };
+      steps.push(step);
       if (run.code !== 0 && plan.stopOnFailure) break;
     }
     return { kind: "ran", ended: "completed", steps };

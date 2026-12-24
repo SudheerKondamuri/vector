@@ -122,6 +122,24 @@ test("unprivileged", () => { assert.notEqual(process.getuid(), 0); assert.notEqu
     expect(Date.now() - started).toBeLessThan(30_000);
   }, 60_000);
 
+  it("leaves a submission nothing to stop but itself", async () => {
+    const attacks = {
+      "ends its parent": 'process.kill(process.ppid, "SIGKILL");', "stops its parent": 'process.kill(process.ppid, "SIGSTOP");',
+      "ends everything it can": 'process.kill(-1, "SIGKILL");', "stops itself": 'process.kill(process.pid, "SIGSTOP");',
+    };
+    const outcomes = await Promise.all(Object.entries(attacks).map(async ([name, attack]) => {
+      const outcome = await runNodeTests(profile, tree(`try { ${attack} } catch {}\nexport const add = (a, b) => a - b;\n`), config({ timeoutSeconds: 3 }));
+      return [name, outcome.kind === "result" ? outcome.result.status : JSON.stringify(outcome)];
+    }));
+    expect(Object.fromEntries(outcomes)).toEqual(Object.fromEntries(Object.keys(attacks).map(name => [name, "failed"])));
+  }, 60_000);
+
+  it("shows what a submission printed before its time ran out", async () => {
+    const outcome = await runNodeTests(profile, tree('console.log("reached the loop"); for (;;);\nexport const add = 1;\n'), config({ timeoutSeconds: 2 }));
+    expect(outcome).toMatchObject({ kind: "result", result: { status: "failed", cause: "resource-limit" } });
+    expect((outcome as { logs: string[] }).logs.join("\n")).toContain("reached the loop");
+  }, 60_000);
+
   it("fails a submission that exits the runner before reporting", async () => {
     const outcome = await runNodeTests(profile, tree("process.exit(0);\nexport const add = (a, b) => a + b;\n"), config());
     expect(outcome).toMatchObject({ kind: "result", result: { status: "failed" } });

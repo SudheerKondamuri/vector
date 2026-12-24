@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { aborted, DEFAULT_OUTPUT, SandboxError, type ExecResult, type OpenSandbox, type SandboxLimits } from "./protocol.ts";
+import { aborted, DEFAULT_OUTPUT, GRACE_MS, keeper, SandboxError, type ExecResult, type OpenSandbox, type SandboxLimits } from "./protocol.ts";
 
 /** Submitted code runs as SUBMISSION. The process that keeps the sandbox open has another user, so submitted code cannot end it. */
 const [TRUSTED, SUBMISSION] = ["65533:65533", "65534:65534"];
@@ -21,28 +21,21 @@ export const containerFlags = (limits: SandboxLimits) => ["--pull=never", "--net
 const dockerEnv = () => ({ NODE_ENV: "production", ...Object.fromEntries(["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR"]
   .filter(key => process.env[key]).map(key => [key, process.env[key]!])) }) as NodeJS.ProcessEnv;
 
-type Output = Omit<ExecResult, "code" | "outOfMemory"> & { code: number | null };
-function docker(args: string[], { input, signal, limit = DEFAULT_OUTPUT }: { input?: Readable; signal?: AbortSignal; limit?: number } = {}) {
+type Output = Pick<ExecResult, "stdout" | "stderr" | "truncated"> & { code: number | null };
+function docker(args: string[], { input, signal, limit = DEFAULT_OUTPUT, last }: { input?: Readable; signal?: AbortSignal; limit?: number; last?: boolean } = {}) {
   return new Promise<Output>((done, fail) => {
     const child = spawn("docker", args, { env: dockerEnv(), stdio: ["pipe", "pipe", "pipe"] });
-    const collected = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
-    let truncated = false;
+    const [stdout, stderr] = [keeper(limit, last), keeper(limit, last)];
     let failure: Error | null = null;
-    for (const name of ["stdout", "stderr"] as const) {
-      let size = 0;
-      child[name].on("data", (chunk: Buffer) => {
-        if (size + chunk.length > limit) truncated = true;
-        if (size < limit) collected[name].push(chunk.subarray(0, limit - size));
-        size += chunk.length;
-      });
-    }
+    child.stdout.on("data", stdout.add);
+    child.stderr.on("data", stderr.add);
     const stop = () => child.kill("SIGKILL");
     if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
     child.on("error", error => { failure = error; });
     child.on("close", code => {
       signal?.removeEventListener("abort", stop);
       if (failure) fail(failure);
-      else done({ code, stdout: Buffer.concat(collected.stdout), stderr: Buffer.concat(collected.stderr), truncated });
+      else done({ code, stdout: stdout.bytes(), stderr: stderr.bytes(), truncated: stdout.truncated() || stderr.truncated() });
     });
     if (input) pipeline(input, child.stdin).catch((error: NodeJS.ErrnoException) => {
       // The command may stop reading early; its exit code says whether that was a problem.
@@ -86,14 +79,26 @@ export const dockerSandbox: OpenSandbox = async ({ image, limits, seconds }, sig
     return { running: shown.code === 0 && running === "true", outOfMemory: killed === "true" || Number(/^oom_kill (\d+)$/m.exec(events?.stdout.toString() ?? "")?.[1] ?? 0) > 0 };
   };
   return {
-    async exec(args, { input, signal, limit, cwd = "/work", trusted = false } = {}) {
-      const output = await docker(["exec", `--user=${trusted ? TRUSTED : SUBMISSION}`, ...(input ? ["-i"] : []), "-w", cwd, name, ...args], { input, signal, limit });
-      if (signal?.aborted) throw aborted();
-      if (output.code === 0) return { ...output, code: 0, outOfMemory: false };
+    async exec(args, { input, signal, limit, last, timeoutMs, cwd = "/work", trusted = false } = {}) {
+      let timedOut = false;
+      const clock = timeoutMs === undefined ? undefined : setTimeout(() => {
+        timedOut = true;
+        docker(["kill", name], { signal: AbortSignal.timeout(GRACE_MS) }).catch(() => undefined);
+      }, timeoutMs);
+      const limits = [signal, timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs + GRACE_MS)].filter(item => item !== undefined);
+      const stop = limits.length ? AbortSignal.any(limits) : undefined;
+      let output: Output;
+      try { output = await docker(["exec", `--user=${trusted ? TRUSTED : SUBMISSION}`, ...(input ? ["-i"] : []), "-w", cwd, name, ...args], { input, signal: stop, limit, last }); }
+      finally { clearTimeout(clock); }
+      if (stop?.aborted) throw aborted();
+      if (timedOut) return { ...output, code: output.code || 137, outOfMemory: false, timedOut };
+      if (output.code === 0) return { ...output, code: 0, outOfMemory: false, timedOut };
+      // Only something on this host can end the client itself.
+      if (output.code === null) throw new SandboxError("sandbox-failed", "The Docker client was stopped before the command finished.");
       const { running, outOfMemory } = await state();
       // Submitted code has no way to stop the container, so if it is gone and memory was not the reason, the host stopped it.
       if (!running && !outOfMemory) throw new SandboxError("sandbox-failed", "The sandbox stopped before the command finished.");
-      return { ...output, code: output.code ?? 137, outOfMemory };
+      return { ...output, code: output.code, outOfMemory, timedOut };
     },
     close: remove,
   };

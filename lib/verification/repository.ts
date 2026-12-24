@@ -142,11 +142,11 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
       if (needs.runsSubmission && report.archive >= needs.dependencies.length && subject.tree && subject.tree.growth > 0) return { ...report, delivered: true as const };
       return { kind: "infrastructure" as const, code: "evaluator-material" as const, message: `The task's files do not fit in the ${CHECK_LIMITS.workMiB} MiB of a sandbox. The submission is not at fault.` };
     }
-    if (report.kind === "ran") for (const [index, step] of report.steps.entries()) {
+    if (report.kind === "ran") for (const [index, step] of [...report.steps, ...(report.cut ? [report.cut] : [])].entries()) {
       log(`$ ${readable(Buffer.from(plan.steps[index].command))}`);
       // A command that failed is explained by its output; one that succeeded needs little.
       for (const line of tail(step, step.exit === 0 ? 5 : 60)) log(line);
-      log(`exit ${step.exit}`);
+      log(step === report.cut ? `stopped at the ${report.ended === "time-limit" ? "time" : "memory"} limit` : `exit ${step.exit}`);
     }
     return report;
   };

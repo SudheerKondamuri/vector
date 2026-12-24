@@ -130,7 +130,7 @@ export async function evaluateSubmission(input: EvaluationInput, pure: Criterion
       results.push({ ...base, status: "failed", cause: "participant-invalid", summary: `The patch could not be prepared for testing: ${(error as Error).message.slice(0, 300)}` });
       continue;
     }
-    // Hidden committed tests travel separately and never reach the sandbox's disk (see sandbox-harness.mjs).
+    // Hidden committed tests travel separately and never reach the sandbox's disk (see sandbox-runner.mjs).
     const hidden = new Map<string, string>();
     for (const name of config.tests) if (committed.get(name)?.visibility === "hidden") { hidden.set(name, tree.get(name)!); tree.delete(name); }
     const outcome = await runner(profile, tree, config, hidden.size ? hidden : undefined);

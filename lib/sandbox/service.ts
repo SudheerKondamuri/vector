@@ -65,11 +65,12 @@ async function session(socket: Duplex, open: OpenSandbox, room: ReturnType<typeo
     sandbox = await open(spec, gone.signal);
     await writer.send("R");
     for await (const { kind, body } of incoming) {
-      const command = kind === "C" ? JSON.parse(body.toString("utf8")) as { args: string[]; cwd: string; as: string; input: boolean; limit: number } : null;
-      if (!command || !Array.isArray(command.args) || !command.args.length || !command.args.every(item => typeof item === "string") || !/^\/(work|vector|tmp)(\/[a-z-]+)*$/.test(command.cwd) || !Number.isInteger(command.limit)) throw new Error("not a command");
+      const command = kind === "C" ? JSON.parse(body.toString("utf8")) as { args: string[]; cwd: string; as: string; input: boolean; limit: number; last?: boolean; timeoutMs?: number } : null;
+      if (!command || !Array.isArray(command.args) || !command.args.length || !command.args.every(item => typeof item === "string") || !/^\/(work|vector|tmp)(\/[a-z-]+)*$/.test(command.cwd) || !Number.isInteger(command.limit) || command.limit < 0
+        || !(command.timeoutMs === undefined || (Number.isInteger(command.timeoutMs) && command.timeoutMs > 0))) throw new Error("not a command");
       const input = command.input ? new PassThrough() : undefined;
       input?.on("error", () => undefined);
-      const running = sandbox.exec(command.args, { cwd: command.cwd, trusted: command.as === "trusted", limit: Math.min(command.limit, MAX_OUTPUT), signal: gone.signal, ...(input ? { input } : {}) });
+      const running = sandbox.exec(command.args, { cwd: command.cwd, trusted: command.as === "trusted", limit: Math.min(command.limit, MAX_OUTPUT), last: command.last === true, timeoutMs: command.timeoutMs, signal: gone.signal, ...(input ? { input } : {}) });
       running.catch(() => undefined);
       while (input) {
         const next = await incoming.next();
@@ -80,7 +81,7 @@ async function session(socket: Duplex, open: OpenSandbox, room: ReturnType<typeo
       }
       const result = await running;
       for (const [name, output] of [["o", result.stdout], ["e", result.stderr]] as const) for (let at = 0; at < output.length; at += CHUNK) await writer.send(name, output.subarray(at, at + CHUNK));
-      await writer.json("x", { code: result.code, truncated: result.truncated, outOfMemory: result.outOfMemory });
+      await writer.json("x", { code: result.code, truncated: result.truncated, outOfMemory: result.outOfMemory, timedOut: result.timedOut });
     }
   } catch (error) {
     if (!gone.signal.aborted) {

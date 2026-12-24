@@ -29,13 +29,19 @@ export interface ExecOptions {
   signal?: AbortSignal;
   /** Bytes kept of each output. The rest is dropped, so a flood neither blocks the command nor fills memory. */
   limit?: number;
+  /** Keep the end of each output instead of its start. */
+  last?: boolean;
+  /** The sandbox stops the command after this time, and tells so with what the command printed. Nothing can run in it afterwards. */
+  timeoutMs?: number;
   cwd?: string;
   /** Run as the user that owns /vector, which submitted code cannot write to. Never for submitted commands. */
   trusted?: boolean;
 }
 export interface ExecResult { code: number; stdout: Buffer; stderr: Buffer; truncated: boolean;
   /** The command failed and the sandbox has reached its memory limit. */
-  outOfMemory: boolean }
+  outOfMemory: boolean;
+  /** The command was stopped at `timeoutMs`. */
+  timedOut: boolean }
 export interface Sandbox {
   /** Runs one command. Rejects with SandboxError when the sandbox itself fails, and with the input's own error when the input fails. */
   exec(args: string[], options?: ExecOptions): Promise<ExecResult>;
@@ -54,6 +60,32 @@ export const DEFAULT_OUTPUT = 64 * 1024;
 export const MAX_OUTPUT = 4 * 1024 * 1024;
 export const CHUNK = 64 * 1024;
 const MAX_FRAME = 1024 * 1024;
+/** How much later than `timeoutMs` a command's end must be known. After that the sandbox itself is at fault. */
+export const GRACE_MS = 30_000;
+
+/** Keeps the start or the end of an output. It copies what it keeps, so that the size of the pieces it comes in has no influence on memory. */
+export function keeper(limit: number, last = false) {
+  const room = last ? limit * 2 : limit;
+  let kept = Buffer.alloc(Math.min(room, 4096));
+  let used = 0;
+  let dropped = false;
+  return {
+    add(piece: Buffer) {
+      const space = last ? limit : limit - used;
+      if (piece.length > space) { dropped = true; piece = last ? piece.subarray(piece.length - space) : piece.subarray(0, space); }
+      if (used + piece.length > room) { kept.copyWithin(0, used - limit, used); used = limit; dropped = true; }
+      if (used + piece.length > kept.length) {
+        const larger = Buffer.alloc(Math.min(room, Math.max(kept.length * 2, used + piece.length)));
+        kept.copy(larger, 0, 0, used);
+        kept = larger;
+      }
+      piece.copy(kept, used);
+      used += piece.length;
+    },
+    truncated: () => dropped || used > limit,
+    bytes: () => Buffer.from(kept.subarray(Math.max(0, used - limit), used)),
+  };
+}
 
 export interface Link { readable: Readable; writable: Writable; destroy: () => void }
 
@@ -103,7 +135,7 @@ const parse = <T>(body: Buffer): T | null => { try { return JSON.parse(body.toSt
 /** The side that uses a sandbox: opens it over a link and turns frames into results. */
 export async function openOver(link: Link, opening: unknown, { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs: number }): Promise<Sandbox> {
   const writer = frameWriter(link.writable);
-  type Running = { stdout: Buffer[]; stderr: Buffer[]; size: { o: number; e: number }; limit: number; done: (result: ExecResult) => void; fail: (error: Error) => void };
+  type Running = { o: ReturnType<typeof keeper>; e: ReturnType<typeof keeper>; done: (result: ExecResult) => void; fail: (error: Error) => void };
   // One object, so that the reading loop and the callers see the same state.
   const now: { running: Running | null; over: SandboxError | null; opened: { done: () => void; fail: (error: Error) => void } | null } = { running: null, over: null, opened: null };
   const end = (error: SandboxError) => {
@@ -122,17 +154,16 @@ export async function openOver(link: Link, opening: unknown, { signal, timeoutMs
       if (kind === "k") continue;
       if (kind === "R" && now.opened) { now.opened.done(); now.opened = null; continue; }
       if ((kind === "o" || kind === "e") && now.running) {
-        // The other side keeps to the limit. This holds if it does not.
-        if (now.running.size[kind] < now.running.limit) now.running[kind === "o" ? "stdout" : "stderr"].push(body.subarray(0, now.running.limit - now.running.size[kind]));
-        now.running.size[kind] += body.length;
+        now.running[kind].add(body);
+        if (now.running[kind].truncated()) return end(new SandboxError("sandbox-failed", "The sandbox sent more output than was asked for."));
         continue;
       }
       if (kind === "x" && now.running) {
-        const said = parse<{ code: unknown; truncated: unknown; outOfMemory: unknown }>(body);
+        const said = parse<{ code: unknown; truncated: unknown; outOfMemory: unknown; timedOut: unknown }>(body);
         if (!Number.isInteger(said?.code)) return end(new SandboxError("sandbox-failed", "The sandbox reported a result that cannot be read."));
-        const { stdout, stderr, size, limit, done } = now.running;
+        const { o, e, done } = now.running;
         now.running = null;
-        done({ code: said!.code as number, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr), truncated: said!.truncated === true || size.o > limit || size.e > limit, outOfMemory: said!.outOfMemory === true });
+        done({ code: said!.code as number, stdout: o.bytes(), stderr: e.bytes(), truncated: said!.truncated === true, outOfMemory: said!.outOfMemory === true, timedOut: said!.timedOut === true });
         continue;
       }
       return end(new SandboxError("sandbox-failed", "The sandbox answered out of turn."));
@@ -147,18 +178,19 @@ export async function openOver(link: Link, opening: unknown, { signal, timeoutMs
   finally { clearTimeout(timer); signal?.removeEventListener("abort", stop); }
 
   return {
-    exec(args, { input, signal, limit = DEFAULT_OUTPUT, cwd = "/work", trusted = false } = {}) {
+    exec(args, { input, signal, limit = DEFAULT_OUTPUT, last = false, timeoutMs, cwd = "/work", trusted = false } = {}) {
       if (now.over) { input?.destroy(); return Promise.reject(now.over); }
       if (now.running) throw new Error("A sandbox runs one command at a time.");
       return new Promise<ExecResult>((done, fail) => {
         const cancel = () => end(aborted());
-        const settle = () => { signal?.removeEventListener("abort", cancel); input?.destroy(); };
-        now.running = { stdout: [], stderr: [], size: { o: 0, e: 0 }, limit, done: result => { settle(); done(result); }, fail: error => { settle(); fail(error); } };
+        const overdue = timeoutMs === undefined ? undefined : setTimeout(cancel, timeoutMs + GRACE_MS);
+        const settle = () => { clearTimeout(overdue); signal?.removeEventListener("abort", cancel); input?.destroy(); };
+        now.running = { o: keeper(limit), e: keeper(limit), done: result => { settle(); done(result); }, fail: error => { settle(); fail(error); } };
         const mine = now.running;
         if (signal?.aborted) return cancel();
         signal?.addEventListener("abort", cancel, { once: true });
         void (async () => {
-          await writer.json("C", { args, cwd, as: trusted ? "trusted" : "submission", input: input !== undefined, limit });
+          await writer.json("C", { args, cwd, as: trusted ? "trusted" : "submission", input: input !== undefined, limit, last, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
           if (!input) return;
           try {
             for await (const chunk of input as AsyncIterable<Buffer>) for (let at = 0; at < chunk.length; at += CHUNK) await writer.send("D", chunk.subarray(at, at + CHUNK));

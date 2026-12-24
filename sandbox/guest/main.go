@@ -51,11 +51,15 @@ type command struct {
 	As    string   `json:"as"`
 	Input bool     `json:"input"`
 	Limit int      `json:"limit"`
+	Last  bool     `json:"last"`
+	// Zero: the command has no time limit of its own.
+	TimeoutMs int `json:"timeoutMs"`
 }
 type ending struct {
 	Code        int  `json:"code"`
 	Truncated   bool `json:"truncated"`
 	OutOfMemory bool `json:"outOfMemory"`
+	TimedOut    bool `json:"timedOut"`
 }
 
 type port struct {
@@ -98,15 +102,26 @@ func (p *port) json(kind byte, value any) error {
 }
 
 // Sends what a command prints, up to the limit. The rest is read and dropped, so a flood never blocks the command.
+// With `last` it holds the end back until the command is over.
 type output struct {
 	port      *port
 	kind      byte
 	left      int
 	truncated bool
+	last      bool
+	held      []byte
 }
 
 func (o *output) Write(chunk []byte) (int, error) {
 	size := len(chunk)
+	if o.last {
+		o.held = append(o.held, chunk...)
+		if len(o.held) > 2*o.left {
+			o.held = append(o.held[:0], o.held[len(o.held)-o.left:]...)
+			o.truncated = true
+		}
+		return size, nil
+	}
 	if len(chunk) > o.left {
 		o.truncated = true
 		chunk = chunk[:o.left]
@@ -120,6 +135,18 @@ func (o *output) Write(chunk []byte) (int, error) {
 		chunk = chunk[len(part):]
 	}
 	return size, nil
+}
+
+func (o *output) finish() {
+	if !o.last {
+		return
+	}
+	o.last = false
+	if len(o.held) > o.left {
+		o.held = o.held[len(o.held)-o.left:]
+		o.truncated = true
+	}
+	o.Write(o.held)
 }
 
 func must(what string, err error) {
@@ -269,7 +296,7 @@ func collect() {
 }
 
 func run(p *port, c command, env []string, group int) error {
-	stdout, stderr := &output{port: p, kind: 'o', left: c.Limit}, &output{port: p, kind: 'e', left: c.Limit}
+	stdout, stderr := &output{port: p, kind: 'o', left: c.Limit, last: c.Last}, &output{port: p, kind: 'e', left: c.Limit, last: c.Last}
 	cmd := &exec.Cmd{Path: "/bin/sh", Args: append([]string{"sh", "-c", `exec "$@"`, "sh"}, c.Args...), Dir: c.Cwd, Env: env, Stdout: stdout, Stderr: stderr,
 		// A process left behind may keep the output open. The command is over when its own process is.
 		WaitDelay: time.Second, SysProcAttr: &syscall.SysProcAttr{Chroot: root, Setsid: true}}
@@ -308,8 +335,20 @@ func run(p *port, c command, env []string, group int) error {
 		fed <- nil
 	}()
 	code := 126
+	timedOut := false
 	if start == nil {
-		cmd.Wait()
+		if c.TimeoutMs > 0 {
+			clock := time.AfterFunc(time.Duration(c.TimeoutMs)*time.Millisecond, func() {
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				if c.As != "trusted" {
+					os.WriteFile(job+"/cgroup.kill", []byte("1"), 0)
+				}
+			})
+			cmd.Wait()
+			timedOut = !clock.Stop()
+		} else {
+			cmd.Wait()
+		}
 		status := cmd.ProcessState.Sys().(syscall.WaitStatus)
 		code = status.ExitStatus()
 		if status.Signaled() {
@@ -322,7 +361,9 @@ func run(p *port, c command, env []string, group int) error {
 	if err := <-fed; err != nil {
 		return err
 	}
-	return p.json('x', ending{Code: code, Truncated: stdout.truncated || stderr.truncated, OutOfMemory: code != 0 && outOfMemory()})
+	stdout.finish()
+	stderr.finish()
+	return p.json('x', ending{Code: code, Truncated: stdout.truncated || stderr.truncated, OutOfMemory: !timedOut && code != 0 && outOfMemory(), TimedOut: timedOut})
 }
 
 func main() {

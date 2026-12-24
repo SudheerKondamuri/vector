@@ -1,7 +1,7 @@
 {
   "id": "vector-evaluators",
   "version": "1.4.0",
-  "digest": "8bfd09d81431ba5d8c30920efa26e58989cf63843525d4dff3d1a9bba1fc6ac6",
+  "digest": "2d07871da27a25ac4d023de8ce44688f714b15a2fbc370bfe309aca169389f43",
   "files": [
     {
       "path": "lib/platform/canonical.ts",
@@ -9,11 +9,11 @@
     },
     {
       "path": "lib/sandbox/docker.ts",
-      "sha256": "860e55121236d1ac270ff8b51ff47b27222033aadb07250fa5c7f4bd2e7c6577"
+      "sha256": "122d115b20bdb071a27bdefef2fbdf4308b29c0827d5489e34f0937e5e6b8a20"
     },
     {
       "path": "lib/sandbox/protocol.ts",
-      "sha256": "bad4aa04c631cd87311cf821fa55260f8e5fbec6717335677d1d2e7517fbb5e6"
+      "sha256": "cef2a1250dcfec04174c19a3507e371ffde1cdbb6ab91dd69ead0321fc37df17"
     },
     {
       "path": "lib/verification/adapters.ts",
@@ -25,7 +25,7 @@
     },
     {
       "path": "lib/verification/engine.ts",
-      "sha256": "cf3a9df37d121566f36b18df1c549d960357cfa0865f87df66857ed400e6064f"
+      "sha256": "86ae801612ac06a7639fe28a8b357b13302d23938b7c4214593f071c55c4350d"
     },
     {
       "path": "lib/verification/json-schema.ts",
@@ -33,7 +33,7 @@
     },
     {
       "path": "lib/verification/launcher.ts",
-      "sha256": "9b226f387b9969f5be495daa07d9b971f0406b21c4c65c29f8b5771ea4a92848"
+      "sha256": "40f71f8a36aca75d987ead7ce65a247bf6e9d332924592ed9d6b304daab335a8"
     },
     {
       "path": "lib/verification/methods.ts",
@@ -45,27 +45,27 @@
     },
     {
       "path": "lib/verification/profile.ts",
-      "sha256": "87fd3fe8feb3a1b87d883d63925670951647ede4fa2fd8022dd368c49b56f630"
+      "sha256": "e9dfaeb3db01c544cb2ecb9e59fa7c4a2b30a89cd5b4e4e88290de1951cc987d"
     },
     {
       "path": "lib/verification/repository.ts",
-      "sha256": "9f79e41a3457c2a6cda75de4e956fd9056c69e8836540b43b0198dfff14de1a6"
+      "sha256": "92bea72022479d4f98365e0396799d9a5a4134b76639b3bdf93479c787d39666"
     },
     {
       "path": "lib/verification/sandbox-harness.mjs",
-      "sha256": "6ea74605d4a730c1654ca379825cfeb338a85caf07b229567bbd620613728ae6"
+      "sha256": "533eaab73f1a826bb8d8d95dd5c1d93233c09ddc8c15730b74b33c195c71c2e2"
     },
     {
       "path": "lib/verification/sandbox-reporter.mjs",
-      "sha256": "a5e1ec83fee62435b1829c3ad607cac2a32422b54369ebb19dbe805b5c0f42d4"
+      "sha256": "9aa841886da70ddb2906fc3404aad80ddb80830eebcf044f2e6e7a42d1f26b65"
     },
     {
       "path": "lib/verification/sandbox-runner.mjs",
-      "sha256": "163c7ef90131bd17cf2037ad23bef04ab813ea15b90306bc64e658326adb2fae"
+      "sha256": "6bff8af927cba300cfaaf9bdacfa669d4cd3af9ae6db5222ad46ff68af8f8657"
     },
     {
       "path": "lib/verification/sandbox.ts",
-      "sha256": "f2e93f9fb245c97315dd0ed109f5fcd64015c2f0ceefc51c0783958d3415d8b6"
+      "sha256": "b11f103d04a317a483858ad3ec00438ff75e1b32bb9fb8493f2203f152e47a87"
     },
     {
       "path": "lib/work/snapshot.ts",

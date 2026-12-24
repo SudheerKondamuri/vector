@@ -3,7 +3,7 @@ export interface SandboxProfile { runtime: "docker"; image: string;
   /** Named images in which a repository's own commands can run, each pinned by digest. */
   environments?: Record<string, string> }
 
-/** Resource limits every sandboxed run uses (see ISOLATION_FLAGS in sandbox.ts). Manifest schema 3 commits them, so exceeding one is the submission's own result. */
+/** Resource limits every sandboxed run uses (sandbox.ts). Manifest schema 3 commits them, so exceeding one is the submission's own result. */
 export const SANDBOX_LIMITS = { memoryMiB: 384, heapMiB: 192, cpus: 1, pids: 64, openFiles: 128, workMiB: 32, outputKiB: 64 } as const;
 
 /** Limits of checks that run a repository's own commands (launcher.ts). Manifest schema 5 commits them. The two directories count as memory. */
