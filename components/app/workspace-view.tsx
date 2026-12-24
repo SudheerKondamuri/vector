@@ -5,16 +5,17 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { formatRelativeTime, formatShortTimestamp, mergeUnifiedWorkspaceTasks } from "@/lib/app-data/selectors";
-import type { InboxItem, ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "@/lib/app-data/types";
+import type { Inbox, ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
 import { AccountPanel } from "./account-panel";
+import { AdministrationPanel } from "./administration-panel";
 import { TaskComposer } from "./task-composer";
 import { GettingStarted } from "./getting-started";
-import { WaitingList } from "./waiting-list";
+import { RestoreNotice, WaitingList } from "./waiting-list";
 import { TaskWorkbench } from "./task-workbench";
-import { phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
+import { phaseTone, ServiceConnectionNotice, StatusIndicator, Tabs } from "./status-primitives";
 
-type WorkspaceTab = "tasks" | "notifications" | "profile" | "compose" | "task";
+type WorkspaceTab = "tasks" | "notifications" | "profile" | "administration" | "compose" | "task";
 type FilterBucket = "all" | "sponsor" | "participant" | "reviewer" | "terminal";
 
 export function WorkspaceView() {
@@ -37,19 +38,27 @@ export function WorkspaceView() {
           ? "notifications"
           : viewParam === "profile"
             ? "profile"
-            : "tasks";
+            : viewParam === "administration" && user?.isAdmin
+              ? "administration"
+              : "tasks";
 
   const [sponsored, setSponsored] = useState<SponsoredTaskSummary[]>([]);
   const [participation, setParticipation] = useState<ParticipationEntry[]>([]);
   const [proposals, setProposals] = useState<SentProposal[]>([]);
   const [appointments, setAppointments] = useState<ReviewerAppointment[]>([]);
-  const [waiting, setWaiting] = useState<{ items: InboxItem[]; incomplete: boolean }>({ items: [], incomplete: false });
+  const [waiting, setWaiting] = useState<Inbox>({ items: [], incomplete: false, restored: null });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ message: string; unavailable: boolean } | null>(null);
 
   const [bucket, setBucket] = useState<FilterBucket>("all");
   const [query, setQuery] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
+  /** What needs an administrator, as the number on their tab. */
+  const [problems, setProblems] = useState(0);
+  const administers = Boolean(user?.isAdmin) && activeView !== "administration";
+  useEffect(() => {
+    if (administers) void vectorApi.operations().then(({ parts }) => setProblems(parts.filter(part => part.state === "attention").length), () => undefined);
+  }, [administers]);
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -164,48 +173,24 @@ export function WorkspaceView() {
         </div>
       </div>
 
-      <div className="va-tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          className="va-tab"
-          data-active={activeView === "tasks"}
-          onClick={() => navigateView("tasks")}
-        >
-          Tasks
-          {counts.all > 0 && <span className="va-tab-count">{counts.all}</span>}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="va-tab"
-          data-active={activeView === "notifications"}
-          onClick={() => navigateView("notifications")}
-        >
-          Notifications
-          {unreadCount > 0 && <span className="va-tab-count">{unreadCount}</span>}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="va-tab"
-          data-active={activeView === "profile"}
-          onClick={() => navigateView("profile")}
-        >
-          Account & wallet
-        </button>
-      </div>
+      <Tabs label="Your workspace" active={activeView} onOpen={navigateView} tabs={[
+        { id: "tasks", name: "Tasks", count: counts.all || undefined },
+        { id: "notifications", name: "Notifications", count: unreadCount || undefined },
+        { id: "profile", name: "Account & wallet" },
+        ...(user?.isAdmin ? [{ id: "administration" as const, name: "Administration", count: problems || undefined, attention: true }] : []),
+      ]} />
 
       {activeView === "profile" && <AccountPanel />}
+      {activeView === "administration" && <AdministrationPanel onCount={setProblems} />}
 
       {activeView === "notifications" && (
         <div className="va-stack">
           <div className="va-toolbar">
             <div className="va-segmented">
-              <button type="button" className="va-seg-btn" data-active={!unreadOnly} onClick={() => setUnreadOnly(false)}>
+              <button type="button" className="va-seg-btn" data-active={!unreadOnly} aria-pressed={!unreadOnly} onClick={() => setUnreadOnly(false)}>
                 All ({notifications.length})
               </button>
-              <button type="button" className="va-seg-btn" data-active={unreadOnly} onClick={() => setUnreadOnly(true)}>
+              <button type="button" className="va-seg-btn" data-active={unreadOnly} aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)}>
                 Unread ({unreadCount})
               </button>
             </div>
@@ -307,7 +292,8 @@ export function WorkspaceView() {
             />
           ) : (
             <>
-              {!loading && <WaitingList {...waiting} />}
+              {!loading && <RestoreNotice restored={waiting.restored} />}
+              {!loading && <WaitingList items={waiting.items} incomplete={waiting.incomplete} />}
               {(loading || unified.length > 0) && <div className="va-toolbar">
                 <div className="va-segmented" role="group" aria-label="Filter tasks">
                   {(
@@ -324,6 +310,7 @@ export function WorkspaceView() {
                       type="button"
                       className="va-seg-btn"
                       data-active={bucket === id}
+                      aria-pressed={bucket === id}
                       onClick={() => setBucket(id)}
                     >
                       <span>{label}</span>

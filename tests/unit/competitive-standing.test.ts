@@ -8,19 +8,20 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type pg from "pg";
 import { decodeFunctionData, hashTypedData, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { attest } from "../../lib/competitive/attestation";
+import { attest, withdraw } from "../../lib/competitive/attestation";
 import { sweepDeadlines } from "../../lib/competitive/deadlines";
 import { chainTimes, competitionAbiV4, profileSetting } from "../../lib/competitive/funding";
 import { runCompetitiveJob } from "../../lib/competitive/jobs";
 import { DAY } from "../../lib/competitive/lifecycle";
-import { reserveSlot } from "../../lib/competitive/marketplace";
+import { inbox } from "../../lib/competitive/inbox";
+import { marketTask, reserveSlot } from "../../lib/competitive/marketplace";
 import { reconcileChain } from "../../lib/competitive/reconcile";
-import { correctVerification, finalizeResolution, freezeEstablished, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute, type ResolutionDocument } from "../../lib/competitive/review";
-import { listTasks } from "../../lib/competitive/service";
+import { correctVerification, establishedOutcome, finalizeResolution, freezeEstablished, independentAssessment, nominateWinner, openDispute, recoverOutcomes, reviewClock, reviewView, ruleOnDispute, type ResolutionDocument } from "../../lib/competitive/review";
+import { listTasks, processTransaction } from "../../lib/competitive/service";
 import { announcementPlan, fallbackPlan, outcomeTypedData, releasePlan, settlementPlan, settlementStatus } from "../../lib/competitive/settlement";
 import { requestChanges, sponsorAssessment } from "../../lib/competitive/submissions";
 import type { AgreementDraft } from "../../lib/competitive/types";
-import { canonicalJson } from "../../lib/platform/canonical";
+import { canonicalJson, sha256 } from "../../lib/platform/canonical";
 import { poolFor } from "../../lib/platform/database";
 import { evaluatePure } from "../../lib/verification/engine";
 import { appoint, disposableSchema, person, seedPeople, seedSubmission, seedTask, testDatabaseUrl, type SeedOptions } from "../support/pg-fixture";
@@ -100,7 +101,7 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
     }
   }, 30_000);
   afterAll(async () => { vi.unstubAllEnvs(); await chain.stop(); if (database) await poolFor(database).end(); });
-  beforeEach(async () => { chain.reset(); chain.useGeneration4(); await pool.query("DELETE FROM vector_competitive_chain_clock"); });
+  beforeEach(async () => { chain.reset(); chain.useGeneration4(); await pool.query("DELETE FROM vector_competitive_chain_clock"); await pool.query("DELETE FROM vector_restores"); });
   /** The next block, which the reconciliation has not read yet. */
   const block = () => { chain.head += BigInt(10); return chain.head - BigInt(5); };
   /** Moves the chain to `at` and lets Vector see it, as the worker's reconciliation pass does. */
@@ -342,6 +343,164 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       await expect(attempt(() => settlementPlan(task.id, backup.session, {}))).rejects.toMatchObject({ status: 403 });
       expect(await fallbackPlan(task.id, sponsor.session, true)).toMatchObject({ transaction: { to: stubContract } });
       expect(await events(task)).toEqual([]);
+    });
+  });
+
+  describe("after a restore from a backup that is older than the chain", () => {
+    const WAIT = BigInt(2) * DAY;
+    /** Notes a restore: what happened from chain time `from` on is not in the records. */
+    const restored = (from: bigint) => pool.query("INSERT INTO vector_restores (records_until, chain_id, chain_known_until) VALUES (clock_timestamp() - interval '1 hour', 31337, $1)", [from.toString()]);
+    /** Work that was checked before the backup. The challenge window has ended, and nothing about the outcome is recorded. */
+    async function decided(options: Options = {}) {
+      const task = await listed(options);
+      const submission = await enter(task, early);
+      await reach(task, task.challengeEnd + SECOND);
+      return { task, submission };
+    }
+    /** What the lost records said: the outcome that the rules lead to, without recording it. */
+    const lost = (task: Listed) => processTransaction(task.id, async (client, view) => {
+      const record = await marketTask(client, task.id);
+      const { stage, now } = await reviewClock(client, record, view);
+      const document = await establishedOutcome(client, record, { stage, now });
+      const hash = sha256(canonicalJson(document));
+      const typed = outcomeTypedData(record.profile, document, hash, "Proposal");
+      return { typed, detail: { ...typed.message }, proposal: hashTypedData(typed) };
+    });
+    /** An announcement that no record leads to. Normally it pays somebody whose submission is not in the records any more. */
+    const unknown = (task: Listed, recipient = keys.stranger.address.toLowerCase()) => {
+      const typed = outcomeTypedData(stubProfileV4 as never, { escrowKey: task.escrow, decision: "pay", recipient, artifactHash: "88".repeat(32) } as ResolutionDocument, "77".repeat(32), "Proposal");
+      return { typed, detail: { ...typed.message }, proposal: hashTypedData(typed) };
+    };
+    const announce = (task: Listed, { proposal, detail }: ReturnType<typeof unknown>, at = task.challengeEnd + BigInt(60)) =>
+      announceOutcome(chain, task.escrow, keys.attestor.address, proposal, at + WAIT, block(), detail);
+    const asked = async (task: Listed, who = primary) => (await inbox(who.session, true)).items.filter(item => item.taskId === task.id);
+
+    it("the attestor takes its own announcement up again as soon as the outcome is recorded again", async () => {
+      const { task, submission } = await decided();
+      await restored(task.challengeEnd);
+      announce(task, await lost(task));
+      chain.at(task.challengeEnd + BigInt(90));
+      // Before the worker has recorded the outcome again, and even before it has read the announcement.
+      expect(await events(task)).toEqual([{ taskId: task.id, action: "kept", detail: expect.stringMatching(/records were lost\. If it is wrong/) }]);
+      await reach(task, task.challengeEnd + BigInt(120));
+      expect(await sends(task)).toEqual([]);
+      expect(await standing(task)).toMatchObject({ announced: { matches: false, recordsLost: { decision: "pay", recipient: submission.payoutAddress } }, transactions: {} });
+      expect((await settled(task)).progress).toMatchObject({ state: "announced", text: expect.stringMatching(/A payment to 0x.*lost its records of that time.*the attestor sends it, unless a reviewer settles it first/) });
+
+      expect(await freeze(task)).toBe(true);
+      expect(await events(task)).toEqual([]);
+      expect(await standing(task)).toMatchObject({ announced: { matches: true, recordsLost: null } });
+      await reach(task, task.challengeEnd + BigInt(60) + WAIT);
+      expect(await sends(task)).toEqual(["execute"]);
+      expect(await notified(task, "announcement-disputed")).toEqual([]);
+    });
+
+    it("an announcement stands that the remaining records do not lead to, and no other outcome is recorded over it", async () => {
+      const { task } = await decided();
+      await restored(task.challengeEnd);
+      const payment = unknown(task);
+      announce(task, payment);
+      await reach(task, task.challengeEnd + BigInt(120));
+      expect(await freeze(task)).toBe(false);
+      expect(await events(task)).toEqual([{ taskId: task.id, action: "kept", detail: expect.stringContaining(`(pay, to ${keys.stranger.address.toLowerCase()})`) }]);
+      expect(await asked(task)).toEqual([]);
+      const readyAt = task.challengeEnd + BigInt(60) + WAIT;
+      await reach(task, readyAt);
+      const status = await settled(task);
+      expect(status.progress).toMatchObject({ state: "ready", text: expect.stringContaining("cannot check this") });
+      expect(calls(status.next!.transaction.data)).toMatchObject({ functionName: "execute", args: [{ ...payment.typed.message, recipient: keys.stranger.address }] });
+      expect(await sends(task)).toEqual(["execute"]);
+
+      Object.assign(chain.escrows.get(task.escrow)!, { status: 2 });
+      chain.settled(task.escrow, 2, block(), payment.detail);
+      await reach(task, readyAt + HOUR);
+      expect(await recoverOutcomes(pool)).toEqual([]);
+      expect(await settled(task)).toMatchObject({ status: "unrecognized-chain-record", progress: { state: "unread", text: expect.stringMatching(/the reward went to 0x.*no record of how this was decided: it was restored from a backup on \d{4}-\d\d-\d\d/) } });
+    });
+
+    it("a payment made in that time is recorded again, because the records lead to exactly what the contract paid", async () => {
+      const { task, submission } = await decided();
+      const paid = await lost(task);
+      await restored(task.challengeEnd);
+      announce(task, paid);
+      Object.assign(chain.escrows.get(task.escrow)!, { status: 2 });
+      chain.settled(task.escrow, 2, block(), paid.detail);
+      await reach(task, task.challengeEnd + BigInt(3) * DAY);
+      expect((await settled(task)).status).toBe("unrecognized-chain-record");
+      expect(await recoverOutcomes(pool)).toEqual([task.id]);
+      expect(await settled(task)).toMatchObject({ status: "paid", progress: { state: "settled" } });
+      expect(await frozen(task)).toMatchObject({ decision: "pay", winner: submission.id });
+      expect(await recoverOutcomes(pool)).toEqual([]);
+    });
+
+    it("everything that is known to be wrong is still cancelled", async () => {
+      // The outcome was final before the backup, so nothing about it can be missing.
+      const { task: final } = await decided();
+      expect(await freeze(final)).toBe(true);
+      await restored(final.challengeEnd);
+      announce(final, unknown(final));
+      expect(await events(final)).toContainEqual({ taskId: final.id, action: "withdrew", detail: expect.stringMatching(/did not sign/) });
+
+      // Since the restore a reviewer decided, and not for the one who is announced.
+      const { task: again } = await decided({ selection: { method: "sponsor-choice", rules: "The clearest answer." } });
+      await reach(again, again.challengeEnd + SECOND);
+      await pool.query("DELETE FROM vector_restores");
+      await restored(again.challengeEnd);
+      announce(again, unknown(again));
+      await reach(again, again.challengeEnd + BigInt(120));
+      expect(await events(again)).toMatchObject([{ action: "kept" }]);
+      const [{ id }] = (await review(again)).candidates;
+      await finalizeResolution(again.id, primary.session, { reason, selection: id });
+      expect(await events(again)).toMatchObject([{ action: "withdrew" }]);
+
+      // Announced after the first look at the chain that followed the restore: from there on the records are complete.
+      const { task: later } = await decided();
+      await pool.query("DELETE FROM vector_restores");
+      await restored(later.challengeEnd);
+      await reach(later, later.challengeEnd + HOUR);
+      announce(later, unknown(later), later.challengeEnd + BigInt(2) * HOUR);
+      await reach(later, later.challengeEnd + BigInt(2) * HOUR + SECOND);
+      expect(await events(later)).toMatchObject([{ action: "withdrew" }]);
+    });
+
+    it("the operator can cancel an announcement by hand, and only while it waits", async () => {
+      const { task } = await decided();
+      await restored(task.challengeEnd);
+      announce(task, unknown(task));
+      await reach(task, task.challengeEnd + BigInt(120));
+      const sent: string[] = [];
+      const send = async (_profile: unknown, transaction: { data: Hex }) => { sent.push(calls(transaction.data).functionName); return `0x${"0f".repeat(32)}`; };
+      await expect(withdraw(keys.stranger, task.id, send)).rejects.toThrow(/does not name this attestor/);
+      expect(await withdraw(keys.attestor, task.id, send)).toMatchObject([{ action: "withdrew" }, { action: "sent" }]);
+      expect(sent).toEqual(["retireAttestor"]);
+      expect(await notified(task, "announcement-disputed")).toContain(early.id);
+      // The running process sends the same withdrawal again until the chain shows it.
+      expect(await sends(task)).toEqual(["retireAttestor"]);
+      await reach(task, task.challengeEnd + BigInt(60) + WAIT);
+      await expect(withdraw(keys.attestor, task.id, send)).rejects.toThrow(/too late/);
+      retireAttestor(chain, task.escrow, block());
+      await expect(withdraw(keys.attestor, task.id, send)).rejects.toThrow(/already withdrew/);
+    });
+
+    it("a choice that a person made is not asked for again while its announcement stands", async () => {
+      const { task, submission } = await decided({ selection: { method: "sponsor-choice", rules: "The clearest answer." } });
+      await reach(task, task.challengeEnd + BigInt(120));
+      expect(await asked(task)).toMatchObject([{ action: "choose-winner" }]);
+      await restored(task.challengeEnd);
+      announce(task, unknown(task, submission.payoutAddress));
+      await reach(task, task.challengeEnd + BigInt(180));
+      expect(await asked(task)).toEqual([]);
+      await reach(task, task.challengeEnd + BigInt(60) + WAIT);
+      expect([await asked(task), await asked(task, sponsor)]).toEqual([[], []]);
+      expect(await asked(task, early)).toMatchObject([{ action: "send-transaction", label: "Send the payment" }]);
+    });
+
+    it("everybody is told for two weeks what is missing", async () => {
+      expect((await inbox(early.session, true)).restored).toBeNull();
+      await restored(BigInt(1));
+      expect((await inbox(early.session, true)).restored).toMatchObject({ text: expect.stringMatching(/restored from a backup.*is missing\. If you submitted work/) });
+      await pool.query("UPDATE vector_restores SET records_until = records_until - interval '15 days', restored_at = restored_at - interval '15 days'");
+      expect((await inbox(early.session, true)).restored).toBeNull();
     });
   });
 

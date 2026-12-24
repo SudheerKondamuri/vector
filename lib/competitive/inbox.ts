@@ -14,6 +14,7 @@ import { marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { CHALLENGE_LAPSE_HOURS, participationLimits, standingTerms } from "./policies.ts";
 import { openReview, type Viewer } from "./review.ts";
 import { entryState } from "./revisions.ts";
+import { recentRestore } from "./restores.ts";
 import { chainState, recordedObservation, type ChainState } from "./settlement.ts";
 import { transaction } from "./service.ts";
 import { lifecycleColumns, lifecycleOf, rewardDisplay, type LifecycleRow } from "./status.ts";
@@ -59,9 +60,9 @@ const SEND: Record<NonNullable<ChainState["next"]>["action"], [label: string, te
 };
 
 /** The transaction that is due, for whoever loses if nobody sends it. */
-function toSend(state: ChainState, stands: "winner" | "sponsor" | "other", decision: string | null): Found[] {
+function toSend(state: ChainState, stands: "winner" | "sponsor" | "other"): Found[] {
   if (!state.next) return [];
-  const { action } = state.next;
+  const { decision, next: { action } } = state;
   const [label, reason] = SEND[action];
   // What the attestor signed, it also sends, if it runs and has ether for the fee.
   const attended = Boolean(state.standing?.attestor && !state.standing.attestorWithdrawn);
@@ -116,7 +117,7 @@ async function forSponsor(client: PoolClient, task: Row, phase: string, stage: R
   if (state.standing?.sponsorCanAnnounce) {
     found.push({ action: "sign-payment", label: "Sign the payment", text: "The outcome is final. If neither you nor a reviewer signs in time, the reward returns to you and the winner is not paid.", due: iso(state.settlementEnds), expected: true });
   }
-  return [...found, ...toSend(state, "sponsor", state.decision)];
+  return [...found, ...toSend(state, "sponsor")];
 }
 
 async function forParticipant(client: PoolClient, task: Row, actorId: string, phase: string, stage: ReviewStage, review: Review | null, state: ChainState | null): Promise<Found[]> {
@@ -149,7 +150,7 @@ async function forParticipant(client: PoolClient, task: Row, actorId: string, ph
     found.push({ action: "challenge", label: "Challenge the result, if it is wrong", submissionId, due: iso(chainTimes(task.draft).challengeEnd), expected: false,
       text: `${own.eligibility === "ineligible" ? "Your submission does not count as meeting every requirement." : "Another submission is ahead of yours."} After this window the result can no longer be contested.` });
   }
-  return [...found, ...toSend(state, review.record?.document.winner === submissionId ? "winner" : "other", state.decision)];
+  return [...found, ...toSend(state, own && own.payoutAddress === state.recipient ? "winner" : "other")];
 }
 
 async function forReviewer(client: PoolClient, task: Row, actorId: string, phase: string, stage: ReviewStage, review: Review | null, state: ChainState | null): Promise<Found[]> {
@@ -160,6 +161,9 @@ async function forReviewer(client: PoolClient, task: Row, actorId: string, phase
       text: `Read the agreement first. The task cannot open before every reviewer has accepted.${missing}` }];
   }
   if (!review || !state) return [];
+  const announced = state.standing?.announced;
+  // The records of the decision are lost (restores.ts), so nothing that seems open here still is.
+  if (announced?.recordsLost) return toSend(state, "other");
   const terms = standingTerms(task.policies);
   // Before the first reviewer's turn starts, what is due is due at its end.
   const turn = stageEnd(task.draft, stage === "challenge" ? "primary" : stage);
@@ -180,15 +184,15 @@ async function forReviewer(client: PoolClient, task: Row, actorId: string, phase
     else if (!terms) found.push({ action: "finalize", label: "Make the outcome final", text: "Nothing is open any more. It can be signed after that.", due, expected: true });
   }
   if (review.actions.sign && !state.live) {
-    const wrong = Boolean(state.standing?.announced && !state.standing.announced.matches);
+    const wrong = Boolean(announced && !announced.matches);
     const alone = !terms || state.standing?.proposer === null;
     if (wrong || alone || state.standing?.proposer?.role === "sponsor") {
-      found.push({ action: "sign-settlement", label: "Sign the settlement", due: wrong ? state.standing!.announced!.readyAt : review.lane === "objective" ? iso(state.settlementEnds) : due, expected: true,
+      found.push({ action: "sign-settlement", label: "Sign the settlement", due: wrong ? announced!.readyAt : review.lane === "objective" ? iso(state.settlementEnds) : due, expected: true,
         text: wrong ? "Somebody announced an outcome that is not the recorded one. Your signature settles the recorded one first."
           : alone ? "The outcome is final. The reward cannot move without a reviewer's signature." : "The outcome is final. You or the sponsor must sign it, or the reward goes back to the sponsor." });
     }
   }
-  return [...found, ...toSend(state, "other", state.decision)];
+  return [...found, ...toSend(state, "other")];
 }
 
 /** Without a browser session (`human` false) an account acts as a participant only, so that is all it is told. */
@@ -231,7 +235,7 @@ export function inbox(token: string, human: boolean) {
     }
     // What is expected first, and there what ends soonest. Without an end: last.
     items.sort((a, b) => Number(b.expected) - Number(a.expected) || (a.due ?? "~").localeCompare(b.due ?? "~") || a.taskId.localeCompare(b.taskId));
-    return { items, /** More than ${TASKS} tasks are running; only the newest were looked at. */ incomplete: rows.length > TASKS };
+    return { items, /** More than ${TASKS} tasks are running; only the newest were looked at. */ incomplete: rows.length > TASKS, /** Set for two weeks after the server was restored from a backup. */ restored: await recentRestore(client) };
   // It says how submissions were judged and where the reward is, as reviews and settlements do.
   }, "submissions:read");
 }

@@ -86,24 +86,27 @@ that no longer exist, so reset both together.
 scripts/deploy-host.sh "$(git rev-parse HEAD)"   # builds the image, migrates, starts everything
 docker compose ps                       # web and sandbox healthy, worker and attestor running, migrate and sandbox-image exited 0
 curl -s https://vector.example.com/api/ready
-# {"status":"ready","checks":{"configuration":true,"database":true,"worker":true},...}
+# {"status":"ready","checks":{"configuration":true,"database":true,"storage":true,"worker":true},...}
 ```
 
 If `ready` is false, `checks` names the failing part. `docker compose logs worker` prints configuration problems
 by setting name, never their values. If `sandbox` stays unhealthy, `docker compose exec sandbox node worker/sandbox.ts --health` says why
 (usually a wrong `DOCKER_GID`).
 
+Later, **Workspace → Administration** shows whether every part works and what to do if not. [OPERATIONS.md](OPERATIONS.md) covers that,
+errors with a reference, changing secrets, and what to do before you invite people.
+
 ## 5. Create the first administrator
 
 New accounts need an invitation, unless you open sign-up. Create the first admin once, then invite everyone else from the app
-(profile menu → Account & wallet → Create member invitation).
+(**Workspace → Administration → Invite somebody**).
 
 ```sh
 docker compose run --rm -e VECTOR_ADMIN_EMAIL=you@example.com -e VECTOR_ADMIN_NAME="Your Name" \
   -e VECTOR_ADMIN_PASSWORD='a long password' admin
 ```
 
-Reviewers need a reviewer grant from an admin in the same panel before sponsors can appoint them.
+Sponsors can only appoint reviewers whom an administrator has allowed on the same page.
 
 To let anybody create an account, set `VECTOR_SIGN_UP=open`. It needs `EMAIL_PROVIDER=smtp`, because every new account confirms its address, and `VECTOR_TRUSTED_PROXY_HOPS`, because sign-up is limited per address.
 `/api/ready` reports a missing one. One installation takes at most 10,000 accounts.
@@ -175,29 +178,63 @@ restore a backup.
 
 ## Backups
 
-PostgreSQL holds all application state. The chain holds the funds.
+`scripts/backup-host.sh` writes everything that would be lost with this host into one new directory, encrypted: the database, the
+uploaded files, the settings in `.env`, the attestor's keys and, if this deployment runs it, the hosted test chain.
 
 ```sh
-docker compose exec -T db pg_dump -U vector -Fc vector | gpg --symmetric --cipher-algo AES256 -o "vector-$(date +%F).dump.gpg"
+(umask 077; openssl rand -base64 33 > ~/.vector-backup-passphrase)   # once
+scripts/backup-host.sh /var/backups/vector                           # prints the directory it wrote
 ```
 
-Copy the encrypted file off the host (for example to S3 with a retention policy). Restore into a fresh stack with
-`gpg -d … | docker compose exec -T db pg_restore -U vector -d vector --clean --if-exists`. Also snapshot the EBS
-volume (Data Lifecycle Manager) for whole-host recovery.
+- Keep a copy of the passphrase away from this host. Nobody can read a backup without it, you included.
+- Copy the directory to another place too, for example with `aws s3 cp --recursive`. A backup does not survive the disk it is on.
+- Back up often: whatever was recorded after the last backup is lost, and deadlines do not wait for it. As a cron line, every hour:
+  `0 * * * * cd /home/ubuntu/vector && scripts/backup-host.sh /var/backups/vector >/dev/null`. The script never deletes anything, so
+  remove old backups yourself.
+- Vector keeps running meanwhile. Only with the hosted test chain it stops for about a minute, because that chain is state too: the
+  database and the chain have to be from the same moment. Once a night is enough there.
+- Files in an S3 service are not included. Turn on versioning or replication there.
+- For a loss of minutes instead of hours, use a managed PostgreSQL with point-in-time recovery (set `DATABASE_URL`). Then step 3
+  below becomes: restore the database there, run `docker compose run --rm migrate` and
+  `docker compose run --rm --no-deps web node scripts/after-restore.mjs`, and only then start Vector.
 
-**With the hosted test chain, the chain is state too.** Its escrows, balances and payouts live only in the `anvil`
-volume (`/data/anvil-state.json`), and the database records what it observed there. Back both up at the same moment,
-or a restore can show payments the chain no longer has (or miss ones it has):
+### Restore
 
-```sh
-docker compose stop web worker anvil          # anvil writes its state file on shutdown; db keeps running
-docker compose exec -T db pg_dump -U vector -Fc vector | gpg --symmetric --cipher-algo AES256 -o "vector-$(date +%F).dump.gpg"
-docker cp "$(docker compose ps -aq anvil)":/data/anvil-state.json "anvil-state-$(date +%F).json"
-docker compose up -d --wait
-```
+On a new host with Docker and a checkout of the same release or a later one, where Vector has never run:
 
-The state file holds no keys, but encrypt it as well if the host is shared. On Base Sepolia only the database needs
-backing up: the public chain keeps the funds, and the worker re-reads it.
+1. Put the settings of the lost host back:
+   `gpg --batch --pinentry-mode loopback --passphrase-file ~/.vector-backup-passphrase -d BACKUP/env.gpg > .env`
+2. Build the images: `docker compose build`.
+3. Run `scripts/restore-host.sh BACKUP`. It refuses a database that already has tables, and keeps an attestor's key or a chain that
+   is still there. At the end it reads every stored file and compares it with its recorded SHA-256.
+
+### After a restore
+
+What was recorded after the backup is gone: accounts, submissions, reviews, changed passwords. What reached the chain is not.
+
+- **People.** For two weeks the Workspace, `vector inbox` and `get_inbox` say from when to when records are missing, and ask everybody
+  to check what they did. All sessions have ended, and so have wallet changes that still waited and unfinished uploads. Passwords and
+  agent credentials are those of the backup: somebody who changed or revoked one in the lost time has to do it again.
+- **Payments that were made in the lost time** are found on the chain. If the remaining records lead to exactly the outcome that was
+  paid, Vector records it again. Otherwise the task says where the reward went and that Vector has no record of the decision.
+- **Outcomes that were announced in the lost time** are not cancelled, although no record leads to them, because the record may be what
+  is missing. Look at each of them before its 48 hours are over: `docker compose logs attestor | grep '"kept"'`. If one is wrong, for
+  example because the attestor's key was stolen with the host, cancel it:
+  `docker compose exec attestor node worker/attestor.ts --withdraw TASK_ID`. This cannot be undone.
+- **Tasks that were committed and funded in the lost time** are unknown to Vector. Their reward returns to the sponsor. Anybody can send
+  that transaction, from five days after the challenge window on. The first command lists the escrows; the ID is the second value under
+  `topics`:
+
+  ```sh
+  cast logs --rpc-url "$RPC" --address "$ESCROW_CONTRACT" --from-block "$START_BLOCK" 'Funded(bytes32 indexed,address indexed,bytes32 indexed,uint128)'
+  cast send --rpc-url "$RPC" "$ESCROW_CONTRACT" 'refundAfterTimeout(bytes32)' "$ESCROW_ID" --interactive
+  ```
+- **Deadlines did not stop.** A task whose deadline passed meanwhile is decided by the submissions that are still recorded.
+- **The hosted test chain**, if it was lost too, is back at the moment of the backup, together with the database. Wallets remember more
+  transactions than it has: clear the wallet's activity data for this network once.
+
+`node scripts/compose-verify.mjs` rehearses this on every run: a backup, a payment after it, the loss of the server with and without
+the chain, and both restores.
 
 ## Switching to Base Sepolia
 

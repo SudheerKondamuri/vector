@@ -14,24 +14,39 @@ const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const ATTEMPT_WINDOW = 15 * 60 * 1000;
 const TOKEN_SECONDS = 60 * 60;
 
-function derive(password: string, salt: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(password, Buffer.from(salt, "hex"), 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (error, result) => error ? reject(error) : resolve(result));
-  });
+/** How often scrypt repeats its work: the least that OWASP recommends with 16 MiB. Older hashes have 1. */
+const WORK = 5;
+
+/** Two passwords at a time, the others wait: many sign-ins at once leave half of Node's four threads to files and name lookups. */
+const lanes: Promise<unknown>[] = [Promise.resolve(), Promise.resolve()];
+let turns = 0;
+
+function derive(password: string, salt: string, work: number): Promise<Buffer> {
+  const lane = turns++ % lanes.length;
+  const run = lanes[lane].then(() => new Promise<Buffer>((resolve, reject) => {
+    scrypt(password, Buffer.from(salt, "hex"), 64, { N: 16384, r: 8, p: work, maxmem: 64 * 1024 * 1024 }, (error, result) => error ? reject(error) : resolve(result));
+  }));
+  lanes[lane] = run.catch(() => undefined);
+  return run;
 }
 
 async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
-  return `scrypt$16384$8$1$${salt}$${(await derive(password, salt)).toString("hex")}`;
+  return `scrypt$16384$8$${WORK}$${salt}$${(await derive(password, salt, WORK)).toString("hex")}`;
 }
 
 async function passwordMatches(password: string, storedHash?: string): Promise<boolean> {
-  // Unknown accounts incur the same scrypt work and receive the same public error.
-  const parts = storedHash?.split("$");
-  const actual = await derive(password, parts?.[4] ?? "0".repeat(32));
-  const expected = Buffer.from(parts?.[5] ?? "0".repeat(128), "hex");
-  return timingSafeEqual(actual, expected) && !!storedHash;
+  const [, , , storedWork, salt, hash] = storedHash?.split("$") ?? [];
+  const work = Number(storedWork ?? WORK);
+  const actual = await derive(password, salt ?? "0".repeat(32), work);
+  const matches = timingSafeEqual(actual, Buffer.from(hash ?? "0".repeat(128), "hex")) && !!storedHash;
+  // A refusal takes the same work for a new hash, an older one and an account that does not exist, so its time tells nothing.
+  if (!matches && work < WORK) await derive(password, "0".repeat(32), WORK - work);
+  return matches;
 }
+
+/** The hash to keep for a password that was just found right: the stored one, or a new one if that is from before. */
+const renewed = async (password: string, storedHash: string) => storedHash.split("$")[3] === String(WORK) ? storedHash : hashPassword(password);
 
 export function publicUser(user: StoredUser): PilotUser {
   return { id: user.id, name: user.name, email: user.email, createdAt: user.createdAt, emailVerified: Boolean(user.emailVerifiedAt), ...(user.role === "admin" ? { isAdmin: true } : {}) };
@@ -228,7 +243,7 @@ export async function login(value: unknown, source: string | null = null): Promi
   }
   const user = publicUser(stored);
   const { token, session } = newSession(user);
-  if (!(await startSession(stored, user, session))) throw new PilotError(401, "Email or password is incorrect.");
+  if (!(await startSession(stored, user, session, await renewed(input.password, stored.passwordHash)))) throw new PilotError(401, "Email or password is incorrect.");
   await refundAccountAttempt(input.email, source);
   return { user, token };
 }

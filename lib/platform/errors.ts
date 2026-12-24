@@ -27,6 +27,8 @@ export function errorCode(error: PilotError) {
   return error.code ?? STATUS_CODES[error.status] ?? `http-${error.status}`;
 }
 
+export const storageRetry = () => new PilotError(503, "File storage did not complete the request. Retry it.", undefined, 2, "storage-unavailable");
+
 export function unavailable(): PilotError {
-  return new PilotError(503, "Pilot storage is unavailable. Restore or repair the private data file before continuing.");
+  return new PilotError(503, "Vector could not read or save its records. Try again in a moment.");
 }

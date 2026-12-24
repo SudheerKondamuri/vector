@@ -7,12 +7,13 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { access, link, mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, mkdir, open, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { PilotError } from "../platform/errors.ts";
 import { S3Store } from "./s3.ts";
+import { report } from "../platform/report.ts";
 
 /** Every part but the last has exactly this size. S3-compatible services require at least 5 MiB. */
 export const PART_BYTES = 8 * 1024 * 1024;
@@ -35,6 +36,8 @@ export interface ObjectStore {
   remove(sha256: string): Promise<void>;
   /** Proves the store is reachable and writable. */
   check(): Promise<void>;
+  /** Room on the disk, where that can be known. */
+  space?(): Promise<{ free: number; total: number }>;
 }
 
 export const DIGEST = /^[0-9a-f]{64}$/;
@@ -48,6 +51,13 @@ export async function measure(stream: AsyncIterable<Buffer | Uint8Array>): Promi
   let sizeBytes = 0;
   for await (const chunk of stream) { hash.update(chunk); sizeBytes += chunk.byteLength; }
   return { sha256: hash.digest("hex"), sizeBytes };
+}
+
+/** Whether files can be stored. The reason why not goes to the log. */
+export async function storeWorks(store: ObjectStore): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The file storage did not answer within 5 seconds.")), 5000); });
+  try { await Promise.race([store.check(), late]); return true; } catch (error) { report("file storage", error); return false; } finally { clearTimeout(timer); }
 }
 
 /** Objects in a private directory: development and single-host deployments, where web and workers share the volume. */
@@ -115,6 +125,10 @@ export class DirectoryStore implements ObjectStore {
     await writeFile(probe, "ok", { mode: 0o600 });
     await rename(probe, `${probe}-moved`);
     await rm(`${probe}-moved`);
+  }
+  async space() {
+    const { bavail, blocks, bsize } = await statfs(this.root);
+    return { free: bavail * bsize, total: blocks * bsize };
   }
   /** Staging areas older than `before`, for cleanup after a crash between a database change and a discard. */
   async abandoned(before: Date) {

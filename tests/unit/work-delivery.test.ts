@@ -440,12 +440,14 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     // Reading from the exact end is an empty rest, not an error: an interrupted download may already be complete.
     for (const [path, end] of [["report.md", size], ["results.bin", 5000], ["changes?path=src/money.ts", 33]] as const) expect(await get(`${files}/${path}`, { range: `bytes=${end}-` }), path).toEqual([206, ""]);
     const broken = vi.spyOn(DirectoryStore.prototype, "read").mockRejectedValue(new Error("disk unavailable"));
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const [status, text] = await get(`${files}/results.bin`);
+    const { reference } = JSON.parse(String(log.mock.calls[0][0]));
+    log.mockRestore();
+    broken.mockRestore();
     expect([status, JSON.parse(text).code]).toEqual([503, "storage-unavailable"]);
     expect(text).not.toContain("disk");
-    broken.mockRestore();
-    log.mockRestore();
+    expect(text).toContain(reference);
 
     // A name with quotes and brackets reaches the browser as one harmless header value.
     const { body: { materials } } = await call(sponsor, "GET", `materials/${task.id}`);

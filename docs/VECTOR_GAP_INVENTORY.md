@@ -112,10 +112,14 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Accept: the CLI and MCP mark sponsor content as untrusted data, and nothing from a snapshot runs without the participant choosing it.
 - Closed: `TASK.md` quotes the sponsor line by line; reading tools and CLI commands return `notice` (`lib/agents/notice.ts`). It lowers the risk and does not remove it: an agent can still follow a hostile text.
 
-### VG-18 Two worker entry points — low — open (Phase 6)
-- Evidence: `npm run worker` starts `worker/index.ts` (retired pilot plus competitive jobs); Compose runs `worker/competitive.ts`.
+### VG-18 Two worker entry points — low — closed in 6
+- Evidence: `npm run worker` started `worker/index.ts` (retired pilot plus competitive jobs); Compose ran `worker/competitive.ts`.
+- Closed: `npm run worker` and every deployment run `worker/competitive.ts`. Code that nothing reaches any more is listed in the progress file; deleting it waits for the owner's OK.
 
-### VG-19 Backups do not cover an object store — high once VG-03 lands — open (Phase 6)
+### VG-19 Backups do not cover an object store — high once VG-03 lands — closed in 6 (DR-20)
+- `scripts/backup-host.sh` takes the database, the files, the settings, the attestor's keys and the hosted chain together. `scripts/restore-host.sh` puts them back into an empty deployment and checks every file.
+- Found on the way: a restored attestor would have cancelled rightful announcements (DR-20), and the hosted test chain answered no question about earlier blocks after a restart, so that reviews and payments failed until the next
+  transaction. `scripts/hosted-chain.mjs` now makes the missing blocks.
 
 ### VG-20 Public testnet unverified — high — blocked
 - Needs an RPC endpoint, a testnet key and the owner's go-ahead.
@@ -125,6 +129,12 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Closed: a wallet can be replaced for later agreements, and an operator can open sign-up. The default stays by invitation.
 - Found on the way: the state row with all accounts was read for every page and written for every attempt to sign in; the confirmation page asked people to copy a token; somebody without the network in their wallet had to
   type its address; a deposit that the wallet could not pay failed with the wallet's own error. All fixed.
+
+### VG-22 Nobody learns that something does not work — high — closed in 6 (DR-21)
+- Evidence: database, chain and request errors were caught, answered with "try again", and written down nowhere (`service.ts`, `admission.ts`, `browse.ts`, `reconcile.ts`, `observation.ts`, `http.ts`, the account store). Whether the
+  worker runs was visible only in `/api/ready`, and whether the attestor runs nowhere.
+- Impact: whoever runs a deployment hears of a fault from its users, and cannot find its cause.
+- Closed: unexpected errors go to the log under a reference that the answer names, and administrators have a page with every part of the deployment, what follows and what to do.
 
 ## Report claims corrected by the code
 

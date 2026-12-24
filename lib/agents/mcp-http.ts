@@ -11,6 +11,7 @@ import { boundedBody, handleCompetitiveRequest } from "../competitive/http.ts";
 import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
 import { parseStrictJson } from "../platform/canonical.ts";
 import { PilotError } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import { requireSameOrigin } from "../platform/request.ts";
 import { createAdapter, isModern, LEGACY_VERSIONS, META, type Json } from "./mcp.ts";
 
@@ -69,8 +70,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
     // An earlier client would take 404 for a lost session, so it gets the error in an ordinary answer.
     return answer(response, code === undefined ? 200 : code === -32600 ? 400 : !modern ? 200 : code === -32601 ? 404 : 400);
   } catch (error) {
-    if (error instanceof PilotError) return refuse(error.status, error.status, error.message, error.retryAfter ? { "retry-after": String(error.retryAfter) } : {});
-    console.error("[mcp]", error instanceof Error ? error.message : error);
-    return refuse(500, -32603, "The request could not be completed.");
+    const { status, message, retryAfter } = known(error, "MCP", new PilotError(500, "The request could not be completed."));
+    return refuse(status, status === 500 ? -32603 : status, message, retryAfter ? { "retry-after": String(retryAfter) } : {});
   }
 }

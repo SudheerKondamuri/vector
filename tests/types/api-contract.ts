@@ -9,6 +9,7 @@ import type * as browse from "../../lib/competitive/browse";
 import type * as inbox from "../../lib/competitive/inbox";
 import type * as marketplace from "../../lib/competitive/marketplace";
 import type * as notifications from "../../lib/competitive/notifications";
+import type * as operations from "../../lib/competitive/operations";
 import type * as proposals from "../../lib/competitive/proposals";
 import type * as review from "../../lib/competitive/review";
 import type * as service from "../../lib/competitive/service";
@@ -57,6 +58,7 @@ export type Contract = [
   Complete<Check<"sendProposal", typeof proposals.sendProposal>>,
   Complete<Check<"listInbox", typeof inbox.inbox>>,
   Complete<Check<"listNotifications", typeof notifications.listNotifications>>,
+  Complete<Check<"operations", typeof operations.operations>>,
   Complete<Check<"listSponsoredTasks", typeof service.listTasks>>,
   Complete<Check<"getSponsoredTask", In<"task", typeof service.getTask>>>,
   Complete<Check<"createTaskDraft", In<"task", typeof service.createDraft>>>,

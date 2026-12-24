@@ -6,7 +6,8 @@
  * funding was not confirmed, or whose deadline has passed on the chain, is not shown.
  */
 import type { PoolClient } from "pg";
-import { PilotError } from "../platform/errors.ts";
+import { PilotError, unavailable } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import { publicBrowsing } from "../platform/request.ts";
 import { admitVisitor, database } from "./admission.ts";
 import { discoveryFilter, discoveryOrder, participantActions, projection, type DiscoveryQuery, type Reservation, type ReservationEligibility } from "./marketplace.ts";
@@ -38,12 +39,11 @@ async function visitorView(client: PoolClient, task: Row) {
     ({ id, kind, name, sizeBytes, repository: repository && { fileCount: repository.fileCount } })) };
 }
 const recordedOpen = "(SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1";
-const unavailable = () => new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
 const isOpen = (row: Row) => lifecycleOf(row).phase === "open";
 
 /** Everything in one read-only transaction, so that a page is consistent and cannot write. */
 async function reading<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await database().connect().catch(() => { throw unavailable(); });
+  const client = await database().connect().catch((error: unknown) => { throw known(error, "public tasks", unavailable()); });
   try {
     await client.query("BEGIN READ ONLY");
     const result = await operation(client);
@@ -51,7 +51,7 @@ async function reading<T>(operation: (client: PoolClient) => Promise<T>): Promis
     return result;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
-    throw error instanceof PilotError ? error : unavailable();
+    throw known(error, "public tasks", unavailable());
   } finally { client.release(); }
 }
 

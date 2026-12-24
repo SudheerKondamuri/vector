@@ -7,6 +7,7 @@ import { MARKETPLACE_SCOPES, type MarketplaceScope } from "../marketplace-access
 import { validateVectorState } from "../vector/model.ts";
 import type { VectorState } from "../vector/types.ts";
 import { PilotError, unavailable } from "./errors.ts";
+import { known } from "../platform/report.ts";
 import { closePool, poolFor, postgresSelected } from "../platform/database.ts";
 import { loadIdentity, moveRecords, syncIdentity, withoutIdentity } from "./identity-store.ts";
 import { credentials, ledgerInput, normalizedEmail, reviewInput, submissionInput, taskInput, TASK_FIELDS } from "./validation.ts";
@@ -118,7 +119,7 @@ export function validateState(value: unknown): PilotState {
     for (const user of state.users) {
       assert(record(user) && ID.test(user.id) && boundedText(user.name, 100) && user.name.trim() && normalizedEmail(user.email) === user.email && date(user.createdAt));
       keys(user, ["id", "name", "email", "createdAt", "passwordHash", "role", "emailVerifiedAt", "emailVerificationTokenHash", "emailVerificationExpiresAt", "emailVerificationSentAt", "passwordResetTokenHash", "passwordResetExpiresAt"]);
-      assert(typeof user.passwordHash === "string" && /^scrypt\$16384\$8\$1\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(user.passwordHash));
+      assert(typeof user.passwordHash === "string" && /^scrypt\$16384\$8\$[15]\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(user.passwordHash));
       assert(user.role === undefined || user.role === "admin" || user.role === "member");
       if (user.emailVerifiedAt !== undefined) assert(date(user.emailVerifiedAt));
       for (const key of ["emailVerificationTokenHash", "passwordResetTokenHash"] as const) if (user[key] !== undefined) assert(HASH.test(user[key]!));
@@ -414,9 +415,9 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
       const { state } = await assemble(client, false);
       await client.query("COMMIT");
       return state;
-    } catch {
+    } catch (error) {
       if (client) await rollback(client);
-      throw unavailable();
+      throw known(error, "accounts", unavailable());
     } finally {
       client?.release();
     }
@@ -450,7 +451,7 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
           await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
           continue;
         }
-        throw unavailable();
+        throw known(error, "accounts", unavailable());
       } finally {
         client?.release();
       }
@@ -460,7 +461,7 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
 
   async function health(): Promise<void> {
     try { await pool.query("SELECT 1"); }
-    catch { throw unavailable(); }
+    catch (error) { throw known(error, "database check", unavailable()); }
   }
 
   async function syncNormalized(client: PoolClient, state: PilotState): Promise<void> {
@@ -521,7 +522,7 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
   }
 
   async function workerReady(maxAgeMs: number): Promise<boolean> {
-    const result = await pool.query("SELECT 1 FROM vector_worker_heartbeats WHERE last_seen_at > NOW() - ($1::text || ' milliseconds')::interval LIMIT 1", [maxAgeMs]);
+    const result = await pool.query("SELECT 1 FROM vector_worker_heartbeats WHERE capabilities->>'kind' = 'competitive' AND last_seen_at > NOW() - ($1::text || ' milliseconds')::interval LIMIT 1", [maxAgeMs]);
     return Boolean(result.rowCount);
   }
 

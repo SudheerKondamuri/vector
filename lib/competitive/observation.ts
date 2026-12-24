@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import type { Address, Hex } from "viem";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import { confirmationDepth, laneOf, participationLimits } from "./policies.ts";
 import { contractGeneration, escrowCodeMatches } from "./contracts.ts";
 import { chainTimes, competitionAbi, competitionAbiV3, competitionAbiV4, competitionRpc, fundingRecord, LANE_CODES, ZERO_ADDRESS, type FundingRecord, type MarketTask, type Profile } from "./funding.ts";
@@ -177,7 +178,8 @@ export async function inspectTasks(tasks: MarketTask[], notBefore: number) {
         results.set(task.id, read ? evaluate(task, fundingRecord(task)!, read.record, view) : chainUnavailable());
       });
     } catch (error) {
-      for (const task of members) results.set(task.id, error instanceof PilotError ? error : chainUnavailable());
+      const failure = known(error, "chain", chainUnavailable());
+      for (const task of members) results.set(task.id, failure);
     }
   }));
   return results;

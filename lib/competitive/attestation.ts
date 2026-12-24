@@ -4,8 +4,9 @@
  *
  * - signs the final outcome as a proposal, after deriving it again from the recorded evidence and decisions,
  * - agrees to a payment that the sponsor released, after the same check,
- * - withdraws from the agreement when somebody announced an outcome that it did not sign, which means that its key was stolen
- *   or used elsewhere. That cancels the announcement while it still waits,
+ * - withdraws from the agreement when an outcome was announced that is not the recorded one, which means that its key was stolen
+ *   or used elsewhere. That cancels the announcement while it still waits. After a restore from a backup it leaves alone what was
+ *   announced at a time whose records were lost (restores.ts) and reports it: `withdraw` is then for the operator to call,
  * - and sends these transactions, as well as the payment or refund they lead to, so that nobody else needs ether for fees. Anybody
  *   else can send them too.
  *
@@ -14,7 +15,7 @@
  * process does not do: evaluate work again. It trusts the evidence in the database, as the reviewers and the sponsor do.
  */
 import { performance } from "node:perf_hooks";
-import { createWalletClient, hashTypedData, http, type Hex, type LocalAccount } from "viem";
+import { createWalletClient, hashTypedData, http, type Address, type Hex, type LocalAccount } from "viem";
 import { baseSepolia, foundry } from "viem/chains";
 import type { Pool, PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
@@ -22,13 +23,18 @@ import { competitionRpc, fundingKey, marketColumns, marketTables, type MarketTas
 import { chainTimes, settlementEnd } from "./lifecycle.ts";
 import { marketTask } from "./marketplace.ts";
 import { inspectTasks } from "./observation.ts";
-import { STANDING_SETTLEMENT_POLICY } from "./policies.ts";
+import { STANDING_SETTLEMENT_POLICY, standingTerms } from "./policies.ts";
+import { resumeRecords } from "./restores.ts";
 import { challengeClosed, establishedOutcome, readResolution, reviewClock, type ResolutionDocument } from "./review.ts";
 import { processTransaction } from "./service.ts";
-import { outcomeSignatures, outcomeTypedData, retirementTypedData, standingCalls, storeSignature, tellEverybody } from "./settlement.ts";
+import { lostAnnouncement, outcomeSignatures, outcomeTypedData, retirementTypedData, standingCalls, storeSignature, tellEverybody } from "./settlement.ts";
+import { settlementProfile } from "./validation.ts";
 
-/** `refused`: the records do not support signing. `failed`: this pass could not handle the agreement, and the next one tries again. */
-export type AttestorEvent = { taskId: string; action: "signed" | "agreed" | "withdrew" | "sent" | "refused" | "failed"; detail?: string };
+/**
+ * `refused`: the records do not support signing. `kept`: an announcement was not cancelled although no record leads to it, because the
+ * records of that time were lost. `failed`: this pass could not handle the agreement, and the next one tries again.
+ */
+export type AttestorEvent = { taskId: string; action: "signed" | "agreed" | "withdrew" | "sent" | "refused" | "kept" | "failed"; detail?: string };
 type Transaction = { to: string; data: Hex };
 /** Sends a transaction and returns its hash, or null if it was left alone. */
 export type Send = (profile: MarketTask["profile"], transaction: Transaction) => Promise<string | null>;
@@ -70,6 +76,13 @@ export async function attest(pool: Pool, account: LocalAccount, options: { send?
       }
       return observation.status === 1 && !observation.attestorRetired && (observation.readyAt || resolved) ? [{ id, profile, announced: Boolean(observation.readyAt) }] : [];
     });
+    // Lost records end at the first look at the chain, whichever process takes it.
+    const heads = new Map<number, bigint>();
+    for (const { id, profile } of tasks) {
+      const observation = observed.get(id);
+      if (observation && !(observation instanceof PilotError)) heads.set(profile.chainId, observation.headTimestamp);
+    }
+    for (const [chainId, head] of heads) await resumeRecords(pool, chainId, head);
     // An announcement that must be cancelled has a deadline, so those come first.
     for (const { id, profile } of live.sort((a, b) => Number(b.announced) - Number(a.announced))) {
       try {
@@ -106,16 +119,19 @@ async function attestTask(client: PoolClient, id: string, account: LocalAccount,
   const proposal = resolution && outcomeTypedData(task.profile, resolution.document, resolution.digest, "Proposal");
 
   if (observation.readyAt) {
-    if (mine("proposal") && proposal && observation.proposal === hashTypedData(proposal)) {
-      return { events: [], ...(head >= observation.readyAt ? { transaction: standingCalls.execute(task.profile, proposal.message) } : {}) };
-    }
-    if (head >= observation.readyAt) return { events: [{ taskId: id, action: "refused", detail: "an outcome that this attestor did not sign can already be executed" }] };
     const known = signatures.find(item => item.kind === "retirement" && item.signer === address)?.signature;
-    const signature = known ?? await account.signTypedData(retirementTypedData(task.profile, task.escrowKey!));
-    if (!known) {
-      await storeSignature(client, id, "retirement", address, null, signature);
-      await tellEverybody(client, task, "announcement-disputed", observation.proposal!);
+    const ready = head >= observation.readyAt;
+    // The recorded outcome is right whoever announced it. Our signature is missing if the database is older than the announcement.
+    if (proposal && observation.proposal === hashTypedData(proposal) && (mine("proposal") || !await objection(client, task, clock, resolution.document))) {
+      return { events: [], ...(ready ? { transaction: standingCalls.execute(task.profile, proposal.message) } : {}) };
     }
+    const lost = known ? null : await lostAnnouncement(client, task, resolution, observation);
+    if (lost) {
+      return { events: [{ taskId: id, action: "kept", detail: `an outcome was announced at a time whose records were lost${lost.outcome ? ` (${lost.outcome.decision}, to ${lost.outcome.recipient})` : ""}. If it is wrong, withdraw from the agreement` }],
+        ...(ready && lost.outcome ? { transaction: standingCalls.execute(task.profile, lost.outcome.typedData.message) } : {}) };
+    }
+    if (ready) return { events: [{ taskId: id, action: "refused", detail: "an outcome that this attestor did not sign can already be executed" }] };
+    const signature = known ?? await signWithdrawal(client, task, account);
     return { events: known ? [] : [{ taskId: id, action: "withdrew", detail: "an outcome was announced that this attestor did not sign" }], transaction: standingCalls.retire(task.profile, task.escrowKey!, signature) };
   }
   if (!resolution || !proposal) return { events: [] };
@@ -144,7 +160,33 @@ async function attestTask(client: PoolClient, id: string, account: LocalAccount,
   return { events, transaction };
 }
 
+async function signWithdrawal(client: PoolClient, task: MarketTask, account: LocalAccount) {
+  const signature = await account.signTypedData(retirementTypedData(task.profile, task.escrowKey!));
+  if (await storeSignature(client, task.id, "retirement", account.address, null, signature)) await tellEverybody(client, task, "announcement-disputed", task.escrowKey!);
+  return signature;
+}
+
+/** Withdraws from one agreement because the operator says so. It cancels an announcement that still waits, and cannot be undone. */
+export async function withdraw(account: LocalAccount, id: string, send: Send): Promise<AttestorEvent[]> {
+  const { profile, transaction } = await processTransaction(id, async (client, chain) => {
+    const task = await marketTask(client, id);
+    if (standingTerms(task.policies)?.attestor !== account.address.toLowerCase()) throw new PilotError(409, "This agreement does not name this attestor.");
+    const { observation, headTimestamp } = await reviewClock(client, task, chain);
+    if (observation.attestorRetired) throw new PilotError(409, "The attestor already withdrew from this agreement.");
+    if (observation.readyAt && headTimestamp >= observation.readyAt) throw new PilotError(409, "It is too late: the announced outcome can already be executed.");
+    return { profile: task.profile, transaction: standingCalls.retire(task.profile, task.escrowKey!, await signWithdrawal(client, task, account)) };
+  });
+  const hash = await send(profile, transaction);
+  return [{ taskId: id, action: "withdrew", detail: "the operator asked for it" }, ...(hash ? [{ taskId: id, action: "sent" as const, detail: hash }] : [])];
+}
+
 /** Sends transactions from the attestor's address, each at most every ten minutes until the chain shows its effect. Without test ether for the fees it sends nothing. */
+/** Whether the attestor can pay network fees where new agreements are funded. Null if this deployment funds none. */
+export async function attestorFunded(address: Address): Promise<boolean | null> {
+  const profile = settlementProfile();
+  return profile && await competitionRpc(profile).getBalance({ address }) > BigInt(0);
+}
+
 export function attestorSender(account: LocalAccount): Send {
   const sent = new Map<string, number>();
   return async (profile, { to, data }) => {

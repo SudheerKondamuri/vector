@@ -29,6 +29,7 @@ import {
   HashDigest,
   ServiceConnectionNotice,
   StatusIndicator,
+  Tabs,
 } from "./status-primitives";
 
 const TABS = ["task", "proposals", "evidence", "review", "settlement"] as const;
@@ -299,27 +300,13 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
         </div>
       )}
 
-      <div className="va-tabs" role="tablist">
-        <button type="button" role="tab" className="va-tab" data-active={tab === "task"} onClick={() => setTab("task")}>
-          The task
-        </button>
-        {review.choosesParticipant && (
-          <button type="button" role="tab" className="va-tab" data-active={tab === "proposals"} onClick={() => setTab("proposals")}>
-            Proposals
-          </button>
-        )}
-        <button type="button" role="tab" className="va-tab" data-active={tab === "evidence"} onClick={() => setTab("evidence")}>
-          Submissions
-          <span className="va-tab-count">{review.candidates.length}</span>
-        </button>
-        <button type="button" role="tab" className="va-tab" data-active={tab === "review"} onClick={() => setTab("review")}>
-          Review & disputes
-          {review.disputes.length > 0 && <span className="va-tab-count">{review.disputes.length}</span>}
-        </button>
-        <button type="button" role="tab" className="va-tab" data-active={tab === "settlement"} onClick={() => setTab("settlement")}>
-          Payment
-        </button>
-      </div>
+      <Tabs label="This task" active={tab} onOpen={setTab} tabs={[
+        { id: "task", name: "The task" },
+        ...(review.choosesParticipant ? [{ id: "proposals" as const, name: "Proposals" }] : []),
+        { id: "evidence", name: "Submissions", count: review.candidates.length },
+        { id: "review", name: "Review & disputes", count: review.disputes.length || undefined },
+        { id: "settlement", name: "Payment" },
+      ]} />
 
       {tab === "task" && <AgreedTask taskId={taskId} participant={review.role === "participant"} />}
       {tab === "proposals" && <ProposalList taskId={taskId} open={review.stage === "submission"} onChanged={notify} />}

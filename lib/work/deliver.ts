@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { Readable } from "node:stream";
-import { PilotError } from "../platform/errors.ts";
+import { PilotError, storageRetry } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import type { AgreementDraft } from "../competitive/types.ts";
 import { objectStore } from "../storage/store.ts";
@@ -64,8 +65,7 @@ export async function inspectChange(sha256: string, base: { digest: string; file
   } catch (error) {
     if (error instanceof ChangeError || error instanceof SnapshotError) throw refused(error.message);
     if (error instanceof TypeError) throw refused("The change set's change.json is not UTF-8 text.");
-    console.error("[storage]", (error as Error).message);
-    throw new PilotError(503, "File storage did not complete the request. Retry it.", undefined, 2, "storage-unavailable");
+    throw known(error, "file storage", storageRetry());
   }
 }
 

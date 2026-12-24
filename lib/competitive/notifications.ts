@@ -37,7 +37,7 @@ export const NOTIFICATION_KINDS = {
   "outcome-executable": "The announced outcome can be executed now. Anyone can send the transaction.",
   "release-requested": "The sponsor accepted the work and signed to pay it at once. The attestor's signature is next.",
   "release-ready": "The attestor agreed to pay the accepted work at once. Anyone involved can send the payment.",
-  "announcement-disputed": "Somebody announced an outcome that the attestor did not sign. It signed its withdrawal, which cancels the announcement. Send that transaction now.",
+  "announcement-disputed": "The attestor withdraws from this agreement, because of an announced outcome that it does not confirm. Its transaction cancels the announcement. Send it now.",
   "attestor-withdrawn": "The attestor withdrew from this agreement, and an announcement that was waiting is cancelled.",
   "settlement-recorded": "A settlement transaction was observed on chain.",
 } as const;

@@ -49,13 +49,12 @@ export async function moveRecords(client: PoolClient, state: PilotState): Promis
 }
 
 export async function loadIdentity(db: Queryable): Promise<Identity> {
-  const [users, sessions, apiTokens, credentials, grants] = await Promise.all([
-    db.query(`SELECT ${ACCOUNT} FROM vector_accounts ORDER BY created_at, id`),
-    db.query("SELECT token_hash, user_id, created_at, expires_at FROM vector_account_sessions ORDER BY created_at, token_hash"),
-    db.query("SELECT id, user_id, name, token_hash, prefix, created_at, last_used_at, revoked_at FROM vector_api_tokens ORDER BY created_at, id"),
-    db.query("SELECT id, user_id, name, token_hash, prefix, scopes, created_at, expires_at, revoked_at FROM vector_marketplace_credentials ORDER BY created_at, id"),
-    db.query("SELECT user_id, granted_by, granted_at, revoked_by, revoked_at FROM vector_reviewer_grants ORDER BY id"),
-  ]);
+  // One after the other: `db` can be a single connection, which answers one question at a time.
+  const users = await db.query(`SELECT ${ACCOUNT} FROM vector_accounts ORDER BY created_at, id`);
+  const sessions = await db.query("SELECT token_hash, user_id, created_at, expires_at FROM vector_account_sessions ORDER BY created_at, token_hash");
+  const apiTokens = await db.query("SELECT id, user_id, name, token_hash, prefix, created_at, last_used_at, revoked_at FROM vector_api_tokens ORDER BY created_at, id");
+  const credentials = await db.query("SELECT id, user_id, name, token_hash, prefix, scopes, created_at, expires_at, revoked_at FROM vector_marketplace_credentials ORDER BY created_at, id");
+  const grants = await db.query("SELECT user_id, granted_by, granted_at, revoked_by, revoked_at FROM vector_reviewer_grants ORDER BY id");
   return {
     users: users.rows.map(storedUser),
     sessions: sessions.rows.map(row => ({ tokenHash: row.token_hash, userId: row.user_id, createdAt: iso(row.created_at)!, expiresAt: iso(row.expires_at)! })),

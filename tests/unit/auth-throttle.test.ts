@@ -83,7 +83,8 @@ describe("sign-in throttling", () => {
 
   it("does not lock other people out when someone fails many sign-ins (the previous global limit did after 60)", async () => {
     await register("owner@example.com");
-    for (let index = 0; index < 70; index++) expect((await login(`absent-${index}@example.com`, "wrong password")).status).toBe(401);
+    const failed = await Promise.all(Array.from({ length: 70 }, (_, index) => login(`absent-${index}@example.com`, "wrong password")));
+    expect(failed.map(response => response.status)).toEqual(Array(70).fill(401));
     expect((await login("owner@example.com", "a secure test password")).status).toBe(200);
   }, 60_000);
 

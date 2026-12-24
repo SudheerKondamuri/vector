@@ -17,24 +17,22 @@ import { committedDraft } from "./funding.ts";
 
 type Row = { id: string; ownerId: string; draft: AgreementDraft; now: string; operators: string[]; pendingSponsor: number; disputes: number };
 
-/** `atSeconds` overrides the database clock (tests only). */
-export async function sweepDeadlines(database = process.env.DATABASE_URL, atSeconds?: number) {
+/** `atSeconds` overrides the database clock, `batch` how many tasks one transaction handles (tests only). */
+export async function sweepDeadlines(database = process.env.DATABASE_URL, atSeconds?: number, batch = 500) {
   if (!database) return 0;
   const client = await poolFor(database).connect();
   let emitted = 0;
   try {
+    // Every open task gets its turn, however many there are, and no transaction covers them all.
+    for (let after: string | null = null, more = true; more;) {
+      await client.query("BEGIN");
+      const rows: Row[] = await openTasks(client, after, batch, atSeconds);
+      for (const row of rows) emitted += await sweepTask(client, row);
+      await client.query("COMMIT");
+      after = rows.at(-1)?.id ?? null;
+      more = rows.length === batch;
+    }
     await client.query("BEGIN");
-    const { rows } = await client.query<Row>(`SELECT t.id, t.owner_id AS "ownerId", ${committedDraft()} AS draft, coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint)::text AS now,
-        coalesce((SELECT array_agg(s.operator_id) FROM vector_competitive_entries s WHERE s.task_id = t.id), '{}') AS operators,
-        (SELECT count(*)::int FROM vector_competitive_entries s CROSS JOIN LATERAL jsonb_array_elements(t.draft->'criteria') c
-          WHERE s.task_id = t.id AND c->>'method' = 'sponsor-review@1'
-          AND NOT EXISTS (SELECT FROM vector_competitive_assessments a WHERE a.submission_id = s.id AND a.criterion = c->>'id')) AS "pendingSponsor",
-        (SELECT count(*)::int FROM vector_competitive_disputes d WHERE d.task_id = t.id) AS disputes
-      FROM vector_competitive_tasks t JOIN vector_competitive_funding f ON f.task_id = t.id
-      WHERE t.state = 'committed' AND NOT EXISTS (SELECT FROM vector_competitive_resolutions r WHERE r.task_id = t.id)
-        AND (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1
-      ORDER BY t.id LIMIT 500`, [atSeconds ?? null]);
-    for (const row of rows) emitted += await sweepTask(client, row);
     emitted += await sweepAnnounced(client, atSeconds);
     emitted += await sweepReservations(client, atSeconds);
     await client.query("COMMIT");
@@ -45,13 +43,29 @@ export async function sweepDeadlines(database = process.env.DATABASE_URL, atSeco
   return emitted;
 }
 
+/** The next funded tasks without an outcome, by ID. */
+async function openTasks(client: PoolClient, after: string | null, batch: number, atSeconds?: number) {
+  const { rows } = await client.query<Row>(`SELECT t.id, t.owner_id AS "ownerId", ${committedDraft()} AS draft, coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint)::text AS now,
+      coalesce((SELECT array_agg(s.operator_id) FROM vector_competitive_entries s WHERE s.task_id = t.id), '{}') AS operators,
+      (SELECT count(*)::int FROM vector_competitive_entries s CROSS JOIN LATERAL jsonb_array_elements(t.draft->'criteria') c
+        WHERE s.task_id = t.id AND c->>'method' = 'sponsor-review@1'
+        AND NOT EXISTS (SELECT FROM vector_competitive_assessments a WHERE a.submission_id = s.id AND a.criterion = c->>'id')) AS "pendingSponsor",
+      (SELECT count(*)::int FROM vector_competitive_disputes d WHERE d.task_id = t.id) AS disputes
+    FROM vector_competitive_tasks t JOIN vector_competitive_funding f ON f.task_id = t.id
+    WHERE t.state = 'committed' AND NOT EXISTS (SELECT FROM vector_competitive_resolutions r WHERE r.task_id = t.id)
+      AND (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1
+      AND ($2::uuid IS NULL OR t.id > $2) ORDER BY t.id LIMIT $3`, [atSeconds ?? null, after, batch]);
+  return rows;
+}
+
 /** Tells everybody involved when an announced outcome (escrow generation 4) can be executed. Anybody can then send it. */
 async function sweepAnnounced(client: PoolClient, atSeconds?: number) {
   const { rows } = await client.query<{ id: string; readyAt: string; recipients: string[] }>(`SELECT * FROM (SELECT t.id, ${announcedAt("t")} AS "readyAt",
       array_remove(array_cat(ARRAY[t.owner_id, t.draft->>'primaryReviewerId', t.draft->>'backupReviewerId'],
         (SELECT array_agg(DISTINCT s.operator_id) FROM vector_competitive_submissions s WHERE s.task_id = t.id)), NULL) AS recipients
       FROM vector_competitive_tasks t WHERE (SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1) announced
-    WHERE "readyAt"::bigint <= coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint) LIMIT 500`, [atSeconds ?? null]);
+    WHERE "readyAt"::bigint <= coalesce($1::bigint, extract(epoch FROM clock_timestamp())::bigint)
+      AND NOT EXISTS (SELECT FROM vector_competitive_notifications n WHERE n.task_id = announced.id AND n.kind = 'outcome-executable' AND n.subject = "readyAt") LIMIT 500`, [atSeconds ?? null]);
   for (const row of rows) await notify(client, { taskId: row.id, kind: "outcome-executable", subject: row.readyAt, recipients: row.recipients });
   return rows.length;
 }

@@ -106,12 +106,14 @@ describe("MCP adapter", () => {
 
   it("does not describe the server when a tool fails unexpectedly", async () => {
     const { adapter } = fakeApi({ "/inbox": () => { throw new Error("connect ECONNREFUSED 10.0.0.7:5432"); } });
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logged = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const result = await adapter.callTool("get_inbox", {});
     expect(result).toMatchObject({ isError: true, structuredContent: { code: "adapter-error" } });
     expect(JSON.stringify(result)).not.toContain("10.0.0.7");
-    expect(logged).toHaveBeenCalledOnce();
+    const line = JSON.parse(String(logged.mock.calls[0][0]));
     logged.mockRestore();
+    expect(line).toMatchObject({ error: "MCP tool get_inbox", text: expect.stringContaining("ECONNREFUSED") });
+    expect(JSON.stringify(result)).toContain(`Reference: ${line.reference}.`);
   });
 
   it("refuses a large file before reading it, and a file that is not text or arrived damaged", async () => {

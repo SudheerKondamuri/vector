@@ -206,6 +206,18 @@ describe.skipIf(!testDatabaseUrl)("durable verification lifecycle on PostgreSQL"
     await expect(pool.query("UPDATE vector_competitive_notifications SET read_at = clock_timestamp() WHERE id = $1", [note.id])).rejects.toThrow(/marked read/);
   });
 
+  it("gives every open task its turn, however many there are", async () => {
+    const many = [];
+    for (let index = 0; index < 3; index++) {
+      const { id, draft } = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, deliverables, criteria: [humanCriterion] });
+      await seedSubmission(pool, id, operator.id, files);
+      many.push({ id, end: Date.parse(draft.submissionDeadline) / 1000 });
+    }
+    await sweepDeadlines(database, Math.max(...many.map(task => task.end)), 1);
+    const { rows } = await pool.query("SELECT DISTINCT task_id FROM vector_competitive_notifications WHERE kind = 'sponsor-review-open' AND task_id = ANY($1)", [many.map(task => task.id)]);
+    expect(rows).toHaveLength(3);
+  });
+
   it("emits one escalation notification per committed stage boundary, however often the sweep runs", async () => {
     const { id: taskId, draft } = await seedTask(pool, { owner: sponsor.id, primary: primary.id, backup: backup.id, deliverables, criteria: [schemaCriterion, humanCriterion] });
     await seedSubmission(pool, taskId, operator.id, files);

@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { accessToken, clientAddress, publicBrowsing, requireSameOrigin } from "../platform/request.ts";
-import { errorCode, PilotError } from "../platform/errors.ts";
+import { errorCode, PilotError, storageRetry } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
 import { parseStrictJson } from "../platform/canonical.ts";
@@ -19,6 +20,7 @@ import { admit, withAdmission, type RateClass } from "./admission.ts";
 import { retryVerification } from "./verification.ts";
 import { listNotifications, markNotificationsRead } from "./notifications.ts";
 import { inbox } from "./inbox.ts";
+import { operations } from "./operations.ts";
 import { browseCapabilities, browseTask, browseTasks, capabilities } from "./browse.ts";
 import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
 import { PART_BYTES } from "../storage/store.ts";
@@ -89,8 +91,7 @@ async function stream(request: Request, find: (options: { path?: string; from?: 
   const file = await find({ path: params.get("path") ?? undefined, from: from === undefined ? undefined : Number(from) });
   let content;
   try { content = await file.open(); } catch (error) {
-    console.error("[storage]", (error as Error).message);
-    throw new PilotError(503, "File storage did not complete the request. Retry it.", undefined, 2, "storage-unavailable");
+    throw known(error, "file storage", storageRetry());
   }
   return new Response(Readable.toWeb(content) as unknown as ReadableStream, { status: from === undefined ? 200 : 206, headers: { ...headers, "content-type": "application/octet-stream",
     "content-security-policy": "sandbox; default-src 'none'", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16)}`)}`,
@@ -133,8 +134,8 @@ function visitorRoute(request: Request): (() => Promise<Response>) | null {
   return uuid.test(id) ? async () => json(await browseTask(source, id)) : null;
 }
 
-function failure(error: unknown) {
-  if (!(error instanceof PilotError)) return json({ error: "The competitive request could not be completed.", code: "internal-error" }, 500);
+function failure(cause: unknown) {
+  const error = known(cause, "API", new PilotError(500, "The request could not be completed."));
   return json({ error: error.message, code: errorCode(error), ...(error.fields ? { fields: error.fields } : {}), ...(error.retryAfter ? { retryAfter: error.retryAfter } : {}) },
     error.status, error.retryAfter ? { "retry-after": String(error.retryAfter) } : {});
 }
@@ -178,6 +179,7 @@ async function route(request: Request, token: string, external: boolean, path: s
     // Authenticated like every other route: an unknown or revoked token is refused.
     if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => capabilities(), "tasks:read"));
     if (resource === "inbox" && !id && method === "GET") return json(await inbox(token, !external));
+    if (resource === "operations" && !id && method === "GET") return json(await operations(token));
     if (resource === "notifications" && !action) {
       if (!id && method === "GET") return json(await listNotifications(token, new URL(request.url).searchParams.get("unread") === "true"));
       if (id === "read" && method === "POST") return json(await markNotificationsRead(token, await jsonBody(request)));

@@ -18,7 +18,7 @@ if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || name.length < 1 || name.length 
 }
 
 const salt = Buffer.from(randomUUID().replaceAll("-", "").slice(0, 32), "hex").toString("hex");
-const passwordHash = `scrypt$16384$8$1$${salt}$${scryptSync(password, Buffer.from(salt, "hex"), 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString("hex")}`;
+const passwordHash = `scrypt$16384$8$5$${salt}$${scryptSync(password, Buffer.from(salt, "hex"), 64, { N: 16384, r: 8, p: 5, maxmem: 64 * 1024 * 1024 }).toString("hex")}`;
 const now = new Date().toISOString();
 const userId = randomUUID();
 const client = new Client({ connectionString, application_name: "vector-admin-bootstrap", connectionTimeoutMillis: 5000 });

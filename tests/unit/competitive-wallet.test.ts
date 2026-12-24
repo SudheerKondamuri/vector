@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type pg from "pg";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { cancelWalletChange, linkedWallet, linkWallet, replaceWallet, requireWallet, walletAddress, walletChallenge, walletStatus } from "../../lib/competitive/wallet";
-import { forgotPassword, openOutboxPayload, resetPassword } from "../../lib/pilot-server/auth";
+import { forgotPassword, login, openOutboxPayload, resetPassword } from "../../lib/pilot-server/auth";
 import { poolFor } from "../../lib/platform/database";
 import { sendNextEmail } from "../../lib/production/email";
 import { disposableSchema, person, seedPeople, seedTask, testDatabaseUrl, type Person } from "../support/pg-fixture";
@@ -201,9 +201,12 @@ describe.skipIf(!testDatabaseUrl)("competitive wallet linking on PostgreSQL", ()
       expect(await walletStatus(who.session)).toMatchObject({ address: at(who.wallet), former: [{ address: at(next) }] });
     });
 
-    it("stops a waiting change when the password is reset", async () => {
+    it("stops a waiting change when the password is reset, and not when its owner signs in", async () => {
       const who = await owner();
       await replace(who, key(), { password });
+      expect(await linkedWallet(pool, who.id)).toBeNull();
+      // Signing in usually renews a hash as old as this one.
+      expect((await login({ email: `${who.id}@example.test`, password })).user.id).toBe(who.id);
       expect(await linkedWallet(pool, who.id)).toBeNull();
       await forgotPassword({ email: `${who.id}@example.test` });
       const { rows: [email] } = await pool.query("SELECT payload FROM vector_outbox WHERE recipient = $1 AND type = 'password-reset'", [`${who.id}@example.test`]);

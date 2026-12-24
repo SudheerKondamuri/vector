@@ -20,6 +20,9 @@ try {
   await client.query("SELECT pg_advisory_xact_lock(hashtext('vector-schema-migrations'))");
   await client.query("CREATE TABLE IF NOT EXISTS vector_schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
   const applied = new Set((await client.query("SELECT version FROM vector_schema_migrations")).rows.map(row => row.version));
+  // Earlier code does not know what later migrations changed: a restored backup, or a rollback too far.
+  const later = [...applied].filter(version => !files.includes(version));
+  if (later.length) throw new Error(`This database belongs to a later release (${later.join(", ")}). Run that release or a newer one.`);
   for (const file of files) {
     if (applied.has(file)) continue;
     const sql = await readFile(join(directory, file), "utf8");

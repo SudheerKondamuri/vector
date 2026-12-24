@@ -14,6 +14,9 @@ x-app: &app
   build: { context: . }
   restart: unless-stopped
   networks: [vector]
+  # No service has more rights than it uses, and none can get more.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   volumes: [vector-objects:/var/lib/vector/objects]
   environment: &app-env
     DATABASE_URL: postgresql://${POSTGRES_USER:-vector}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vector}
@@ -62,6 +65,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-vector}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes: [vector-postgres:/var/lib/postgresql/data]
+    # It starts as root, gives the data directory to its own user, and continues as that user.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vector} -d ${POSTGRES_DB:-vector}"]
       interval: 5s
@@ -147,7 +154,7 @@ services:
     entrypoint: ["node", "worker/attestor.ts"]
     environment:
       <<: *app-env
-      VECTOR_ATTESTOR_KEY_FILE: /var/lib/vector/attestor/key
+      VECTOR_ATTESTOR_KEY_FILE: /var/lib/vector/attestor/${VECTOR_ATTESTOR_KEY:-key}
     volumes: [vector-attestor:/var/lib/vector/attestor]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -172,6 +179,9 @@ services:
     environment:
       VECTOR_DOMAIN: ${VECTOR_DOMAIN:?set VECTOR_DOMAIN (the DNS name pointing at this host)}
     ports: ["80:80", "443:443"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - vector-caddy-data:/data

@@ -222,12 +222,14 @@ describe.skipIf(!testDatabaseUrl)("resumable uploads on PostgreSQL", () => {
     expect((await append(body.id, 0, Buffer.from("claimed"))).body.code).toBe("upload-busy");
     await pool.query("UPDATE vector_uploads SET claimed_until = clock_timestamp() - interval '1 second' WHERE id = $1", [body.id]);
     await rm(join(root, "staging", body.id), { recursive: true });
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const failed = await append(body.id, 0, Buffer.from("claimed"));
     expect(failed).toMatchObject({ status: 503, body: { code: "storage-unavailable" } });
     expect(JSON.stringify(failed.body)).not.toContain(root);
-    expect(log).toHaveBeenCalled();
+    const { reference, text } = JSON.parse(String(log.mock.calls[0][0]));
     log.mockRestore();
+    expect(text).toContain(root);
+    expect(failed.body.error).toContain(`Reference: ${reference}.`);
     vi.stubEnv("VECTOR_OBJECT_STORE_DIR", "");
     expect((await begin(Buffer.from("x"))).body.code).toBe("storage-unavailable");
     vi.stubEnv("VECTOR_OBJECT_STORE_DIR", root);

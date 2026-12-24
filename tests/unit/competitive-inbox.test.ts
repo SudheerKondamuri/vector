@@ -311,7 +311,7 @@ describe.skipIf(!testDatabaseUrl)("the inbox", () => {
   it("gives a credential only what its account does as a participant, puts what is due first, and needs a valid token", async () => {
     const get = async (token?: string) => { const answer = await handleCompetitiveRequest(new Request("http://localhost/api/marketplace/v2/inbox", { headers: token ? { authorization: `Bearer ${token}` } : {} })); return { status: answer.status, body: await answer.json() }; };
     expect(await get()).toMatchObject({ status: 401 });
-    expect((await get(sponsor.credential)).body).toEqual({ items: [], incomplete: false });
+    expect((await get(sponsor.credential)).body).toEqual({ items: [], incomplete: false, restored: null });
     const { status, body } = await get(primary.credential);
     expect([status, body.items]).toEqual([200, []]);
     // What it says about results and payments needs the permission that reviews and settlements need.

@@ -34,7 +34,7 @@ import type { Pool, PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import type { Directory } from "./identity.ts";
 import { object, onlyKeys } from "../platform/request.ts";
-import { canonicalJson } from "../platform/canonical.ts";
+import { canonicalJson, sha256 } from "../platform/canonical.ts";
 import { chainTimes, type MarketTask } from "./funding.ts";
 import { authorityOf, DAY, stageAt, stageSchedule, type ChainDeadlines, type Decision, type ReviewStage } from "./lifecycle.ts";
 import { marketSnapshot, marketTask } from "./marketplace.ts";
@@ -42,8 +42,9 @@ import { notify } from "./notifications.ts";
 import { analyzeSelection, selectWinner, type Candidate } from "./selection.ts";
 import { chainTransaction, processTransaction, type TaskChain } from "./service.ts";
 import { appointedReviewer, currentSubmission, entryTables, evidenceData, submissionColumns, submissionTables, type Submission } from "./submissions.ts";
-import { CHALLENGE_LAPSE_HOURS, CORRECTION_BASES, correctionsEnabled, laneOf, participationLimits, selectionRuleOf, STANDING_SETTLEMENT_POLICY, standingTerms, type CorrectionBasis, type Lane } from "./policies.ts";
+import { CHALLENGE_LAPSE_HOURS, CORRECTION_BASES, correctionsEnabled, laneOf, participationLimits, PROPOSAL_HOURS, selectionRuleOf, STANDING_SETTLEMENT_POLICY, standingTerms, type CorrectionBasis, type Lane } from "./policies.ts";
 import { MAX_ROUND_ATTEMPTS } from "./jobs.ts";
+import { recordsLost } from "./restores.ts";
 
 export const day = DAY;
 /** `silence`: the sponsor did not decide in time, and the agreement then counts the work as accepted. */
@@ -763,10 +764,14 @@ export async function freezeEstablished(pool: Pool, limit = 100) {
       await processTransaction(id, async (client, chain) => {
         const task = await marketTask(client, id);
         if (task.resolved) return;
-        const { stage, now, challengeEnd } = await reviewClock(client, task, chain);
+        const { stage, now, challengeEnd, observation } = await reviewClock(client, task, chain);
         if (now < challengeEnd || stage === "unresolved") return;
+        const document = await establishedOutcome(client, task, { stage, now });
+        // After a restore from a backup the chain can know more: an outcome was announced that these records do not lead to any more.
+        if (observation.readyAt && await recordsLost(client, task.profile.chainId, announcedAt(observation.readyAt))
+          && !(await client.query("SELECT FROM vector_competitive_settlement_receipts WHERE task_id = $1 AND event = 'proposed' AND content->>'resolutionHash' = $2", [id, sha256(canonicalJson(document))])).rowCount) return;
         await baseline(client, task, true, { stage, now });
-        await freeze(client, task, await establishedOutcome(client, task, { stage, now }), { id: RULES_ACTOR });
+        await freeze(client, task, document, { id: RULES_ACTOR });
         frozenTasks.push(id);
       });
     } catch (error) {
@@ -777,4 +782,41 @@ export async function freezeEstablished(pool: Pool, limit = 100) {
   }
   if (failure) throw failure;
   return frozenTasks;
+}
+
+/** When an outcome that can be executed from `readyAt` on was announced. */
+const announcedAt = (readyAt: bigint) => readyAt - BigInt(PROPOSAL_HOURS * 3600);
+/** Settled tasks whose records do not lead to what the contract settled on. Nothing about them changes any more. */
+const unrecoverable = new Set<string>();
+
+/**
+ * Records an outcome again that was lost in a restore from a backup, where the contract has settled since: only if the remaining
+ * records still lead to exactly the document whose fingerprint the contract settled on. The worker runs it. Returns the tasks.
+ */
+export async function recoverOutcomes(pool: Pool) {
+  const { rows } = await pool.query<{ id: string; hash: string; readyAt: string | null }>(`SELECT s.task_id AS id, s.content->>'resolutionHash' AS hash,
+      (SELECT max((p.content->>'readyAt')::bigint)::text FROM vector_competitive_settlement_receipts p WHERE p.task_id = s.task_id AND p.event = 'proposed') AS "readyAt"
+    FROM vector_competitive_settlement_receipts s WHERE EXISTS (SELECT FROM vector_restores) AND s.event IN ('paid', 'refunded', 'unresolved-refunded')
+      AND NOT EXISTS (SELECT FROM vector_competitive_resolutions r WHERE r.task_id = s.task_id) AND s.task_id <> ALL($1::uuid[]) ORDER BY s.task_id LIMIT 100`, [[...unrecoverable]]);
+  const recovered: string[] = [];
+  for (const { id, hash, readyAt } of rows) {
+    await processTransaction(id, async (client, chain) => {
+      const task = await marketTask(client, id);
+      if (task.resolved) return;
+      const { now } = await reviewClock(client, task, chain, false);
+      // A reviewer's choice and words are part of the document. They cannot be derived.
+      const derivable = laneOf(task.policies) === "objective" || standingTerms(task.policies) !== null;
+      for (const at of derivable ? [...(readyAt ? [announcedAt(BigInt(readyAt))] : []), now] : []) {
+        const clock = { stage: stageAt(task.draft, at), now: at };
+        const document = await establishedOutcome(client, task, clock).catch((error: unknown) => { if (error instanceof PilotError && error.status === 409) return null; throw error; });
+        if (!document || sha256(canonicalJson(document)) !== hash) continue;
+        await baseline(client, task, true, clock);
+        await freeze(client, task, document, { id: RULES_ACTOR });
+        recovered.push(id);
+        return;
+      }
+      unrecoverable.add(id);
+    }).catch((error: unknown) => { if (!(error instanceof PilotError)) throw error; });
+  }
+  return recovered;
 }

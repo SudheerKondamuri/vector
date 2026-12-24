@@ -9,6 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../platform/canonical.ts";
+import { report } from "../platform/report.ts";
 import { protectedChanges, checkNeeds } from "../verification/repository.ts";
 import { CHANGE_FILE, changeDocument, FILES_PREFIX, type TreeEntry } from "../work/changes.ts";
 import { isLarge } from "../work/formats.ts";
@@ -307,9 +308,8 @@ export function createAdapter(options: AdapterOptions) {
       const shown = reads(name) ? { notice: OTHERS_TEXT, ...result } : result;
       return { content: [{ type: "text", text: JSON.stringify(shown) }], structuredContent: shown, isError: false };
     } catch (error) {
-      // An unexpected fault is reported without its message, which could describe the server.
-      const [message, detail] = error instanceof ToolError ? [error.message, error.detail] : ["The tool failed. Try again.", { code: "adapter-error" }];
-      if (!(error instanceof ToolError)) console.error("[mcp]", name, error instanceof Error ? error.message : error);
+      // An unexpected fault is answered without its message, which could describe the server.
+      const [message, detail] = error instanceof ToolError ? [error.message, error.detail] : [`The tool failed. Try again. Reference: ${report(`MCP tool ${name}`, error)}.`, { code: "adapter-error" }];
       return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: message, ...detail }) }], structuredContent: { error: message, ...detail } };
     }
   }

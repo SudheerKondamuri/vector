@@ -559,8 +559,11 @@ export interface StandingSettlement {
   proposer: { role: "attestor" | "sponsor"; address: string } | null;
   attestorWithdrawn: boolean;
   signed: boolean;
-  /** `matches` is false when the outcome announced on chain is not the recorded one. */
-  announced: { readyAt: string; executable: boolean; matches: boolean } | null;
+  /**
+   * `matches` is false when the outcome announced on chain is not the recorded one. `recordsLost` is set if that may only be so because
+   * the server was restored from a backup, with what the announcement says as far as it has been read.
+   */
+  announced: { readyAt: string; executable: boolean; matches: boolean; recordsLost: { decision: "pay" | "refund" | "unresolved-refund" | null; recipient: string | null } | null } | null;
   releaseRequested: boolean;
   releaseAgreed: boolean;
   sponsorCanAnnounce: boolean;
@@ -638,6 +641,23 @@ export interface InboxItem {
   submissionId?: string;
   reward: RewardDisplay | null;
 }
+export interface Inbox {
+  items: InboxItem[];
+  incomplete: boolean;
+  /** Set for two weeks after the server was restored from a backup: what was recorded in this time is missing. */
+  restored: { from: string; until: string; text: string } | null;
+}
+
+/** One part of the deployment, for administrators (lib/competitive/operations.ts). `off`: not set up, or not known. */
+export interface OperationPart {
+  name: string;
+  state: "ok" | "attention" | "off";
+  text: string;
+  at?: string;
+  todo?: string;
+  commands?: string[];
+  tasks?: { id: string; note?: string }[];
+}
 
 export interface NotificationItem {
   id: string;
@@ -663,7 +683,7 @@ export interface ApiCredentialRecord {
 
 export interface ReviewerGrantRecord {
   userId: string;
-  email: string;
+  email?: string;
   grantedBy: string;
   grantedAt: string;
   revokedBy?: string;

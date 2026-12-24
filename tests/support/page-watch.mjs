@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+
 /** Collects what goes wrong in a page while a journey uses it: uncaught errors, and a component that reloads itself without end. */
 export function watchPage(page, errors) {
   page.on("pageerror", error => errors.push(error.message));
@@ -11,4 +15,22 @@ export function watchPage(page, errors) {
     asked.set(what, recent);
     if (recent.length === 25) errors.push(`${new URL(page.url()).pathname}${new URL(page.url()).search} sent ${what} 25 times within 10 seconds`);
   });
+}
+
+let checker;
+/**
+ * A picture of a page that fits its window and that a program finds nothing wrong with for people who use a keyboard or a screen reader
+ * (WCAG 2.2, levels A and AA). A program finds only a part of what can be wrong.
+ */
+export async function picture(page, path, fullPage = true) {
+  const name = path.slice(path.lastIndexOf("/") + 1, -".png".length);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${name} overflows`);
+  checker ??= await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+  if (!await page.evaluate(() => "axe" in window)) await page.evaluate(checker);
+  // As the page is when nothing moves any more, and from its top, so that no fixed bar covers what is measured.
+  await page.evaluate(full => { for (const animation of document.getAnimations()) try { animation.finish(); } catch { /* It has no end. */ } if (full) scrollTo(0, 0); }, fullPage);
+  const barriers = await page.evaluate(async () => (await window.axe.run({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } }))
+    .violations.flatMap(rule => rule.nodes.map(node => `${rule.id} at ${node.target.join(" ")}: ${node.failureSummary}`)));
+  await page.screenshot({ path, fullPage, animations: "disabled" });
+  assert.deepEqual(barriers, [], `${name} has barriers`);
 }

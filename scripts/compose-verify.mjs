@@ -4,7 +4,8 @@
  * docker-compose.anvil.yml) and checks it end to end, the way an operator deploys it: one-time chain setup, readiness,
  * sign-in, task commitment and funding, an agent submission verified by the containerized worker (including
  * node-test@1 in a sandbox of the separate sandbox service), reviewer-signed settlement paid on chain and
- * reconciled, the public wallet RPC gateway, the faucet, and chain state surviving a restart. Everything is removed
+ * reconciled, the public wallet RPC gateway, the faucet, chain state surviving a restart, and recovery from a backup:
+ * once with the chain still there, as a public one would be, and once with nothing left. Everything is removed
  * afterwards (containers, volumes, scratch files).
  *
  *   node scripts/compose-verify.mjs            build, verify, tear down
@@ -15,8 +16,8 @@
  * Needs Docker with Compose v2.24+. The sandbox image is node:25-bookworm-slim pinned to the digest present locally.
  */
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +58,9 @@ const envFile = join(scratch, "compose.env");
 const imagesVolume = `${project}-sandbox-images`;
 const files = ["-f", "docker-compose.yml", ...(microvm ? ["-f", "docker-compose.microvm.yml"] : []), "-f", "docker-compose.anvil.yml", "-f", "docker-compose.verify.yml"];
 const compose = (...args) => run("docker", ["compose", "-p", project, "--env-file", envFile, ...files, ...args], { maxBuffer: 64 * 1024 * 1024 });
+/** The backup scripts, as an operator runs them in a checkout whose .env describes this deployment. */
+const onHost = async (script, ...args) => (await run(script, args, { maxBuffer: 64 * 1024 * 1024, env: { ...process.env, COMPOSE_PROJECT_NAME: project, COMPOSE_ENV_FILES: envFile,
+  COMPOSE_FILE: files.filter(item => item !== "-f").join(":"), COMPOSE_PROFILES: "attestor", VECTOR_BACKUP_PASSPHRASE_FILE: join(scratch, "passphrase") } })).stdout.trim();
 const writeSettings = settings => writeFile(envFile, Object.entries(settings).map(([key, value]) => `${key}='${value}'`).join("\n") + "\n", { mode: 0o600 });
 
 try {
@@ -195,6 +199,30 @@ try {
     const settled = JSON.parse(stdout.slice(stdout.indexOf("{")));
     if (settled.settlement !== "paid" || settled.decision !== "pay") throw new Error(`Settlement did not complete: ${stdout.slice(0, 400)}`);
   });
+  // The sponsor's own requests, for a file that only the file storage holds.
+  let { session } = accounts[0];
+  const sponsor = async (path, { body, method = body ? "POST" : "GET", headers = {} } = {}) => {
+    const response = await fetch(path.startsWith("/api/") ? `${origin}${path}` : `${origin}/api/marketplace/v2${path}`, { method, body: Buffer.isBuffer(body) ? body : body && JSON.stringify(body),
+      headers: { origin, cookie: `vector_pilot_session=${session}`, "content-type": Buffer.isBuffer(body) ? "application/octet-stream" : "application/json", ...headers } });
+    if (!response.ok) throw new Error(`${path}: ${response.status} ${(await response.text()).slice(0, 200)}`);
+    return response;
+  };
+  const file = randomBytes(3 * 1024 * 1024);
+  const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+  const draft = await step("the sponsor keeps a file in a draft", async () => {
+    const upload = await (await sponsor("/uploads", { body: { sizeBytes: file.length, sha256: digest(file) } })).json();
+    await sponsor(`/uploads/${upload.id}`, { method: "PATCH", body: file, headers: { "upload-offset": "0" } });
+    await sponsor(`/uploads/${upload.id}/complete`, { body: {} });
+    const { task } = await (await sponsor("/tasks", { body: { title: "Recovery drill" } })).json();
+    return (await (await sponsor(`/tasks/${task.id}/materials`, { body: { kind: "file", name: "measurements.bin", uploadId: upload.id }, headers: { "if-match": `"${task.revision}"` } })).json()).task;
+  });
+  await writeFile(join(scratch, "passphrase"), `${randomBytes(33).toString("base64")}\n`, { mode: 0o600 });
+  const backup = await step("backup of the whole deployment, encrypted", async () => {
+    const written = await onHost("scripts/backup-host.sh", join(scratch, "backups"));
+    if ((await readFile(join(written, "database.dump.gpg"))).includes("PGDMP")) throw new Error("The backup of the database is not encrypted.");
+    return written;
+  });
+  await until("the site after the backup", async () => (await fetch(`${origin}/api/ready`)).ok, 120);
   await step("with nobody acting, the attestor announces the outcome and pays the winner after the wait", async () => {
     const { stdout } = await run(process.execPath, ["scripts/competitive-seed.mjs", accessPath, "--stand", code.taskId], { maxBuffer: 8 * 1024 * 1024 });
     const settled = JSON.parse(stdout.slice(stdout.indexOf("{")));
@@ -215,8 +243,38 @@ try {
     await until("Anvil after restart", async () => await chain.getChainId() === 31337, 60);
     if (await chain.getBlockNumber() < height || ((await chain.getCode({ address: contractAddress })) ?? "0x") === "0x") throw new Error("The chain state was lost on restart.");
   });
+  /** Loses these volumes, restores the backup, and checks what must have survived whatever happened to the chain. */
+  const recover = async (lost, from) => {
+    await compose("--profile", "attestor", "down", "--remove-orphans");
+    await run("docker", ["volume", "rm", ...lost.map(name => `${project}_vector-${name}`)]);
+    const report = await onHost("scripts/restore-host.sh", from);
+    const files = JSON.parse(report.slice(report.indexOf("{\n"), report.lastIndexOf("}") + 1));
+    if (files.files < 1 || files.missing.length || files.damaged.length) throw new Error(`The stored files are incomplete: ${JSON.stringify(files)}`);
+    if (await sponsor("/inbox").then(() => true, () => false)) throw new Error("A session from before the restore still works.");
+    const signedIn = await sponsor("/api/pilot/auth/login", { body: { email: accounts[0].email, password } });
+    session = /vector_pilot_session=([^;]+)/.exec(signedIn.headers.get("set-cookie") ?? "")?.[1];
+    if (!(await (await sponsor("/inbox")).json()).restored) throw new Error("Nobody is told that records are missing.");
+    const { materials } = await (await sponsor(`/materials/${draft.id}`)).json();
+    const restored = Buffer.from(await (await sponsor(`/materials/${draft.id}/${materials[0].id}`)).arrayBuffer());
+    if (digest(restored) !== digest(file)) throw new Error("The restored file is not the one that was uploaded.");
+    if ((await agent(`/settlements/${orders.taskId}`)).status !== "paid") throw new Error("The payment from before the backup is not recorded.");
+    if (await onHost("scripts/restore-host.sh", from).then(() => true, () => false)) throw new Error("A second restore wrote into a database that was not empty.");
+  };
+  const payment = async () => (await agent(`/settlements/${code.taskId}`)).status;
+  await step("the server's data is lost and restored; a payment made after the backup is found on the chain", async () => {
+    const withoutChain = join(scratch, "public-chain");
+    await cp(backup, withoutChain, { recursive: true, filter: source => !source.endsWith("chain.tar.gpg") });
+    await recover(["postgres", "objects", "attestor"], withoutChain);
+    await until("the payment made after the backup", async () => await payment() === "paid", 120);
+  });
+  await step("everything is lost and restored; the chain and the database agree that this payment has not happened", async () => {
+    await recover(["postgres", "objects", "attestor", "anvil"], backup);
+    if (await payment() === "paid") throw new Error("The database shows a payment that the restored chain does not have.");
+    await run(process.execPath, ["scripts/competitive-seed.mjs", accessPath, "--stand", code.taskId], { maxBuffer: 8 * 1024 * 1024 });
+    if (await payment() !== "paid") throw new Error("The restored deployment could not finish the task.");
+  });
   const { stdout: logs } = await compose("logs", "--no-color", "worker", "attestor");
-  if (/Configuration problem|could not process a job|"action":"(refused|failed)"/.test(logs)) throw new Error(`The worker or the attestor reported problems:\n${logs.slice(-2000)}`);
+  if (/Configuration problem|"error":"(job|setup check)"|"action":"(refused|failed)"/.test(logs)) throw new Error(`The worker or the attestor reported problems:\n${logs.slice(-2000)}`);
   say(`\nThe production compose stack passed every check (project ${project}).`);
   if (keep) say(`Left running: ${origin}/workspace (password ${password}). Stop: docker compose -p ${project} --env-file ${envFile} ${files.join(" ")} down -v`);
 } catch (error) {

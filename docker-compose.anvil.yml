@@ -21,7 +21,10 @@ services:
     environment:
       ANVIL_MNEMONIC: ${ANVIL_MNEMONIC:?set ANVIL_MNEMONIC (a private, newly generated mnemonic; see the runbook)}
       VECTOR_ATTESTOR_ADDRESS: ${VECTOR_ATTESTOR_ADDRESS:-}   # gets test ETH for gas
+      VECTOR_COMPETITIVE_CONFIRMATIONS: ${VECTOR_COMPETITIVE_CONFIRMATIONS:-}
     volumes: [vector-anvil:/data]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     stop_grace_period: 30s
     healthcheck:   # ready once Anvil answers and the contracts are deployed
       test: ["CMD", "test", "-f", "/tmp/chain-ready"]
@@ -34,6 +37,8 @@ services:
     image: vector-app:${VECTOR_IMAGE_TAG:-local}
     restart: unless-stopped
     command: ["node", "scripts/rpc-gateway.mjs"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       VECTOR_RPC_UPSTREAM: http://anvil:8545
       VECTOR_RPC_PER_MINUTE: ${VECTOR_RPC_PER_MINUTE:-600}
@@ -47,6 +52,8 @@ services:
     restart: "no"
     profiles: [tools]
     entrypoint: ["node", "scripts/anvil-chain.mjs"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       ANVIL_MNEMONIC: ${ANVIL_MNEMONIC}
       VECTOR_ATTESTOR_ADDRESS: ${VECTOR_ATTESTOR_ADDRESS:-}

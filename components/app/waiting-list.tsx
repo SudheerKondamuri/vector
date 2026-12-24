@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { formatRelativeTime, formatShortTimestamp, inboxHref } from "@/lib/app-data/selectors";
-import type { InboxItem } from "@/lib/app-data/types";
+import type { Inbox, InboxItem } from "@/lib/app-data/types";
 
 const SHOWN = 6;
 const DAY = 86_400_000;
@@ -25,7 +25,7 @@ function Entry({ item }: { item: InboxItem }) {
 }
 
 /** What waits for this account, in all of its roles. What nobody waits for is folded away. */
-export function WaitingList({ items, incomplete }: { items: InboxItem[]; incomplete: boolean }) {
+export function WaitingList({ items, incomplete }: Pick<Inbox, "items" | "incomplete">) {
   const [all, setAll] = useState(false);
   const expected = items.filter(item => item.expected);
   const possible = items.filter(item => !item.expected);
@@ -45,5 +45,19 @@ export function WaitingList({ items, incomplete }: { items: InboxItem[]; incompl
       )}
       {incomplete && <p className="va-hint">Only your 100 newest running tasks are checked here. The list below has all of them.</p>}
     </section>
+  );
+}
+
+/** After a restore from a backup. Only the people who did it can tell what is missing. */
+export function RestoreNotice({ restored }: Pick<Inbox, "restored">) {
+  if (!restored) return null;
+  return (
+    <div className="va-callout" data-tone="warn" role="status">
+      <div>
+        <div className="va-callout-title">Some records are missing</div>
+        <div>{restored.text}</div>
+        <div className="va-hint va-num">Missing: {formatShortTimestamp(restored.from)} to {formatShortTimestamp(restored.until)}</div>
+      </div>
+    </div>
   );
 }

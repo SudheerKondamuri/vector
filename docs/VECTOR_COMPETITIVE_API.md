@@ -54,7 +54,7 @@ Every error has this shape:
 { "error": "Human-readable message", "code": "stable-code", "fields": { "name": "reason" }, "retryAfter": 5 }
 ```
 
-`fields` and `retryAfter` appear only when relevant. When `retryAfter` is present, the `Retry-After` header carries the same number. Clients should branch on `code` and never on the message text. An unexpected failure returns `500` with code `internal-error` and a generic message.
+`fields` and `retryAfter` appear only when relevant. When `retryAfter` is present, the `Retry-After` header carries the same number. Clients should branch on `code` and never on the message text. An unexpected failure returns `500` with code `internal-error`, or `503` when something that Vector depends on failed. Its message ends with a reference (`Reference: 1a2b3c4d.`). Whoever runs the deployment finds the details in the log under it.
 
 ### Error codes
 
@@ -101,7 +101,7 @@ These specific codes replace the generic ones:
 | `escrow-mismatch` | 503 | The deployed escrow contract at the settlement profile's address is not the registered contract: its runtime code (immutable values masked) does not match `lib/competitive/escrow-code.json`, or its `VERSION()` differs. Funding, reconciliation and settlement are refused until the configuration is corrected. |
 | `legacy-retired` | 410 | A write to a retired legacy surface. See [Legacy surfaces](#legacy-surfaces). |
 
-Two `503` cases are transient and carry `retryAfter`. If a concurrent request recorded a newer chain observation than the one this request read, the request fails with `retryAfter: 1`. If the chain cannot be reached, reconciliation fails with `retryAfter: 5`. If storage, the chain or the deployment configuration is unavailable, `503` is returned without `retryAfter`.
+Some `503` cases are transient and carry `retryAfter`: `1` if a concurrent request recorded a newer chain observation than the one this request read, `2` if the file storage did not complete a request, and `5` if the chain cannot be reached for a reconciliation. If the database, the chain or the deployment's configuration is unavailable, `503` is returned without `retryAfter`.
 
 ## Amounts, lifecycle and reads
 
@@ -256,7 +256,7 @@ A retry is allowed only when the job is `unresolved`, a further round is permitt
 | Method and path | Scope | Class | Notes |
 |---|---|---|---|
 | `GET /capabilities` | `tasks:read` | read | `{ adapters: [{ id, name, version, title, description, capabilities, limits, configHelp, available, unavailableReason? }], environments: [name] }`. `environments` are the names repository checks can use here. Execution methods such as `node-test@1` show `available: false` unless the deployment has a valid sandbox profile. Requires a valid human session or a credential with `tasks:read`; unknown, expired or revoked tokens are refused. |
-| `GET /inbox` | `submissions:read` | read | `{ items, incomplete }`: everything that waits for the caller now. See below. |
+| `GET /inbox` | `submissions:read` | read | `{ items, incomplete, restored }`: everything that waits for the caller now. See below. |
 | `GET /notifications` | `submissions:read` | read | `{ notifications: [{ id, taskId, taskTitle, kind, message, detail, createdAt, readAt }] }`, newest first, at most 100. Add `?unread=true` to list only unread ones. |
 | `POST /notifications/read` | `submissions:read` | write | Body `{ ids: ["12", …] }`: 1 to 100 decimal ID strings. Response: `{ marked: n }`. Only the caller's own unread notifications change. |
 
@@ -280,6 +280,7 @@ Each item says what to do, on which task, and until when:
 - A credential gets only what its account does as a participant, because everything else needs a human session.
 - The list follows from what the worker last recorded about the chain and never causes a chain request. It is advice: every action checks permissions and the chain's time again.
 - Only the 100 newest running tasks are looked at. `incomplete` is `true` when there are more.
+- `restored` is normally `null`. For two weeks after the server was restored from a backup it is `{ from, until, text }`: what was recorded in this time is missing. Check your submissions, and send again what is not there.
 
 ### Settlement
 
@@ -309,7 +310,7 @@ The other fields:
 - `progress` is `{ state, text, until? }`: where the reward is, in one sentence, and when that changes by itself. `state` is `unconfirmed`, `held`, `undecided`, `unsigned`, `signed`, `announced`, `contradicted`, `release-requested`, `ready`, `refundable`, `settled` or `unread`.
 - `next` is the one transaction that moves the money on from here, `{ action, transaction: { to, data } }`, or `null` when there is nothing to send. `action` is `settle`, `execute` or `release` (these pay or refund by the recorded outcome), `announce` (starts the 48 hours), `withdraw-attestor` (cancels a wrong announcement) or `timeout-refund`. Any party may send it.
 - `policy` is the settlement policy of the agreement: `standing-outcome@1` under policy set `@4`.
-- `standing` is `null` before policy set `@4`. Otherwise it describes the way without a reviewer: `{ attestor, attestorWithdrawn, reviewed, silenceAccepts, proposer, signed, announced: { readyAt, matches } | null, releaseRequested, releaseAgreed, transactions, … }`. `transactions` holds only what the contract accepts now: `announce`, `execute`, `release` or `withdrawAttestor`. **Any party may send them.** `matches: false` means that somebody announced something else than the recorded outcome.
+- `standing` is `null` before policy set `@4`. Otherwise it describes the way without a reviewer: `{ attestor, attestorWithdrawn, reviewed, silenceAccepts, proposer, signed, announced: { readyAt, matches, recordsLost } | null, releaseRequested, releaseAgreed, transactions, … }`. `transactions` holds only what the contract accepts now: `announce`, `execute`, `release` or `withdrawAttestor`. **Any party may send them.** `matches: false` means that something else was announced than the recorded outcome. `recordsLost` is then set, to `{ decision, recipient }`, if that may only be so because the server was restored from a backup.
 - `authorization` is the live reviewer authorization, or `null`: `{ stage, reviewerId, signer, validUntil, transaction: { to, data } }`. It is present while the escrow is funded, the authorization matches the frozen resolution and its stage has not ended on chain. **Any party may send `transaction`** from its own wallet (for example the winner). The reviewer does not need to broadcast it, and Vector never does.
 - `authorizations` lists every recorded authorization, `{ stage, reviewerId, signer, resolutionDigest, validUntil, recordedAt }`, without the signature.
 - `fallback` is `{ policy, availableAt, available, transaction? }`. `transaction` is included only while the refund is available and the escrow is still funded.
@@ -397,6 +398,7 @@ A credential calling any of these routes gets `403`. Writes must be same-origin.
 | `POST /tasks/:id/funding` | write | Body `{}`. Response: `{ escrowKey, chainId, from, approval: { to, data } \| null, funding: { to, data } }`, which are unsigned transactions for the sponsor's external wallet. `409` with code `insufficient-balance` if that wallet holds less than the reward, or no ether for the fee; nothing is planned then. |
 | `GET /tasks/:id/submissions` | read | Sponsor or accepted reviewer. Response: `{ submissions, criteria }`. |
 | `POST /tasks/:id/assessments` | write | Sponsor, before the sponsor review window ends. Body `{ submissionId, criterion, outcome, reason }`. Sponsor assessments are immutable. |
+| `GET /operations` | read | Administrators only (`403` otherwise). `{ checkedAt, parts: [{ name, state, text, at?, todo?, commands?, tasks? }] }`: every part of the deployment in plain words. `state` is `ok`, `attention` or `off` (not set up, or not known). `at` is when it was last seen to work, or since when it does not. `tasks` are `{ id, note? }`. The texts are for people and can change; a monitor should ask `/api/ready`. |
 | `GET /wallet` | read | `{ address, agreements, change, former, network }`. `address` is the wallet that new agreements use, or `null`. `agreements` counts the running agreements that use it. `change` is `{ address, effectiveAt }` while a replacement waits. `former` lists earlier wallets as `{ address, until, agreements }`. `network` is what a browser wallet needs for this deployment's chain: `{ chainId, name, rpcUrl, explorer, token: { address, symbol, decimals }, funds }`, or `null` without a settlement profile. |
 | `POST /wallet/challenge` | write | Body `{ address }`. Response: `{ message, expiresAt, replaces }`. The message is valid for 5 minutes, or for 15 if it replaces the wallet named in `replaces`. |
 | `POST /wallet/link` | write | Body `{ signature }`, the wallet's signature of the challenge message. Response: `{ address }`. For the first wallet of an account. A wallet that one account has used never belongs to another. |

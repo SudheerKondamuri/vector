@@ -3,13 +3,13 @@
  * attempts are counted exactly, and open sign-up cleans up after people who never confirm their address.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, scryptSync } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type pg from "pg";
 import { configurationReport } from "../../lib/competitive/config";
 import { countAttempt, isInvited, returnAttempt, sweepAccounts, type Bucket } from "../../lib/pilot-server/accounts";
-import { attemptBuckets, createInvitation, openOutboxPayload, queueEmail } from "../../lib/pilot-server/auth";
+import { attemptBuckets, confirmPassword, createInvitation, openOutboxPayload, queueEmail } from "../../lib/pilot-server/auth";
 import { handlePilotRequest } from "../../lib/pilot-server/http";
 import { getPilotStore, sha256 } from "../../lib/pilot-server/store";
 import { poolFor } from "../../lib/platform/database";
@@ -112,6 +112,26 @@ describe.skipIf(!testDatabaseUrl)("accounts on PostgreSQL", () => {
       expect((await send("/auth", undefined, { bearer: `vec_ext_${unknown}` })).status).toBe(401);
       expect((await send("/auth/logout-all", {})).status).toBe(401);
     } finally { await holder.query("ROLLBACK"); holder.release(); }
+  });
+
+  it("renews a password hash from before when its owner signs in, and at no other time", async () => {
+    const who = await account();
+    const salt = randomBytes(16).toString("hex");
+    const before = `scrypt$16384$8$1$${salt}$${scryptSync(password, Buffer.from(salt, "hex"), 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString("hex")}`;
+    const work = /^scrypt\$16384\$8\$5\$/;
+    const stored = async () => (await pool.query("SELECT password_hash FROM vector_accounts WHERE id = $1", [who.id])).rows[0].password_hash as string;
+    const age = () => pool.query("UPDATE vector_accounts SET password_hash = $2 WHERE id = $1", [who.id, before]);
+    expect(await stored()).toMatch(work);
+    await age();
+    expect((await signIn(who.email, who.from, "a wrong password")).status).toBe(401);
+    await confirmPassword(who.token, password, who.from);
+    await expect(confirmPassword(who.token, "a wrong password", who.from)).rejects.toMatchObject({ status: 403 });
+    expect(await stored()).toBe(before);
+    expect((await signIn(who.email, who.from)).status).toBe(200);
+    const now = await stored();
+    expect(now).toMatch(work);
+    expect((await signIn(who.email, who.from)).status).toBe(200);
+    expect(await stored()).toBe(now);
   });
 
   it("gives the account page's requests a budget of their own", async () => {

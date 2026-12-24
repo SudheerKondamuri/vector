@@ -1,10 +1,40 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { CriterionOutcomeStatus, Phase } from "@/lib/app-data/types";
 import { classifyCriterionOutcome, truncateHash } from "@/lib/app-data/selectors";
 
 export type StatusTone = "pass" | "warn" | "fail" | "infra" | "accent" | "neutral";
+
+export interface Tab<T extends string> { id: T; name: string; /** What is behind it, if that is worth knowing. */ count?: number; /** The count is of things that need somebody. */ attention?: boolean }
+
+/** The parts of a page. The arrow keys move between them, and the open one stays in sight where they do not all fit. */
+export function Tabs<T extends string>({ label, tabs, active, onOpen }: { label: string; tabs: Tab<T>[]; active: T; onOpen: (id: T) => void }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const width = tabs.map(tab => `${tab.id} ${tab.count ?? ""}`).join();
+  useEffect(() => { bar.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "center" }); }, [active, width]);
+  const move = (event: React.KeyboardEvent) => {
+    const at = tabs.findIndex(tab => tab.id === active);
+    const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 } as Record<string, number | undefined>)[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    const next = (to + tabs.length) % tabs.length;
+    onOpen(tabs[next].id);
+    (bar.current?.children[next] as HTMLElement | undefined)?.focus();
+  };
+  // A page can be open that has no tab, such as a new task. Then the first tab can be reached with the keyboard.
+  const reachable = tabs.some(tab => tab.id === active) ? active : tabs[0]?.id;
+  return (
+    <div ref={bar} className="va-tabs" role="tablist" aria-label={label} onKeyDown={move}>
+      {tabs.map(tab => (
+        <button key={tab.id} type="button" role="tab" className="va-tab" aria-selected={tab.id === active} tabIndex={tab.id === reachable ? 0 : -1} onClick={() => onOpen(tab.id)}>
+          {tab.name}
+          {tab.count !== undefined && <span className="va-tab-count" data-tone={tab.attention ? "warn" : undefined} aria-label={tab.attention ? `${tab.count} need attention` : undefined}>{tab.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function phaseTone(phase: Phase): StatusTone {
   switch (phase) {

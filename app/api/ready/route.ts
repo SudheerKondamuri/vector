@@ -1,5 +1,5 @@
 import { configurationReport } from "../../../lib/competitive/config";
-import { storeFromEnv } from "../../../lib/storage/store";
+import { storeFromEnv, storeWorks } from "../../../lib/storage/store";
 import { checkPostgresHealth, createPostgresPilotStore } from "../../../lib/pilot-server/store";
 
 export const runtime = "nodejs";
@@ -11,8 +11,8 @@ const headers = { "cache-control": "no-store", "x-content-type-options": "nosnif
 let probe: { at: number; result: Promise<boolean> } | null = null;
 function storageReady() {
   if (!probe || Date.now() - probe.at > 20_000) {
-    const check = Promise.resolve(storeFromEnv()?.check()).then(() => true, () => false);
-    probe = { at: Date.now(), result: Promise.race([check, new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000).unref())]) };
+    const store = storeFromEnv();
+    probe = { at: Date.now(), result: store ? storeWorks(store) : Promise.resolve(true) };
   }
   return probe.result;
 }

@@ -21,11 +21,14 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 | 3.1 Revisions | done | `competitive-revisions.test.ts`: 7 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
 | 3.2 Participation | done | `competitive-participation.test.ts`: 9 passed; `work-delivery.test.ts`: 11 passed; three browser journeys on the full stack |
 | 3.3 Comparison and follow-up | done | `work-delivery.test.ts`: 12 passed; four browser journeys on the full stack |
+| 4 Settlement | done | `forge test`: 90 passed, and 31 of 31 deliberate faults in the contract caught; `competitive-standing.test.ts`; the full stack with absent people and a stolen key |
+| 5 Agents and accounts | done | Five journeys: `--work-check`, `--payment-check`, `--agent-check`, `--account-check` and `--pages-check` |
+| 6 Operations and acceptance | in progress | Recovery drill in `compose-verify.mjs`; the acceptance matrix says what is still to be shown |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
 - Tested: resume, tampering, simultaneous writers, a dead writer, ownership, limits, cleanup, faults, and the published AWS signing example.
-- Not covered by backup yet (VG-19). Render has no shared disk between web and worker, so it needs an S3-compatible service.
+- Backups cover it since Phase 6. Render has no shared disk between web and worker, so it needs an S3-compatible service.
 
 ## 1.2 and 1.3 Work context and delivery (2026-12-23)
 - Manifest schema 5 seals `work` (access, runtime, setup, tests) and `materials` (repository snapshot, large files).
@@ -117,9 +120,44 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 - Where automatic checks decide, a sponsor can go without reviewers. Where one person at a time works on a task, the sponsor can pay accepted work at once, together with the attestor.
 - The attestor (`worker/attestor.ts`) is a new trusted key. It can announce outcomes, and every announcement can be cancelled for 48 hours. What a thief of that key could do is in the design record.
 - The Payment tab says where the reward is, what happens next and when, and offers the one transaction that is due. The CLI (`settlement next`) and MCP give the same answer from the server.
+- Contracts: `forge test` 90 passed at `dcc7ea6`. 31 deliberate faults, one at a time, each made at least one test fail. `competitive-deploy.mjs` on a throwaway chain: deployment, `--check`, and refusal of an address
+  without the escrow, a wrong attestor and a token without decimals.
+- Full stack: `--check` and `--payment-check` passed, with absent reviewers, no reviewers, a silent sponsor, payment at once, and a stolen attestor key whose announcement is cancelled.
+- Gate on `f77cb25`, the last commit before this phase: marketplace suites 388 passed and 1 failed by its time limit (it passes alone), checks in virtual machines 33 passed, all unit suites 810 passed, build, and
+  `competitive-local.mjs --browser-check` passed.
 - Found by using the screens, and fixed: no payment button worked, because the page asked for a task ID that the server never sent; the page did not show the reward; and the composer
   called a draft complete that the server then refused. Two checks now guard against a repeat: `tests/types/api-contract.ts` compares every field the pages rely on with what the server
   returns, and the composer and the server share one table of limits.
+
+## 5 Agents and accounts (2026-12-24)
+- **Reading without an account** (DR-14): an operator can let anybody read open tasks. A visitor sees the brief, the terms and the names of the materials, never a file, a digest or a source.
+- **One list of what waits** (DR-15): the Workspace, `vector inbox`, `GET /inbox` and MCP answer the same question from the same rules, with what to do and until when.
+- **Connecting an agent** (DR-16): MCP over HTTP (`/api/mcp`) and stdio from the same code, a guide at `/skill.md` that knows this deployment's address, and the CLI as a package that the deployment itself
+  serves. Nothing is published to a registry.
+- **Accounts** (DR-17, DR-18): open sign-up or by invitation, email that the worker really sends, a network that the wallet can add by itself, and replacing a wallet: at once with both signatures, after 48 hours
+  with the password. Agreements that exist keep their wallet.
+- **One page per task** (DR-19): the same page explains the work to everybody and adds what the reader can do. A reviewer can decline with a reason, and the sponsor continues with a copy.
+- Accounts no longer load every account for each page: 2.1, 2.4 and 1.3 ms per page with 1, 1,001 and 10,001 accounts, before 7, 48 and 338 ms.
+- Journey (`tests/support/competitive-accounts.mjs`): two scripted newcomers with empty wallets sign up by email. One publishes a task, the other uses only the commands that the pages show and is paid without ever having had
+  ether.
+- Security review finding, reproduced and fixed (`32fd677`): strangers could use up the recovery emails of an account, or make a link invalid that its owner had just received.
+- Found by the page checks and fixed (`56f240b`): the funding page asked the server again without end. `tests/support/page-watch.mjs` now fails every journey in which a page repeats a request like that.
+
+## 6 Operations and acceptance (since 2026-12-24)
+- **Leftovers of the pilot** (VG-18): one worker command, and a deployment needs its own secret. Code that nothing reaches any more is listed below; it waits for the owner's approval before it is deleted.
+- **Backup and restore** (VG-19, DR-20): one encrypted backup of the database, the files, the settings, the attestor's keys and the test chain (`scripts/backup-host.sh`), and `scripts/restore-host.sh`. After a restore Vector knows from
+  when to when records are missing, tells everybody, finds payments of that time on the chain, and does not cancel an announcement only because its record is lost.
+- **Status and errors** (VG-22, DR-21): a page for administrators with every part of the deployment and what to do, and unexpected errors in the log under a reference that the message names.
+- Found by the recovery drill: after a restart, Anvil answers for its last block only, but Vector reads two blocks below it, so everything about payments failed until the next transaction. The hosted chain now makes these
+  blocks itself when it starts.
+- Images: the application went from 1.87 GB to 903 MB and the chain from 2.27 GB to 816 MB.
+
+### Code that nothing reaches any more
+Deleting needs the owner's approval. Nothing outside this list and its own tests imports these files.
+- `worker/index.ts`, `lib/pilot-server/jobs.ts`, `lib/pilot-server/index.ts`, `lib/pilot-client.ts`, `lib/settlement.ts`, `lib/escrow.ts`, `lib/production/external-verifier.ts`, `lib/production/chain-reconciler.ts`,
+  `lib/production/config.ts`, and their tests `pilot-jobs`, `external-verifier-policy`, `chain-reconciler`, `production-config` and `escrow` (`auth-throttle.test.ts` uses one function of `config.ts`; `vitest.config.ts` names
+  `escrow.ts`).
+- `scripts/backup.mjs`, `scripts/restore.mjs`, `scripts/vector-backup-smoke.mjs`: replaced by the two scripts for the host.
 
 ## Working notes
 - `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.

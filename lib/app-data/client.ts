@@ -11,9 +11,10 @@ import type {
   DiscoveryTask,
   FundingPlanResponse,
   FundingStatusView,
-  InboxItem,
+  Inbox,
   MarketplaceScope,
   NotificationItem,
+  OperationPart,
   ParticipationEntry,
   PilotUser,
   Proposal,
@@ -355,6 +356,11 @@ export const vectorApi = {
     await requestJson(`/api/pilot/auth/api-tokens/${encodeURIComponent(id)}`, { method: "POST", body: "{}" });
   },
 
+  /** How the deployment is doing. For administrators. */
+  operations(): Promise<{ checkedAt: string; parts: OperationPart[] }> {
+    return requestJson("/api/marketplace/v2/operations");
+  },
+
   listReviewerGrants(): Promise<{ grants: ReviewerGrantRecord[] }> {
     return requestJson("/api/pilot/admin/reviewers");
   },
@@ -414,7 +420,7 @@ export const vectorApi = {
     return requestJson("/api/marketplace/v2/capabilities");
   },
 
-  listInbox(): Promise<{ items: InboxItem[]; incomplete: boolean }> {
+  listInbox(): Promise<Inbox> {
     return requestJson("/api/marketplace/v2/inbox");
   },
 

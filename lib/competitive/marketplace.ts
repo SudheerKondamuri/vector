@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { encodeFunctionData, erc20Abi, type Address } from "viem";
 import type { PoolClient } from "pg";
 import { authorize, hasReviewerGrant, type Directory } from "./identity.ts";
-import { PilotError } from "../platform/errors.ts";
+import { PilotError, unavailable } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import { entryState, type EntryState } from "./revisions.ts";
 import { laneOf, participationLimits, registeredProfile, type Participation } from "./policies.ts";
 import { chainTimes, competitionAbi, competitionAbiV3, competitionAbiV4, competitionRpc, fundingKey, fundingRecord, LANE_CODES, marketColumns, settlementEnabled, marketTables, type MarketTask, ZERO_ADDRESS } from "./funding.ts";
@@ -58,8 +59,7 @@ async function prepareFunding(task: MarketTask, _observation: Observation | null
     ]);
     return { sponsor, allowance, tokens, ether, headTimestamp: view.latest.timestamp, head: view.latest.number };
   } catch (error) {
-    if (error instanceof PilotError) throw error;
-    throw new PilotError(503, "The configured chain and escrow could not be verified.");
+    throw known(error, "funding check", new PilotError(503, "The configured chain and escrow could not be verified."));
   }
 }
 
@@ -277,7 +277,7 @@ export async function discover(token: string, query: DiscoveryQuery = discoveryQ
   try {
     rows = (await database().query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE ${where.join(" AND ")}
       ORDER BY ${discoveryOrder[query.sort]} LIMIT $${values.length - 1} OFFSET $${values.length}`, values)).rows;
-  } catch { throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations."); }
+  } catch (error) { throw known(error, "discovery", unavailable()); }
   const more = rows.length > query.limit;
   rows = rows.slice(0, query.limit);
   const nextCursor = more && query.offset + query.limit <= 9999 ? `o${query.offset + query.limit}` : null;

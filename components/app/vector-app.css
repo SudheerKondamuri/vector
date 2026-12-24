@@ -573,12 +573,12 @@
   color: var(--va-ink);
 }
 
-.va-tab[data-active="true"] {
+.va-tab[aria-selected="true"] {
   color: var(--va-ink);
   font-weight: 600;
 }
 
-.va-tab[data-active="true"]::after {
+.va-tab[aria-selected="true"]::after {
   content: "";
   position: absolute;
   left: 10px;
@@ -1426,6 +1426,15 @@
 }
 .va-bullets { margin: 0; padding-left: 18px; max-width: 72ch; font-size: 14.5px; line-height: 1.6; }
 .va-bullets > li + li { margin-top: 6px; }
+.va-tab-count[data-tone="warn"] { color: var(--va-warn); font-weight: 600; }
+.va-inline-form { display: flex; gap: 8px; margin-top: 6px; }
+.va-inline-form > .va-input { min-width: 0; }
+/* Administration: what does not work, each with what to do about it. */
+.va-problem-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.va-problems { list-style: none; margin: 0; padding: 0; }
+.va-problems > li { padding: 16px 0; border-top: 1px solid var(--va-border); }
+.va-problems > li:last-child { border-bottom: 1px solid var(--va-border); }
+.va-problems p { margin: 0; max-width: 76ch; overflow-wrap: anywhere; }
 /* What waits for the account, above its list of tasks. */
 .va-waiting { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 28px; }
 .va-waiting > .va-details { width: 100%; }

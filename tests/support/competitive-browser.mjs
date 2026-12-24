@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { connectWallet } from "./fixture-wallet.mjs";
-import { watchPage } from "./page-watch.mjs";
+import { picture, watchPage } from "./page-watch.mjs";
 import { chromium } from "@playwright/test";
 
 /**
@@ -48,7 +48,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await login.getByRole("button", { name: "Sign in", exact: true }).click();
     await login.getByRole("heading", { name: "Workspace", exact: true, level: 1 }).waitFor();
     await noOverflow(login, "Workspace");
-    await login.screenshot({ path: `${output}/workspace.png`, animations: "disabled" });
+    await picture(login, `${output}/workspace.png`, false);
 
     const title = "Clean a field dataset";
     const page = await createPage(sponsor, undefined, true);
@@ -81,14 +81,14 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await second.getByRole("heading", { name: title }).waitFor();
     await second.getByRole("heading", { name: "How payment works" }).waitFor();
     await noOverflow(second, "The reviewer's page");
-    await second.screenshot({ path: `${output}/appointment.png`, animations: "disabled", fullPage: true });
+    await picture(second, `${output}/appointment.png`);
     await second.getByRole("button", { name: "Decline…" }).click();
     await second.getByLabel("Reason (optional)").fill("I am away that week.");
     await second.getByRole("button", { name: "Decline", exact: true }).click();
     await second.getByText("You wrote: I am away that week.").waitFor();
     await page.goto(`/workspace?view=compose&task=${refused}`);
     await page.getByText(/: declined .*I am away that week\./).waitFor();
-    await page.screenshot({ path: `${output}/reviewer-declined.png`, animations: "disabled", fullPage: true });
+    await picture(page, `${output}/reviewer-declined.png`);
     await page.getByRole("button", { name: "Choose another reviewer" }).click();
     // The page of the old task shows the same fields. Only a draft can be committed.
     const other = page.getByLabel("Second reviewer, if the first does not act");
@@ -109,18 +109,18 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
       await reviewPage.getByRole("button", { name: "Accept", exact: true }).click();
       await reviewPage.getByText(/^You accepted on/).waitFor();
       await noOverflow(reviewPage, "The reviewer's page at 390px");
-      await reviewPage.screenshot({ path: `${output}/appointment-390.png`, animations: "disabled", fullPage: true });
+      await picture(reviewPage, `${output}/appointment-390.png`);
       await reviewPage.close();
     }
     await page.goto(`/workspace?view=compose&task=${id}`);
     await page.getByRole("button", { name: /^Deposit / }).click();
     await page.getByText("The deposit was sent.").waitFor({ timeout: 60_000 });
-    await page.screenshot({ path: `${output}/funding.png`, animations: "disabled", fullPage: true });
+    await picture(page, `${output}/funding.png`);
 
     const participant = await createPage(a);
     await until(participant, `/explore?task=${id}`, () => participant.getByRole("button", { name: "Reserve slot" }).waitFor({ timeout: 2000 }), "the funded task in Explore");
     await noOverflow(participant, "Explore");
-    await participant.screenshot({ path: `${output}/marketplace.png`, animations: "disabled" });
+    await picture(participant, `${output}/marketplace.png`, false);
     await participant.getByRole("button", { name: "Reserve slot" }).click();
     await participant.getByText("Slot reserved", { exact: true }).waitFor();
     await participant.getByRole("button", { name: "Submit your work" }).click();
@@ -138,7 +138,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await audit.goto(`/workspace?view=task&task=${task.id}`);
     await audit.getByRole("tab", { name: "Payment" }).click();
     await audit.getByText("Paid", { exact: true }).first().waitFor();
-    await audit.screenshot({ path: `${output}/review.png`, fullPage: true, animations: "disabled" });
+    await picture(audit, `${output}/review.png`);
     // What was agreed stays readable for everybody whom it concerns, long after the task has closed.
     for (const [index, account] of [primary, sponsor, a].entries()) {
       const reader = await createPage(account);
@@ -146,26 +146,26 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
       await reader.getByRole("heading", { name: "What to deliver" }).waitFor();
       await reader.getByText("Agreement record", { exact: true }).click();
       await reader.locator("pre").filter({ hasText: `"taskId": "${task.id}"` }).waitFor();
-      if (!index) await reader.screenshot({ path: `${output}/agreed-task.png`, fullPage: true, animations: "disabled" });
+      if (!index) await picture(reader, `${output}/agreed-task.png`);
       await reader.goto(`/explore?task=${task.id}`);
       await reader.getByText("Paid to winner", { exact: true }).waitFor();
       await reader.getByText("was held in an escrow contract").waitFor();
-      if (account === a) await reader.screenshot({ path: `${output}/closed-task.png`, fullPage: true, animations: "disabled" });
+      if (account === a) await picture(reader, `${output}/closed-task.png`);
       await reader.close();
     }
     await participant.goto("/workspace?view=profile");
     await participant.getByText(/^Submitted to \d+ tasks?, won \d+/).waitFor();
-    await participant.screenshot({ path: `${output}/account.png`, fullPage: true, animations: "disabled" });
+    await picture(participant, `${output}/account.png`);
     const reviewer = await createPage(primary);
     await reviewer.goto("/workspace?view=profile");
     await reviewer.getByRole("heading", { name: "You review" }).waitFor();
-    await reviewer.screenshot({ path: `${output}/account-reviewer.png`, fullPage: true, animations: "disabled" });
+    await picture(reviewer, `${output}/account-reviewer.png`);
     for (const width of [390, 768]) {
       const small = await createPage(a, { width, height: 844 });
       await small.goto(`/workspace?view=task&task=${id}`);
       await small.getByText("cleaned.csv", { exact: true }).first().waitFor();
       await noOverflow(small, `Task page at ${width}px`);
-      await small.screenshot({ path: `${output}/task-${width}.png`, fullPage: true, animations: "disabled" });
+      await picture(small, `${output}/task-${width}.png`);
     }
     assert.deepEqual(errors, []);
     process.stdout.write(`Browser verified: sign-in, template draft, commit with sealed reservation length, reviewer acceptance, wallet-signed local funding, discovery, reservation, upload, evidence and settled history at 390/768/1440px.\nScreenshots: ${output}\n`);

@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { performance } from "node:perf_hooks";
 import type { PoolClient } from "pg";
-import { PilotError } from "../platform/errors.ts";
+import { PilotError, unavailable } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import { poolFor, postgresSelected } from "../platform/database.ts";
 import { lookupToken, principalId, type Lookup } from "./identity.ts";
 import { observationTicket } from "./observation.ts";
@@ -78,8 +79,7 @@ export async function admit(token: string | undefined, rate?: RateClass): Promis
     admission = { token, lookup, principal, ticket, notBefore: performance.now() };
   } catch (error) {
     await client?.query("ROLLBACK").catch(() => undefined);
-    if (error instanceof PilotError) throw error;
-    throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
+    throw known(error, "admission", unavailable());
   } finally {
     client?.release();
   }
@@ -98,8 +98,7 @@ async function charge(...budgets: [principal: string, limit: number][]): Promise
     }
     return 0;
   } catch (error) {
-    if (error instanceof PilotError) throw error;
-    throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
+    throw known(error, "admission", unavailable());
   } finally { client?.release(); }
 }
 
@@ -141,14 +140,14 @@ export async function chainAdmission(token: string | undefined): Promise<Admissi
     used.add(existing);
     return existing;
   }
-  const client = await database().connect().catch(() => { throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations."); });
+  const client = await database().connect().catch((error: unknown) => { throw known(error, "admission", unavailable()); });
   try {
     await client.query("BEGIN");
     const ticket = await observationTicket(client);
     await client.query("COMMIT");
     return { ...existing, ticket, notBefore: performance.now() };
-  } catch {
+  } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
-    throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
+    throw known(error, "admission", unavailable());
   } finally { client.release(); }
 }

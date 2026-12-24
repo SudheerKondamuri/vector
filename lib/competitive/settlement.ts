@@ -14,8 +14,9 @@ import { notify, type NotificationKind } from "./notifications.ts";
 import { canonicalJson, sha256 } from "../platform/canonical.ts";
 import { appointedReviewer } from "./submissions.ts";
 import { authorityOf, chainTimes, DAY, settlementEnd, stageAt, stageBoundaries, stageEnd, type ChainDeadlines, type Decision } from "./lifecycle.ts";
-import { confirmationDepth, laneOf, SETTLEMENT_POLICY, standingTerms } from "./policies.ts";
+import { confirmationDepth, laneOf, PROPOSAL_HOURS, SETTLEMENT_POLICY, standingTerms } from "./policies.ts";
 import { contractGeneration, fallbackTransaction } from "./contracts.ts";
+import { recentRestore, recordsLost } from "./restores.ts";
 import { rewardDisplay, type LifecycleRow } from "./status.ts";
 
 const zero = `0x${"0".repeat(64)}` as Hex;
@@ -178,7 +179,10 @@ async function settlementView(client: PoolClient, task: MarketTask, observation:
       : terminal.event === "unresolved" ? "timeout-refunded" : matched ? terminal.event : "unrecognized-chain-record";
   const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
   const { authorizations, live, fallbackAt, fallbackOpen, standing, next } = await chainState(client, task, resolution, observation);
-  const progress = progressOf({ task, status, decision: resolution?.document.decision ?? null, observation, standing, authorizedUntil: live ? iso(BigInt(live.validUntil)) : null, refundable: fallbackOpen });
+  const restored = status === "unrecognized-chain-record" && !resolution ? await recentRestore(client, terminal?.observedAt) : null;
+  const unknown = !resolution && terminal ? `The escrow is settled on chain: the reward went ${terminal.event === "paid" ? `to ${terminal.content.recipient}` : "back to the sponsor"}. Vector has no record of how this was decided${
+    restored ? `: it was restored from a backup on ${restored.until.slice(0, 10)}, and the records of the time before that are lost` : ""}.` : null;
+  const progress = progressOf({ task, status, decision: resolution?.document.decision ?? null, observation, standing, authorizedUntil: live ? iso(BigInt(live.validUntil)) : null, refundable: fallbackOpen, unknown });
   return { status, reward: rewardDisplay(task.draft.rewardAtomic!), progress, next, events, history: history.map(item => ({ ...item, event: shown(item.event) })), resolutionHash: resolution?.digest ?? null, confirmations: confirmationDepth(task.profile), chainId: task.profile.chainId,
     policy: task.policies?.settlement.id ?? SETTLEMENT_POLICY, lane: laneOf(task.policies),
     authorization: live ? { stage: live.stage, reviewerId: live.reviewerId, signer: live.signer, validUntil: iso(BigInt(live.validUntil)),
@@ -212,17 +216,24 @@ const SETTLED: Record<string, string> = {
   "timeout-refunded": "The reward went back to the sponsor, because nothing was settled in time. This says nothing about the submissions.",
 };
 
-function progressOf({ task, status, decision, observation, standing, authorizedUntil, refundable }: { task: MarketTask; status: string; decision: Decision | null; observation: Observation | null;
-  standing: Awaited<ReturnType<typeof standingView>>; authorizedUntil: string | null; refundable: boolean }): Progress {
+function progressOf({ task, status, decision, observation, standing, authorizedUntil, refundable, unknown }: { task: MarketTask; status: string; decision: Decision | null; observation: Observation | null;
+  standing: Awaited<ReturnType<typeof standingView>>; authorizedUntil: string | null; refundable: boolean; /** What to say about a settlement without a recorded outcome. */ unknown: string | null }): Progress {
   if (SETTLED[status]) return { state: "settled", text: SETTLED[status] };
   if (status === "awaiting-reconciliation") return { state: "unread", text: "The escrow is settled on chain. Vector is still reading the transaction." };
-  if (status === "unrecognized-chain-record") return { state: "unread", text: "The escrow was settled differently from what Vector recorded. Compare the transaction with the recorded outcome." };
+  if (status === "unrecognized-chain-record") return { state: "unread", text: unknown ?? "The escrow was settled differently from what Vector recorded. Compare the transaction with the recorded outcome." };
   if (observation?.status !== 1) return { state: "unconfirmed", text: "The reward is not confirmed in escrow yet." };
   const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
   const what = decision === "pay" ? "payment" : "refund";
   const end = settlementEnd(task.draft, observation);
   const announced = standing?.announced;
   const attended = standing?.proposer?.role === "attestor";
+  if (announced && announced.recordsLost) {
+    const { decision: said, recipient } = announced.recordsLost;
+    const move = said === "pay" ? `A payment to ${recipient}` : said ? "A refund to the sponsor" : "An outcome";
+    const unsure = "Vector lost its records of that time when its database was restored from a backup, so it cannot check this";
+    return announced.executable ? { state: "ready", text: `${move} was announced on chain, and has waited long enough. ${attended ? "The attestor sends it next, and anyone else can too." : "Anyone can send it now."} ${unsure}.` }
+      : { state: "announced", until: announced.readyAt, text: `${move} was announced on chain. ${unsure}. When the wait is over, ${attended ? "the attestor sends it" : "anyone can send it"}${standing.reviewed ? ", unless a reviewer settles it first" : ""}. If it is wrong, tell the people who run this server before then.` };
+  }
   if (announced && !announced.matches) return { state: "contradicted", until: announced.readyAt,
     text: `Somebody announced an outcome on chain that is not the recorded one. ${standing.transactions.withdrawAttestor ? "Send the attestor's withdrawal now to cancel it." : "The attestor can cancel it by withdrawing."}${standing.reviewed ? " A reviewer can also settle the recorded outcome." : ""}` };
   if (announced?.executable) return { state: "ready", text: `The announced ${what} has waited long enough. ${attended ? "The attestor sends it next, and anyone else can too." : "Anyone can send it now."}` };
@@ -268,9 +279,38 @@ export async function chainState(client: PoolClient, task: MarketTask, resolutio
     : calls?.execute ? { action: "execute" as const, transaction: calls.execute }
     : calls?.announce ? { action: "announce" as const, transaction: calls.announce }
     : fallbackOpen ? { action: "timeout-refund" as const, transaction: fallbackCall(task) } : null;
-  return { decision: resolution?.document.decision ?? null, authorizations, live, fallbackAt, fallbackOpen, settlementEnds: settlementEnd(task.draft, observation ?? undefined), standing, next };
+  const lost = standing?.announced?.recordsLost;
+  return { /** What the reward waits for: the recorded outcome, or an announced one whose records are lost. */
+    decision: resolution?.document.decision ?? lost?.decision ?? null, recipient: resolution?.document.recipient ?? lost?.recipient ?? null,
+    authorizations, live, fallbackAt, fallbackOpen, settlementEnds: settlementEnd(task.draft, observation ?? undefined), standing, next };
 }
 export type ChainState = Awaited<ReturnType<typeof chainState>>;
+
+/** The outcome that an announcement on chain names, from the event as the worker recorded it. */
+function announcedOutcome(task: MarketTask, content: Record<string, string | number>) {
+  const decision = (["pay", "refund", "unresolved-refund"] as const).find(item => OUTCOME_CODES[item] === content.outcome);
+  const recipient = String(content.recipient);
+  return decision && { decision, recipient, typedData: outcomeTypedData(task.profile, { escrowKey: task.escrowKey, decision, recipient, artifactHash: content.artifactHash } as ResolutionDocument, String(content.resolutionHash), "Proposal") };
+}
+
+/**
+ * Whether an announcement that is not the recorded outcome may still be right, because it was made at a time whose records were
+ * lost (restores.ts): its decision and typed data, as far as the worker has read them. Null if it has to count as wrong: an outcome
+ * that was already final in the backup, or was decided again since, is known.
+ */
+export async function lostAnnouncement(client: PoolClient, task: MarketTask, resolution: Awaited<ReturnType<typeof readResolution>>, observation: Pick<Observation, "readyAt" | "proposal">) {
+  const restoredAt = observation.readyAt ? await recordsLost(client, task.profile.chainId, observation.readyAt - BigInt(PROPOSAL_HOURS * 3600)) : null;
+  if (!restoredAt || (resolution && resolution.createdAt < restoredAt)) return null;
+  const { rows: [event] } = await client.query<{ content: Record<string, string | number> }>(`SELECT content FROM vector_competitive_settlement_receipts
+    WHERE task_id = $1 AND event = 'proposed' ORDER BY block_number DESC, event_index DESC LIMIT 1`, [task.id]);
+  const outcome = event && announcedOutcome(task, event.content);
+  const read = outcome && hashTypedData(outcome.typedData) === observation.proposal ? outcome : null;
+  if (read && resolution) {
+    const { document } = resolution;
+    if (document.decision !== read.decision || document.recipient !== read.recipient || (document.artifactHash ?? zero.slice(2)) !== String(event.content.artifactHash)) return null;
+  }
+  return { outcome: read };
+}
 
 /**
  * A task's escrow as the worker recorded it last, for lists that must not ask the chain. The time is the last recorded time of the
@@ -285,16 +325,16 @@ export async function recordedObservation(client: PoolClient, task: MarketTask, 
   // The attestor's withdrawal cancels what was announced before it, and leaves the others 48 hours from then.
   const announced = events.slice(withdrawn + 1).findLast(item => item.event === "proposed")?.content;
   const cancelled = events.slice(0, Math.max(withdrawn, 0)).length > 0;
-  const decision = (["pay", "refund", "unresolved-refund"] as const).find(item => OUTCOME_CODES[item] === announced?.outcome);
+  const outcome = announced && announcedOutcome(task, announced);
   return { status: row.escrowStatus, recorded: true, block: BigInt(0), hash: zero, timestamp: now, headTimestamp: now, attestorRetired: withdrawn >= 0,
     readyAt: announced ? BigInt(announced.readyAt) : null,
-    proposal: announced && decision ? hashTypedData(outcomeTypedData(task.profile, { escrowKey: task.escrowKey, decision, recipient: announced.recipient, artifactHash: announced.artifactHash } as ResolutionDocument,
-      String(announced.resolutionHash), "Proposal")) : null,
+    proposal: outcome ? hashTypedData(outcome.typedData) : null,
     extendedTo: cancelled ? BigInt(events[withdrawn].content.at) + DAY * BigInt(2) : null };
 }
 /**
  * Where a standing outcome (@4) is on its way to being executed, and the transactions that anybody can send now. `matches` is
- * false when what was announced on chain is not the recorded outcome: then nobody should execute it. Null for earlier agreements.
+ * false when what was announced on chain is not the recorded outcome: then nobody should execute it, unless the records were lost
+ * (`recordsLost`). Null for earlier agreements.
  */
 async function standingView(client: PoolClient, task: MarketTask, resolution: Awaited<ReturnType<typeof readResolution>>, observation: Observation | null) {
   const terms = standingTerms(task.policies);
@@ -306,8 +346,11 @@ async function standingView(client: PoolClient, task: MarketTask, resolution: Aw
   const proposer = attestor ? { role: "attestor" as const, address: attestor } : terms.lane === "judgment" ? { role: "sponsor" as const, address: task.sponsor } : null;
   const proposal = resolution && outcomeTypedData(task.profile, resolution.document, resolution.digest, "Proposal");
   const current = (kind: SignatureKind, signer?: string | null) => signatures.find(item => item.kind === kind && item.resolutionDigest === (resolution?.digest ?? null) && (signer === undefined || item.signer === signer));
-  const announced = open && observation.readyAt ? { readyAt: iso(observation.readyAt), executable: observation.headTimestamp >= observation.readyAt,
-    matches: Boolean(proposal) && observation.proposal === hashTypedData(proposal!) } : null;
+  const matches = Boolean(proposal) && observation?.proposal === hashTypedData(proposal!);
+  const lost = open && observation.readyAt && !matches ? await lostAnnouncement(client, task, resolution, observation) : null;
+  const announced = open && observation.readyAt ? { readyAt: iso(observation.readyAt), executable: observation.headTimestamp >= observation.readyAt, matches,
+    /** Set if it does not match only because the records of that time were lost. What it says, once the worker has read it. */
+    recordsLost: lost && { decision: lost.outcome?.decision ?? null, recipient: lost.outcome?.recipient ?? null } } : null;
   const signed = proposer?.address ? current("proposal", proposer.address) : undefined;
   const canAnnounce = open && !observation.readyAt && observation.headTimestamp >= chainTimes(task.draft).challengeEnd && observation.headTimestamp < settlementEnd(task.draft, observation);
   const accepted = current("release-sponsor");
@@ -315,7 +358,7 @@ async function standingView(client: PoolClient, task: MarketTask, resolution: Aw
   const retirement = signatures.find(item => item.kind === "retirement");
   const transactions: Partial<Record<"announce" | "execute" | "release" | "withdrawAttestor", Transaction>> = {
     ...(canAnnounce && signed && proposal ? { announce: standingCalls.propose(task.profile, proposal.message, signed.signature) } : {}),
-    ...(announced?.matches && announced.executable ? { execute: standingCalls.execute(task.profile, proposal!.message) } : {}),
+    ...(announced?.executable && (matches || lost?.outcome) ? { execute: standingCalls.execute(task.profile, (matches ? proposal! : lost!.outcome!.typedData).message) } : {}),
     ...(open && attestor && accepted && agreed && proposal ? { release: standingCalls.release(task.profile, proposal.message, accepted.signature, agreed.signature) } : {}),
     ...(open && attestor && retirement && !announced?.executable ? { withdrawAttestor: standingCalls.retire(task.profile, task.escrowKey!, retirement.signature) } : {}),
   };

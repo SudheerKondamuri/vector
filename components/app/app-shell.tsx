@@ -232,7 +232,7 @@ function AuthGateway() {
                 </div>
               )}
 
-              {mode === "register" && (access?.signUp !== "open" || invitationToken) && (
+              {mode === "register" && access?.signUp === "invitation" && (
                 <div className="va-field">
                   <label className="va-label" htmlFor="auth-invite">
                     Invitation token

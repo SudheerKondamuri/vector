@@ -17,6 +17,6 @@ Each milestone is a working slice through database, API, CLI and browser, tested
 | 3.3 Comparison and follow-up | Side-by-side review, tasks from accepted outputs | VG-07 |
 | 4 Settlement | Design record, new contract generation, reviewer policy, interfaces | VG-06, VG-13 |
 | 5 Agents and accounts | Inbox, remote MCP, public browsing, sign-up and wallet rotation | VG-15, VG-16, VG-21 |
-| 6 Operations | Combined backup and restore, single worker, observability, full acceptance | VG-18, VG-19, VG-20 |
+| 6 Operations | Combined backup and restore, single worker, observability, full acceptance | VG-18, VG-19, VG-20, VG-22 |
 
 The settlement design record is written before 3.1, because revisions and participation modes decide who can be owed money.

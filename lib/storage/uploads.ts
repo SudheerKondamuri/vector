@@ -8,7 +8,8 @@
  */
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { PilotError } from "../platform/errors.ts";
+import { PilotError, storageRetry } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import { database } from "../competitive/admission.ts";
 import { transaction } from "../competitive/service.ts";
 import { DIGEST, objectStore, PART_BYTES, type ObjectStore, type StoredPart } from "./store.ts";
@@ -41,12 +42,7 @@ function view(row: UploadRow) {
 }
 
 async function storage<T>(operation: () => Promise<T>) {
-  try { return await operation(); } catch (error) {
-    if (error instanceof PilotError) throw error;
-    // Driver messages can name paths or hosts: they go to the operator's log, not the caller.
-    console.error("[storage]", (error as Error).message);
-    throw new PilotError(503, "File storage did not complete the request. Retry it.", undefined, 2, "storage-unavailable");
-  }
+  try { return await operation(); } catch (error) { throw known(error, "file storage", storageRetry()); }
 }
 
 export async function beginUpload(token: string, value: { sizeBytes?: unknown; sha256?: unknown }) {
@@ -176,8 +172,7 @@ async function publish<T>(store: ObjectStore, handle: string, sha256: string, si
     return result;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
-    if (error instanceof PilotError) throw error;
-    throw new PilotError(503, "The file could not be recorded. Retry the request.", undefined, 2, "storage-unavailable");
+    throw known(error, "file record", new PilotError(503, "The file could not be recorded. Retry the request.", undefined, 2, "storage-unavailable"));
   } finally { client.release(); }
 }
 

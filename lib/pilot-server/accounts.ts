@@ -11,12 +11,13 @@ import { signUpTerms } from "../platform/request.ts";
 import { accountBy, insertAccountEvent, type AccountKey } from "./identity-store.ts";
 import { audit, getPilotStore, sha256, type OutboxMessage, type PilotState, type StoredSession, type StoredUser } from "./store.ts";
 import { unavailable } from "./errors.ts";
+import { known } from "../platform/report.ts";
 
 export type Bucket = readonly [label: string, limit: number, windowMs: number];
 
 const MAX_SESSIONS = 8;
 const database = () => postgresSelected() && process.env.DATABASE_URL ? poolFor(process.env.DATABASE_URL) : null;
-const answered = <T>(run: Promise<T>) => run.catch(() => { throw unavailable(); });
+const answered = <T>(run: Promise<T>) => run.catch((error: unknown) => { throw known(error, "accounts", unavailable()); });
 
 /** The session's account. Null where the whole state has to be read for it, which is only the case for the JSON test storage. */
 export function sessionLookup(token: string | undefined): Promise<Lookup> | null {
@@ -94,23 +95,30 @@ export function addSession(state: PilotState, session: StoredSession): void {
 
 const SIGNED_IN = "Signed in with a new private session.";
 
-/** Signs in, if the password that was checked is still the account's. */
-export async function startSession(account: StoredUser, user: PilotUser, session: StoredSession): Promise<boolean> {
+/**
+ * Signs in, if the password that was checked is still the account's, and keeps `hash` for it from now on. Not while a wallet change
+ * waits: to the database a new hash is a new password, which stops that change (migration 027).
+ */
+export async function startSession(account: StoredUser, user: PilotUser, session: StoredSession, hash: string): Promise<boolean> {
   const pool = database();
   if (!pool) return getPilotStore().mutate(state => {
-    if (!state.users.some(item => item.id === account.id && item.passwordHash === account.passwordHash)) return false;
+    const stored = state.users.find(item => item.id === account.id && item.passwordHash === account.passwordHash);
+    if (!stored) return false;
+    stored.passwordHash = hash;
     addSession(state, session);
     audit(state, user, "", "auth.login", SIGNED_IN);
     return true;
   });
-  // The update changes nothing. A password reset that runs at the same moment writes the same row, so it has to start over, and then it
-  // also ends this session.
-  const { rowCount } = await answered(pool.query(`WITH account AS (UPDATE vector_accounts SET password_hash = password_hash WHERE id = $1 AND password_hash = $2 RETURNING id),
+  // The row is written even if the hash stays the same. A password reset that runs at the same moment writes the same row, so it has to
+  // start over, and then it also ends this session.
+  const { rowCount } = await answered(pool.query(`WITH account AS (UPDATE vector_accounts SET password_hash = CASE WHEN EXISTS (SELECT FROM vector_wallet_changes
+          WHERE user_id = $1 AND cancelled_at IS NULL AND effective_at > clock_timestamp()) THEN password_hash ELSE $8 END
+        WHERE id = $1 AND password_hash = $2 RETURNING id),
       ended AS (DELETE FROM vector_account_sessions WHERE user_id = (SELECT id FROM account) AND token_hash NOT IN (SELECT token_hash FROM vector_account_sessions
         WHERE user_id = $1 AND expires_at > clock_timestamp() ORDER BY created_at DESC, token_hash LIMIT $6)),
       event AS (INSERT INTO vector_audit_events (actor_id, resource_type, resource_id, event_type, message) SELECT id, 'account', id, 'auth.login', $7 FROM account)
     INSERT INTO vector_account_sessions (token_hash, user_id, created_at, expires_at) SELECT $3, id, $4, $5 FROM account`,
-  [account.id, account.passwordHash, session.tokenHash, session.createdAt, session.expiresAt, MAX_SESSIONS - 1, SIGNED_IN]));
+  [account.id, account.passwordHash, session.tokenHash, session.createdAt, session.expiresAt, MAX_SESSIONS - 1, SIGNED_IN, hash]));
   return Boolean(rowCount);
 }
 
@@ -166,6 +174,7 @@ export async function sweepAccounts(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM vector_auth_attempts WHERE reset_at <= clock_timestamp()");
   await pool.query("DELETE FROM vector_account_sessions WHERE expires_at <= clock_timestamp()");
   await pool.query("DELETE FROM vector_outbox WHERE created_at < clock_timestamp() - interval '30 days'");
+  await pool.query("DELETE FROM vector_worker_heartbeats WHERE last_seen_at < clock_timestamp() - interval '30 days'");
   if (signUpTerms() === "open") await pool.query(`DELETE FROM vector_accounts a WHERE email_verified_at IS NULL AND role = 'member' AND created_at < clock_timestamp() - interval '2 days'
     AND NOT EXISTS (SELECT FROM vector_competitive_wallets WHERE user_id = a.id) AND NOT EXISTS (SELECT FROM vector_reviewer_grants WHERE user_id = a.id)
     AND strpos((SELECT payload::text FROM vector_pilot_state WHERE id = 1), a.id) = 0`);

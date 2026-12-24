@@ -6,6 +6,8 @@
  *   node worker/attestor.ts --once          one pass
  *   node worker/attestor.ts --check-config  check the settings and print the address
  *   node worker/attestor.ts --new-key FILE  create a key in a new file and print its address, never the key
+ *   node worker/attestor.ts --withdraw ID   withdraw from the agreement of this task, which cancels an outcome that was announced for
+ *                                           it. Only needed after a restore from a backup, when the attestor cannot tell by itself
  *
  * With test ether on its address it also sends the transactions it signed, and the payment or refund when an announcement has waited
  * 48 hours. Without, anybody involved can send them.
@@ -13,10 +15,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { attest, attestorSender } from "../lib/competitive/attestation.ts";
+import { attest, attestorFunded, attestorSender, withdraw } from "../lib/competitive/attestation.ts";
 import { configurationReport } from "../lib/competitive/config.ts";
+import { workerIdentity } from "../lib/competitive/jobs.ts";
 import { settlementProfile } from "../lib/competitive/validation.ts";
 import { poolFor } from "../lib/platform/database.ts";
+import { beat } from "../lib/platform/heartbeat.ts";
+import { report } from "../lib/platform/report.ts";
 
 if (process.argv.includes("--new-key")) {
   const file = process.argv[process.argv.indexOf("--new-key") + 1];
@@ -44,22 +49,37 @@ if (process.argv.includes("--check-config") || !account || problems.length) {
 }
 const pool = poolFor(process.env.DATABASE_URL!);
 let stopping = false;
-/** Refusals and failures repeat on every pass until somebody acts. Each is reported once. */
+/** These repeat on every pass until somebody acts. Each is reported once. */
+const standing = ["refused", "kept", "failed"];
 const reported = new Set<string>();
 const send = attestorSender(account);
+const withdrawal = process.argv.indexOf("--withdraw");
+if (withdrawal > 0) {
+  const id = process.argv[withdrawal + 1] ?? "";
+  try {
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Name the task by its ID");
+    for (const event of await withdraw(account, id, send)) process.stdout.write(`${JSON.stringify(event)}\n`);
+  } catch (error) { process.stderr.write(`Not withdrawn: ${(error as Error).message}\n`); process.exitCode = 1; }
+  await pool.end();
+  process.exit();
+}
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { stopping = true; });
 process.stdout.write(`Attestor ${account.address} started.\n`);
+const identity = workerIdentity();
+/** The administration page shows whether this runs, and whether it can pay for its transactions. */
+const alive = async () => beat(pool, identity, "attestor", { kind: "attestor", address: account.address.toLowerCase(), funded: await attestorFunded(account.address).catch(() => null) });
 try {
   do {
+    await alive().catch((error: unknown) => { report("heartbeat", error); });
     try {
       for (const event of await attest(pool, account, { send })) {
         const line = JSON.stringify(event);
-        if (["refused", "failed"].includes(event.action) && reported.has(line)) continue;
+        if (standing.includes(event.action) && reported.has(line)) continue;
         reported.add(line);
         process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`);
       }
     } catch (error) {
-      process.stderr.write(`Attestor pass failed (${(error as Error).message.slice(0, 200)}).\n`);
+      report("attestor", error);
       if (process.argv.includes("--once")) process.exitCode = 1;
     }
     for (let waited = 0; waited < 10_000 && !stopping && !process.argv.includes("--once"); waited += 500) await delay(500);

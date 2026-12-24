@@ -4,7 +4,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { connectWallet } from "./fixture-wallet.mjs";
-import { watchPage } from "./page-watch.mjs";
+import { picture, watchPage } from "./page-watch.mjs";
 import { chromium } from "@playwright/test";
 import pg from "pg";
 
@@ -73,11 +73,7 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
     assert.ok(response.ok, `${method} ${path}: ${JSON.stringify(result)}`);
     return result;
   };
-  const shot = async (page, name, fullPage = true) => {
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${name} overflows`);
-    if (fullPage) await page.evaluate(() => scrollTo(0, 0));
-    await page.screenshot({ path: `${output}/${name}.png`, fullPage, animations: "disabled" });
-  };
+  const shot = (page, name, fullPage = true) => picture(page, `${output}/${name}.png`, fullPage);
   /** Follows an item of "Waiting for you" from the Workspace, and shows the list at every size first if it has a `name`. */
   const follow = async (page, title, label, name) => {
     await page.goto("/workspace");

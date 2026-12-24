@@ -1,0 +1,10 @@
+# A deployment that has given its attestor a new key. Agreements name the address of their attestor, so the earlier key has to keep
+# working until the last task that names it is settled. Add this file to COMPOSE_FILE in .env.
+# How to change the key: docs/OPERATIONS.md ("A new key for the attestor").
+
+services:
+  old-attestor:
+    extends: { file: docker-compose.yml, service: attestor }
+    environment:
+      VECTOR_ATTESTOR_KEY_FILE: /var/lib/vector/attestor/${VECTOR_OLD_ATTESTOR_KEY:-key}
+      VECTOR_LOCAL_CHAIN_HOST: anvil   # matters only with the hosted test chain

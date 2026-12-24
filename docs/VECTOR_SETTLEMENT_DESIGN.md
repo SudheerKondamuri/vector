@@ -68,6 +68,8 @@ A separate process (`worker/attestor.ts`) with one key. For every open agreement
 - If the attestor is not running, a reviewer can settle the right outcome during the wait.
 - Without reviewers, a cancelled announcement leaves only the refund to the sponsor: the thief gets nothing, but the winner is not paid either.
 - **If nobody reacts for 48 hours, or if the thief also stops the attestor and the agreement has no reviewers, the reward is lost.**
+- After a restore from a backup, the attestor cannot tell an announcement of its own from a thief's if it was made in the time whose records are lost. It then cancels neither, and tells the operator,
+  who can cancel by hand (DR-20 in [VECTOR_DECISION_RECORDS.md](VECTOR_DECISION_RECORDS.md), and "After a restore" in [DEPLOYMENT.md](DEPLOYMENT.md#after-a-restore)).
 
 The key therefore stays away from the web application, the worker and the sandboxes: its own container, its own volume, no published port. A new key applies to
 new agreements only, because the address is part of each agreement and of its escrow.

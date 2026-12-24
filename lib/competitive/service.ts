@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { PoolClient } from "pg";
-import { PilotError } from "../platform/errors.ts";
+import { PilotError, unavailable } from "../platform/errors.ts";
+import { known } from "../platform/report.ts";
 import type { MarketplaceScope } from "../marketplace-access.ts";
 import { authorize, hasReviewerGrant, lookupToken, reviewerDirectory, type Actor, type Directory } from "./identity.ts";
 import { canonicalJson } from "../platform/canonical.ts";
@@ -43,8 +44,7 @@ export async function transaction<T>(
     return result;
   } catch (error) {
     await client?.query("ROLLBACK").catch(() => undefined);
-    if (error instanceof PilotError) throw error;
-    throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
+    throw known(error, "marketplace", unavailable());
   } finally {
     client?.release();
   }
@@ -78,7 +78,7 @@ export async function chainTransaction<T, P = undefined>(
   let snapshot: MarketTask | undefined;
   try {
     snapshot = (await database().query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = $1`, [options.taskId])).rows[0];
-  } catch { throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations."); }
+  } catch (error) { throw known(error, "marketplace", unavailable()); }
   let observed: Observation | PilotError | null = null;
   let prepared: { value: P } | { error: unknown } | null = null;
   if (snapshot?.state === "committed") {

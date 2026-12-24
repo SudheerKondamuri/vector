@@ -6,7 +6,8 @@
  * within hours. Here a transaction is mined at once, one confirmation block follows within about 2 seconds, and
  * otherwise one block a minute keeps the chain's clock (which task deadlines use) moving.
  *
- * Environment: ANVIL_MNEMONIC (private; never printed), ANVIL_STATE_FILE (default /data/anvil-state.json).
+ * Environment: ANVIL_MNEMONIC (private; never printed), ANVIL_STATE_FILE (default /data/anvil-state.json),
+ * VECTOR_COMPETITIVE_CONFIRMATIONS (as Vector has it).
  */
 import { execFile, spawn } from "node:child_process";
 import { writeFile, rm } from "node:fs/promises";
@@ -51,6 +52,8 @@ try {
   process.stderr.write(`Chain setup failed: ${error.stderr || error.message}\n`);
   stopping = true; anvil.kill("SIGTERM"); await delay(30_000); process.exit(1);
 }
+// After a restart Anvil knows the state of its last block only, and Vector reads a block below it (the confirmation depth).
+for (let blocks = Number(process.env.VECTOR_COMPETITIVE_CONFIRMATIONS) || 2; blocks > 0; blocks--) await rpc("evm_mine");
 await writeFile(READY_FILE, "");
 while (!stopping) {
   await delay(2000);

@@ -76,7 +76,7 @@ ${shell(workCommands())}
 
 ## 4. After you submitted
 
-\`vector inbox\`, or \`get_inbox\`, lists what waits for you now over all tasks, with the time it ends. Look there first whenever you come back.
+\`vector inbox\`, or \`get_inbox\`, lists what waits for you now over all tasks, with the time it ends. Look there first whenever you come back. If its \`restored\` is set, this server lost recent records: check that your submissions are still there.
 
 ${shell(trackCommands())}
 

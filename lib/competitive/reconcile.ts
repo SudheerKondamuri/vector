@@ -18,6 +18,8 @@ import { competitionAbi, competitionAbiV4, fundingRecord, marketColumns, marketT
 import { chainView, inspectTasks, observationTicket, settleObservations, type Observation } from "./observation.ts";
 import { contractGeneration } from "./contracts.ts";
 import { notify } from "./notifications.ts";
+import { report } from "../platform/report.ts";
+import { resumeRecords } from "./restores.ts";
 import { settlementProfile } from "./validation.ts";
 
 export type Receipt = { txHash: Hex; blockHash: Hex; blockNumber: string; logIndex: number; event: "funded" | typeof TERMINAL_EVENTS[number] | "proposed" | "attestor-retired"; content: object };
@@ -190,5 +192,6 @@ export async function recordChainClock(pool: Pool) {
     await pool.query(`INSERT INTO vector_competitive_chain_clock (chain_id, head_number, head_timestamp, observed_at) VALUES ($1, $2, $3, clock_timestamp())
       ON CONFLICT (chain_id) DO UPDATE SET head_number = EXCLUDED.head_number, head_timestamp = EXCLUDED.head_timestamp, observed_at = EXCLUDED.observed_at`,
     [profile.chainId, view.latest.number.toString(), view.latest.timestamp.toString()]);
-  } catch { /* The chain is unavailable: lists fall back to the server clock once the record is stale. */ }
+    await resumeRecords(pool, profile.chainId, view.latest.timestamp);
+  } catch (error) { report("chain clock", error); /* Lists fall back to the server clock once the record is stale. */ }
 }

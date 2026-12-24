@@ -111,7 +111,7 @@ Every sponsor, reviewer and operator links their own wallet under their own acco
 3. `POST /api/marketplace/v2/wallet/link` with `{ "signature": "0x…" }` returns `{ address }`.
 4. `GET /api/marketplace/v2/wallet` shows the linked address.
 
-Each account gets one wallet and each wallet one account, and a link cannot be changed through the API (`409`). Reviewers also need a reviewer grant from an administrator (`POST /api/pilot/admin/reviewers` with `{ "email": … }`, verified member accounts only). They need a linked wallet before they can accept an appointment. The reviewer wallets are written into the escrow at funding time. Revoking a grant later does not change a funded escrow.
+Each account gets one wallet and each wallet one account, and a link cannot be changed through the API (`409`). An administrator also has to allow them as reviewers (**Workspace → Administration**, or `POST /api/pilot/admin/reviewers` with `{ "email": … }`; accounts with a confirmed email address only). They need a linked wallet before they can accept an appointment. The reviewer wallets are written into the escrow at funding time. Revoking a grant later does not change a funded escrow.
 
 ## Post-deploy smoke test
 
@@ -119,7 +119,7 @@ Use small amounts (for example a reward of 1 USDC, `rewardAtomic` 1000000) and t
 
 1. `node scripts/competitive-deploy.mjs --check 0xESCROW --token $USDC` passes.
 2. `node worker/competitive.ts --check-config` reports a valid configuration. Start the app and the worker. `GET /api/health` responds.
-3. An administrator grants reviewer rights to two separate verified member accounts.
+3. An administrator allows two separate accounts as reviewers (**Workspace → Administration**).
 4. The sponsor, both reviewers and one operator each link their own wallet.
 5. The sponsor creates a draft naming the two reviewers and commits it. `GET /api/marketplace/v2/tasks` shows `settlementReady: true`. Both reviewers accept the appointment for the exact manifest hash.
 6. The sponsor requests `POST /tasks/:id/funding` and signs the returned approval and funding transactions in their wallet. Within about 10 blocks, the task moves from `funding-unconfirmed` to `open`.

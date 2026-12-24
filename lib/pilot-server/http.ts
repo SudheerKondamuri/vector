@@ -7,6 +7,7 @@ import { clientAddress, publicBrowsing, signUpTerms } from "../platform/request.
 import { admitToAccounts } from "../competitive/admission.ts";
 import { postgresSelected } from "../platform/database.ts";
 import { errorCode, PilotError } from "./errors";
+import { known as expected } from "../platform/report.ts";
 import { getPilotStore } from "./store";
 import { archiveTask, createTask, editTask, exportTask, getProfile, getTask, inspectMarketplaceTask, listTasks, marketplaceProfiles, openChallenge, recordReport, referenceBundle, releaseTaskReservation, reviewSubmission, submissionArtifact, submissionResult, taskMaterials, updateLedger, updateProfile, verifySubmission } from "./service";
 import { createEscrowIntent, getEscrow, recordChallengeTransaction, recordFinalization, recordFunding, recordReleaseRequest } from "./settlement";
@@ -280,8 +281,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     throw new PilotError(404, "Endpoint not found.");
   } catch (error) {
-    if (error instanceof PilotError) return json({ error: error.message, code: errorCode(error), ...(error.fields ? { fields: error.fields } : {}) }, error.status, error.retryAfter ? { "retry-after": String(error.retryAfter) } : {});
-    // Never expose filesystem paths, credentials, verifier output, stack traces or unknown exception messages.
-    return json({ error: "The pilot request could not be completed. Please try again." }, 500);
+    const known = expected(error, "account API", new PilotError(500, "The request could not be completed. Please try again."));
+    return json({ error: known.message, code: errorCode(known), ...(known.fields ? { fields: known.fields } : {}) }, known.status, known.retryAfter ? { "retry-after": String(known.retryAfter) } : {});
   }
 }

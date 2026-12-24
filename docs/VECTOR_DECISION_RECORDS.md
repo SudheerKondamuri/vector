@@ -208,5 +208,28 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - Everybody in an agreement can read it and its files for as long as it exists, without asking the chain: whoever held a place, the sponsor, and the reviewers. An agent credential only acts for a participant.
 - Sponsors see a participant's name and record (submitted to, won) with a proposal. It is counted from this deployment's own records, and there is no rating.
 
+## DR-20 After a restore, the chain keeps what the database lost
+- Problem: the chain does not go back with the database. An attestor that wakes up with older records finds payments and announcements that it does not know, takes them for the work of a thief, and cancels them. The rightful winner
+  would then depend on somebody deciding again within the time that is left.
+- Decision: a restore is noted in the database, with the time whose records are missing. An outcome that was announced in that time is not cancelled automatically, and no different one is recorded over it. The operator is told about each of
+  them, and can cancel one by hand.
+- The outcome is a document that follows from the records, and the chain holds its fingerprint. If the remaining records still lead to exactly that fingerprint, the outcome is recorded again. If not, the task says that Vector has no record.
+- What is known to be wrong is cancelled as before: when the outcome was final before the backup, when a reviewer has decided differently since, or when the announcement came after the first look at the chain.
+- What this risks: somebody who stole the attestor's key and announces in exactly the lost time is not stopped automatically. Reviewers can still settle differently, and the operator has the 48 hours.
+- Sessions, waiting wallet changes and unfinished uploads end with a restore. Passwords and agent credentials do not, because agents would lose work that is due; their owners are told to check them.
+- Rejected: marking everything that is unknown as wrong (it harms the winner), and deciding tasks again after a restore (two decisions for one agreement).
+
+## DR-21 The server tells the people who can repair it what does not work
+- Problem: whatever nobody had expected was answered with "try again", and nothing was written down. A stopped worker, an attestor without ether, emails that a mail server refused, or a chain that did not answer were visible to nobody
+  until somebody complained.
+- Decision: an error that was not meant for the caller goes to the log of that process as one line of JSON, with a random reference. The answer stays general and ends with that reference. Addresses are shortened to their host, because they can
+  contain keys and passwords. The same error is written once a minute (`lib/platform/report.ts`).
+- Decision: administrators get a page that names every part of the deployment, whether it works, what follows if not, and what to do. It is worked out from the records when somebody looks (`lib/competitive/operations.ts`), so no
+  second record can disagree with the first.
+- The worker and the attestor write down that they run, about every 15 seconds. `/api/ready` is what a monitor asks. It does not count the attestor, because a marketplace works without one.
+- An administrator is no party to tasks: the page names them by ID alone. An agent credential cannot read it.
+- Rejected: emails to administrators about problems (the worker sends the emails, and it is the most likely part to be down; a monitor outside the server is the way), and a service for metrics and traces (for one server the page and
+  the log answer the questions; the log is JSON, so a deployment that has such a service can collect it).
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

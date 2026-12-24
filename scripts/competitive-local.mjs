@@ -146,8 +146,10 @@ try {
       await verifyPayments(context);
       await verifyStanding(context);
     } else if (mode === "--account-check") {
-      // Only the first hour of new people: sign-up, wallets, a first task and a first payment.
+      // Only accounts: what an administrator does, and the first hour of new people with sign-up, wallets, a first task and a first payment.
       const { verifyAccounts } = await import("../tests/support/competitive-accounts.mjs");
+      const { verifyAdministration } = await import("../tests/support/competitive-administration.mjs");
+      await verifyAdministration(context);
       await verifyAccounts(context);
     } else if (mode === "--agent-check") {
       // Only what the deployment offers to external agents: MCP both ways, the guide and the package.
@@ -179,7 +181,9 @@ try {
       await verifyPayments(context);
       if (mode === "--browser-check") {
         const { verifyAccounts } = await import("../tests/support/competitive-accounts.mjs");
+        const { verifyAdministration } = await import("../tests/support/competitive-administration.mjs");
         await verifyAccounts(context);
+        await verifyAdministration(context);
       }
     }
   } else {
