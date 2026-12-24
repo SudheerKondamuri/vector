@@ -150,11 +150,11 @@ async function claim(pool: Pool, seconds: number): Promise<Claimed | null> {
   return row ? { ...row, lease } : null;
 }
 
-/** Ends checks whose worker stopped too often, so the sponsor can start another. */
+/** Ends checks whose worker stopped too often, so the sponsor can start another. It runs before every claim, so it must succeed whatever the draft says by now. */
 async function abandon(pool: Pool) {
   await pool.query(`UPDATE vector_setup_checks c SET status = 'done', finished_at = clock_timestamp(), lease_id = NULL, lease_until = NULL, logs = '[]',
-    results = (SELECT jsonb_agg(jsonb_build_object('criterion', item->>'id', 'baseline', jsonb_build_object('status', 'execution-error', 'code', 'worker-interrupted', 'summary', 'The worker stopped before it finished.')))
-      FROM vector_competitive_tasks t, jsonb_array_elements(t.draft->'criteria') item WHERE t.id = c.task_id)
+    results = coalesce((SELECT jsonb_agg(jsonb_build_object('criterion', item->>'id', 'baseline', jsonb_build_object('status', 'execution-error', 'code', 'worker-interrupted', 'summary', 'The worker stopped before it finished.')))
+      FROM vector_competitive_tasks t, jsonb_array_elements(CASE jsonb_typeof(t.draft->'criteria') WHEN 'array' THEN t.draft->'criteria' ELSE '[]' END) item WHERE t.id = c.task_id), '[]')
     WHERE status = 'running' AND lease_until <= clock_timestamp() AND attempt >= $1`, [SETUP_ATTEMPTS]);
 }
 
@@ -176,29 +176,30 @@ export async function runSetupCheck(pool: Pool, { launcher, profile, leaseSecond
   await abandon(pool);
   const check = await claim(pool, leaseSeconds);
   if (!check) return false;
-  let held = true;
+  // Ends the sandbox as soon as another request or another worker has taken this check's place.
+  const lost = new AbortController();
   const timer = setInterval(() => {
-    pool.query("UPDATE vector_setup_checks SET lease_until = clock_timestamp() + make_interval(secs => $3) WHERE id = $1 AND lease_id = $2", [check.id, check.lease, leaseSeconds])
-      .then(result => { held = Boolean(result.rowCount); }, () => undefined);
+    pool.query("UPDATE vector_setup_checks SET lease_until = clock_timestamp() + make_interval(secs => $3) WHERE id = $1 AND lease_id = $2 AND status = 'running'", [check.id, check.lease, leaseSeconds])
+      .then(result => { if (!result.rowCount) lost.abort(); }, () => undefined);
   }, leaseSeconds * 1000 / 3);
   try {
     const context = await load(pool, check, profile);
     if (!context) {
       // The draft changed after the request, so this result could not be used.
-      await pool.query("UPDATE vector_setup_checks SET status = 'superseded', lease_id = NULL, lease_until = NULL WHERE id = $1 AND lease_id = $2", [check.id, check.lease]);
+      await pool.query("UPDATE vector_setup_checks SET status = 'superseded' WHERE id = $1 AND lease_id = $2", [check.id, check.lease]);
       return true;
     }
     const results: SetupResult[] = [];
     const logs: string[] = [];
     const attempt = async (criterion: CommittedCriterion, subject: CheckSubject) => {
       try {
-        const checked = await evaluateCheck(criterion, subject, context.materials, launcher);
+        const checked = await evaluateCheck(criterion, subject, context.materials, plan => launcher(plan, lost.signal));
         logs.push(...checked.logs);
         return setupOutcome(checked.result, checked.logs);
       } catch (error) { return { status: "execution-error" as const, code: "input-integrity", summary: (error as Error).message.slice(0, 300) }; }
     };
     for (const criterion of context.criteria) {
-      if (!held) return true;
+      if (lost.signal.aborted) return true;
       const needs = checkNeeds(criterion)!;
       const absent = needs.protected.filter(path => !context.tree?.created.includes(path));
       const result: SetupResult = { criterion: criterion.id, ...(absent.length ? { absent } : {}) };
@@ -211,7 +212,11 @@ export async function runSetupCheck(pool: Pool, { launcher, profile, leaseSecond
       results.push(result);
     }
     await pool.query(`UPDATE vector_setup_checks SET status = 'done', finished_at = clock_timestamp(), lease_id = NULL, lease_until = NULL, results = $3::jsonb, logs = $4::jsonb
-      WHERE id = $1 AND lease_id = $2`, [check.id, check.lease, JSON.stringify(results), JSON.stringify(logs)]);
+      WHERE id = $1 AND lease_id = $2 AND status = 'running'`, [check.id, check.lease, JSON.stringify(results), JSON.stringify(logs)]);
     return true;
-  } finally { clearInterval(timer); }
+  } finally {
+    clearInterval(timer);
+    // A superseded check counts towards its account's limit until here, because its sandbox was still running.
+    await pool.query("UPDATE vector_setup_checks SET lease_id = NULL, lease_until = NULL WHERE id = $1 AND lease_id = $2 AND status = 'superseded'", [check.id, check.lease]);
+  }
 }

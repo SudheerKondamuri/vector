@@ -16,7 +16,8 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 | 1.3 Workspace and delivery | done | `work-delivery.test.ts`: 8 passed, using the real CLI against the API on PostgreSQL |
 | 1.4 Reading and handover | done | `competitive-work.mjs` on the full local stack, `work-browser.test.ts`: 4 passed, screens inspected at 1440, 820 and 390 px |
 | 2.1 Repository checks | done | `repository-checks.test.ts`: 16 passed in the real sandbox (Node, Python, Go); `work-delivery.test.ts`: 9 passed; browser journey on the full stack |
-| 2.2 Isolation | in progress | nothing verified yet |
+| 2.2 Isolation | done, Compose check pending | sandbox and check suites: 33 passed with containers and 33 with virtual machines; `sandbox-service.test.ts`: 17 passed |
+| 2.3 Pre-funding checks | done, full gate pending | `setup-check.test.ts`: 5 passed; `work-delivery.test.ts`: 10 passed; both browser journeys on the full stack |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
@@ -54,28 +55,30 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 - Demonstration: `node scripts/competitive-local.mjs --work-check` (both work journeys only). A plausible but wrong fix is refused by a hidden test and a compared output, a right one is accepted. Participants are scripted.
 - Gate (Node v26.8.1): `npm run check` 760 passed; `npm run test:competitive` 341 passed, limits met; `npm run build`; `competitive-local.mjs --browser-check` with the sandbox passed.
   Contracts did not change in this step and their tests were not repeated.
-- Known limits: sandboxes still share the host kernel and the worker still holds the Docker socket (2.2); a broken setup is found only after funding (2.3).
 
-## 2.1 open review findings (fix before 2.3 is closed)
-- Fixed: the template for tests now also protects `package.json`; otherwise a delivery could change what `npm test` runs. Still to do: refuse or warn at
-  commitment when a command goes through npm, yarn, pnpm or make and its manifest is not protected.
-- Fixed: a delivery could write over or shadow files of a dependency archive. Additions inside anything the packages brought are refused, and count as the submission's failure.
-- Fixed: output made to crash a sponsor's scorer left the result unresolved. `score@1` now needs an example output; a scorer that still accepts it means the submission is at fault.
-- Still to do in 2.3: refuse a dependency archive that shares a folder with the repository (`originalTree` already reports it), because additions beside
-  its packages could not be told from ordinary work. `protected` cannot name a path the repository does not have yet, such as a test runner's configuration file.
+## 2.2 Isolation (2026-12-24)
+- One small framed protocol (open, run a command, output, end) with two boundaries behind it (`lib/sandbox`, DR-08): a QEMU/KVM virtual machine per check, and a
+  container where the host has no KVM. A separate sandbox service offers it on a local socket. It has no database access and no secrets, and the worker no longer
+  reaches Docker or KVM. In virtual-machine mode nothing needs the Docker socket: the operator converts images to ext4 files beforehand.
+- Measured on this machine, container then virtual machine: ready in 0.63 to 0.70 s and 0.91 to 0.97 s; starting a command 114 to 127 ms and 15 to 20 ms;
+  removal 490 to 630 ms and 1 ms; a CPU loop 26.9 s and 27.2 s; 25 MiB of output 0.18 to 0.21 s and 0.27 to 0.28 s; a Go check 25 s and 28 s.
+- Limits: a virtual machine protects the host. It does not hide evaluation files from code that runs beside them. QEMU and KVM remain trusted.
 
-## 2.2 Isolation, in progress (2026-12-23)
-- Decided: one small framed protocol (open, run a command, output, end) with two boundaries behind it: a QEMU/KVM virtual machine per check, and the current
-  container where the host has no KVM. A separate sandbox service offers it on a local socket, without database access or secrets, so the worker no longer needs the
-  Docker socket. In virtual-machine mode nothing needs it: images are converted to ext4 files beforehand by the operator.
-- Found: Alpine's `linux-virt` kernel has virtio console, pci and mmio built in; `virtio_blk` and `ext4` (with jbd2, mbcache, crc16, crc32c) are modules for the initramfs.
-  QEMU 10 comes from the same distribution. `/dev/kvm` is usable here without root.
-- Written: `sandbox/guest/main.go`, the first process in the virtual machine. It compiles and passes `go vet`; it has never been booted.
-- Next: build the initramfs and image converter (`Dockerfile.sandbox`; the ext4 needs empty `/work`, `/vector`, `/tmp`, `/proc`, `/dev`, `/sys`), boot it, then `lib/sandbox/`
-  (protocol, docker, microvm, remote), `worker/sandbox.ts`, move `launcher.ts` and `sandbox.ts` onto it, compose, evidence wording, tests on both boundaries, measurements, DR-08.
+## 2.3 Trying the checks before commitment (2026-12-24)
+- Before a sponsor can commit a task whose checks run commands, the worker runs those checks on the original repository, in the same sandbox and with the same code as
+  for submissions, and runs a scorer on its example (DR-09). Any change to the checks, files or images makes the result stale.
+- Refused: checks that cannot run, a missing program, packages that share a folder with the repository, a scorer that rejects its own example, and a first-valid task
+  whose checks already pass. Weaker problems, such as an unprotected `package.json` behind `npm test`, are shown as notices.
+- The result is sealed in the manifest and participants see it: "The original repository fails this."
+- This closes the three review findings left from 2.1.
+- Security review findings, reproduced and fixed: a sponsor who removed all criteria while a check was given up could block the setup checks of everybody; and asking
+  again freed a place while the old sandbox was still running. An outdated check now keeps its place until its sandbox has been ended.
+- Known limits: the check cannot show that a right solution would pass, because sponsors do not supply one. A sponsor can commit only in the browser.
 
 ## Working notes
 - `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.
 - S3 tests: `eval "$(tests/support/s3-server.sh)"` first; they skip without it.
 - Commits use the owner's identity with no attribution lines. Do not push without approval.
-- The test database is the disposable `vector-test-pg` container on 127.0.0.1:55432. This machine has about 7.6 GiB of memory and little free disk: run heavy suites one at a time.
+- Test services: `. ~/.cache/vector-dev/env.sh` and `. ~/.cache/vector-dev/s3.sh` set the variables; the containers are `vector-test-pg` (127.0.0.1:55432), `vector-test-s3` and
+  `vector-test-sandbox` (rebuilt by `tests/support/sandbox-service.sh`). Set `VECTOR_SANDBOX_TEST_SOCKET=$VECTOR_SANDBOX_TEST_DIR/run/sandbox.sock` to run the check suites in virtual machines.
+- This machine has about 7.6 GiB of memory and little free disk: run heavy suites one at a time.

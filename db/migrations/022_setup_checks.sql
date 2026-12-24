@@ -13,7 +13,9 @@ CREATE TABLE vector_setup_checks (
   lease_until timestamptz,
   results jsonb CHECK (jsonb_typeof(results) = 'array'),
   logs jsonb CHECK (jsonb_typeof(logs) = 'array'),
-  CHECK ((status = 'running') = (lease_id IS NOT NULL AND lease_until IS NOT NULL)),
+  CHECK ((lease_id IS NULL) = (lease_until IS NULL)),
+  -- A superseded check keeps its lease until the worker has ended its sandbox.
+  CHECK (CASE status WHEN 'running' THEN lease_id IS NOT NULL WHEN 'superseded' THEN true ELSE lease_id IS NULL END),
   CHECK ((status = 'done') = (results IS NOT NULL AND logs IS NOT NULL AND finished_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX vector_setup_check_active ON vector_setup_checks (task_id) WHERE status IN ('queued', 'running');

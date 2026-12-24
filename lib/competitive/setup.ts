@@ -26,8 +26,9 @@ export function getSetupCheck(id: string, token?: string): Promise<SetupCheck | 
   });
 }
 
-export function requestSetupCheck(id: string, revision: number, token?: string): Promise<SetupCheck> {
-  return transaction(token, async (client, actor) => {
+export async function requestSetupCheck(id: string, revision: number, token?: string): Promise<SetupCheck> {
+  // Limits are returned, not thrown, so the outdated check stays cancelled even if a new one has to wait.
+  const outcome = await transaction(token, async (client, actor): Promise<SetupCheck | PilotError> => {
     const { draft } = await editableTask(client, id, actor.id, revision);
     const plan = await planned(client, id, draft);
     if (!plan) throw new PilotError(409, "None of these checks runs a command, so there is nothing to try.");
@@ -39,13 +40,15 @@ export function requestSetupCheck(id: string, revision: number, token?: string):
     if (current.state === "queued" || current.state === "running") return current;
     // Serialises the account's requests, so that the limits below hold.
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('setup-check:' || $1, 0))", [actor.id]);
-    await client.query("UPDATE vector_setup_checks SET status = 'superseded', lease_id = NULL, lease_until = NULL WHERE task_id = $1 AND status IN ('queued', 'running')", [id]);
-    const { rows: [count] } = await client.query<{ active: number; today: number }>(`SELECT count(*) FILTER (WHERE c.status IN ('queued', 'running'))::int AS active,
+    await client.query("UPDATE vector_setup_checks SET status = 'superseded' WHERE task_id = $1 AND status IN ('queued', 'running')", [id]);
+    const { rows: [count] } = await client.query<{ active: number; today: number }>(`SELECT count(*) FILTER (WHERE c.status IN ('queued', 'running') OR c.lease_until > clock_timestamp())::int AS active,
       count(*) FILTER (WHERE c.requested_at > clock_timestamp() - interval '1 day')::int AS today
       FROM vector_setup_checks c JOIN vector_competitive_tasks t ON t.id = c.task_id WHERE t.owner_id = $1`, [actor.id]);
-    if (count.active >= ACTIVE) throw new PilotError(429, "Two of your setup checks are still running. Wait for one to finish.", undefined, 30);
-    if (count.today >= DAILY) throw new PilotError(429, `An account can start ${DAILY} setup checks a day. Try again tomorrow.`, undefined, 3600);
+    if (count.active >= ACTIVE) return new PilotError(429, "Two of your setup checks are still running. Wait for one to finish.", undefined, 30);
+    if (count.today >= DAILY) return new PilotError(429, `An account can start ${DAILY} setup checks a day. Try again tomorrow.`, undefined, 3600);
     await client.query("INSERT INTO vector_setup_checks (id, task_id, configuration) VALUES ($1, $2, $3)", [randomUUID(), id, plan.configuration]);
     return setupState(client, id, draft, plan.configuration);
   });
+  if (outcome instanceof PilotError) throw outcome;
+  return outcome;
 }

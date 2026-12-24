@@ -465,12 +465,12 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     };
     const state = async (id: string) => (await call(sponsor, "GET", `tasks/${id}/setup-check`)).body.setup;
     let exit = 1;
-    let during = async () => {};
+    let during: (signal?: AbortSignal) => Promise<void> = async () => {};
     let plans: RunPlan[] = [];
-    const launcher: Launcher = async plan => {
+    const launcher: Launcher = async (plan, signal) => {
       plans.push(plan);
       for (const archive of plan.archives) for await (const chunk of await archive.open()) void chunk;
-      await during();
+      await during(signal);
       const step = { exit, stdout: Buffer.from("1\n"), stderr: Buffer.alloc(0), truncated: false };
       return exit < 0 ? { kind: "infrastructure", code: "sandbox-unavailable", message: "No sandbox." } : { kind: "ran", ended: "completed", steps: [step] };
     };
@@ -535,7 +535,25 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     await act(id, "setup-check");
     expect((await act(others[0], "setup-check")).status).toBe(202);
     expect(await act(others[1], "setup-check")).toMatchObject({ status: 429, body: { error: expect.stringContaining("Two of your setup checks") } });
+    // Asking again does not free the place of a check whose sandbox is still running. That sandbox is ended.
+    await pool.query("UPDATE vector_setup_checks SET requested_at = requested_at - interval '1 minute' WHERE task_id = $1 AND status = 'queued'", [id]);
+    during = async signal => {
+      during = async () => {};
+      const ended = new Promise(done => signal!.addEventListener("abort", done, { once: true }));
+      await change([tests({ timeoutSeconds: 80 })]);
+      expect((await act(id, "setup-check")).status).toBe(429);
+      await ended;
+    };
+    expect(await work(0.3)).toBe(true);
+    expect((await act(id, "setup-check")).status).toBe(202);
     while (await work()) { /* drain */ }
+
+    // A draft that lost its criteria while its check was given up must not stop the checks of others.
+    await act(others[0], "setup-check"); await act(others[1], "setup-check");
+    await pool.query("UPDATE vector_setup_checks SET status = 'running', attempt = 3, lease_id = gen_random_uuid(), lease_until = clock_timestamp() - interval '1 second' WHERE task_id = $1 AND status = 'queued'", [others[0]]);
+    expect((await call(sponsor, "PATCH", `tasks/${others[0]}`, { title: "Nothing decided yet" }, { "if-match": `"${(await now(others[0])).revision}"` })).status).toBe(200);
+    expect(await work()).toBe(true);
+    expect(await state(others[1])).toMatchObject({ state: "done" });
     const committed = await act(id, "commit");
     expect(committed.status, JSON.stringify(committed.body)).toBe(200);
     const { manifest } = JSON.parse(`{"manifest":${await (await send(sponsor, "GET", `tasks/${id}/manifest`)).text()}}`);

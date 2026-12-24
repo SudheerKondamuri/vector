@@ -1,7 +1,7 @@
 {
   "id": "vector-evaluators",
   "version": "1.4.0",
-  "digest": "92463c74a15d368bfef6642c4fa32c5749a57a6f726d4d9e93b49da2b59a3a93",
+  "digest": "fc57c203b5c6c6f0f4223a6caacb453d1238e890fa3a89ef93f37cab0ee8fc05",
   "files": [
     {
       "path": "lib/platform/canonical.ts",
@@ -33,7 +33,7 @@
     },
     {
       "path": "lib/verification/launcher.ts",
-      "sha256": "40f71f8a36aca75d987ead7ce65a247bf6e9d332924592ed9d6b304daab335a8"
+      "sha256": "0b0963aa45b8cfe5133d2049f7a3fbbd6c28fb83eca3159189a7ed29fbe1b93e"
     },
     {
       "path": "lib/verification/methods.ts",

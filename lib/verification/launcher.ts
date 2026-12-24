@@ -38,7 +38,8 @@ export type RunReport =
   /** An earlier archive brought this path, and a later one refuses it. */
   | { kind: "refused"; path: string }
   | { kind: "infrastructure"; code: "sandbox-unavailable" | "sandbox-failed" | "sandbox-timeout" | "input-integrity"; message: string };
-export type Launcher = (plan: RunPlan) => Promise<RunReport>;
+/** An aborted run removes its sandbox at once and reports an infrastructure failure. */
+export type Launcher = (plan: RunPlan, signal?: AbortSignal) => Promise<RunReport>;
 
 export const OUTPUT_BYTES = CHECK_LIMITS.outputKiB * 1024;
 export const WORKSPACE = "/work/repository";
@@ -61,11 +62,14 @@ type Failure = Extract<RunReport, { kind: "infrastructure" }>;
 const failure = (code: Failure["code"], message: string): Failure => ({ kind: "infrastructure", code, message });
 
 /** Runs plans in the sandboxes `open` gives. */
-export const launcherOver = (open: OpenSandbox): Launcher => async plan => {
+export const launcherOver = (open: OpenSandbox): Launcher => async (plan, signal) => {
   let sandbox: Sandbox | undefined;
+  const abandon = () => { void sandbox?.close(); };
   try {
     // It ends by itself if this process disappears.
-    sandbox = await open({ image: plan.image, limits: LIMITS, seconds: Math.ceil(plan.timeoutMs / 1000) + 300 });
+    sandbox = await open({ image: plan.image, limits: LIMITS, seconds: Math.ceil(plan.timeoutMs / 1000) + 300 }, signal);
+    if (signal?.aborted) return failure("sandbox-failed", "The run was cancelled.");
+    signal?.addEventListener("abort", abandon, { once: true });
     const box = sandbox;
     const loading = AbortSignal.timeout(LOAD_MS);
     const load = (script: string, options: { input?: Readable; cwd?: string } = {}) => box.exec(["sh", "-c", script], { ...options, signal: loading });
@@ -107,6 +111,8 @@ export const launcherOver = (open: OpenSandbox): Launcher => async plan => {
       const left = deadline - Date.now();
       if (left <= 0) return { kind: "ran", ended: "time-limit", steps };
       const run = await box.exec(["env", ...CHECK_ENV, "sh", "-c", command], { cwd: WORKSPACE, timeoutMs: left, limit: OUTPUT_BYTES, ...(stdin ? { input: Readable.from([stdin]) } : {}) });
+      // Removing the sandbox ends the command too, which says nothing about it.
+      if (signal?.aborted) return failure("sandbox-failed", "The run was cancelled.");
       const step = { exit: run.code, stdout: run.stdout, stderr: run.stderr, truncated: run.truncated };
       if (run.timedOut || run.outOfMemory) return { kind: "ran", ended: run.timedOut ? "time-limit" : "memory-limit", steps, cut: step };
       steps.push(step);
@@ -115,7 +121,7 @@ export const launcherOver = (open: OpenSandbox): Launcher => async plan => {
     return { kind: "ran", ended: "completed", steps };
   } catch (error) {
     return error instanceof SandboxError ? failure(error.code, error.message) : failure("sandbox-failed", `The sandbox failed: ${(error as Error).message.slice(0, 300)}`);
-  } finally { await sandbox?.close(); }
+  } finally { signal?.removeEventListener("abort", abandon); await sandbox?.close(); }
 };
 
 /** Runs plans in containers of the local Docker daemon. */
