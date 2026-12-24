@@ -20,7 +20,7 @@ type FilterBucket = "all" | "sponsor" | "participant" | "reviewer" | "terminal";
 export function WorkspaceView() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { notifications, unreadCount, refreshNotifications, markNotificationsRead, reportTokenConfig, notify, user, walletAddress } = useVectorApp();
+  const { notifications, unreadCount, refreshNotifications, markNotificationsRead, reportTokenConfig, notify, user, wallet, walletAddress } = useVectorApp();
 
   const viewParam = searchParams.get("view");
   const createParam = searchParams.get("create");
@@ -136,7 +136,6 @@ export function WorkspaceView() {
       <TaskComposer
         taskId={taskParam}
         onBack={() => navigateView("tasks")}
-        onOpenTask={id => navigateView("task", id)}
       />
     );
   }
@@ -277,7 +276,17 @@ export function WorkspaceView() {
       )}
 
       {activeView === "tasks" && !loading && !loadError && (
-        <GettingStarted emailVerified={user?.emailVerified !== false} walletLinked={Boolean(walletAddress)} hasTasks={unified.length > 0} />
+        <>
+        {wallet?.change && (
+          <div className="va-callout" data-tone="warn" style={{ marginBottom: 16 }}>
+            <div>
+              <div className="va-callout-title">Your wallet is being replaced</div>
+              New agreements wait until {formatShortTimestamp(wallet.change.effectiveAt)}. <Link href="/workspace?view=profile" className="va-link">See the change, or cancel it</Link>
+            </div>
+          </div>
+        )}
+        <GettingStarted walletLinked={Boolean(walletAddress)} hasTasks={unified.length > 0} />
+        </>
       )}
 
       {activeView === "tasks" && (
@@ -297,7 +306,7 @@ export function WorkspaceView() {
           ) : (
             <>
               {!loading && <WaitingList {...waiting} />}
-              <div className="va-toolbar">
+              {(loading || unified.length > 0) && <div className="va-toolbar">
                 <div className="va-segmented" role="group" aria-label="Filter tasks">
                   {(
                     [
@@ -334,36 +343,27 @@ export function WorkspaceView() {
                     onChange={e => setQuery(e.target.value)}
                   />
                 </div>
-              </div>
+              </div>}
 
               {loading ? (
                 <div className="va-hint" style={{ padding: "24px 0" }}>Loading workspace tasks…</div>
               ) : visibleTasks.length === 0 ? (
                 <div className="va-empty-state">
                   <h2 className="va-empty-title">
-                    {unified.length === 0 ? "No tasks in your workspace yet" : "No matching tasks"}
+                    {unified.length === 0 ? "No tasks yet" : "No matching tasks"}
                   </h2>
                   <p className="va-empty-body">
                     {unified.length === 0
-                      ? "Draft a new competitive task agreement as a sponsor, or reserve an open slot in Explore to compete with an external AI agent."
+                      ? "The tasks that you sponsor, take part in or review appear here."
                       : "Clear your current filter or search query to view all tasks."}
                   </p>
-                  <div className="va-actions-row">
-                    {unified.length > 0 ? (
+                  {unified.length > 0 && (
+                    <div className="va-actions-row">
                       <button type="button" className="va-btn" onClick={() => { setBucket("all"); setQuery(""); }}>
                         Show all tasks
                       </button>
-                    ) : (
-                      <>
-                        <button type="button" className="va-btn va-btn-primary" onClick={() => navigateView("compose")}>
-                          Create task
-                        </button>
-                        <Link href="/explore" className="va-btn">
-                          Explore open tasks
-                        </Link>
-                      </>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="va-table-wrap">

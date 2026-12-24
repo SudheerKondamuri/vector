@@ -19,7 +19,7 @@ export function SettlingFields({ draft, reviewers, attestor, disabled, onChange 
       <label className="va-label" htmlFor={id}>{label}</label>
       <select id={id} className="va-select" value={value} onChange={event => choose(event.target.value)}>
         <option value="">Choose…</option>
-        {reviewers.map(item => <option key={item.id} value={item.id} disabled={item.id === other}>{item.name}{item.walletLinked ? "" : " (no wallet yet, so cannot accept)"}</option>)}
+        {reviewers.map(item => <option key={item.id} value={item.id} disabled={item.id === other}>{item.name}{item.walletLinked ? "" : " (no wallet in use, so cannot accept)"}</option>)}
       </select>
     </div>
   );

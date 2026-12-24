@@ -161,11 +161,34 @@ export interface AccessTerms { browsing: boolean; signUp: "open" | "invitation" 
 
 export type TaskRole = "sponsor" | "reviewer" | "participant";
 
+/** The chain that holds the rewards, as a browser wallet needs to know it. `rpcUrl` is null if the deployment does not say. */
+export interface WalletNetwork {
+  chainId: number;
+  name: string;
+  rpcUrl: string | null;
+  explorer: string | null;
+  token: { address: string; symbol: string; decimals: number };
+  /** Where test funds come from. */
+  funds: string;
+}
+
+/** The wallet of the account. `agreements` counts the running ones that use an address. */
+export interface WalletStatus {
+  address: string | null;
+  agreements: number;
+  network: WalletNetwork | null;
+  /** A new wallet that does not count before `effectiveAt`. */
+  change: { address: string; requestedAt: string; effectiveAt: string } | null;
+  former: { address: string; until: string; agreements: number }[];
+}
+/** A new wallet that has signed, with the text that the old one can sign too. */
+export interface SignedWallet { address: string; message: string; signature: string }
+
 /** Whether the caller may reserve now, computed by the server with the rules the reserve endpoint enforces. */
 export interface ReservationEligibility {
   role: TaskRole;
   canReserve: boolean;
-  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "wallet-required" | "full" | "assigned-by-sponsor" | "reservation-limit" | "reservation-cooldown" | "sign-in" | null;
+  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "wallet-required" | "wallet-changing" | "full" | "assigned-by-sponsor" | "reservation-limit" | "reservation-cooldown" | "sign-in" | null;
   message: string | null;
   retryAfter?: number;
 }

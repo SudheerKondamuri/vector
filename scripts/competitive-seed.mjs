@@ -9,7 +9,7 @@
  *                                                               challenge windows, signs the outcome as the primary reviewer
  *                                                               and sends it from the winner's wallet (the sponsor's for a refund).
  *   node scripts/competitive-seed.mjs ACCESS_JSON --stand ID   Nobody reviews: the attestor announces the outcome, and
- *                                                               the winner sends the payment 48 hours later (chain time).
+ *                                                               sends the payment or refund 48 hours later (chain time).
  *   node scripts/competitive-seed.mjs ACCESS_JSON --timeout ID Moves the disposable chain past the authorization and recovery periods
  *                                                               without settling, so the authorization-timeout refund (U-1)
  *                                                               can be tried in the workspace or with the CLI.
@@ -130,20 +130,25 @@ if (flag === "--settle" || flag === "--stand") {
     await call(`/reviews/${settleId}/finalize`, { session: primary.session, body: { reason: "The review and challenge windows closed. The rule of the agreement decides." } }).catch(() => null);
     return recorded();
   });
-  const winner = access.accounts.find(item => item.wallet.toLowerCase() === String(resolution.recipient).toLowerCase() && item.email !== "sponsor@example.test");
-  const executor = winner ? await signIn(winner.email.split("@")[0]) : sponsor;
+  let executedBy = "attestor";
   if (flag === "--settle") {
+    const winner = access.accounts.find(item => item.wallet.toLowerCase() === String(resolution.recipient).toLowerCase() && item.email !== "sponsor@example.test");
+    const executor = winner ? await signIn(winner.email.split("@")[0]) : sponsor;
+    executedBy = executor.name;
     const { data: { typedData } } = await call(`${endpoint}/plan`, { session: primary.session, body: {} });
     await call(`${endpoint}/plan`, { session: primary.session, body: { signature: await primary.key.signTypedData(typedData) } });
     await send(executor, (await settlement()).authorization.transaction);
   } else {
     const { readyAt } = await until("the announcement", async () => (await settlement()).standing.announced);
     await advanceTo(Date.parse(readyAt) / 1000);
-    await send(executor, (await until("the wait to end", async () => (await settlement()).standing.transactions.execute)));
+    await until("the attestor's transaction", async () => {
+      await chain.request({ method: "evm_mine" });
+      return ["settled", "unread"].includes((await settlement()).progress.state);
+    });
   }
   await chain.request({ method: "evm_mine" });
   const { data: settled } = await call(`${endpoint}/reconcile`, { session: sponsor.session, body: {} });
-  process.stdout.write(`${JSON.stringify({ task: settleId, decision: resolution.decision, winner: resolution.winner ?? null, executedBy: executor.name, settlement: settled.status }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ task: settleId, decision: resolution.decision, winner: resolution.winner ?? null, executedBy, settlement: settled.status }, null, 2)}\n`);
   process.exit(0);
 }
 

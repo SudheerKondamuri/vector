@@ -45,7 +45,7 @@ VECTOR_ADMIN_EMAIL=you@example.com VECTOR_ADMIN_NAME="Your Name" VECTOR_ADMIN_PA
 ```
 
 Sign in at `https://<your vector-web address>/workspace` and invite everyone else from **Account & wallet**. Emails are
-not sent (`EMAIL_PROVIDER=log`); copy the invitation links from the app.
+not sent (`EMAIL_PROVIDER=log`); copy the invitation links from the app. Sign-up stays by invitation (`VECTOR_SIGN_UP`), because opening it needs email.
 
 ## 4. Wallets
 

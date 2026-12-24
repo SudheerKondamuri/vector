@@ -1,6 +1,6 @@
 # Owner decision memo
 
-Date: 2026-12-05, updated 2026-12-24. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. U-4, U-5, U-7, P2-1 and wallet replacement were confirmed on 2026-12-23 as provisional MVP decisions (below). Policy set @4 below needs your decision before any public deployment.**
+Date: 2026-12-05, updated 2026-12-24. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. U-4, U-5, U-7, P2-1 and wallet replacement were confirmed on 2026-12-23 as provisional MVP decisions (below). Policy set @4 and the two account changes below need your decision before any public deployment.**
 
 This memo collects the open product and financial decisions that stand between the local competitive MVP and a Base Sepolia pilot. For each one it records what the code does today, the options, a recommendation and what the decision blocks. The recommendations are input to the owner, not decisions. The code keeps every item below unresolved: U-1 and U-2 stay fixture-only, and the U-8 limits stay opt-in and off. *(Superseded 2026-12-05 for U-1, U-2, P2-7 and U-8: see each section's "Decision" and "Implemented" notes. The original analysis is kept below as the record.)*
 
@@ -15,10 +15,10 @@ policy: each can be revisited, and none changes a committed agreement, the settl
 
 | # | Decision | What it means in the code today |
 |---|---|---|
-| U-5 | **Invite-only registration** | Production forces invite-only (`NODE_ENV=production`); admins issue invitations. Open self-registration exists only outside production. |
+| U-5 | **Invite-only registration** | Production is invite-only unless the operator sets `VECTOR_SIGN_UP=open` (since 2026-12-24, see below); admins issue invitations. |
 | U-4 | **PostgreSQL artifact storage, existing limits** | Inputs and artifacts stay in PostgreSQL `bytea`: 1 MiB per input and per artifact, 4 MiB per submission, backed up with the database. |
 | U-7 | **Installable CLI package, not published** | `npm run cli:pack` builds `dist/cli/vector-cli-<version>.tgz` (commands `vector` and `vector-mcp`), installed from the file. Nothing is published to a registry. |
-| Wallets | **Permanent wallet linking** | Option A of [WALLET_REPLACEMENT_EVALUATION.md](WALLET_REPLACEMENT_EVALUATION.md): a linked payout wallet cannot be changed (trigger `competitive_wallet_immutable`). A user who loses a wallet uses a new account. Vector never asks for seed phrases or private keys. |
+| Wallets | **Permanent wallet linking** (reopened, see below) | Option A of [WALLET_REPLACEMENT_EVALUATION.md](WALLET_REPLACEMENT_EVALUATION.md): a linked payout wallet cannot be changed (trigger `competitive_wallet_immutable`). A user who loses a wallet uses a new account. Vector never asks for seed phrases or private keys. |
 | P2-1 | **Keep `outcome-impact@1`** | An unresolved entry blocks selection only if it could change the outcome; if every such entry is declared unrecoverable, the reviewers authorize an unresolved-verification refund. Earlier policy sets keep their rules. |
 
 ## Policy set @4 (2026-12-24): built and tested locally, your decision is needed before any public deployment
@@ -32,6 +32,15 @@ The transformation mandate asked for a new settlement policy, because a valid wi
 | **Tasks without reviewers.** Where automatic checks decide everything, the sponsor may appoint nobody. Nobody can then overrule a check. | Offered only with an attestor | Remove the choice from the composer and from `commitDraft`. |
 | **Silence accepts work** when one participant at a time works and every automatic check passed. | In the agreement, shown before anybody takes part | A new policy set without it. |
 | **The times:** 48 hours wait, 5 days until the refund, 30 days after an unsent payment | Constants of the contract | A new contract version. |
+
+## Accounts (2026-12-24): built and tested locally, two decisions of 2026-12-23 reopened
+
+The transformation mandate asked to evaluate registration and wallets again. Both changes are on the local branch. The reasons are in [DR-17 and DR-18](VECTOR_DECISION_RECORDS.md).
+
+| To decide | What is built | If you say no |
+|---|---|---|
+| **An account can replace its wallet** (you had chosen permanent wallets). It counts for later agreements only. If both wallets sign, it counts at once. With the password alone it counts after 48 hours, the owner gets an email, and it can be cancelled. The risk: somebody who has the password and hides that email for 48 hours can receive rewards of work that starts later. | On for every account | Remove the two routes and the button. Accounts then keep the wallet they have. |
+| **The operator can open sign-up** (`VECTOR_SIGN_UP=open`). Your decision, invitations only, stays the default in production. | Off in production | Nothing to do. |
 
 ## Policy set @3 (2026-12-10, owner-approved settlement direction)
 
@@ -55,7 +64,7 @@ New agreements commit to `vector-mvp-provisional@3` on escrow generation 3. Agre
 | U-5 | Registration mode | **Decided 2026-12-23 (provisional): invite-only** | Nothing | Done |
 | U-4 | Artifact storage | **Decided 2026-12-23 (provisional): PostgreSQL `bytea`, existing limits** | Larger datasets (revisit above ~1 MiB) | Done |
 | U-7 | CLI distribution | **Decided 2026-12-23 (provisional): installable package, not published** | Nothing | Done |
-| — | Wallet replacement | **Decided 2026-12-23 (provisional): permanent linking** | Nothing | Done |
+| — | Wallet replacement | **Decided 2026-12-23 (provisional): permanent linking.** Reopened by the transformation mandate; replacement is built | Public deployment | Confirm the replacement as built |
 | U-3 | Automated adapters | Resolved by the Phase 2 directive (P2-2) | Nothing | Confirm the record |
 
 ## U-2: settlement authority (financial)

@@ -30,7 +30,7 @@ test("commits and abandons a private task without changing its manifest bytes", 
   await page.getByLabel("First reviewer").selectOption({ label: "Test Primary (no wallet yet, so cannot accept)" });
   await page.getByLabel("Second reviewer, if the first does not act").selectOption({ label: "Test Backup (no wallet yet, so cannot accept)" });
   await page.getByRole("button", { name: "Commit the agreement" }).click();
-  await expect(page.getByRole("heading", { name: "Commitment & escrow funding" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open the task" })).toBeVisible();
 
   const { tasks } = await (await page.request.get("/api/marketplace/v2/tasks")).json() as { tasks: { id: string; title: string }[] };
   const id = tasks.find(item => item.title === title)!.id;
@@ -48,9 +48,10 @@ test("commits and abandons a private task without changing its manifest bytes", 
   await expect(page.getByRole("button", { name: /reserve/i })).toHaveCount(0);
 
   page.once("dialog", dialog => void dialog.accept());
-  await page.getByRole("button", { name: "Abandon unfunded agreement" }).click();
-  await expect(page.getByText(/Unfunded agreement abandoned/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel the task" }).click();
+  await expect(page.getByText("The task was cancelled.")).toBeVisible();
   expect(await readManifest()).toEqual(initial);
   await page.reload();
-  await expect(page.getByRole("button", { name: "Abandon unfunded agreement" })).toHaveCount(0);
+  await expect(page.getByText("Cancelled", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel the task" })).toHaveCount(0);
 });

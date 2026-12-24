@@ -57,6 +57,19 @@ export function CriterionStatusLabel({ status }: { status: CriterionOutcomeStatu
   return <StatusIndicator label={info.label} tone={tone} />;
 }
 
+/** Commands or text to copy. The button has a row of its own, because lines scroll sideways and would pass under it. */
+export function Commands({ title, value, prose = false }: { title: string; value: string; prose?: boolean }) {
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 6 }}>
+        <span className="va-label">{title}</span>
+        <CopyTextButton value={value} />
+      </div>
+      <pre className="va-code-block" style={prose ? { whiteSpace: "pre-wrap" } : undefined}>{value}</pre>
+    </div>
+  );
+}
+
 export function CopyTextButton({
   value,
   label = "Copy",

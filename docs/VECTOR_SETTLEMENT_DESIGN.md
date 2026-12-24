@@ -50,7 +50,7 @@ All other agreements need two reviewers.
 ## The evaluation attestor
 A separate process (`worker/attestor.ts`) with one key. For every open agreement that names it, it:
 - derives the recorded outcome again from the stored evidence, and signs only if the result, the recipient and the work are the same;
-- sends its announcement, or leaves the signed transaction for anybody to send when it has no ether for fees;
+- sends its announcement, and the payment or refund when it is due. These need no further signature, so anybody else can send them too, for example if the attestor has no ether for fees;
 - watches the chain. If an outcome is announced that it did not sign, it withdraws from that agreement, which cancels the announcement.
 
 **What it can do**
@@ -96,7 +96,7 @@ This is the setting if the owner declines the new authority. It leaves the old p
 4. **What stops a participant from naming themselves?** A participant's signature authorizes nothing. They can only send what somebody else signed.
 5. **What if nobody watches a fraudulent proposal?** It needs a stolen attestor key. The running attestor cancels it. If nothing reacts for 48 hours, it succeeds.
 6. **Can challengers see enough evidence?** Yes for their own work and the committed criteria. For hidden material they see counts, and reviewers see everything.
-7. **Can a participant afford a challenge?** It is free. Sending the final payment costs one transaction, and anybody may pay for it.
+7. **Can a participant afford a challenge?** It is free. The attestor normally sends the final payment, so a winner needs no ether. If it does not, one transaction by anybody is enough.
 8. **The sponsor disappears.** Automatic outcomes: no effect. One participant at a time: work that passed its checks is accepted, except claimed work with human criteria, which a reviewer must judge. Several participants to be judged: a reviewer decides, or the sponsor is refunded.
 9. **The reviewers disappear.** An outcome that is final is paid 48 hours after its announcement. A contested rejection stands.
 10. **A dispute stays unresolved.** It lapses after 48 hours, and the contested decision stands.

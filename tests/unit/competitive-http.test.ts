@@ -276,14 +276,39 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
 
     it("links a wallet over HTTP using the request origin in the challenge", async () => {
       const account = privateKeyToAccount(generatePrivateKey());
-      expect((await call(`${api}/wallet`, { token: linker.session })).body).toEqual({ address: null });
+      expect((await call(`${api}/wallet`, { token: linker.session })).body).toEqual({ address: null, agreements: 0, change: null, former: [], network: null });
       expect(await call(`${api}/wallet/challenge`, { method: "POST", token: linker.session, body: { address: "0x1234" } })).toMatchObject({ status: 400 });
       const challenge = await call(`${api}/wallet/challenge`, { method: "POST", token: linker.session, body: { address: account.address } });
       expect(challenge.body.message.startsWith(`${origin} requests verification`)).toBe(true);
       const linked = await call(`${api}/wallet/link`, { method: "POST", token: linker.session, body: { signature: await account.signMessage({ message: challenge.body.message }) } });
       expect(linked).toMatchObject({ status: 200, body: { address: account.address.toLowerCase() } });
-      expect((await call(`${api}/wallet`, { token: linker.session })).body).toEqual({ address: account.address.toLowerCase() });
+      expect((await call(`${api}/wallet`, { token: linker.session })).body).toMatchObject({ address: account.address.toLowerCase(), change: null });
       expect(await call(`${api}/wallet/link`, { method: "POST", token: linker.session, body: { signature: "0x00" } })).toMatchObject({ status: 400 });
+    });
+
+    it("replaces and cancels over HTTP, for a signed-in person only", async () => {
+      const old = privateKeyToAccount(generatePrivateKey());
+      const mover = person("http-mover");
+      await seedPeople([mover]);
+      const post = (path: string, body: unknown, token = mover.session) => call(`${api}/wallet/${path}`, { method: "POST", token, body });
+      const first = await post("challenge", { address: old.address });
+      expect(first.body.replaces).toBeNull();
+      expect((await post("link", { signature: await old.signMessage({ message: first.body.message }) })).status).toBe(200);
+      const next = privateKeyToAccount(generatePrivateKey());
+      const { body: { message, replaces } } = await post("challenge", { address: next.address });
+      expect(replaces).toBe(old.address.toLowerCase());
+      const signature = await next.signMessage({ message });
+      for (const path of ["replace", "cancel"]) {
+        expect(await post(path, {}, mover.credential), path).toMatchObject({ status: 403 });
+        expect(await post(path, { surprise: true }), path).toMatchObject({ status: 400 });
+        expect(await call(`${api}/wallet/${path}`, { token: mover.session }), path).toMatchObject({ status: 404 });
+      }
+      expect(await post("replace", {})).toMatchObject({ status: 400 });
+      expect(await post("replace", { signature })).toMatchObject({ status: 400, body: { fields: { password: expect.any(String) } } });
+      expect(await post("replace", { signature, password: "wrong" })).toMatchObject({ status: 403 });
+      expect(await post("cancel", {})).toMatchObject({ status: 409 });
+      expect(await post("replace", { signature, currentSignature: await old.signMessage({ message }) })).toMatchObject({ status: 200, body: { address: next.address.toLowerCase(), waits: false } });
+      expect((await call(`${api}/wallet`, { token: mover.session })).body).toMatchObject({ address: next.address.toLowerCase(), former: [{ address: old.address.toLowerCase(), agreements: 0 }] });
     });
   });
 });

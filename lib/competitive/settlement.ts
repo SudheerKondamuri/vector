@@ -222,21 +222,22 @@ function progressOf({ task, status, decision, observation, standing, authorizedU
   const what = decision === "pay" ? "payment" : "refund";
   const end = settlementEnd(task.draft, observation);
   const announced = standing?.announced;
+  const attended = standing?.proposer?.role === "attestor";
   if (announced && !announced.matches) return { state: "contradicted", until: announced.readyAt,
     text: `Somebody announced an outcome on chain that is not the recorded one. ${standing.transactions.withdrawAttestor ? "Send the attestor's withdrawal now to cancel it." : "The attestor can cancel it by withdrawing."}${standing.reviewed ? " A reviewer can also settle the recorded outcome." : ""}` };
-  if (announced?.executable) return { state: "ready", text: `The announced ${what} has waited long enough. Anyone can send it now.` };
+  if (announced?.executable) return { state: "ready", text: `The announced ${what} has waited long enough. ${attended ? "The attestor sends it next, and anyone else can too." : "Anyone can send it now."}` };
   if (refundable) return { state: "refundable", text: "Nothing was settled in time. Anyone can return the reward to the sponsor now." };
   if (!decision) {
     const { challengeEnd } = chainTimes(task.draft);
     return observation.headTimestamp < challengeEnd ? { state: "held", until: iso(challengeEnd), text: "The reward is held in escrow. The outcome becomes final after the challenge window." }
       : { state: "undecided", until: iso(end), text: "The outcome is not final yet, because a challenge, a decision or a check is still open." };
   }
-  if (standing?.transactions.release) return { state: "ready", text: "The sponsor and the attestor agreed to pay at once. Anyone involved can send the payment now." };
+  if (standing?.transactions.release) return { state: "ready", text: "The sponsor and the attestor agreed to pay at once. The attestor sends the payment next, and anyone else involved can too." };
   if (authorizedUntil) return { state: "ready", until: authorizedUntil, text: `A reviewer signed the ${what}. Anyone involved can send it now.` };
-  if (announced) return { state: "announced", until: announced.readyAt, text: `The ${what} is announced on chain. When the wait is over, anyone can send it${standing.reviewed ? ", unless a reviewer settles it first" : ""}.` };
-  if (standing?.transactions.announce) return { state: "signed", text: `The ${what} is signed. Anyone involved can announce it on chain now. ${standing.proposalHours} hours later it can be sent.` };
-  if (standing?.releaseRequested && standing.proposer?.role === "attestor") return { state: "release-requested", text: "The sponsor signed to pay at once. The attestor checks the records and signs next." };
-  if (standing?.proposer?.role === "attestor") return { state: "unsigned", text: `The outcome is final. The attestor checks it and signs the ${what} next.` };
+  if (announced) return { state: "announced", until: announced.readyAt, text: `The ${what} is announced on chain. When the wait is over, ${attended ? "the attestor sends it" : "anyone can send it"}${standing.reviewed ? ", unless a reviewer settles it first" : ""}.` };
+  if (standing?.transactions.announce) return { state: "signed", text: `The ${what} is signed. ${attended ? "The attestor announces it on chain next, and anyone else involved can too." : "Anyone involved can announce it on chain now."} ${standing.proposalHours} hours later it can be sent.` };
+  if (standing?.releaseRequested && attended) return { state: "release-requested", text: "The sponsor signed to pay at once. The attestor checks the records and signs next." };
+  if (attended) return { state: "unsigned", text: `The outcome is final. The attestor checks it and signs the ${what} next.` };
   if (standing?.sponsorCanAnnounce) return { state: "unsigned", until: iso(end), text: "The outcome is final. A reviewer can settle it, or the sponsor can sign the payment." };
   return { state: "unsigned", until: iso(end), text: `The outcome is final. A reviewer has to sign the ${what}.` };
 }

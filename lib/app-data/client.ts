@@ -8,31 +8,34 @@ import type {
   ArtifactFormat,
   DiscoveryQuery,
   DiscoveryTask,
-  Proposal,
-  ReceivedProposal,
-  SentProposal,
-  TaskDetail,
   FundingPlanResponse,
   FundingStatusView,
+  InboxItem,
   MarketplaceProfile,
   MarketplaceScope,
-  InboxItem,
   NotificationItem,
   ParticipationEntry,
   PilotUser,
+  Proposal,
+  ReceivedProposal,
   ReservationRecord,
   ReviewerAppointment,
   ReviewerGrantRecord,
   ReviewerOption,
   ReviewView,
+  SentProposal,
   SettlementTransaction,
   SettlementView,
   SetupCheck,
+  SignedWallet,
   SponsoredTaskDetail,
   SponsoredTaskSummary,
   SubmissionEvidenceView,
+  TaskDetail,
   TokenDisplayConfig,
   VerificationCorrection,
+  WalletNetwork,
+  WalletStatus,
 } from "./types";
 
 export class VectorApiError extends Error {
@@ -57,7 +60,18 @@ export function isServiceUnavailableError(error: unknown): boolean {
 }
 
 interface EthereumProvider {
-  request(args: { method: string; params?: unknown[] }): Promise<unknown>;
+  request(args: { method: string; params?: unknown }): Promise<unknown>;
+}
+
+/** What a wallet answered instead of doing it. Wallets reject with plain objects, which would otherwise reach people as "something went wrong". */
+class WalletError extends Error {
+  code?: number;
+  constructor(cause: unknown) {
+    const { code, message } = (cause ?? {}) as { code?: unknown; message?: unknown };
+    super(code === 4001 ? "You declined this in your wallet." : code === -32002 ? "Your wallet still waits for an answer to an earlier request. Open it first."
+      : typeof message === "string" && message ? `Your wallet reported: ${message}` : "Your wallet did not do it, and gave no reason.");
+    this.code = typeof code === "number" ? code : undefined;
+  }
 }
 
 function getEthereumProvider(): EthereumProvider {
@@ -71,7 +85,9 @@ function getEthereumProvider(): EthereumProvider {
       "No browser wallet detected. Install or unlock an EIP-1193 wallet extension to sign messages or submit on-chain transactions.",
     );
   }
-  return ethereum;
+  return { request: async args => {
+    try { return await ethereum.request(args); } catch (error) { throw new WalletError(error); }
+  } };
 }
 
 async function requestWalletAccount(ethereum: EthereumProvider): Promise<string> {
@@ -83,29 +99,48 @@ async function requestWalletAccount(ethereum: EthereumProvider): Promise<string>
   return address;
 }
 
-async function ensureWalletChain(ethereum: EthereumProvider, requiredChainId: number): Promise<void> {
-  const currentHex = (await ethereum.request({ method: "eth_chainId" })) as string;
-  const currentId = Number.parseInt(currentHex, 16);
-  if (currentId === requiredChainId) return;
+const connectedAccounts = async (ethereum: EthereumProvider) => ((await ethereum.request({ method: "eth_requestAccounts" })) as string[] | undefined) ?? [];
 
-  const targetHex = `0x${requiredChainId.toString(16)}`;
+/** Opens the wallet's own dialog for choosing accounts. Not every wallet has one. */
+async function chooseWalletAccounts(ethereum: EthereumProvider): Promise<void> {
   try {
-    await ethereum.request({
-      method: "wallet_switchEthereumChain",
-      params: [{ chainId: targetHex }],
-    });
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : "Switch cancelled.";
-    throw new VectorApiError(
-      400,
-      `Switch your wallet to chain ID ${requiredChainId} before submitting this transaction. (${detail})`,
-    );
+    await ethereum.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] });
+  } catch (error) {
+    if ((error as WalletError).code === 4001) throw error; // The person closed it.
   }
+}
 
-  const verifiedHex = (await ethereum.request({ method: "eth_chainId" })) as string;
-  if (Number.parseInt(verifiedHex, 16) !== requiredChainId) {
-    throw new VectorApiError(400, `Wallet is still on chain ID ${Number.parseInt(verifiedHex, 16)}; expected ${requiredChainId}.`);
+/** Has one particular account sign a text. */
+async function signText(address: string, message: string): Promise<string> {
+  const ethereum = getEthereumProvider();
+  const connected = async () => (await connectedAccounts(ethereum)).some(item => item.toLowerCase() === address.toLowerCase());
+  if (!(await connected())) {
+    await chooseWalletAccounts(ethereum);
+    if (!(await connected())) throw new VectorApiError(400, `Switch your browser wallet to ${address} and try again.`);
   }
+  return (await ethereum.request({ method: "personal_sign", params: [message, address] })) as string;
+}
+
+async function signWalletChallenge(address: string): Promise<SignedWallet> {
+  const { message } = await requestJson<{ message: string }>("/api/marketplace/v2/wallet/challenge", { method: "POST", body: JSON.stringify({ address }) });
+  return { address, message, signature: await signText(address, message) };
+}
+
+/** Switches the wallet to the chain, and adds it first if the wallet does not know it. */
+async function ensureWalletChain(ethereum: EthereumProvider, requiredChainId: number): Promise<void> {
+  const current = async () => Number.parseInt((await ethereum.request({ method: "eth_chainId" })) as string, 16);
+  if (await current() === requiredChainId) return;
+  const chainId = `0x${requiredChainId.toString(16)}`;
+  try {
+    await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId }] });
+  } catch (error) {
+    if ((error as WalletError).code === 4001) throw error;
+    const { network } = await vectorApi.getWallet();
+    if (network?.chainId !== requiredChainId || !network.rpcUrl) throw new VectorApiError(400, `Add ${formatChainLabel(requiredChainId)} to your wallet, switch to it and try again.`);
+    await ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId, chainName: network.name, rpcUrls: [network.rpcUrl],
+      nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, ...(network.explorer ? { blockExplorerUrls: [network.explorer] } : {}) }] });
+  }
+  if (await current() !== requiredChainId) throw new VectorApiError(400, `Switch your wallet to ${formatChainLabel(requiredChainId)} and try again.`);
 }
 
 async function waitForTransactionReceipt(ethereum: EthereumProvider, txHash: string, timeoutMs = 90_000): Promise<void> {
@@ -352,25 +387,45 @@ export const vectorApi = {
   },
 
   // ── Wallet (/api/marketplace/v2/wallet*) ──────────────────────────────────
-  getWallet(): Promise<{ address: string | null }> {
+  /** Has the browser wallet add the network, and switch to it. */
+  addNetwork(network: WalletNetwork): Promise<void> {
+    return ensureWalletChain(getEthereumProvider(), network.chainId);
+  },
+
+  /** Has the browser wallet list the token, which most wallets hide until they are told. */
+  async showToken({ chainId, token }: WalletNetwork): Promise<void> {
+    const ethereum = getEthereumProvider();
+    await ensureWalletChain(ethereum, chainId);
+    await ethereum.request({ method: "wallet_watchAsset", params: { type: "ERC20", options: token } });
+  },
+
+  getWallet(): Promise<WalletStatus> {
     return requestJson("/api/marketplace/v2/wallet");
   },
 
   async linkWallet(): Promise<{ address: string }> {
+    const { signature } = await signWalletChallenge(await requestWalletAccount(getEthereumProvider()));
+    return requestJson("/api/marketplace/v2/wallet/link", { method: "POST", body: JSON.stringify({ signature }) });
+  },
+
+  /** Has the person choose another wallet than the one in use, and sign with it. */
+  async signNewWallet(inUse: string | null): Promise<SignedWallet> {
     const ethereum = getEthereumProvider();
-    const address = await requestWalletAccount(ethereum);
-    const { message } = await requestJson<{ message: string; expiresAt: string }>(
-      "/api/marketplace/v2/wallet/challenge",
-      { method: "POST", body: JSON.stringify({ address }) },
-    );
-    const signature = (await ethereum.request({
-      method: "personal_sign",
-      params: [message, address],
-    })) as string;
-    return requestJson("/api/marketplace/v2/wallet/link", {
-      method: "POST",
-      body: JSON.stringify({ signature }),
-    });
+    await chooseWalletAccounts(ethereum);
+    const accounts = await connectedAccounts(ethereum);
+    const address = accounts.find(item => item.toLowerCase() !== inUse?.toLowerCase());
+    if (!address) throw new VectorApiError(400, "Your browser wallet is on the account that you use now. Switch it to the new account and try again.");
+    return signWalletChallenge(address);
+  },
+
+  /** `currentWallet` signs as well, or the password takes its place and the change waits. */
+  async replaceWallet(signed: SignedWallet, proof: { password: string } | { currentWallet: string }): Promise<{ address: string; effectiveAt: string; waits: boolean }> {
+    const confirmed = "password" in proof ? proof : { currentSignature: await signText(proof.currentWallet, signed.message) };
+    return requestJson("/api/marketplace/v2/wallet/replace", { method: "POST", body: JSON.stringify({ signature: signed.signature, ...confirmed }) });
+  },
+
+  cancelWalletChange(): Promise<{ cancelled: true }> {
+    return requestJson("/api/marketplace/v2/wallet/cancel", { method: "POST", body: "{}" });
   },
 
   // ── Capabilities & Notifications ──────────────────────────────────────────

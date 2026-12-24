@@ -1,5 +1,6 @@
 import { keccak256, toBytes } from "viem";
 import { PilotError } from "../pilot-server/errors.ts";
+import { signUpTerms } from "../platform/request.ts";
 import { localInboxUrl } from "../production/local-inbox.ts";
 import { canonicalJson, sha256 } from "./canonical.ts";
 import type { VectorConfig, VectorState, VectorTask, VectorPhase, VectorRole } from "./types.ts";
@@ -49,7 +50,7 @@ export function vectorConfig(): VectorConfig {
     explorerUrl: chainId === 84532 ? "https://sepolia.basescan.org" : "", confirmations,
     configured: [contractAddress, tokenAddress].every(value => /^0x[a-fA-F0-9]{40}$/.test(value) && value.toLowerCase() !== ZERO_ADDRESS),
     tokenDecimals: 6, tokenSymbol: chainId === 31337 ? "Test USDC" : "USDC", runnerMode, imageDigest, policyUnitSeconds,
-    inviteOnly: process.env.NODE_ENV === "production" || process.env.VECTOR_INVITE_ONLY !== "false",
+    inviteOnly: signUpTerms() === "invitation",
     ...(localInboxUrl() ? { localInboxUrl: localInboxUrl() } : {}) };
 }
 

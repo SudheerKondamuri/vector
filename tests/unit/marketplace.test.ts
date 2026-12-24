@@ -69,7 +69,7 @@ describe("marketplace surfaces", () => {
 
   it("turns task invite emails into usable, email-bound onboarding links when publishing", async () => {
     const sponsor = await account("sponsor@example.test");
-    vi.stubEnv("VECTOR_INVITE_ONLY", "true");
+    vi.stubEnv("VECTOR_SIGN_UP", "invitation");
     const created = await request("/tasks", "POST", { ...input, inviteEmails: ["new-operator@example.test"] }, sponsor.cookie);
     const task = (await created.json()).task;
     expect((await request(`/tasks/${task.id}/publish`, "POST", {}, sponsor.cookie)).status).toBe(200);

@@ -49,15 +49,15 @@ async function solve(directory, solution) {
 const tests = directory => run(process.execPath, ["--test"], { cwd: directory, env: { PATH: process.env.PATH } });
 
 /** Browser, API and screenshot helpers shared by the journeys. `body` gets them; every page is closed afterwards. */
-async function stage({ origin, scratch, chain, accounts, password }, name, body) {
+export async function stage({ origin, scratch, chain, accounts, password }, name, body) {
   const output = resolve(process.env.VECTOR_COMPETITIVE_SCREENSHOTS || `${scratch}/screenshots`);
   await mkdir(output, { recursive: true });
   const browser = await chromium.launch();
   const contexts = [];
   const errors = [];
   const [sponsor, primary, backup, a, b] = accounts;
-  async function open(account, viewport = { width: 1440, height: 1000 }, wallet = false) {
-    const context = await browser.newContext({ viewport, baseURL: origin, acceptDownloads: true, timezoneId: "UTC" });
+  async function open(account, viewport = { width: 1440, height: 1000 }, wallet = false, options = {}) {
+    const context = await browser.newContext({ viewport, baseURL: origin, acceptDownloads: true, timezoneId: "UTC", ...options });
     contexts.push(context);
     // Without an account: somebody who has not signed in.
     if (account) await context.addCookies([{ name: "vector_pilot_session", value: account.session, url: origin }]);
@@ -106,7 +106,7 @@ async function stage({ origin, scratch, chain, accounts, password }, name, body)
       await compose.getByLabel("Second reviewer, if the first does not act").selectOption(backup.id);
     }
     await compose.getByRole("button", { name: "Commit the agreement" }).click();
-    await compose.getByRole("heading", { name: "Commitment & escrow funding" }).waitFor();
+    await compose.getByRole("heading", { name: "Open the task" }).waitFor();
     const { id } = (await api(sponsor, "GET", "marketplace/v2/tasks")).tasks.find(item => item.title === title);
     const { task } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}`);
     if (reviewed) for (const reviewer of [primary, backup]) await api(reviewer, "POST", `marketplace/v2/appointments/${id}`, { manifestHash: task.manifestHash });
@@ -765,10 +765,12 @@ export async function verifyPayments(context) {
     await everySize(payer, "payment-at-once");
     await payer.getByRole("button", { name: /^Pay Participant 1 without waiting/ }).click();
     await payer.getByText(/The sponsor signed to pay at once/).waitFor();
+    // The attestor agrees and sends the payment itself.
     await attest();
+    await chain.request({ method: "evm_mine" });
+    await pass();
     await payer.reload();
     await payer.getByRole("tab", { name: "Payment" }).click();
-    await payer.getByRole("button", { name: "Send the payment" }).click();
     await payer.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
     process.stdout.write(`Payments verified in the browser: a task without reviewers paid by its winner after the wait, and accepted work paid at once by the sponsor. Screenshots ${output}\n`);
   });

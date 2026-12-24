@@ -7,12 +7,13 @@
  *   node worker/attestor.ts --check-config  check the settings and print the address
  *   node worker/attestor.ts --new-key FILE  create a key in a new file and print its address, never the key
  *
- * With test ether on its address it also sends its own announcements and withdrawals. Without, anybody involved can send them.
+ * With test ether on its address it also sends the transactions it signed, and the payment or refund when an announcement has waited
+ * 48 hours. Without, anybody involved can send them.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { attest } from "../lib/competitive/attestation.ts";
+import { attest, attestorSender } from "../lib/competitive/attestation.ts";
 import { configurationReport } from "../lib/competitive/config.ts";
 import { settlementProfile } from "../lib/competitive/validation.ts";
 import { poolFor } from "../lib/platform/database.ts";
@@ -45,12 +46,13 @@ const pool = poolFor(process.env.DATABASE_URL!);
 let stopping = false;
 /** Refusals and failures repeat on every pass until somebody acts. Each is reported once. */
 const reported = new Set<string>();
+const send = attestorSender(account);
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { stopping = true; });
 process.stdout.write(`Attestor ${account.address} started.\n`);
 try {
   do {
     try {
-      for (const event of await attest(pool, account, { send: true })) {
+      for (const event of await attest(pool, account, { send })) {
         const line = JSON.stringify(event);
         if (["refused", "failed"].includes(event.action) && reported.has(line)) continue;
         reported.add(line);

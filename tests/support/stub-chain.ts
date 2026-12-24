@@ -1,6 +1,6 @@
 /**
  * A loopback JSON-RPC endpoint that answers exactly the calls Vector's competitive chain code makes: chain ID, head and
- * block reads, the escrow's `token()` and `getEscrow()`, ERC-20 `allowance` / `balanceOf`, and `eth_getLogs` for the
+ * block reads, the escrow's `token()` and `getEscrow()`, ERC-20 `allowance` / `balanceOf`, ether balances, and `eth_getLogs` for the
  * escrow's Funded and Settled events, and the escrow's identity: `eth_getCode` serves the registered generation-2 runtime
  * constructed with `token` (or `code` when a test sets it) and `VERSION()` answers `version`. Block timestamps follow `clock + number`, so tests move the chain clock by
  * setting `clock`; `branch` changes every block hash, as a reorganization would; `failing` answers every call with a
@@ -59,7 +59,9 @@ export class StubChain {
   escrows = new Map<string, StubEscrow>();
   /** ERC-20 allowances keyed by `owner:spender` (lower case). */
   allowances = new Map<string, bigint>();
+  /** Token balances by address (lower case), and ether. An address that is in neither has plenty of both. */
   balances = new Map<string, bigint>();
+  ether = new Map<string, bigint>();
   logs: Log[] = [];
   ranges: [bigint, bigint][] = [];
   calls: string[] = [];
@@ -108,6 +110,7 @@ export class StubChain {
     this.calls.push(method);
     if (method === "eth_chainId") return toHex(this.chainId);
     if (method === "eth_blockNumber") return toHex(this.head);
+    if (method === "eth_getBalance") return toHex(this.ether.get((params[0] as string).toLowerCase()) ?? BigInt(10) ** BigInt(18));
     if (method === "eth_getCode") {
       const address = (params[0] as string).toLowerCase();
       return address === stubContract ? (this.code ?? registeredRuntime(this.token, this.generation)) : address === stubContractCurrent ? registeredRuntime(this.token, 4) : "0x";
@@ -136,7 +139,7 @@ export class StubChain {
         return encodeFunctionResult({ abi: erc20Abi, functionName: "allowance", result: this.allowances.get(`${owner}:${spender}`.toLowerCase()) ?? BigInt(0) });
       }
       if (erc20.functionName === "balanceOf") {
-        return encodeFunctionResult({ abi: erc20Abi, functionName: "balanceOf", result: this.balances.get((erc20.args![0] as string).toLowerCase()) ?? BigInt(0) });
+        return encodeFunctionResult({ abi: erc20Abi, functionName: "balanceOf", result: this.balances.get((erc20.args![0] as string).toLowerCase()) ?? BigInt(10) ** BigInt(18) });
       }
       throw new Error(`Unexpected eth_call ${erc20.functionName}`);
     }

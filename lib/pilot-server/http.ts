@@ -1,9 +1,11 @@
 import { isLegacyPilotWrite, legacyWritesEnabled, refuseLegacyWrite } from "../platform/legacy.ts";
-import { accessToken, createInvitation, e2eMailbox, forgotPassword, inviteOnly, login, logout, logoutAll, register, resendVerification, resetPassword, sessionCookie, sessionUser, verifyEmail } from "./auth";
+import { accessToken, createInvitation, currentUser, e2eMailbox, forgotPassword, login, logout, logoutAll, register, resendVerification, resetPassword, sessionCookie, verifyEmail } from "./auth";
 import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access";
 import { requireMarketplace, authorizeExternalRoute, createApiToken, grantReviewer, listApiTokens, listReviewerGrants, revokeApiToken, revokeReviewer } from "./marketplace-access";
 import { requireSameOrigin } from "./origin";
-import { clientAddress, publicBrowsing } from "../platform/request.ts";
+import { clientAddress, publicBrowsing, signUpTerms } from "../platform/request.ts";
+import { admitToAccounts } from "../competitive/admission.ts";
+import { postgresSelected } from "../platform/database.ts";
 import { errorCode, PilotError } from "./errors";
 import { getPilotStore } from "./store";
 import { archiveTask, createTask, editTask, exportTask, getProfile, getTask, inspectMarketplaceTask, listTasks, marketplaceProfiles, openChallenge, recordReport, referenceBundle, releaseTaskReservation, reviewSubmission, submissionArtifact, submissionResult, taskMaterials, updateLedger, updateProfile, verifySubmission } from "./service";
@@ -86,6 +88,9 @@ async function legacyDiscovery(token?: string): Promise<never[]> {
   return [];
 }
 
+/** Routes for somebody who is not signed in. They read only what they need. */
+const PUBLIC_ROUTES = new Set(["auth", "auth/register", "auth/login", "auth/logout", "auth/verify-email", "auth/forgot-password", "auth/reset-password", "auth/e2e-mailbox", "reference"]);
+
 /** Framework-independent request entry point, exercised against isolated storage in tests. */
 export async function handlePilotRequest(request: Request): Promise<Response> {
   try {
@@ -97,6 +102,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     if (isLegacyPilotWrite(request.method, parts) && !legacyWritesEnabled()) refuseLegacyWrite("pilot");
     const token = accessToken(request);
     const external = Boolean(token && EXTERNAL_CREDENTIAL.test(token));
+    if (postgresSelected() && (external || !PUBLIC_ROUTES.has(path))) await admitToAccounts(token);
     const credential = await authorizeExternalRoute(token, marketplacePermission(request.method, parts));
     let value: unknown;
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
@@ -120,8 +126,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (path === "auth") {
       supportedMethod(request, ["GET"]);
-      const state = await getPilotStore().read();
-      return json({ user: sessionUser(state, token), access: { browsing: publicBrowsing(), signUp: inviteOnly() ? "invitation" : "open" } });
+      return json({ user: await currentUser(token), access: { browsing: publicBrowsing(), signUp: signUpTerms() } });
     }
     if (path === "auth/register" || path === "auth/login") {
       supportedMethod(request, ["POST"]);
@@ -143,7 +148,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (path === "auth/verify-email") {
       supportedMethod(request, ["POST"]);
-      return json(await verifyEmail(value));
+      return json(await verifyEmail(value, clientAddress(request)));
     }
     if (path === "auth/resend-verification") {
       supportedMethod(request, ["POST"]);
@@ -165,11 +170,11 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (path === "auth/forgot-password") {
       supportedMethod(request, ["POST"]);
-      return json(await forgotPassword(value));
+      return json(await forgotPassword(value, clientAddress(request)));
     }
     if (path === "auth/reset-password") {
       supportedMethod(request, ["POST"]);
-      return json(await resetPassword(value));
+      return json(await resetPassword(value, clientAddress(request)));
     }
     if (path === "auth/invitations") {
       supportedMethod(request, ["POST"]);

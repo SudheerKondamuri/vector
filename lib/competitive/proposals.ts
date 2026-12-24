@@ -12,7 +12,7 @@ import { insertReservation, marketSnapshot, marketTask, participantConflict, req
 import { notify } from "./notifications.ts";
 import { participationLimits } from "./policies.ts";
 import { chainTransaction, transaction } from "./service.ts";
-import { linkedWallet } from "./wallet.ts";
+import { requireWallet } from "./wallet.ts";
 
 export interface Proposal { id: string; message: string; state: "open" | "withdrawn" | "declined" | "accepted"; reply: string | null; createdAt: Date; closedAt: Date | null }
 
@@ -47,7 +47,7 @@ export async function sendProposal(taskId: string, token: string, value: unknown
     if (participantConflict(task, actor.id)) throw new PilotError(403, "Sponsors and appointed reviewers cannot take part in their own task.");
     requireAssigned(task);
     await requireOpen(client, task, chain);
-    if (!(await linkedWallet(client, actor.id))) throw new PilotError(409, "Link your payout wallet using a human session first.", undefined, undefined, "wallet-required");
+    await requireWallet(client, actor.id);
     if (await hasSlot(client, taskId, actor.id)) throw new PilotError(409, "You already have this task.");
     const { rows: [{ count, open }] } = await client.query<{ count: number; open: boolean }>("SELECT count(*)::int AS count, coalesce(bool_or(state = 'open'), false) AS open FROM vector_proposals WHERE task_id = $1 AND operator_id = $2", [taskId, actor.id]);
     if (open) throw new PilotError(409, "Your proposal is waiting for the sponsor. Withdraw it to send a different one.", undefined, undefined, "proposal-sent");
@@ -110,7 +110,8 @@ export async function decideProposal(taskId: string, token: string, value: unkno
     let reservation = null;
     if (accept) {
       await client.query("UPDATE vector_competitive_reservations SET state = 'expired', closed_at = clock_timestamp() WHERE task_id = $1 AND state = 'active' AND expires_at <= clock_timestamp()", [taskId]);
-      reservation = await insertReservation(client, task, proposal.operatorId, (await linkedWallet(client, proposal.operatorId))!, proposalId);
+      const wallet = await requireWallet(client, proposal.operatorId, "This participant is replacing their wallet");
+      reservation = await insertReservation(client, task, proposal.operatorId, wallet, proposalId);
     }
     await notify(client, { taskId, kind: accept ? "proposal-accepted" : "proposal-declined", subject: proposalId, recipients: [proposal.operatorId], detail: { proposalId } });
     return { decided: accept ? "accepted" : "declined", ...(reservation ? { holdsUntil: reservation.expiresAt } : {}) };

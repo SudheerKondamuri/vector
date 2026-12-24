@@ -106,7 +106,7 @@ describe.skipIf(!testDatabaseUrl)("the inbox", () => {
 
     const task = await listed({ unfunded: true });
     expect(await everybody(task)).toEqual([[], ["accept-appointment"], ["accept-appointment"], [], []]);
-    expect((await waiting(task, backup))[0].text).toMatch(/You need a linked wallet/);
+    expect((await waiting(task, backup))[0].text).toMatch(/Link a wallet to your account first/);
     const [appointment] = await waiting(task, primary);
     expect(appointment).toMatchObject({ role: "reviewer", due: iso(task.submissionEnd) });
     expect(appointment.text).not.toMatch(/linked wallet/);
@@ -154,7 +154,7 @@ describe.skipIf(!testDatabaseUrl)("the inbox", () => {
     expect(await everybody(task)).toEqual([[], [], [], [], []]);
     await reach(task, readyAt);
     expect(await everybody(task)).toEqual([[], [], [], ["send-transaction"], []]);
-    expect(await waiting(task, early)).toMatchObject([{ label: "Send the payment", due: iso(readyAt + BigInt(30) * DAY) }]);
+    expect(await waiting(task, early)).toMatchObject([{ label: "Send the payment", due: iso(readyAt + BigInt(30) * DAY), text: expect.stringMatching(/The attestor normally sends the transaction/) }]);
     expect((await settlementStatus(task.id, early.session, true)).next).toMatchObject({ action: "execute" });
   });
 

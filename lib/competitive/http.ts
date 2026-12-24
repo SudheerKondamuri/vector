@@ -9,7 +9,7 @@ import { draftInput, inputMetadata, validateInputContent } from "./validation.ts
 import { getSetupCheck, requestSetupCheck } from "./setup.ts";
 import { abandonCommitment, addInput, commitDraft, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, extendSlot, reserveSlot, reviewAppointment, reviewerAppointments } from "./marketplace.ts";
-import { linkWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
+import { cancelWalletChange, linkWallet, replaceWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
 import { decideProposal, listProposals, sendProposal, withdrawProposal } from "./proposals.ts";
 import { artifactChanges, artifactRepository, inspectSubmission, readArtifact, requestChanges, sponsorAssessment, submitArtifacts, taskSubmissions } from "./submissions.ts";
 import { correctVerification, counterDispute, finalizeResolution, independentAssessment, nominateWinner, openDispute, reviewView, ruleOnDispute } from "./review.ts";
@@ -271,6 +271,15 @@ async function route(request: Request, token: string, external: boolean, path: s
         const body = await jsonBody(request);
         onlyKeys(body, ["signature"]);
         return json(await linkWallet(token, body.signature));
+      }
+      if (id === "replace" && method === "POST") {
+        const body = await jsonBody(request);
+        onlyKeys(body, ["signature", "currentSignature", "password"]);
+        return json(await replaceWallet(token, body, clientAddress(request)));
+      }
+      if (id === "cancel" && method === "POST") {
+        onlyKeys(await jsonBody(request), []);
+        return json(await cancelWalletChange(token));
       }
     }
     if (resource === "appointments" && !action) {

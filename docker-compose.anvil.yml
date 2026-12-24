@@ -11,6 +11,7 @@
 
 x-chain-env: &chain-env
   VECTOR_LOCAL_CHAIN_HOST: anvil
+  VECTOR_PUBLIC_RPC_URL: ${VECTOR_APP_ORIGIN}/rpc   # what browser wallets are told to use
 
 services:
   anvil:

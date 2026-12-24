@@ -2,8 +2,9 @@
  * End-to-end demonstrations of outcomes that stand when nobody responds (policy set @4, escrow generation 4) against the real web
  * process, verifier worker, attestor process, PostgreSQL and the local Anvil chain:
  *
- *  1. Two appointed reviewers never act. The rules decide, the attestor announces, and the winner takes the payment after 48 hours.
- *  2. An agreement without reviewers. A contested automatic result is checked once more, and the outcome stands the same way.
+ *  1. Two appointed reviewers never act. The rules decide, the attestor announces, and the winner sends the payment after 48 hours.
+ *  2. An agreement without reviewers. A contested automatic result is checked once more, and the outcome stands the same way. The
+ *     attestor sends the payment, here and in what follows.
  *  3. A sponsor who never decides on work that was claimed. Silence counts as acceptance, and the participant is paid.
  *  4. A sponsor who accepts early pays at once: both the sponsor and the attestor sign, and nobody waits.
  *  5. Somebody else uses the attestor's key to announce a payment to themselves. The attestor cancels it, a reviewer settles the
@@ -30,9 +31,9 @@ export async function verifyStanding(context) {
   const mine = (events, task) => events.filter(item => item.taskId === task.id).map(item => item.action);
   const mined = () => chain.request({ method: "evm_mine" });
 
-  /** From a final outcome to the money, with nobody but the attestor and the winner. */
-  async function stands(task, winner) {
-    assert.deepEqual(mine(await attest(), task), ["signed"]);
+  /** From a final outcome to the money, with nobody but the attestor. Or with the winner, who may send the payment as well. */
+  async function stands(task, winner, sender = "attestor") {
+    assert.deepEqual(mine(await attest(), task), ["signed", "sent"]);
     await mined();
     const { progress, standing } = await settlement(task, winner);
     assert.equal(progress.state, "announced", progress.text);
@@ -45,7 +46,8 @@ export async function verifyStanding(context) {
     await advance(ready + 1);
     const { progress: due, standing: open } = await settlement(task, winner);
     assert.equal(due.state, "ready", due.text);
-    await send(winner, open.transactions.execute);
+    if (sender === "winner") await send(winner, open.transactions.execute);
+    else assert.deepEqual(mine(await attest(), task), ["sent"]);
     await mined();
     assert.equal((await cli(winner, ["settlement", "reconcile", task.id])).status, "paid");
     assert.equal((await balance(winner.key.address)) - before, 1_000_000n);
@@ -59,7 +61,7 @@ export async function verifyStanding(context) {
     await verified(entry, a);
     await advance(end + 2 * HOUR + 1);
     assert.equal((await outcome(task)).resolution.winner, entry.id);
-    await stands(task, a);
+    await stands(task, a, "winner");
     process.stdout.write("Absent reviewers verified: the rules decided, the attestor announced, an early payment was refused, and the winner was paid after 48 hours.\n");
   }
 
@@ -105,9 +107,8 @@ export async function verifyStanding(context) {
     await request(release, sponsor, { signature: await a.key.signTypedData(typedData) }, 403);
     await request(release, sponsor, { signature: await sponsor.key.signTypedData(typedData) });
     assert.equal((await settlement(task)).standing.transactions.release, undefined, "the sponsor alone cannot pay");
-    assert.deepEqual(mine(await attest(), task), ["agreed"]);
     const before = await balance(a.key.address);
-    await send(a, (await settlement(task, a)).standing.transactions.release);
+    assert.deepEqual(mine(await attest(), task), ["agreed", "sent"]);
     await mined();
     assert.equal((await request(`/settlements/${task.id}/reconcile`, a, {})).status, "paid");
     assert.equal((await balance(a.key.address)) - before, 1_000_000n);
@@ -133,7 +134,7 @@ export async function verifyStanding(context) {
     await pass();
     const { progress } = await settlement(task);
     assert.equal(progress.state, "contradicted", progress.text);
-    assert.deepEqual(mine(await attest(), task), ["withdrew"]);
+    assert.deepEqual(mine(await attest(), task), ["withdrew", "sent"]);
     await mined();
     await pass();
     const { standing } = await settlement(task);

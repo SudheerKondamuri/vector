@@ -39,7 +39,7 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "vector-api-credentials-"));
   vi.stubEnv("VECTOR_DATA_DIR", directory);
   vi.stubEnv("VECTOR_APP_ORIGIN", origin);
-  vi.stubEnv("VECTOR_INVITE_ONLY", "false");
+  vi.stubEnv("VECTOR_SIGN_UP", "open");
 });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(directory, { recursive: true, force: true }); });
 

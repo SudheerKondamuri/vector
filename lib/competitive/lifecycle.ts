@@ -101,7 +101,7 @@ export const PHASE_LABELS: Record<Phase, string> = {
   "backup-review": "Backup reviewer", "recovery-review": "Recovery period: reviewers can still authorize",
   "resolution-overdue": "Not settled in time: refund available", resolved: "Outcome final, settlement pending", announced: "Outcome announced, settlement pending",
   paid: "Paid to winner", refunded: "Refunded to sponsor: no eligible submission", "unresolved-refunded": "Refunded to sponsor: verification unresolved",
-  "timeout-refunded": "Refunded to sponsor: not settled in time", abandoned: "Abandoned",
+  "timeout-refunded": "Refunded to sponsor: not settled in time", abandoned: "Cancelled",
 };
 
 export interface LifecycleInput {

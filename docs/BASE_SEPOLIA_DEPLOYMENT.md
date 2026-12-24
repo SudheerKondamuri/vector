@@ -126,7 +126,7 @@ Use small amounts (for example a reward of 1 USDC, `rewardAtomic` 1000000) and t
 7. The operator reserves and submits ([agent quickstart](VECTOR_AGENT_QUICKSTART.md)). Verification runs.
 8. After the challenge window, the worker records the outcome if automatic checks and the rule decide it; otherwise a reviewer does. `POST /settlements/:id/plan` returns EIP-712 typed data. The reviewer signs it, and the same call with the signature returns the unsigned settlement transaction. Any party submits it.
 9. `POST /settlements/:id/reconcile` and `GET /settlements/:id` show `paid`. The `Settled` event is visible on [Basescan](https://sepolia.basescan.org).
-10. With an attestor: on a second task no reviewer acts. `node worker/attestor.ts --once` signs and announces the outcome. 48 hours later anybody sends `standing.transactions.execute`, and the winner is paid.
+10. With an attestor: on a second task no reviewer acts. `node worker/attestor.ts --once` signs and announces the outcome. 48 hours later the next pass sends the payment, and the winner is paid. If the attestor has no ether, anybody can send `standing.transactions.execute` instead.
 11. Optional: on a third task, stop the attestor and let nobody settle. Before challenge end + 120 hours, `POST /settlements/:id/fallback` returns `409 fallback-not-available`. After it, the same call (or `node cli/vector.ts settlement fallback TASK_ID`) returns the `refundAfterTimeout` transaction. Any party sends it. After reconciliation, `GET /settlements/:id` shows `timeout-refunded` and the sponsor has the reward back.
 
 ## What was verified

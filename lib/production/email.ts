@@ -1,61 +1,52 @@
+/** Sends the emails that wait in `vector_outbox`. The worker calls this, so a slow or absent mail server never holds up a request. */
 import nodemailer from "nodemailer";
+import type { Pool } from "pg";
 import type { OutboxMessage } from "../pilot-server/store.ts";
-import { getPilotStore } from "../pilot-server/store.ts";
 import { openOutboxPayload } from "../pilot-server/auth.ts";
 
-function subject(type: OutboxMessage["type"]): string {
-  return type === "invitation" ? "Your Vector invitation" : type === "password-reset" ? "Reset your Vector password" : "Verify your Vector email";
-}
+type Email = { subject: string; text: string };
 
-function body(type: OutboxMessage["type"], payload: Record<string, string>): string {
-  const url = payload.url;
-  if (!url) throw new Error("Email payload has no action URL");
-  if (type === "invitation") return `You were invited to Vector by ${payload.inviter || "a workspace sponsor"}. Open this link to create your account:\n\n${url}\n\nThis invitation expires in seven days.`;
-  if (type === "password-reset") return `Use this link to reset your Vector password:\n\n${url}\n\nIf you did not request this, you can ignore this message.`;
-  return `Verify your Vector email address here:\n\n${url}\n\nThis link expires in one hour.`;
-}
+const RECOVER = "reset your password: choose “Forgot password” where you sign in. That also signs everybody out";
 
-async function send(message: OutboxMessage): Promise<void> {
-  const payload = openOutboxPayload(message.payload.encrypted || "");
+const TEMPLATES: Record<OutboxMessage["type"], (payload: Record<string, string>) => Email> = {
+  invitation: ({ url, inviter }) => ({ subject: "Your Vector invitation", text: `You were invited to Vector by ${inviter || "a workspace sponsor"}. Open this link to create your account:\n\n${url}\n\nThis invitation expires in seven days.` }),
+  "password-reset": ({ url }) => ({ subject: "Reset your Vector password", text: `Use this link to reset your Vector password:\n\n${url}\n\nIt works for one hour. If you did not request this, you can ignore this message.` }),
+  "email-verification": ({ url }) => ({ subject: "Verify your Vector email", text: `Somebody created a Vector account with this email address. If it was you, confirm it here:\n\n${url}\n\nThe link works for one hour. If it was not you, do not open it. Without it the account cannot do anything.` }),
+  "wallet-change": ({ url, address, replaces, from }) => from
+    ? { subject: "Your Vector wallet is being replaced", text: `Somebody who knows your password asked to replace the wallet of your Vector account.\n\nNew wallet: ${address}\nOld wallet: ${replaces}\nFrom: ${from}\n\nIf this was you, there is nothing to do. Agreements you made before keep the old wallet.\n\nIf this was not you, ${RECOVER} and stops the change.\n\n${url}` }
+    : { subject: "Your Vector wallet was replaced", text: `Your Vector account now uses the wallet ${address}. It replaced ${replaces}, and both wallets signed.\n\nAgreements you made before keep the old wallet: rewards and refunds still go to it, and signatures still need it.\n\nIf this was not you, somebody has the key of your old wallet. Move what is in it to a safe place, and ${RECOVER}.\n\n${url}` },
+};
+
+async function send({ type, recipient, payload }: { type: OutboxMessage["type"]; recipient: string; payload: string }): Promise<void> {
   const provider = process.env.EMAIL_PROVIDER || "log";
   if (provider === "log") {
-    process.stdout.write(JSON.stringify({ event: "email-delivery-simulated", type: message.type, to: message.to }) + "\n");
+    process.stdout.write(JSON.stringify({ event: "email-delivery-simulated", type, to: recipient }) + "\n");
     return;
   }
   if (provider !== "smtp") throw new Error("EMAIL_PROVIDER must be smtp or log");
-  const host = process.env.SMTP_HOST;
+  const { SMTP_HOST: host, SMTP_USER: user, SMTP_PASSWORD: password, EMAIL_FROM: from } = process.env;
   const port = Number(process.env.SMTP_PORT || 587);
-  const user = process.env.SMTP_USER;
-  const password = process.env.SMTP_PASSWORD;
-  const from = process.env.EMAIL_FROM;
   if (!host || !Number.isInteger(port) || !user || !password || !from) throw new Error("SMTP email configuration is incomplete");
-  const transport = nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass: password } });
-  await transport.sendMail({ from, to: message.to, subject: subject(message.type), text: body(message.type, payload) });
+  const contents = openOutboxPayload(payload);
+  if (!contents.url) throw new Error("Email payload has no action URL");
+  // Links in these emails open accounts, so they never travel unencrypted, except on this machine.
+  const local = ["localhost", "127.0.0.1", "::1"].includes(host);
+  await nodemailer.createTransport({ host, port, secure: port === 465, requireTLS: !local, auth: { user, pass: password } }).sendMail({ from, to: recipient, ...TEMPLATES[type](contents) });
 }
 
-export async function drainOneOutbox(workerId: string): Promise<boolean> {
-  const message = await getPilotStore().mutate(state => {
-    const now = Date.now();
-    const found = state.outbox.find(candidate => !candidate.sentAt && candidate.attempts < 10 && (!candidate.lockedAt || Date.parse(candidate.lockedAt) < now - 5 * 60_000));
-    if (!found) return null;
-    found.lockedBy = workerId;
-    found.lockedAt = new Date(now).toISOString();
-    found.attempts += 1;
-    found.errorMessage = undefined;
-    return { ...found };
-  });
+/**
+ * Sends the oldest email that waits. False if none does. After a failure it waits two minutes, then four, and so on up to an hour, ten
+ * times in all. Links for one hour are not sent once they have ended.
+ */
+export async function sendNextEmail(pool: Pool): Promise<boolean> {
+  const { rows: [message] } = await pool.query<{ id: string; type: OutboxMessage["type"]; recipient: string; payload: string }>(`UPDATE vector_outbox
+    SET claimed_at = clock_timestamp(), attempts = attempts + 1, error_message = NULL WHERE id = (SELECT id FROM vector_outbox
+      WHERE sent_at IS NULL AND attempts < 10 AND (claimed_at IS NULL OR claimed_at < clock_timestamp() - make_interval(mins => least(60, 1 << attempts)))
+        AND (type NOT IN ('email-verification', 'password-reset') OR created_at > clock_timestamp() - interval '1 hour')
+      ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, type, recipient, payload`);
   if (!message) return false;
-  try {
-    await send(message);
-    await getPilotStore().mutate(state => {
-      const current = state.outbox.find(candidate => candidate.id === message.id && candidate.lockedBy === workerId);
-      if (current) { current.sentAt = new Date().toISOString(); current.lockedBy = undefined; current.lockedAt = undefined; }
-    });
-  } catch (error) {
-    await getPilotStore().mutate(state => {
-      const current = state.outbox.find(candidate => candidate.id === message.id && candidate.lockedBy === workerId);
-      if (current) { current.lockedBy = undefined; current.lockedAt = undefined; current.errorMessage = (error instanceof Error ? error.message : "Email delivery failed").slice(0, 4000); }
-    });
-  }
+  const problem = await send(message).then(() => null, (error: unknown) => (error instanceof Error ? error.message : "Email delivery failed").slice(0, 4000));
+  if (problem === null) await pool.query("UPDATE vector_outbox SET sent_at = clock_timestamp() WHERE id = $1", [message.id]);
+  else await pool.query("UPDATE vector_outbox SET error_message = $2 WHERE id = $1", [message.id, problem]);
   return true;
 }

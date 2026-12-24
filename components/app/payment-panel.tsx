@@ -20,7 +20,8 @@ function steps(review: ReviewView, settlement: SettlementView): { label: string;
   const paying = !review.resolution || Boolean(review.resolution.winner);
   const byReviewer = Boolean(authorization) || (settled && settlement.authorizations.length > 0 && !settlement.history.some(item => item.event === "proposed"));
   const decided = { label: "Outcome final", done: Boolean(review.resolution), detail: review.resolution ? "Recorded. Nothing about it can change any more." : "After the challenge window." };
-  const sent = { label: paying ? "Reward paid" : "Reward returned", done: settled, detail: settled ? "" : "Anyone involved can send this transaction." };
+  const sent = { label: paying ? "Reward paid" : "Reward returned", done: settled,
+    detail: settled ? "" : !byReviewer && standing?.proposer?.role === "attestor" ? "The attestor sends this transaction. Anyone else involved can, too." : "Anyone involved can send this transaction." };
   if (settlement.status === "timeout-refunded") return [decided, { label: "Reward returned", done: true, detail: "Not settled in time." }];
   if (byReviewer || !standing) return [decided, { label: "Signed by a reviewer", done: byReviewer || settled, detail: authorization ? `Valid until ${formatShortTimestamp(authorization.validUntil)}.` : "" }, sent];
   if (standing.releaseRequested) return [decided, { label: "Signed by the sponsor", done: true, detail: "" }, { label: "Confirmed by the attestor", done: standing.releaseAgreed || settled, detail: "" }, sent];
@@ -76,7 +77,7 @@ export function PaymentPanel({ taskId, review, settlement, busy, run, name }: { 
         )}
         {actions.length > 0 && <div className="va-actions-row" style={{ marginTop: 6 }}>{actions}</div>}
         {review.actions.release && !standing?.releaseRequested && (
-          <div className="va-hint" style={{ maxWidth: "68ch" }}>You sign with the wallet that funded the task. This makes the outcome final: you cannot ask for changes or take it back. The attestor confirms it, then anyone here can send the payment.</div>
+          <div className="va-hint" style={{ maxWidth: "68ch" }}>You sign with the wallet that funded the task. This makes the outcome final: you cannot ask for changes or take it back. The attestor confirms it and sends the payment.</div>
         )}
         {review.actions.sign && !settlement.authorization && (
           <div className="va-hint" style={{ maxWidth: "68ch" }}>Sign only if the recorded outcome is right. Your wallet shows the recipient and the outcome. The signature lets anyone involved send the transaction at once.</div>

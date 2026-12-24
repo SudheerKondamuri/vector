@@ -72,6 +72,19 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
   const frozen = async (task: Listed) => (await review(task)).resolution!;
   const events = async (task: Listed) => (await attest(pool, keys.attestor)).filter(item => item.taskId === task.id);
   const calls = (data: Hex) => decodeFunctionData({ abi: competitionAbiV4, data });
+  /** The escrow calls that the attestor sends for `task` in one pass. */
+  const sends = async (task: Listed) => {
+    const names: string[] = [];
+    const done = await attest(pool, keys.attestor, { send: async (profile, transaction) => {
+      expect(transaction.to).toBe(profile.contractAddress);
+      const { functionName, args } = calls(transaction.data);
+      const about = args[0] as { escrowId: string } | string;
+      if ((typeof about === "string" ? about : about.escrowId) === task.escrow) names.push(functionName);
+      return `0x${"0f".repeat(32)}`;
+    } });
+    expect(done.filter(item => item.taskId === task.id && item.action === "sent")).toHaveLength(names.length);
+    return names;
+  };
   const notified = async (task: Listed, kind: string) => (await pool.query("SELECT recipient_id FROM vector_competitive_notifications WHERE task_id = $1 AND kind = $2", [task.id, kind])).rows.map(row => row.recipient_id).sort();
 
   beforeAll(async () => {
@@ -113,6 +126,7 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       expect(await events(task)).toEqual([]);
       const waiting = await standing(task);
       expect((await settled(task)).next).toEqual({ action: "announce", transaction: waiting.transactions.announce });
+      expect(await sends(task)).toEqual(["propose"]);
       const { functionName, args } = calls(waiting.transactions.announce!.data);
       expect(functionName).toBe("propose");
       expect(args![0]).toMatchObject({ escrowId: task.escrow, recipient: expect.stringMatching(new RegExp(submission.payoutAddress, "i")), outcome: 1 });
@@ -124,12 +138,15 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       await reach(task, task.challengeEnd + BigInt(60));
       expect(await standing(task)).toMatchObject({ announced: { matches: true, executable: false } });
       expect((await standing(task)).transactions).toEqual({});
+      expect(await sends(task)).toEqual([]);
       expect(await settled(task)).toMatchObject({ next: null, progress: { state: "announced", until: new Date(Number(readyAt) * 1000).toISOString() } });
       expect((await listTasks(sponsor.session)).tasks.find(item => item.id === task.id)!.lifecycle).toMatchObject({ phase: "announced", nextDeadline: new Date(Number(readyAt) * 1000).toISOString() });
       expect(await notified(task, "outcome-announced")).toContain(early.id);
       await reach(task, readyAt);
       expect(calls((await standing(task)).transactions.execute!.data).functionName).toBe("execute");
       expect((await settled(task)).next).toMatchObject({ action: "execute" });
+      // Anybody can send it. The attestor does, so the winner needs no ether.
+      expect(await sends(task)).toEqual(["execute"]);
       await sweepDeadlines(database, Number(readyAt));
       expect(await notified(task, "outcome-executable")).toContain(early.id);
       expect(await events(task)).toEqual([]);
@@ -302,7 +319,8 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       await reach(task, terminal - HOUR);
       expect(await standing(task)).toMatchObject({ announced: { matches: false } });
       expect((await standing(task)).transactions).toEqual({});
-      expect(await events(task)).toEqual([{ taskId: task.id, action: "withdrew", detail: expect.stringMatching(/did not sign/) }]);
+      expect(await sends(task)).toEqual(["retireAttestor"]);
+      expect((await pool.query("SELECT kind FROM vector_competitive_outcome_signatures WHERE task_id = $1 AND kind = 'retirement'", [task.id])).rowCount).toBe(1);
       expect(await events(task)).toEqual([]);
       expect(await notified(task, "announcement-disputed")).toEqual([backup.id, early.id, primary.id, sponsor.id].sort());
       const { functionName, args } = calls((await standing(task)).transactions.withdrawAttestor!.data);
@@ -376,6 +394,7 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       const { transactions } = (await settlementStatus(task.id, early.credential, false)).standing!;
       expect(calls(transactions.release!.data).functionName).toBe("release");
       expect((await settled(task)).next).toMatchObject({ action: "release" });
+      expect(await sends(task)).toEqual(["release"]);
 
       // Final means final, long before the deadline.
       await expect(attempt(() => sponsorAssessment(task.id, sponsor.session, { submissionId: submission.id, criterion: "quality", outcome: "failed", reason }))).rejects.toMatchObject({ status: 409 });

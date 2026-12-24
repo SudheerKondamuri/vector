@@ -5,10 +5,11 @@ import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { formatRelativeTime, truncateHash } from "@/lib/app-data/selectors";
 import type { MarketplaceProfile, ReviewerAppointment, ReviewerGrantRecord } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
+import { WalletSection } from "./wallet-section";
 import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: string | null }) {
-  const { user, walletAddress, walletError, refreshWallet, notify, logout, logoutAll } = useVectorApp();
+  const { user, notify, logout, logoutAll } = useVectorApp();
 
   // Profile state (served by /api/pilot/profile)
   const [profile, setProfile] = useState<MarketplaceProfile | null>(null);
@@ -19,10 +20,6 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-
-  // Wallet linking state
-  const [walletBusy, setWalletBusy] = useState(false);
-  const [walletActionError, setWalletActionError] = useState<string | null>(null);
 
   // Reviewer appointments state (/api/marketplace/v2/appointments)
   const [appointments, setAppointments] = useState<ReviewerAppointment[]>([]);
@@ -111,20 +108,6 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
       setProfileError(err instanceof Error ? err.message : "Unable to save profile.");
     } finally {
       setProfileSaving(false);
-    }
-  };
-
-  const handleLinkWallet = async () => {
-    setWalletBusy(true);
-    setWalletActionError(null);
-    try {
-      const res = await vectorApi.linkWallet();
-      await refreshWallet();
-      notify(`Linked wallet ${truncateHash(res.address, 8, 6)}.`);
-    } catch (err) {
-      setWalletActionError(err instanceof Error ? err.message : "Wallet verification failed.");
-    } finally {
-      setWalletBusy(false);
     }
   };
 
@@ -304,34 +287,7 @@ export function AccountPanel({ initialAppointmentId }: { initialAppointmentId?: 
           )}
         </section>
 
-        <section className="va-pane va-pane-pad va-stack">
-          <div>
-            <h2 className="va-section-title">Settlement wallet</h2>
-            <p className="va-hint" style={{ marginTop: 4 }}>
-              One EVM wallet is permanently bound to your account for escrow funding, competition payouts, and EIP-712 reviewer signatures.
-            </p>
-          </div>
-
-          {walletAddress ? (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", background: "var(--va-surface)", borderRadius: 6 }}>
-              <StatusIndicator label="Verified wallet" tone="pass" />
-              <CopyTextButton value={walletAddress} displayValue={walletAddress} />
-            </div>
-          ) : (
-            <div className="va-stack-sm">
-              {(walletActionError || walletError) && (
-                <div className="va-callout" data-tone="warn">
-                  <div>{walletActionError || walletError}</div>
-                </div>
-              )}
-              <div className="va-actions-row">
-                <button type="button" className="va-btn va-btn-primary" onClick={() => void handleLinkWallet()} disabled={walletBusy}>
-                  {walletBusy ? "Waiting for wallet signature…" : "Connect & sign wallet ownership"}
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
+        <WalletSection />
 
         <section className="va-pane va-pane-pad">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>

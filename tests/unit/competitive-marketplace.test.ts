@@ -151,12 +151,27 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
   });
 
   describe("reservations", () => {
+    it("says in advance that nobody can enter while their wallet is being replaced, and pays the wallet in use afterwards", async () => {
+      const mover = person("mk-mover");
+      await seedPeople([mover]);
+      await link(mover.id);
+      const task = await listed();
+      const next = fixtureWallet("mk-mover:new");
+      await pool.query("INSERT INTO vector_wallet_changes (user_id, address, replaces, confirmed, effective_at) VALUES ($1, $2, $3, false, clock_timestamp() + interval '49 hours')", [mover.id, next, fixtureWallet(mover.id)]);
+      expect((await discoverTask(task.id, mover.session)).eligibility).toMatchObject({ canReserve: false, reason: "wallet-changing", message: expect.stringMatching(/wait until/), retryAfter: expect.any(Number) });
+      await expect(reserveSlot(task.id, mover.session, task.manifestHash)).rejects.toMatchObject({ status: 409, code: "wallet-changing" });
+      await pool.query("UPDATE vector_wallet_changes SET cancelled_at = clock_timestamp() WHERE user_id = $1", [mover.id]);
+      await pool.query("INSERT INTO vector_wallet_changes (user_id, address, replaces, confirmed, effective_at) VALUES ($1, $2, $3, true, clock_timestamp() + interval '1 millisecond')", [mover.id, next, fixtureWallet(mover.id)]);
+      expect((await discoverTask(task.id, mover.session)).eligibility).toMatchObject({ canReserve: true });
+      expect(await reserveSlot(task.id, mover.session, task.manifestHash)).toMatchObject({ reservation: { payoutAddress: next } });
+    });
+
     it("checks the manifest hash, participant conflicts and the payout wallet before reserving, then reserves idempotently", async () => {
       const task = await listed({ capacity: 3 });
       await expect(reserveSlot(task.id, a.session, "0".repeat(64))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/manifest hash/) });
       await expect(reserveSlot(task.id, a.session, undefined)).rejects.toMatchObject({ status: 409 });
       for (const who of [sponsor, primary, backup]) await expect(reserveSlot(task.id, who.session, task.manifestHash)).rejects.toMatchObject({ status: 403 });
-      await expect(reserveSlot(task.id, walletless.session, task.manifestHash)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/payout wallet/) });
+      await expect(reserveSlot(task.id, walletless.session, task.manifestHash)).rejects.toMatchObject({ status: 409, code: "wallet-required", message: expect.stringMatching(/Link a wallet to your account/) });
       // The default test credential carries no reservations:write scope.
       await expect(reserveSlot(task.id, a.credential, task.manifestHash)).rejects.toMatchObject({ status: 403 });
       await expect(reserveSlot(randomUUID(), a.session, task.manifestHash)).rejects.toMatchObject({ status: 404 });
@@ -376,16 +391,25 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
         await expect(planFunding(task.id, who.session)).rejects.toMatchObject({ status: 404 });
       }
       await expect(planFunding(task.id, funder.credential)).rejects.toMatchObject({ status: 401 });
-      await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Link your competitive wallet/) });
+      await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Link a wallet to your account/) });
       await link(funder.id);
       await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Both appointed reviewers must accept/) });
       await appoint(pool, task.id, primary.id);
       await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Both appointed reviewers must accept/) });
       await appoint(pool, task.id, backup.id);
 
-      const plan = await planFunding(task.id, funder.session);
       const sponsorWallet = fixtureWallet(funder.id) as Hex;
       const amount = BigInt(task.draft.rewardAtomic);
+      // A wallet that cannot pay is told so before anything is planned.
+      chain.balances.set(sponsorWallet, amount - BigInt(1));
+      await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, code: "insufficient-balance", message: expect.stringMatching(/It holds .+ and the reward is .+\. Add funds, then try again\. This is a private test chain/) });
+      chain.balances.set(sponsorWallet, amount);
+      chain.ether.set(sponsorWallet, BigInt(0));
+      await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, code: "insufficient-balance", message: expect.stringMatching(/cannot make the deposit yet\. It has no ether to pay the network fee\./) });
+      chain.ether.delete(sponsorWallet);
+      expect((await pool.query("SELECT FROM vector_competitive_funding WHERE task_id = $1", [task.id])).rowCount).toBe(0);
+
+      const plan = await planFunding(task.id, funder.session);
       expect(plan).toMatchObject({ escrowKey: fundingKey(sponsorWallet, task.manifestHash), chainId: 31337, from: sponsorWallet });
       expect(plan.approval!.to).toBe(stubToken);
       const approval = decodeFunctionData({ abi: erc20Abi, data: plan.approval!.data });
@@ -406,6 +430,10 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       chain.allowances.set(`${sponsorWallet}:${stubContract}`, amount);
       const again = await planFunding(task.id, funder.session);
       expect(again).toMatchObject({ escrowKey: plan.escrowKey, approval: null, funding: plan.funding });
+      // The deposit may already be on its way, which also empties the wallet.
+      chain.balances.set(sponsorWallet, BigInt(0));
+      await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ code: "insufficient-balance", message: expect.stringMatching(/If you have already sent the deposit, wait until it is confirmed/) });
+      chain.balances.delete(sponsorWallet);
       expect((await pool.query("SELECT count(*)::int AS n FROM vector_competitive_funding WHERE task_id = $1", [task.id])).rows[0].n).toBe(1);
       await expect(pool.query("UPDATE vector_competitive_funding SET sponsor = $2 WHERE task_id = $1", [task.id, fixtureWallet(outsider.id)])).rejects.toThrow();
 
@@ -413,6 +441,37 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       await mirrorEscrow(chain, pool, task);
       expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "confirmed", escrowKey: plan.escrowKey, enabled: true, chainId: 31337, label: "Local Anvil (disposable), escrow generation 2" });
       await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/already recorded/) });
+    });
+
+    it("keeps the wallets of an existing plan, and waits for wallets that are being replaced before it makes one", async () => {
+      const [owner, first, second] = [person("mk-moving-sponsor"), person("mk-moving-primary", true), person("mk-moving-backup", true)];
+      await seedPeople([owner, first, second]);
+      const replacing = (who: { id: string }, confirmed: boolean) => pool.query(`INSERT INTO vector_wallet_changes (user_id, address, replaces, confirmed, requested_at, effective_at)
+        SELECT $1, $2, $3, $4, t, t + CASE WHEN $4 THEN interval '0' ELSE interval '48 hours' END FROM clock_timestamp() t`, [who.id, fixtureWallet(`${who.id}:new`), fixtureWallet(who.id), confirmed]);
+      const stop = (who: { id: string }) => pool.query("UPDATE vector_wallet_changes SET cancelled_at = clock_timestamp() WHERE user_id = $1", [who.id]);
+      const task = await unfunded({ owner: owner.id, primary: first.id, backup: second.id });
+      await link(owner.id);
+      for (const reviewer of [first, second]) await appoint(pool, task.id, reviewer.id);
+      await replacing(owner, false);
+      await expect(planFunding(task.id, owner.session)).rejects.toMatchObject({ status: 409, code: "wallet-changing", message: expect.stringMatching(/^Your wallet is being replaced/) });
+      await stop(owner);
+      await replacing(first, false);
+      await expect(planFunding(task.id, owner.session)).rejects.toMatchObject({ status: 409, code: "wallet-changing", message: expect.stringMatching(/^A reviewer is replacing their wallet/) });
+      await stop(first);
+      expect((await pool.query("SELECT count(*)::int AS n FROM vector_competitive_funding WHERE task_id = $1", [task.id])).rows[0].n).toBe(0);
+
+      const plan = await planFunding(task.id, owner.session);
+      expect(plan.from).toBe(fixtureWallet(owner.id));
+      // The deposit may be on its way: the plan stays the same, whatever happens to the wallets now.
+      for (const who of [owner, first, second]) await replacing(who, true);
+      const again = await planFunding(task.id, owner.session);
+      expect([again.from, again.escrowKey, again.funding]).toEqual([plan.from, plan.escrowKey, plan.funding]);
+      // The next agreement uses the new wallets.
+      const later = await unfunded({ owner: owner.id, primary: first.id, backup: second.id });
+      for (const reviewer of [first, second]) await pool.query("INSERT INTO vector_competitive_appointments (task_id, user_id) VALUES ($1, $2)", [later.id, reviewer.id]);
+      expect((await planFunding(later.id, owner.session)).from).toBe(fixtureWallet(`${owner.id}:new`));
+      expect((await pool.query("SELECT primary_wallet, backup_wallet FROM vector_competitive_funding WHERE task_id = $1", [later.id])).rows)
+        .toEqual([{ primary_wallet: fixtureWallet(`${first.id}:new`), backup_wallet: fixtureWallet(`${second.id}:new`) }]);
     });
 
     it("binds the committed lane in the generation 3 funding call, and refuses a generation 3 agreement without one", async () => {

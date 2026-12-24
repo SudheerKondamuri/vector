@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { claimVerificationJob, completeVerificationJob, failVerificationJob } from "../lib/pilot-server/jobs.ts";
 import { runExternalVerification } from "../lib/production/external-verifier.ts";
-import { drainOneOutbox } from "../lib/production/email.ts";
+import { sendNextEmail } from "../lib/production/email.ts";
+import { poolFor } from "../lib/platform/database.ts";
 import { reconcileSettlementEvents } from "../lib/production/chain-reconciler.ts";
 import { getPilotStore } from "../lib/pilot-server/store.ts";
 import { runCompetitiveJob } from "../lib/competitive/jobs.ts";
@@ -36,7 +37,7 @@ async function run(): Promise<void> {
       catch (error) { process.stderr.write(`${JSON.stringify({ event: "settlement-reconciliation-failed", message: error instanceof Error ? error.message : "unknown error" })}\n`); }
       lastChainSync = Date.now();
     }
-    await drainOneOutbox(workerId);
+    if (process.env.DATABASE_URL) await sendNextEmail(poolFor(process.env.DATABASE_URL));
     try { await runCompetitiveJob(); }
     catch { process.stderr.write("Competitive verification worker could not process a job.\n"); }
     const claimed = await claimVerificationJob(workerId);

@@ -23,7 +23,7 @@ Nothing here uses mainnet or real funds. The full stack with the hosted test cha
 | Security group | Inbound 80 and 443 from anywhere, 22 from your IP only. Nothing else: PostgreSQL and the app are not published. |
 | A DNS name | An A record (for example `vector.example.com`) pointing at the host's Elastic IP. Caddy obtains the certificate. |
 | Base Sepolia only | An https RPC endpoint from a provider, and the escrow deployment (see [Switching to Base Sepolia](#switching-to-base-sepolia)). Not needed for the hosted test chain. |
-| Email (optional) | SMTP credentials. Without them, invitations are copied from the app by an admin and password reset is unavailable. |
+| Email (optional) | SMTP credentials. Without them, invitations are copied from the app by an admin, password reset is unavailable, and sign-up cannot be opened to everybody. |
 
 ## 1. Prepare the host
 
@@ -70,8 +70,8 @@ docker run --rm -e VECTOR_ATTESTOR_ADDRESS=0x… vector-chain:local node scripts
 Put both printed lines into `.env`; they belong together. On its first start the chain deploys the test token and
 escrow generation 4 at exactly those addresses (`docker compose run --rm chain setup` prints the profile again).
 
-The attestor signs settled outcomes, so that a winner is paid when no reviewer responds. Its key stays in the volume `vector-attestor`, which no other
-service mounts, and it is never printed. Read [what the key can do](VECTOR_SETTLEMENT_DESIGN.md#the-evaluation-attestor) before you use one. To run without it,
+The attestor signs settled outcomes and sends the payments, so that a winner is paid when no reviewer responds. It pays the network fees; the chain's setup gives it test ether for
+them. Without ether it still signs, and somebody else has to send the transactions. Its key stays in the volume `vector-attestor`, which no other service mounts, and it is never printed. Read [what the key can do](VECTOR_SETTLEMENT_DESIGN.md#the-evaluation-attestor) before you use one. To run without it,
 leave out the first step and remove `COMPOSE_PROFILES` and `VECTOR_ATTESTOR_ADDRESS` from `.env`. Every task then needs two reviewers.
 Agreements name the attestor's address, so a lost key cannot be replaced for tasks that are already funded: their reviewers settle them, or the sponsor is refunded.
 
@@ -95,7 +95,7 @@ by setting name, never their values. If `sandbox` stays unhealthy, `docker compo
 
 ## 5. Create the first administrator
 
-The site is invitation-only. Create the first admin once, then invite everyone else from the app
+New accounts need an invitation, unless you open sign-up. Create the first admin once, then invite everyone else from the app
 (profile menu → Account & wallet → Create member invitation).
 
 ```sh
@@ -104,6 +104,9 @@ docker compose run --rm -e VECTOR_ADMIN_EMAIL=you@example.com -e VECTOR_ADMIN_NA
 ```
 
 Reviewers need a reviewer grant from an admin in the same panel before sponsors can appoint them.
+
+To let anybody create an account, set `VECTOR_SIGN_UP=open`. It needs `EMAIL_PROVIDER=smtp`, because every new account confirms its address, and `VECTOR_TRUSTED_PROXY_HOPS`, because sign-up is limited per address.
+`/api/ready` reports a missing one. One installation takes at most 10,000 accounts.
 
 Reading is separate from signing up. With `VECTOR_PUBLIC_BROWSING=enabled` anybody can read the open, funded tasks: the brief, the
 terms and the names of the materials, never the files. Leave it `disabled` if your tasks are not meant for the public. Set
@@ -115,8 +118,8 @@ line tool it was built with at `/downloads/vector-cli.tgz`, and speaks MCP at `/
 
 ## 6. Connect wallets to the hosted test chain
 
-Funding, payout wallets and reviewer signatures use a browser wallet (MetaMask or similar). Each tester adds a custom
-network once:
+Funding, payout wallets and reviewer signatures use a browser wallet (MetaMask or similar). The app adds the network to it: **Account & wallet → Add the network to my wallet**, or by itself before the first
+transaction. The address it gives out is `VECTOR_PUBLIC_RPC_URL`, which the Compose file sets to your `/rpc`. By hand, the values are:
 
 | Field | Value |
 |---|---|
@@ -213,6 +216,8 @@ cannot move. Finish or refund them first, or start Base Sepolia with a fresh dat
 - **The hosted test chain is not neutral.** The operator holds its mnemonic and can mint tokens, move the chain's
   clock or replace the chain; the escrow's rules hold only as long as the operator does not. That is acceptable for
   test value. Base Sepolia removes it.
+- **The attestor's key can start a payment.** The server cannot move funds alone: a reviewer's signature is needed, or an announcement that waits for 48 hours on chain. Whoever steals the attestor's key could announce
+  a payment to themselves. The running attestor cancels it, and so can the reviewers' settlement. If nobody reacts in time, it goes through. Without an attestor, only reviewers' and sponsors' own wallets sign.
 - **The sandbox service can control the host's Docker**, unless it uses virtual machines. It starts a container per check through
   `/var/run/docker.sock`, which is root-equivalent on the host. It has no network, no database access and no secrets, and accepts only
   pinned images with bounded limits; the web app and the worker do not reach the socket. Containers share the host's kernel, so a kernel
@@ -220,9 +225,7 @@ cannot move. Finish or refund them first, or start Base Sepolia with a fresh dat
 - **One host, one database.** No replication. Back up regularly (above).
 - **Secrets live in `.env`** on the host (mode 600). Use AWS Secrets Manager or SSM Parameter Store to provision it
   if more than one person administers the server.
-- **Email.** With `EMAIL_PROVIDER=log`, emails are recorded without content and not sent.
-- **No platform signing key.** Settlement is signed by appointed reviewers in their own wallets; the server cannot
-  move funds.
+- **Email.** With `EMAIL_PROVIDER=log`, emails are recorded without content and not sent. The owner of an account then learns only in the app that its wallet is being replaced.
 
 ## Virtual machines for submitted code
 

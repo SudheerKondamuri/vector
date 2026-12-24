@@ -7,7 +7,7 @@ import type { AdapterCapability, ApiCredentialRecord, MarketplaceScope } from "@
 import { useVectorApp } from "./app-provider";
 import { API_ROUTES } from "@/lib/app-data/api-routes";
 import { apiUrl, connectCommands, connectConfig, installCommands, mcpUrl, PACKAGE_PATH, REFERENCE_PATH, replayCommands, skillUrl, trackCommands, workCommands } from "@/lib/app-data/cli-commands";
-import { CopyTextButton, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
+import { Commands, CopyTextButton, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 type DevSection = "connect" | "credentials" | "api" | "replay" | "capabilities";
 type Client = "cli" | "claude" | "codex" | "other";
@@ -20,18 +20,6 @@ const ALL_SCOPES: Array<{ scope: MarketplaceScope; label: string; description: s
   { scope: "submissions:write", label: "submissions:write", description: "Upload and submit work, run unfinished checks again, and challenge results." },
   { scope: "submissions:read", label: "submissions:read", description: "Read results, feedback, evidence and payments, and what waits for you." },
 ];
-
-function Commands({ title, value, prose = false }: { title: string; value: string; prose?: boolean }) {
-  return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 6 }}>
-        <span className="va-label">{title}</span>
-        <CopyTextButton value={value} />
-      </div>
-      <pre className="va-code-block" style={prose ? { whiteSpace: "pre-wrap" } : undefined}>{value}</pre>
-    </div>
-  );
-}
 
 export function DevelopersView() {
   const { notify, user, enter } = useVectorApp();

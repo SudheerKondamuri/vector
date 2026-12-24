@@ -12,6 +12,7 @@ import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { profileSetting, testPolicyV4 } from "../lib/competitive/funding.ts";
 import { compile, demoAttestor, seed } from "./local-fixtures.mjs";
+import { linkIn, openMailbox } from "./local-mailbox.mjs";
 import { verifyMarketplace } from "../tests/support/competitive-workflow.mjs";
 import { verifyConcurrency } from "../tests/support/competitive-concurrency.mjs";
 import { verifyPhase2 } from "../tests/support/competitive-phase2.mjs";
@@ -21,11 +22,11 @@ import { rpcProxy } from "../tests/support/rpc-proxy.mjs";
 
 const run = promisify(execFile);
 const mode = process.argv[2] || "--serve";
-if (!["--serve", "--check", "--browser-check", "--work-check", "--payment-check", "--agent-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check|--payment-check|--agent-check]");
+if (!["--serve", "--check", "--browser-check", "--work-check", "--payment-check", "--agent-check", "--account-check"].includes(mode) || process.argv.length > 3) throw new Error("Usage: node scripts/competitive-local.mjs [--serve|--check|--browser-check|--work-check|--payment-check|--agent-check|--account-check]");
 const scratch = await mkdtemp(join(tmpdir(), "vector-competitive-"));
 const children = [];
 const proxies = [];
-let container;
+let container, mailbox;
 
 async function port() {
   const server = createServer();
@@ -96,6 +97,11 @@ try {
     functionName: "mint", args: [accounts[0].key.address, 1_000_000_000n] });
   await chain.waitForTransactionReceipt({ hash: mint });
 
+  // Keeps what Vector sends. Somebody who tries the application reads the links here.
+  mailbox = await openMailbox(({ to, subject, text }) => {
+    if (mode === "--serve") process.stdout.write(`Email to ${to.join(", ")}: ${subject}\n  ${linkIn({ text }) ?? ""}\n`);
+  });
+
   // Only the attestor process gets the name of this file.
   const attestor = demoAttestor(mnemonic);
   const attestorKey = join(scratch, "attestor.key");
@@ -103,7 +109,8 @@ try {
   const environment = { ...process.env, DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_APP_ORIGIN: origin,
     SESSION_SECRET: randomBytes(32).toString("hex"), VECTOR_E2E_MODE: "true", VECTOR_ALLOW_JSON_TEST_STORAGE: "false",
     VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicyV4, contractAddress, tokenAddress, attestor.address),
-    VECTOR_COMPETITIVE_RPC_URL: rpcUrl, VECTOR_PUBLIC_BROWSING: "enabled", NEXT_TELEMETRY_DISABLED: "1", VECTOR_OBJECT_STORE_DIR: join(scratch, "objects"),
+    VECTOR_COMPETITIVE_RPC_URL: rpcUrl, VECTOR_COMPETITIVE_TOKEN_DISPLAY: JSON.stringify({ symbol: "TEST", decimals: 6 }),
+    VECTOR_PUBLIC_BROWSING: "enabled", VECTOR_SIGN_UP: "open", VECTOR_TRUSTED_PROXY_HOPS: "1", ...mailbox.settings, NEXT_TELEMETRY_DISABLED: "1", VECTOR_OBJECT_STORE_DIR: join(scratch, "objects"),
     // node-test@1 runs submitted code only inside the isolated Docker sandbox. Pass a locally available image pinned by
     // digest (VECTOR_SANDBOX_IMAGE=name@sha256:…) to enable it; without one, that criterion is unavailable.
     ...(process.env.VECTOR_SANDBOX_IMAGE && !process.env.VECTOR_VERIFICATION_SANDBOX ? { VECTOR_VERIFICATION_SANDBOX: "docker" } : {}) };
@@ -130,12 +137,16 @@ try {
     const secondary = `http://127.0.0.1:${otherPort}`;
     await startWeb(otherPort, secondary, proxies[1].url);
     await ready("second Vector process", async () => (await fetch(`${secondary}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
-    const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database, tokenAddress, contractAddress, attestor, pass, attest, password };
+    const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database, tokenAddress, contractAddress, attestor, pass, attest, password, mailbox };
     const { verifyChecks, verifyFollowUp, verifyParticipation, verifyPayments, verifyWork } = await import("../tests/support/competitive-work.mjs");
     // Only what happens after the work is done: outcomes that stand without a response, and the payment screens.
     if (mode === "--payment-check") {
       await verifyPayments(context);
       await verifyStanding(context);
+    } else if (mode === "--account-check") {
+      // Only the first hour of new people: sign-up, wallets, a first task and a first payment.
+      const { verifyAccounts } = await import("../tests/support/competitive-accounts.mjs");
+      await verifyAccounts(context);
     } else if (mode === "--agent-check") {
       // Only what the deployment offers to external agents: MCP both ways, the guide and the package.
       const { verifyMcp } = await import("../tests/support/competitive-mcp.mjs");
@@ -161,6 +172,10 @@ try {
       // Last: these move the chain's clock past the deadlines of the tasks before them.
       await verifyFollowUp({ ...context, done });
       await verifyPayments(context);
+      if (mode === "--browser-check") {
+        const { verifyAccounts } = await import("../tests/support/competitive-accounts.mjs");
+        await verifyAccounts(context);
+      }
     }
   } else {
     const access = { origin, rpcUrl, chainId: 31337, tokenAddress, contractAddress,
@@ -175,5 +190,6 @@ try {
     try { process.kill(-child.pid, "SIGTERM"); } catch { /* Already exited. */ }
   }
   for (const proxy of proxies) await proxy.close().catch(() => undefined);
+  await mailbox?.close();
   if (container) await run("docker", ["stop", container]).catch(() => undefined);
 }

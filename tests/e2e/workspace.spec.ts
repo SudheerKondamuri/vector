@@ -24,7 +24,7 @@ async function mailboxLink(request: APIRequestContext, email: string, type: stri
 
 const workspaceHeading = (page: Page) => page.getByRole("heading", { name: "Workspace", exact: true, level: 1 });
 
-/** Signs up through an invitation link, then verifies the email from the gate the new account lands on. */
+/** Signs up through an invitation link, then opens the link in the email. */
 async function signup(page: Page, request: APIRequestContext, email = uniqueEmail("sponsor"), name = "Pilot Sponsor") {
   await page.goto("/workspace");
   const invitationToken = await provisionInvitation(request, email, new URL(page.url()).origin);
@@ -35,11 +35,11 @@ async function signup(page: Page, request: APIRequestContext, email = uniqueEmai
   await expect(page.getByLabel(/Invitation token/)).toHaveValue(invitationToken);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Verify your email" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Confirm your email address" })).toBeVisible();
+  await page.getByRole("button", { name: "I opened the link" }).click();
+  await expect(page.getByText(/not confirmed yet/)).toBeVisible();
   const link = await mailboxLink(request, email, "email-verification");
   await page.goto(`${link.pathname}${link.search}`);
-  await expect(page.getByLabel("Verification token")).toHaveValue(link.searchParams.get("verify")!);
-  await page.getByRole("button", { name: "Verify email" }).click();
   await expect(workspaceHeading(page)).toBeVisible();
   return email;
 }

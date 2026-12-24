@@ -35,6 +35,8 @@ x-app: &app
     VECTOR_TRUSTED_PROXY_HOPS: ${VECTOR_TRUSTED_PROXY_HOPS:-1}
     # "enabled" lets anybody read open tasks and the developer pages without an account. Taking part always needs one.
     VECTOR_PUBLIC_BROWSING: ${VECTOR_PUBLIC_BROWSING:-disabled}
+    # "open" lets anybody create an account. It needs working email (EMAIL_PROVIDER=smtp). By default people need an invitation.
+    VECTOR_SIGN_UP: ${VECTOR_SIGN_UP:-invitation}
     # Uploaded files: the shared volume by default, or an S3-compatible service (then set VECTOR_OBJECT_STORE_DIR empty).
     VECTOR_OBJECT_STORE_DIR: ${VECTOR_OBJECT_STORE_DIR-/var/lib/vector/objects}
     VECTOR_S3_ENDPOINT: ${VECTOR_S3_ENDPOINT:-}

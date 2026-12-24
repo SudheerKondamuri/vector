@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
@@ -54,11 +54,12 @@ function AuthGateway() {
       setMode("reset");
     }
     if (verify) {
+      window.history.replaceState(null, "", window.location.pathname);
       setBusy(true);
       vectorApi
         .verifyEmail(verify)
         .then(async () => {
-          setNotice("Email address verified. Sign in to continue.");
+          setNotice("Your address is confirmed. Sign in to continue.");
           await refreshSession();
         })
         .catch(err => {
@@ -77,7 +78,7 @@ function AuthGateway() {
     try {
       if (mode === "login") {
         await vectorApi.login({ email, password });
-        await refreshSession();
+        if (!await refreshSession()) throw new Error("You are signed in, but your account could not be loaded. Reload this page.");
       } else if (mode === "register") {
         await vectorApi.register({ name, email, password, invitationToken: invitationToken || undefined });
         await refreshSession();
@@ -211,20 +212,6 @@ function AuthGateway() {
                 </div>
               )}
 
-              {mode === "reset" && (
-                <div className="va-field">
-                  <label className="va-label" htmlFor="auth-reset-token">Recovery token</label>
-                  <input
-                    id="auth-reset-token"
-                    className="va-input va-mono"
-                    type="text"
-                    required
-                    value={resetToken}
-                    onChange={e => setResetToken(e.target.value)}
-                  />
-                </div>
-              )}
-
               {mode !== "forgot" && (
                 <div className="va-field">
                   <label className="va-label" htmlFor="auth-password">
@@ -301,85 +288,61 @@ function AuthGateway() {
 
 function EmailVerificationGate() {
   const { user, refreshSession, logout } = useVectorApp();
-  const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const verify = new URLSearchParams(window.location.search).get("verify");
-    if (verify) {
-      setToken(verify);
+  const run = useCallback(async (work: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      setMessage(await work());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That did not work. Try again.");
+    } finally {
+      setBusy(false);
     }
   }, []);
 
-  const handleVerify = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      await vectorApi.verifyEmail(token.trim());
-      await refreshSession();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Verification failed.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Opened from the link in the email.
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get("verify");
+    if (!token) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    void run(async () => { await vectorApi.verifyEmail(token); await refreshSession(); return null; });
+  }, [run, refreshSession]);
 
-  const handleResend = async () => {
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const res = await vectorApi.resendVerification();
-      setMessage(res.message);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to resend verification email.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Opened in another tab: this one goes on where the person signed up.
+  useEffect(() => {
+    const check = () => { if (document.visibilityState === "visible") void refreshSession(); };
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, [refreshSession]);
 
   return (
     <div className="va-root">
-      <div className="va-main" style={{ maxWidth: 520, paddingTop: 72 }}>
+      <main className="va-main" style={{ maxWidth: 520, paddingTop: 72 }}>
+        <Link href="/" className="va-brand" aria-label="Vector Home" style={{ marginBottom: 24 }}><VectorMark /><span>VECTOR</span></Link>
         <div className="va-pane va-pane-pad va-stack">
           <div>
-            <h1 className="va-page-title">Verify your email</h1>
+            <h1 className="va-page-title">Confirm your email address</h1>
             <p className="va-page-subtitle">
-              Confirm <strong style={{ color: "var(--va-ink)" }}>{user?.email}</strong> before accessing marketplace workflows.
+              We sent a link to <strong style={{ color: "var(--va-ink)", overflowWrap: "anywhere" }}>{user?.email}</strong>. Open it to start using your account. It works for one hour.
             </p>
           </div>
-          {error && <div className="va-callout" data-tone="fail">{error}</div>}
-          {message && <div className="va-callout" data-tone="pass">{message}</div>}
-          <form className="va-stack-sm" onSubmit={handleVerify}>
-            <div className="va-field">
-              <label className="va-label" htmlFor="verify-token">Verification token</label>
-              <input
-                id="verify-token"
-                className="va-input va-mono"
-                required
-                value={token}
-                onChange={e => setToken(e.target.value)}
-                placeholder="Paste token from verification link"
-              />
-            </div>
-            <div className="va-actions-row">
-              <button type="submit" className="va-btn va-btn-primary" disabled={busy}>
-                Verify email
-              </button>
-              <button type="button" className="va-btn" onClick={handleResend} disabled={busy}>
-                Resend email
-              </button>
-              <button type="button" className="va-btn va-btn-ghost" onClick={() => void logout()} disabled={busy}>
-                Sign out
-              </button>
-            </div>
-          </form>
+          {error && <div className="va-callout" data-tone="fail" role="alert"><div>{error}</div></div>}
+          {message && <div className="va-callout" data-tone="pass" role="status"><div>{message}</div></div>}
+          <div className="va-actions-row">
+            <button type="button" className="va-btn va-btn-primary" disabled={busy} onClick={() => void run(async () => {
+              const current = await refreshSession();
+              return current?.emailVerified ? null : "The address is not confirmed yet. Look for the email in your spam folder too.";
+            })}>I opened the link</button>
+            <button type="button" className="va-btn" disabled={busy} onClick={() => void run(async () => (await vectorApi.resendVerification()).message)}>Send it again</button>
+            <button type="button" className="va-btn va-btn-ghost" disabled={busy} onClick={() => void logout()}>Sign out</button>
+          </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

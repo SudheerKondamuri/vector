@@ -8,7 +8,7 @@ import { validateVectorState } from "../vector/model.ts";
 import type { VectorState } from "../vector/types.ts";
 import { PilotError, unavailable } from "./errors.ts";
 import { closePool, poolFor, postgresSelected } from "../platform/database.ts";
-import { loadIdentity, syncIdentity, withoutIdentity } from "./identity-store.ts";
+import { loadIdentity, moveRecords, syncIdentity, withoutIdentity } from "./identity-store.ts";
 import { credentials, ledgerInput, normalizedEmail, reviewInput, submissionInput, taskInput, TASK_FIELDS } from "./validation.ts";
 
 export type AccountRole = "admin" | "member";
@@ -36,7 +36,7 @@ export interface ReviewerGrant {
   revokedAt?: string;
 }
 export interface StoredReservation { id: string; taskId: string; operatorId: string; expiresAt: string; releasedAt?: string; createdAt: string }
-export interface OutboxMessage { id: string; type: "email-verification" | "password-reset" | "invitation"; to: string; payload: Record<string, string>; createdAt: string; sentAt?: string; attempts: number; lockedBy?: string; lockedAt?: string; errorMessage?: string }
+export interface OutboxMessage { id: string; type: "email-verification" | "password-reset" | "invitation" | "wallet-change"; to: string; payload: Record<string, string>; createdAt: string; sentAt?: string; attempts: number; lockedBy?: string; lockedAt?: string; errorMessage?: string }
 export interface AuditEvent extends PilotEvent { privateOperatorId?: string; accountId?: string }
 export interface PilotState {
   version: 1;
@@ -432,13 +432,14 @@ export function createPostgresPilotStore(connectionString: string): PostgresPilo
         const { identity, state } = await assemble(client, true);
         const value = await fn(state);
         validateState(state);
+        await syncIdentity(client, identity, state);
+        await moveRecords(client, state);
         await client.query(
           `INSERT INTO vector_pilot_state (id, version, payload, updated_at)
            VALUES (1, $1, $2::jsonb, NOW())
            ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at`,
           [state.version, JSON.stringify(withoutIdentity(state))],
         );
-        await syncIdentity(client, identity, state);
         await syncNormalized(client, state);
         await client.query("COMMIT");
         return value;

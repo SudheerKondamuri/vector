@@ -6,10 +6,11 @@ import { rateLimits } from "./admission.ts";
 import { jobSettings } from "./jobs.ts";
 import { confirmationDepth, localChainHost, rpcProblem } from "./policies.ts";
 import { scanSettings } from "./reconcile.ts";
+import { publicRpc } from "./network.ts";
 import { tokenDisplay } from "./status.ts";
 import { settlementProfile } from "./validation.ts";
 import { sandboxProfile } from "../verification/profile.ts";
-import { publicBrowsing } from "../platform/request.ts";
+import { publicBrowsing, signUpTerms, trustedProxyHops } from "../platform/request.ts";
 import { storeFromEnv } from "../storage/store.ts";
 import { storageLimits } from "../storage/uploads.ts";
 
@@ -30,8 +31,16 @@ export function configurationReport(env: Record<string, string | undefined> = pr
     });
   } else notes.push("No chain RPC: funding, discovery and settlement report the chain as unavailable.");
   check("VECTOR_LOCAL_CHAIN_HOST", () => localChainHost(env));
+  const chainId = (profile as { chainId?: number } | null | undefined)?.chainId;
+  if (chainId && check("VECTOR_PUBLIC_RPC_URL", () => publicRpc(chainId, env)) === null) notes.push("VECTOR_PUBLIC_RPC_URL is not set: people have to add this chain to their wallets by hand.");
   check("VECTOR_COMPETITIVE_RATE_LIMITS", rateLimits);
   if (check("VECTOR_PUBLIC_BROWSING", () => publicBrowsing(env))) notes.push("Open tasks can be read without an account.");
+  const signUp = check("VECTOR_SIGN_UP", () => signUpTerms(env));
+  if (signUp === "open" && env.NODE_ENV === "production") {
+    if (env.EMAIL_PROVIDER !== "smtp") problems.push("VECTOR_SIGN_UP: open sign-up needs EMAIL_PROVIDER=smtp, because every new account has to confirm its address.");
+    if (!check("VECTOR_TRUSTED_PROXY_HOPS", () => trustedProxyHops(env))) problems.push("VECTOR_SIGN_UP: open sign-up needs VECTOR_TRUSTED_PROXY_HOPS, because it is limited per address.");
+    notes.push("Anybody can create an account.");
+  }
   check("VECTOR_COMPETITIVE_TOKEN_DISPLAY", () => tokenDisplay(env.VECTOR_COMPETITIVE_TOKEN_DISPLAY));
   check("VECTOR_COMPETITIVE_SCAN_RANGE / SCAN_LOOKBACK", () => scanSettings(env));
   check("VECTOR_VERIFICATION_LEASE_SECONDS / RETRY_BASE_MS", jobSettings);

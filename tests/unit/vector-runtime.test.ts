@@ -7,7 +7,7 @@ const environment = {
   NODE_ENV: "production", VECTOR_STORAGE: "postgres", DATABASE_URL: "postgresql://vector:private-database-password@db.example/vector",
   VECTOR_APP_ORIGIN: "https://vector.example", SESSION_SECRET: "test-only-session-secret-32-characters-minimum",
   VECTOR_CHAIN_ID: "84532", VECTOR_ESCROW_ADDRESS: `0x${"1".repeat(40)}`, VECTOR_TOKEN_ADDRESS: `0x${"2".repeat(40)}`,
-  VECTOR_VERIFIER_IMAGE: digest, VECTOR_POLICY_UNIT_SECONDS: "3600", VECTOR_CONFIRMATIONS: "3", VECTOR_INVITE_ONLY: "false",
+  VECTOR_VERIFIER_IMAGE: digest, VECTOR_POLICY_UNIT_SECONDS: "3600", VECTOR_CONFIRMATIONS: "3", VECTOR_SIGN_UP: "",
   VECTOR_E2E_MODE: "false", VECTOR_ALLOW_JSON_TEST_STORAGE: "false", VECTOR_DATA_DIR: "", VECTOR_PUBLIC_RPC_URL: "",
   VECTOR_RPC_URL: "https://private-rpc.example/provider-key?secret=private-rpc-token", EMAIL_PROVIDER: "smtp", EMAIL_FROM: "Vector <sender@example.test>", SMTP_HOST: "smtp.example.test", SMTP_USER: "smtp-user", SMTP_PASSWORD: "private-smtp-password", SMTP_PORT: "587"
 };

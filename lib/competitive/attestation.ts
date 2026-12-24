@@ -5,7 +5,9 @@
  * - signs the final outcome as a proposal, after deriving it again from the recorded evidence and decisions,
  * - agrees to a payment that the sponsor released, after the same check,
  * - withdraws from the agreement when somebody announced an outcome that it did not sign, which means that its key was stolen
- *   or used elsewhere. That cancels the announcement while it still waits.
+ *   or used elsewhere. That cancels the announcement while it still waits,
+ * - and sends these transactions, as well as the payment or refund they lead to, so that nobody else needs ether for fees. Anybody
+ *   else can send them too.
  *
  * What the key can do: announce any outcome in any agreement that names it. Reviewers can settle first for 48 hours, and the
  * watch above cancels a foreign announcement. It cannot take money, change terms, or pay at once without the sponsor. What this
@@ -26,8 +28,10 @@ import { processTransaction } from "./service.ts";
 import { outcomeSignatures, outcomeTypedData, retirementTypedData, standingCalls, storeSignature, tellEverybody } from "./settlement.ts";
 
 /** `refused`: the records do not support signing. `failed`: this pass could not handle the agreement, and the next one tries again. */
-export type AttestorEvent = { taskId: string; action: "signed" | "agreed" | "withdrew" | "refused" | "failed"; detail?: string };
+export type AttestorEvent = { taskId: string; action: "signed" | "agreed" | "withdrew" | "sent" | "refused" | "failed"; detail?: string };
 type Transaction = { to: string; data: Hex };
+/** Sends a transaction and returns its hash, or null if it was left alone. */
+export type Send = (profile: MarketTask["profile"], transaction: Transaction) => Promise<string | null>;
 
 /** The parts of an outcome that decide who receives the reward. The evidence of others may still have changed since it was frozen. */
 const decisive = ({ decision, winner, recipient, artifactHash, escrowKey, manifestHash }: ResolutionDocument) => JSON.stringify([decision, winner, recipient, artifactHash, escrowKey, manifestHash]);
@@ -46,11 +50,11 @@ async function objection(client: PoolClient, task: MarketTask, clock: Awaited<Re
 }
 
 /**
- * One pass over every open agreement that names this attestor, `limit` at a time. `send`: whether to send its own transactions, which
- * needs test ether. The watch for foreign announcements must not depend on another process or on how much there is to do. So the
+ * One pass over every open agreement that names this attestor, `limit` at a time. `send`: what sends its transactions
+ * (attestorSender). The watch for foreign announcements must not depend on another process or on how much there is to do. So the
  * selection leaves out only what cannot be announced or signed yet and what is settled; the live chain decides the rest.
  */
-export async function attest(pool: Pool, account: LocalAccount, options: { send?: boolean; limit?: number } = {}): Promise<AttestorEvent[]> {
+export async function attest(pool: Pool, account: LocalAccount, options: { send?: Send; limit?: number } = {}): Promise<AttestorEvent[]> {
   const events: AttestorEvent[] = [];
   const limit = options.limit ?? 200;
   for (let after = "00000000-0000-0000-0000-000000000000"; ;) {
@@ -71,7 +75,8 @@ export async function attest(pool: Pool, account: LocalAccount, options: { send?
       try {
         const result = await processTransaction(id, (client, chain) => attestTask(client, id, account, chain));
         events.push(...result.events);
-        if (options.send && result.transaction) await sendOnce(account, profile, result.transaction);
+        const hash = result.transaction && await options.send?.(profile, result.transaction);
+        if (hash) events.push({ taskId: id, action: "sent", detail: hash });
       } catch (error) { events.push({ taskId: id, action: "failed", detail: (error as Error).message.split("\n")[0].slice(0, 160) }); }
     }
   }
@@ -101,7 +106,9 @@ async function attestTask(client: PoolClient, id: string, account: LocalAccount,
   const proposal = resolution && outcomeTypedData(task.profile, resolution.document, resolution.digest, "Proposal");
 
   if (observation.readyAt) {
-    if (mine("proposal") && proposal && observation.proposal === hashTypedData(proposal)) return { events: [] };
+    if (mine("proposal") && proposal && observation.proposal === hashTypedData(proposal)) {
+      return { events: [], ...(head >= observation.readyAt ? { transaction: standingCalls.execute(task.profile, proposal.message) } : {}) };
+    }
     if (head >= observation.readyAt) return { events: [{ taskId: id, action: "refused", detail: "an outcome that this attestor did not sign can already be executed" }] };
     const known = signatures.find(item => item.kind === "retirement" && item.signer === address)?.signature;
     const signature = known ?? await account.signTypedData(retirementTypedData(task.profile, task.escrowKey!));
@@ -129,20 +136,27 @@ async function attestTask(client: PoolClient, id: string, account: LocalAccount,
       events.push({ taskId: id, action: "signed" });
     }
   }
-  const signed = (await outcomeSignatures(client, id)).find(item => item.kind === "proposal" && item.signer === address && item.resolutionDigest === resolution.digest);
-  return { events, ...(signed && head >= chainTimes(task.draft).challengeEnd ? { transaction: standingCalls.propose(task.profile, proposal.message, signed.signature) } : {}) };
+  const stored = await outcomeSignatures(client, id);
+  const signed = (kind: "proposal" | "release-attestor") => stored.find(item => item.kind === kind && item.signer === address && item.resolutionDigest === resolution.digest)?.signature;
+  const [agreed, announced] = [signed("release-attestor"), signed("proposal")];
+  const transaction = release && agreed ? standingCalls.release(task.profile, outcomeTypedData(task.profile, resolution.document, resolution.digest, "Release").message, release.signature, agreed)
+    : announced && head >= chainTimes(task.draft).challengeEnd ? standingCalls.propose(task.profile, proposal.message, announced) : undefined;
+  return { events, transaction };
 }
 
-const sent = new Map<string, number>();
-/** Sends one of the attestor's own transactions, at most every ten minutes until the chain shows its effect. Needs test ether for fees. */
-async function sendOnce(account: LocalAccount, profile: MarketTask["profile"], { to, data }: Transaction) {
-  if (performance.now() - (sent.get(data) ?? -Infinity) < 600_000) return;
-  const rpc = competitionRpc(profile);
-  if (await rpc.getBalance({ address: account.address }) === BigInt(0)) return;
-  const wallet = createWalletClient({ account, chain: profile.chainId === 31337 ? foundry : baseSepolia, transport: http(process.env.VECTOR_COMPETITIVE_RPC_URL) });
-  // Estimating first means that a transaction which would fail costs nothing.
-  const gas = await rpc.estimateGas({ account: account.address, to: to as Hex, data });
-  await wallet.sendTransaction({ to: to as Hex, data, gas });
-  sent.set(data, performance.now());
+/** Sends transactions from the attestor's address, each at most every ten minutes until the chain shows its effect. Without test ether for the fees it sends nothing. */
+export function attestorSender(account: LocalAccount): Send {
+  const sent = new Map<string, number>();
+  return async (profile, { to, data }) => {
+    if (performance.now() - (sent.get(data) ?? -Infinity) < 600_000) return null;
+    const rpc = competitionRpc(profile);
+    if (await rpc.getBalance({ address: account.address }) === BigInt(0)) return null;
+    const wallet = createWalletClient({ account, chain: profile.chainId === 31337 ? foundry : baseSepolia, transport: http(process.env.VECTOR_COMPETITIVE_RPC_URL) });
+    // Estimating first means that a transaction which would fail costs nothing.
+    const gas = await rpc.estimateGas({ account: account.address, to: to as Hex, data });
+    const hash = await wallet.sendTransaction({ to: to as Hex, data, gas });
+    sent.set(data, performance.now());
+    return hash;
+  };
 }
 

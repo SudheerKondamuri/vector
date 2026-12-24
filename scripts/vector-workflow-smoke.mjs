@@ -33,7 +33,7 @@ try {
   const db = new pg.Client({ connectionString: database.toString(), connectionTimeoutMillis: 5000 });
   try { await db.connect(); await db.query(`CREATE SCHEMA ${schema}`); } finally { await db.end(); }
   database.searchParams.set("options", `-c search_path=${schema}`);
-  Object.assign(process.env, { DATABASE_URL: database.toString(), VECTOR_STORAGE: "postgres", NODE_ENV: "development", VECTOR_E2E_MODE: "false", VECTOR_CHAIN_ID: "31337", VECTOR_RPC_URL: rpcUrl, VECTOR_PUBLIC_RPC_URL: rpcUrl, VECTOR_CONFIRMATIONS: "1", VECTOR_POLICY_UNIT_SECONDS: "1", VECTOR_INVITE_ONLY: "true", SESSION_SECRET: randomBytes(40).toString("hex") });
+  Object.assign(process.env, { DATABASE_URL: database.toString(), VECTOR_STORAGE: "postgres", NODE_ENV: "development", VECTOR_E2E_MODE: "false", VECTOR_CHAIN_ID: "31337", VECTOR_RPC_URL: rpcUrl, VECTOR_PUBLIC_RPC_URL: rpcUrl, VECTOR_CONFIRMATIONS: "1", VECTOR_POLICY_UNIT_SECONDS: "1", VECTOR_SIGN_UP: "invitation", SESSION_SECRET: randomBytes(40).toString("hex") });
   log("migrating isolated PostgreSQL schema");
   await execute(process.execPath, ["scripts/migrate.mjs"], { env: process.env, timeout: 30000 });
   log("deploying local test token and policy escrow");

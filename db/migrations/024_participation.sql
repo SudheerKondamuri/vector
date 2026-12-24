@@ -95,7 +95,6 @@ BEGIN
     WHERE id = NEW.task_id AND state = 'committed' FOR UPDATE;
   IF NOT FOUND OR NEW.state <> 'active' OR NEW.operator_id IN (sponsor_id, brief->>'primaryReviewerId', brief->>'backupReviewerId')
     OR NEW.expires_at > (brief->>'submissionDeadline')::timestamptz
-    OR NOT EXISTS (SELECT FROM vector_competitive_wallets WHERE user_id = NEW.operator_id AND address = NEW.payout_address)
     OR (SELECT status FROM vector_competitive_chain_observations WHERE task_id = NEW.task_id ORDER BY id DESC LIMIT 1) IS DISTINCT FROM 1
     OR vector_competitive_slots_used(NEW.task_id) >= (brief->>'capacity')::integer THEN
     RAISE EXCEPTION 'Competitive task is closed or at capacity' USING ERRCODE = '23514';

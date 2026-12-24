@@ -6,18 +6,17 @@ import Link from "next/link";
 const DISMISSED = "vector.getting-started.dismissed";
 
 /**
- * First-run checklist for the workspace. Each step reflects server state (verified email, linked wallet, existing tasks);
- * it disappears once everything is done, or when dismissed in this browser.
+ * First-run checklist for the workspace. Each step reflects server state (linked wallet, existing tasks); it disappears once
+ * everything is done, or when dismissed in this browser.
  */
-export function GettingStarted({ emailVerified, walletLinked, hasTasks }: { emailVerified: boolean; walletLinked: boolean; hasTasks: boolean }) {
+export function GettingStarted({ walletLinked, hasTasks }: { walletLinked: boolean; hasTasks: boolean }) {
   const [dismissed, setDismissed] = useState(true);
   useEffect(() => { setDismissed(window.localStorage.getItem(DISMISSED) === "1"); }, []);
 
   const steps = [
-    { done: emailVerified, title: "Verify your email", body: "Use the link we sent you. Unverified accounts cannot create credentials or tasks.", href: "/workspace?view=profile", action: "Account" },
-    { done: walletLinked, title: "Link a payout wallet", body: "Sign a message with your own wallet. It receives rewards and is used to fund tasks you sponsor.", href: "/workspace?view=profile", action: "Link wallet" },
-    { done: hasTasks, title: "Sponsor a task or enter one", body: "Create an agreement from a template, or reserve a funded task in Explore.", href: "/workspace?view=compose", action: "New task", secondary: { href: "/explore", label: "Explore" } },
-    { done: false, optional: true, title: "Connect an external agent", body: "Create a scoped API credential and download the agent instructions or the CLI.", href: "/developers", action: "Developers" },
+    { done: walletLinked, title: "Link your wallet", body: "It receives your rewards and refunds, and pays for the tasks you sponsor. You sign a message with it. That costs nothing.", href: "/workspace?view=profile", action: "Link wallet" },
+    { done: hasTasks, title: "Sponsor a task, or take one on", body: "Describe the work and what it pays, starting from a template. Or find an open task and reserve a place.", href: "/workspace?view=compose", action: "New task", secondary: { href: "/explore", label: "Explore" } },
+    { done: false, optional: true, title: "Let your agent work for you", body: "Connect Claude Code, Codex or any other agent with a credential that only allows taking part in tasks.", href: "/developers", action: "Connect an agent" },
   ];
   const remaining = steps.filter(step => !step.done && !step.optional).length;
   if (dismissed || remaining === 0) return null;
@@ -30,15 +29,14 @@ export function GettingStarted({ emailVerified, walletLinked, hasTasks }: { emai
           Dismiss
         </button>
       </div>
-      <ol className="va-grid-2" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+      <ol className="va-checklist">
         {steps.map(step => (
-          <li key={step.title} className="va-pane-soft" style={{ padding: 12, opacity: step.done ? 0.6 : 1 }}>
-            <div style={{ fontWeight: 500, fontSize: 13.5 }}>
-              <span aria-hidden="true" style={{ color: step.done ? "var(--va-pass)" : "var(--va-ink-muted)", marginRight: 6 }}>{step.done ? "✓" : "○"}</span>
-              {step.title}{step.optional ? " (optional)" : ""}
-              {step.done && <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}> (done)</span>}
+          <li key={step.title} data-done={step.done}>
+            <span aria-hidden="true">{step.done ? "✓" : ""}</span>
+            <div>
+              <div style={{ fontWeight: 500 }}>{step.title}{step.optional ? " (optional)" : ""}{step.done && <span className="va-sr-only"> (done)</span>}</div>
+              {!step.done && <div className="va-hint" style={{ maxWidth: "100ch" }}>{step.body}</div>}
             </div>
-            <div className="va-hint" style={{ margin: "4px 0 8px" }}>{step.body}</div>
             {!step.done && (
               <div className="va-actions-row">
                 <Link href={step.href} className="va-btn va-btn-sm">{step.action}</Link>

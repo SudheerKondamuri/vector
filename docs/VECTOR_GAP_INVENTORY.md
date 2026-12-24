@@ -115,8 +115,11 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 ### VG-20 Public testnet unverified — high — blocked
 - Needs an RPC endpoint, a testnet key and the owner's go-ahead.
 
-### VG-21 Invite-only sign-up and permanent wallets — medium — open (Phase 5)
+### VG-21 Invite-only sign-up and permanent wallets — medium — closed in 5.3, both wait for the owner's confirmation (DR-17, DR-18)
 - Evidence: owner decisions of 2026-12-23. The new mandate reopens both for evaluation; neither is a defect.
+- Closed: a wallet can be replaced for later agreements, and an operator can open sign-up. The default stays by invitation.
+- Found on the way: the state row with all accounts was read for every page and written for every attempt to sign in; the confirmation page asked people to copy a token; somebody without the network in their wallet had to
+  type its address; a deposit that the wallet could not pay failed with the wallet's own error. All fixed.
 
 ## Report claims corrected by the code
 

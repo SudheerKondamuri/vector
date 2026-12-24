@@ -43,6 +43,8 @@ services:
         fromService: { type: web, name: vector-web, envVarKey: RENDER_EXTERNAL_URL }
       - key: VECTOR_CHAIN_HOST
         fromService: { type: pserv, name: vector-chain, property: host }
+      - key: VECTOR_PUBLIC_RPC_URL   # what browser wallets are told to use
+        fromService: { type: web, name: vector-rpc, envVarKey: RENDER_EXTERNAL_URL }
       - key: VECTOR_COMPETITIVE_SETTLEMENT_PROFILE   # from `node scripts/anvil-chain.mjs new`
         sync: false
 

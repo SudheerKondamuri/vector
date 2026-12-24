@@ -1,9 +1,12 @@
 # Wallet recovery and replacement: evaluation
 
-Status: evaluation (completion mandate §5, 2026-12-09). **Decided 2026-12-23 (provisional MVP decision): option A, permanent linking, for the pilot** ([owner decision memo](OWNER_DECISION_MEMO.md)). Options B and C are not implemented. Replacing a payout wallet is a
-new security and financial policy, so it needs an owner decision before any code changes.
+Status: evaluated 2026-12-09. On 2026-12-23 the owner chose option A, permanent linking, for the pilot. The transformation mandate reopened the question, and on 2026-12-24 **options B and C were built** on a local
+branch ([DR-17](VECTOR_DECISION_RECORDS.md)). They wait for the owner's confirmation ([owner decision memo](OWNER_DECISION_MEMO.md)). The text below is the evaluation as it was written before.
 
-## How wallets work today
+What was built differs from the recommendation in two points. The waiting time without the old wallet is 48 hours, as long as an announced payment waits, and not 7 days. During that time the account cannot make new
+agreements at all, so that no reward goes to a wallet that is lost.
+
+## How wallets worked then
 
 - An account links one competitive wallet by signing a single-use challenge (`lib/competitive/wallet.ts`). Vector never
   asks for or stores a seed phrase or private key. Signatures are made in the user's own wallet.

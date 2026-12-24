@@ -139,6 +139,7 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - Problem: a winner established by automatic checks went unpaid when both reviewers stayed silent, and every task needed two reviewers. Silence always favoured the sponsor.
 - Decision: a new policy set (`vector-mvp-provisional@4`) and contract (`vector-competition-escrow/4`). The rules record the outcome when the challenge window has closed. A separate
   process, the evaluation attestor, signs it and announces it on chain. After 48 hours anyone can send the payment. A reviewer can still settle at once in between.
+- The attestor also sends the payment, so that somebody without ether can be paid. This adds no authority: anybody may send the same transaction.
 - Reviewers are optional where automatic checks decide everything. The agreement then says that nobody can overrule a result, and a contested result is checked once more.
 - Silence accepts work only with one participant at a time, only if every automatic check passed, and not if a claimed task has criteria for a person. It never picks a winner among several.
 - With one participant at a time, the sponsor and the attestor together can pay before the deadline.
@@ -174,6 +175,28 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
   keep secrets away from task work.
 - Not done: signing in with OAuth. It needs an authorization server and consent screens, and the clients in use can send a header. Clients that cannot are told so.
 - Not done: publishing the package to a registry. That needs the owner's account.
+
+## DR-17 A wallet can be replaced, for later agreements only
+- Problem: whoever lost a wallet had to start over with a new account, without their record. Somebody who only wanted to change it had to do the same.
+- Decision: an account can put another wallet in the place of the one it uses. Nothing that exists changes. Every agreement keeps the addresses it was made with, in the escrow contract and in the database, and still
+  pays them and needs their signatures.
+- If the old and the new wallet both sign, the new one counts at once.
+- If the old one is lost, the account's password confirms the change, and it counts after 48 hours. The owner gets an email at once. Until then the account cannot make new agreements, because the old wallet may be lost and
+  the new one may be a thief's. The change can be cancelled, and setting a new password by email cancels it.
+- What this risks: somebody who has the password and hides the email for 48 hours can direct later rewards to their own wallet. Rewards of work that has already begun stay out of reach.
+- An address that one account has used never belongs to another, because old agreements still pay it.
+- The database enforces the waiting time, the order of changes and the wallet of each new reservation, not only the application.
+- Rejected: approval by an administrator, because it would let operators redirect rewards.
+- This changes the owner's decision of 2026-12-23 (permanent linking), which the transformation mandate reopened. `OWNER_DECISION_MEMO.md` lists it for confirmation.
+
+## DR-18 The operator decides whether anybody can sign up
+- Problem: production forced invitations. Opening sign-up would have exposed code that loads every account for each page and writes one shared row for each attempt.
+- Decision: `VECTOR_SIGN_UP=open|invitation`. The default in production stays `invitation`, as the owner decided. `open` in production needs email delivery, because each new account confirms its address, and a trusted
+  proxy, because sign-up is limited per address (30 in 15 minutes and 100 a day).
+- An account whose address is not confirmed can do nothing but confirm it. The link ends after an hour and can be sent again.
+- What every page and every visitor without an account causes now reads and writes only its own rows: sessions, limits, recovery and confirmation. With 10,000 accounts a page load costs 1 to 3 ms, before 338 ms.
+- Emails wait in their own table, and the worker sends them. A slow mail server holds up nobody. Links travel only over an encrypted connection, except to a mail server on the same machine.
+- Remains: creating an account and changing a profile still load all accounts, and an installation takes at most 10,000.
 
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

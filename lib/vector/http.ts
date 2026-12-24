@@ -2,6 +2,8 @@ import { legacyWritesEnabled, refuseLegacyWrite } from "../platform/legacy.ts";
 import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access.ts";
 import { authorizeExternalRoute } from "../pilot-server/marketplace-access.ts";
 import { accessToken, requireUser } from "../pilot-server/auth.ts";
+import { admitToAccounts } from "../competitive/admission.ts";
+import { postgresSelected } from "../platform/database.ts";
 import { PilotError } from "../pilot-server/errors.ts";
 import { getPilotStore } from "../pilot-server/store.ts";
 import { bootstrap, consentTask, createSubmission, createTask, getTask, listAccessibleTasks, recordReplayComparison, saveProfile, submissionDetail, taskBundle, taskHistory, walletChallenge } from "./service.ts";
@@ -63,6 +65,7 @@ export async function handleVectorRequest(request: Request): Promise<Response> {
     if (parts.some(p => !/^[a-zA-Z0-9_-]+$/.test(p))) throw new PilotError(404, "Endpoint not found.");
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method) && !legacyWritesEnabled()) refuseLegacyWrite("prototype");
     const path = parts.join("/"); const token = accessToken(request);
+    if (postgresSelected()) await admitToAccounts(token);
     const credential = await authorizeExternalRoute(token, marketplacePermission(request.method, path));
     if (!credential) requireUser(await getPilotStore().read(), token);
     let value: unknown = {};

@@ -26,16 +26,10 @@ const client = new Client({ connectionString, application_name: "vector-admin-bo
 try {
   await client.connect();
   await client.query("BEGIN");
-  const result = await client.query("SELECT payload FROM vector_pilot_state WHERE id = 1 FOR UPDATE");
-  if (!result.rowCount) throw new Error("The production state row is missing. Run npm run migrate first.");
-  const state = result.rows[0].payload;
-  if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("The production state payload is invalid.");
-  // Accounts live in vector_accounts (migration 011); the JSON row keeps only the audit events.
+  if (!(await client.query("SELECT FROM vector_pilot_state WHERE id = 1 FOR UPDATE")).rowCount) throw new Error("The production state row is missing. Run npm run migrate first.");
   if ((await client.query("SELECT 1 FROM vector_accounts WHERE email = $1", [email])).rowCount) throw new Error("An account with that email already exists.");
-  for (const key of ["reservations", "attempts", "invitations", "outbox", "profiles", "jobs", "challenges", "escrows", "escrowEvents", "tasks", "submissions", "events"]) if (!Array.isArray(state[key])) state[key] = [];
   await client.query("INSERT INTO vector_accounts (id, name, email, created_at, password_hash, role, email_verified_at) VALUES ($1,$2,$3,$4,$5,'admin',$4)", [userId, name, email, now, passwordHash]);
-  state.events.push({ id: randomUUID(), taskId: "", actorName: name, type: "account.admin-provisioned", message: "Initial administrator provisioned by the deployment bootstrap command.", at: now, accountId: userId });
-  await client.query("UPDATE vector_pilot_state SET payload = $1::jsonb, updated_at = NOW() WHERE id = 1", [JSON.stringify(state)]);
+  await client.query("INSERT INTO vector_audit_events (actor_id, resource_type, resource_id, event_type, message) VALUES ($1, 'account', $1, 'account.admin-provisioned', 'Initial administrator provisioned by the deployment bootstrap command.')", [userId]);
   await client.query("COMMIT");
   process.stdout.write(`Provisioned verified administrator ${email}.\n`);
 } catch (error) {

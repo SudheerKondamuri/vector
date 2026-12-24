@@ -11,8 +11,10 @@ export const skillUrl = (origin: string) => `${origin}/skill.md`;
 export const PACKAGE_PATH = "/downloads/vector-cli.tgz";
 export const REFERENCE_PATH = "/downloads/api-reference.md";
 
+/** Downloads the package first: npm 12 refuses to install from an address (its setting `allow-remote` is "none"). */
 export function installCommands(origin: string) {
-  return `npm install -g ${origin}${PACKAGE_PATH}
+  return `curl -fsSO ${origin}${PACKAGE_PATH}
+npm install -g ./vector-cli.tgz
 export VECTOR_API_URL="${apiUrl(origin)}"
 umask 077
 printf '{"token":"%s"}\\n' "$(cat)" > ~/.vector-token.json   # paste the vec_ext_ key, then Ctrl-D

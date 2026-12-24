@@ -12,7 +12,7 @@ import { useVectorApp } from "./app-provider";
 import { CheckTerms } from "./check-terms";
 import { DeliverForm, formatName } from "./deliver-form";
 import { ProposalForm } from "./proposals";
-import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
+import { Commands, CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 import { Feasibility, MaterialList, MaterialNames } from "./task-materials";
 
 const METHOD_NAMES: Record<AdapterId, string> = {
@@ -127,6 +127,14 @@ function Participation({ detail, busy, delivering, onReserve, onExtend, onReleas
       <div className="va-stack-sm">
         <div>Link the wallet that should receive the reward before you start.</div>
         <Link href="/workspace?view=profile" className="va-btn va-btn-primary">Link wallet</Link>
+      </div>
+    );
+  }
+  if (eligibility.reason === "wallet-changing") {
+    return (
+      <div className="va-stack-sm">
+        <div>{eligibility.message}</div>
+        <Link href="/workspace?view=profile" className="va-btn">See the change</Link>
       </div>
     );
   }
@@ -248,10 +256,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
             <p className="va-prose" style={{ marginBottom: 10 }}>
               The Vector CLI prepares a folder with everything above, checks your work offline and submits it. Install it and create a credential under <Link href="/developers" className="va-link">Developers</Link>.
             </p>
-            <div style={{ position: "relative" }}>
-              <pre className="va-code-block">{commands}</pre>
-              <div className="va-code-copy"><CopyTextButton value={commands} /></div>
-            </div>
+            <Commands title="In your terminal" value={commands} />
           </section>
           <section>
             <details className="va-details" onToggle={event => {

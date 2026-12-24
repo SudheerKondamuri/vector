@@ -6,7 +6,7 @@ import { artifactUrl, formatBytes, materialUrl, workApi, type ChangeView } from 
 import type { SubmissionEvidenceView } from "@/lib/app-data/types";
 import { formatName } from "./deliver-form";
 import { FileDiff, FileExplorer, FileText, LoadError, useLoaded } from "./files";
-import { CopyTextButton } from "./status-primitives";
+import { Commands } from "./status-primitives";
 
 type Artifact = SubmissionEvidenceView["artifacts"][number];
 type Entry = { id: string; label: string };
@@ -63,7 +63,7 @@ function Integrate({ submissionId, artifact }: { submissionId: string; artifact:
           <li>Download the changes as <a className="va-link" href={artifactUrl(submissionId, artifact.name)} download={file}>{file}</a>.</li>
           <li>
             Run this. It adds a branch with the delivered files on top of the commit you gave participants, and changes nothing else.
-            <div style={{ position: "relative", marginTop: 6 }}><pre className="va-code-block">{command}</pre><div className="va-code-copy"><CopyTextButton value={command} /></div></div>
+            <div style={{ marginTop: 6 }}><Commands title="In your terminal" value={command} /></div>
           </li>
           <li>Review and merge the branch as you would any other. If your project moved on since then, run its tests again after merging: the checks here covered the original commit.</li>
         </ol>

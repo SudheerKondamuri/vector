@@ -117,7 +117,7 @@ Two `503` cases are transient and carry `retryAfter`. If a concurrent request re
 | `funding-lapsed` | Deadline passed without funding | `paid` | Paid to winner |
 | `open` | Open for submissions | `refunded` | Refunded to sponsor |
 | `sponsor-review` | Sponsor review | `timeout-refunded` | Refunded to sponsor after reviewer timeout |
-| `challenge` | Challenge window | `abandoned` | Abandoned |
+| `challenge` | Challenge window | `abandoned` | Cancelled |
 | `primary-review` | Independent review | | |
 
 `paid`, `refunded`, `timeout-refunded` and `abandoned` are terminal. `timeout-refunded` replaces the earlier `escrow-unresolved`. Once both reviewer windows have ended, a funded task is `resolution-overdue` even when a resolution was frozen, because only the timeout refund remains. Review views report the chain stage instead: `submission`, `sponsor-review`, `challenge`, `primary`, `backup` or `unresolved`.
@@ -204,6 +204,7 @@ The sponsor can ask for changes: `POST /tasks/:id/change-requests` with `{ submi
 | `proposal-closed` | 409 | The proposal was withdrawn or already answered. |
 | `not-assigned` | 409 | This task does not take proposals. |
 | `wallet-required` | 409 | Link a payout wallet first. |
+| `wallet-changing` | 409 | The account's wallet is being replaced. `Retry-After` says when the new one counts. |
 
 The place becomes free again when the reservation ends without a submission, when a submission failed and no other may follow, or when none followed within one reservation length. Work that is being checked or waits for a decision keeps its place.
 
@@ -392,12 +393,14 @@ A credential calling any of these routes gets `403`. Writes must be same-origin.
 | `POST /tasks/:id/abandon` | write | Body `{}`. Allowed only for an unfunded commitment. Response: `{ task }`. |
 | `GET /tasks/:id/manifest` | read | Manifest bytes, with `X-Vector-Manifest-SHA256`. |
 | `GET /tasks/:id/funding` | read | `{ status, escrowKey?, enabled, chainId, label }`. `status` is `awaiting-funding`, `awaiting-confirmation`, `confirmed`, `paid`, `refunded` or `timeout-refunded`. Read-only. |
-| `POST /tasks/:id/funding` | write | Body `{}`. Response: `{ escrowKey, chainId, from, approval: { to, data } \| null, funding: { to, data } }`, which are unsigned transactions for the sponsor's external wallet. |
+| `POST /tasks/:id/funding` | write | Body `{}`. Response: `{ escrowKey, chainId, from, approval: { to, data } \| null, funding: { to, data } }`, which are unsigned transactions for the sponsor's external wallet. `409` with code `insufficient-balance` if that wallet holds less than the reward, or no ether for the fee; nothing is planned then. |
 | `GET /tasks/:id/submissions` | read | Sponsor or accepted reviewer. Response: `{ submissions, criteria }`. |
 | `POST /tasks/:id/assessments` | write | Sponsor, before the sponsor review window ends. Body `{ submissionId, criterion, outcome, reason }`. Sponsor assessments are immutable. |
-| `GET /wallet` | read | `{ address }`, or `null` when no wallet is linked. |
-| `POST /wallet/challenge` | write | Body `{ address }`. Response: `{ message, expiresAt }` (5 minutes). |
-| `POST /wallet/link` | write | Body `{ signature }`, the wallet's signature of the challenge message. Response: `{ address }`. One wallet per account and one account per wallet. |
+| `GET /wallet` | read | `{ address, agreements, change, former, network }`. `address` is the wallet that new agreements use, or `null`. `agreements` counts the running agreements that use it. `change` is `{ address, effectiveAt }` while a replacement waits. `former` lists earlier wallets as `{ address, until, agreements }`. `network` is what a browser wallet needs for this deployment's chain: `{ chainId, name, rpcUrl, explorer, token: { address, symbol, decimals }, funds }`, or `null` without a settlement profile. |
+| `POST /wallet/challenge` | write | Body `{ address }`. Response: `{ message, expiresAt, replaces }`. The message is valid for 5 minutes, or for 15 if it replaces the wallet named in `replaces`. |
+| `POST /wallet/link` | write | Body `{ signature }`, the wallet's signature of the challenge message. Response: `{ address }`. For the first wallet of an account. A wallet that one account has used never belongs to another. |
+| `POST /wallet/replace` | write | Body `{ signature, currentSignature }` or `{ signature, password }`. `signature` is the new wallet's, `currentSignature` that of the wallet in use, both of the same challenge. With both signatures the new wallet counts at once. With the password instead it counts after 48 hours, and until then the account cannot make new agreements (`wallet-changing`). Response: `{ address, effectiveAt, waits }`. At most one change a minute. Agreements made before keep their wallet. |
+| `POST /wallet/cancel` | write | Body `{}`. Cancels a replacement that still waits. Response: `{ cancelled: true }`. Setting a new password by email does the same. |
 | `GET /appointments` | read | `{ appointments }` for the caller's reviewer grant. |
 | `GET /appointments/:taskId` | read | `{ manifest, manifestHash }`. |
 | `POST /appointments/:taskId` | write | Body `{ manifestHash }`. Accepts the appointment for that exact manifest. Requires a linked wallet. |

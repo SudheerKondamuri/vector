@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { vectorApi, VectorApiError } from "@/lib/app-data/client";
-import type { AccessTerms, NotificationItem, PilotUser, TokenDisplayConfig } from "@/lib/app-data/types";
+import type { AccessTerms, NotificationItem, PilotUser, TokenDisplayConfig, WalletStatus } from "@/lib/app-data/types";
 
 interface ToastEntry {
   id: number;
@@ -18,6 +18,7 @@ interface VectorAppContextValue {
   entering: "login" | "register" | null;
   enter: (mode: "login" | "register" | null) => void;
   authLoading: boolean;
+  wallet: WalletStatus | null;
   walletAddress: string | null;
   walletError: string | null;
   notifications: NotificationItem[];
@@ -42,7 +43,8 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const [access, setAccess] = useState<AccessTerms | null>(null);
   const [entering, enter] = useState<"login" | "register" | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<WalletStatus | null>(null);
+  const walletAddress = wallet?.address ?? null;
   const [walletError, setWalletError] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [observedChainId, setObservedChainId] = useState<number | null>(null);
@@ -71,11 +73,10 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshWallet = useCallback(async () => {
     try {
-      const res = await vectorApi.getWallet();
-      setWalletAddress(res.address);
+      setWallet(await vectorApi.getWallet());
       setWalletError(null);
     } catch (err) {
-      setWalletAddress(null);
+      setWallet(null);
       setWalletError(err instanceof Error ? err.message : "Unable to load wallet status.");
     }
   }, []);
@@ -90,7 +91,6 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshSession = useCallback(async (): Promise<PilotUser | null> => {
-    setAuthLoading(true);
     try {
       const res = await vectorApi.getSession();
       setUser(res.user);
@@ -99,7 +99,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       if (res.user && res.user.emailVerified !== false) {
         void Promise.allSettled([refreshWallet(), refreshNotifications()]);
       } else {
-        setWalletAddress(null);
+        setWallet(null);
         setNotifications([]);
       }
       return res.user;
@@ -127,7 +127,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     await vectorApi.logout();
     setUser(null);
-    setWalletAddress(null);
+    setWallet(null);
     setNotifications([]);
     notify("Signed out.");
   }, [notify]);
@@ -135,7 +135,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const logoutAll = useCallback(async () => {
     await vectorApi.logoutAll();
     setUser(null);
-    setWalletAddress(null);
+    setWallet(null);
     setNotifications([]);
     notify("Signed out of all active sessions.");
   }, [notify]);
@@ -149,6 +149,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       entering,
       enter,
       authLoading,
+      wallet,
       walletAddress,
       walletError,
       notifications,
@@ -170,6 +171,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       access,
       entering,
       authLoading,
+      wallet,
       walletAddress,
       walletError,
       notifications,
@@ -191,15 +193,14 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   return (
     <VectorAppContext.Provider value={value}>
       {children}
-      {toasts.length > 0 && (
-        <div className="va-toasts" aria-live="polite">
-          {toasts.map(toast => (
-            <div key={toast.id} className="va-toast" data-tone={toast.tone}>
-              <span>{toast.message}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Always there: screen readers announce what changes in a region, not a region that arrives with its text. */}
+      <div className="va-toasts" aria-live="polite">
+        {toasts.map(toast => (
+          <div key={toast.id} className="va-toast" data-tone={toast.tone}>
+            <span>{toast.message}</span>
+          </div>
+        ))}
+      </div>
     </VectorAppContext.Provider>
   );
 }

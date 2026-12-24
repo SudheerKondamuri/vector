@@ -212,11 +212,9 @@ function TaskList() {
             <div className="va-hint" style={{ padding: "24px 0" }}>Loading tasks…</div>
           ) : tasks.length === 0 ? (
             <div className="va-empty-state">
-              <h2 className="va-empty-title">No funded tasks match</h2>
+              <h2 className="va-empty-title">{filtered ? "No open task matches" : "No task is open right now"}</h2>
               <p className="va-empty-body">
-                {!filtered
-                  ? "No funded task is open right now. A task appears here once its sponsor has put the reward in escrow."
-                  : "Change the search or the filters to see other tasks."}
+                {filtered ? "Change the search or the filters to see other tasks." : "A task appears here once its sponsor has put the reward in escrow."}
               </p>
               <div className="va-actions-row">
                 {filtered && (

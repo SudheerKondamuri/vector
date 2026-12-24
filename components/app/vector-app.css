@@ -1,9 +1,11 @@
 /* ==========================================================================
    VECTOR AUTHENTICATED APPLICATION — DESIGN SYSTEM
    Scoped strictly to .va-root so the approved landing page (/) is untouched.
+   The short messages (.va-toasts) lie outside of it and need the same values.
    ========================================================================== */
 
-.va-root {
+.va-root,
+.va-toasts {
   --va-bg: #ffffff;
   --va-surface: #f7f8fa;
   --va-surface-hover: #f1f3f7;
@@ -43,14 +45,17 @@
   --va-shadow-sm: 0 1px 2px rgba(17, 22, 34, 0.05);
   --va-shadow-md: 0 8px 24px rgba(17, 22, 34, 0.08), 0 1px 2px rgba(17, 22, 34, 0.04);
 
-  min-height: 100vh;
-  background: var(--va-bg);
   color: var(--va-ink);
   font-family: var(--va-font-body);
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+.va-root {
+  min-height: 100vh;
+  background: var(--va-bg);
 }
 
 .va-root *,
@@ -363,6 +368,7 @@
   color: var(--va-ink-secondary);
 }
 
+.va-subhead { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--va-ink); }
 .va-section-title {
   margin: 0;
   font-family: var(--va-font-heading);
@@ -491,6 +497,15 @@
   min-height: 88px;
   resize: vertical;
   line-height: 1.5;
+}
+
+.va-input:disabled,
+.va-select:disabled,
+.va-textarea:disabled {
+  background: var(--va-surface);
+  color: var(--va-ink-secondary);
+  cursor: default;
+  opacity: 1;
 }
 
 .va-input:focus,
@@ -1097,7 +1112,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 380px;
+  max-width: min(380px, calc(100vw - 48px));
 }
 
 .va-toast {
@@ -1490,23 +1505,6 @@
   overflow: auto;
   font-size: 13px;
 }
-.va-code-copy {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-}
-.va-code-copy .va-btn {
-  background: var(--va-dark-bg);
-  color: var(--va-dark-ink);
-}
-.va-code-copy + .va-code-block,
-.va-code-block:has(+ .va-code-copy) {
-  padding-right: 76px;
-}
-.va-code-copy .va-btn:hover {
-  background: #1f2738;
-  color: #ffffff;
-}
 #deliver {
   scroll-margin-top: 76px;
 }
@@ -1518,6 +1516,13 @@
 }
 .va-import .va-btn {
   height: 36px;
+}
+/* The wallets of an account: which one is in use, and which earlier ones still matter. */
+.va-wallets { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.va-wallets > div { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 4px 16px; padding-top: 10px; border-top: 1px solid var(--va-border); }
+.va-wallets dd { margin: 0; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .va-wallets > div { grid-template-columns: minmax(0, 1fr); }
 }
 .va-fieldset {
   margin: 0;
@@ -1572,6 +1577,16 @@
 }
 
 /* Payment: the way from a final outcome to the money. */
+.va-checklist { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
+.va-checklist li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--va-border); }
+.va-checklist li:last-child { padding-bottom: 0; }
+.va-checklist li > span { display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid var(--va-border-strong); border-radius: 50%; font-size: 11px; }
+.va-checklist li[data-done="true"] { color: var(--va-ink-muted); }
+.va-checklist li[data-done="true"] > span { border-color: var(--va-pass); background: var(--va-pass); color: #fff; }
+@media (max-width: 640px) {
+  .va-checklist li { grid-template-columns: 18px minmax(0, 1fr); align-items: start; }
+  .va-checklist .va-actions-row { grid-column: 2; margin-top: 4px; }
+}
 .va-money-steps { list-style: none; margin: 12px 0 0; padding: 0; }
 .va-money-steps li { position: relative; display: flex; flex-direction: column; padding: 0 0 16px 26px; font-size: 13.5px; color: var(--va-ink-muted); }
 .va-money-steps li:last-child { padding-bottom: 0; }

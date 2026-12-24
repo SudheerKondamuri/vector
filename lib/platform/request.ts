@@ -72,6 +72,13 @@ export function publicBrowsing(env: Record<string, string | undefined> = process
   return value === "enabled";
 }
 
+/** Who can create an account. In production people need an invitation, unless the operator says otherwise. */
+export function signUpTerms(env: Record<string, string | undefined> = process.env): "open" | "invitation" {
+  const value = env.VECTOR_SIGN_UP || (env.NODE_ENV === "production" ? "invitation" : "open");
+  if (value !== "open" && value !== "invitation") throw new Error('VECTOR_SIGN_UP must be "open" or "invitation".');
+  return value;
+}
+
 /** Expands an IPv6 address to eight hextets, for prefix grouping. */
 function hextets(address: string): string[] {
   const [head, tail = ""] = address.split("::");

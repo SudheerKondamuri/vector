@@ -1,16 +1,15 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TERM_LIMITS } from "@/lib/competitive/policies";
 import { formatAmount, parseAmount } from "@/lib/competitive/lifecycle";
-import { formatChainLabel, isServiceUnavailableError, vectorApi, VectorApiError } from "@/lib/app-data/client";
+import { isServiceUnavailableError, vectorApi, VectorApiError } from "@/lib/app-data/client";
 import { formatShortTimestamp, validateDraftReadiness } from "@/lib/app-data/selectors";
 import type {
   AdapterCapability,
   AdapterId,
   AgreementDraft,
   DeliverableFormat,
-  FundingStatusView,
   ReviewerOption,
   SponsoredTaskDetail,
   TokenDisplayConfig,
@@ -19,11 +18,12 @@ import { isLarge } from "@/lib/work/formats";
 import { useVectorApp } from "./app-provider";
 import { ComposerMaterials } from "./composer-materials";
 import { CheckFields, hasCheckFields, startingConfig } from "./check-fields";
+import { FundingStep } from "./funding-step";
 import { ModeField, TimeAndTries, withMode } from "./participation-fields";
 import { PaymentTerms, SettlingFields } from "./settling-fields";
 import { SetupPanel, setupIssue, useSetupCheck } from "./setup-check";
 import { availableTemplates, TASK_TEMPLATES, type TaskTemplate } from "@/lib/app-data/templates";
-import { CopyTextButton, HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
+import { HashDigest, phaseTone, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
 
 const FORMAT_OPTIONS: [DeliverableFormat, string][] = [["change-set", "Changes to the repository"], ["markdown", "Markdown document"], ["json", "JSON"], ["csv", "CSV"], ["text", "Plain text"], ["unified-diff", "Unified diff"], ["file", "File of any type"]];
 
@@ -80,26 +80,14 @@ function followUpDraft(task: SponsoredTaskDetail): AgreementDraft {
   return { ...emptyDraft(), ...(change ? structuredClone(change) : {}), objective: "", scope: "", ...task.draft };
 }
 
-const FUNDING_LABELS: Record<FundingStatusView["status"], string> = {
-  "awaiting-funding": "Awaiting funding",
-  "awaiting-confirmation": "Deposit sent, awaiting confirmations",
-  confirmed: "Funded and confirmed",
-  paid: "Paid to winner",
-  refunded: "Refunded to sponsor: no eligible submission",
-  "timeout-refunded": "Refunded after the settlement timeout",
-  "unresolved-refunded": "Refunded to sponsor: verification unresolved",
-};
-
 export function TaskComposer({
   taskId,
   onBack,
-  onOpenTask,
 }: {
   taskId: string | null;
   onBack: () => void;
-  onOpenTask: (taskId: string) => void;
 }) {
-  const { notify, reportChainId, reportTokenConfig } = useVectorApp();
+  const { notify, reportTokenConfig } = useVectorApp();
 
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [loading, setLoading] = useState(true);
@@ -136,14 +124,11 @@ export function TaskComposer({
   const [tokenConfig, setTokenConfig] = useState<TokenDisplayConfig>({ symbol: "TOKEN", decimals: 6 });
   const [settlementReady, setSettlementReady] = useState<boolean>(false);
   const [attestor, setAttestor] = useState<string | null>(null);
-  const [fundingStatus, setFundingStatus] = useState<FundingStatusView | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [fundingStep, setFundingStep] = useState<string | null>(null);
-  const [manifestJson, setManifestJson] = useState<string | null>(null);
   const [environments, setEnvironments] = useState<string[]>([]);
   const [publicTasks, setPublicTasks] = useState(false);
   const [configTextByIdx, setConfigTextByIdx] = useState<Record<number, string>>({});
@@ -178,16 +163,7 @@ export function TaskComposer({
         });
         setConfigTextByIdx(cfgMap);
 
-        if (detailRes.task.state === "committed") {
-          setStep(5);
-          try {
-            const fStatus = await vectorApi.getFundingStatus(detailRes.task.id);
-            setFundingStatus(fStatus);
-            reportChainId(fStatus.chainId);
-          } catch {
-            // Funding endpoint may report unavailable if chain RPC is offline.
-          }
-        }
+        if (detailRes.task.state === "committed") setStep(5);
       }
     } catch (err) {
       setLoadError({
@@ -197,11 +173,13 @@ export function TaskComposer({
     } finally {
       setLoading(false);
     }
-  }, [reportChainId, reportTokenConfig, taskId]);
+  }, [reportTokenConfig, taskId]);
 
+  /** The draft that this page created. Its address changes with it, but there is nothing to load again. */
+  const created = useRef<string | null>(null);
   useEffect(() => {
-    void loadContext();
-  }, [loadContext]);
+    if (!taskId || created.current !== taskId) void loadContext();
+  }, [loadContext, taskId]);
 
   const isLocked = task !== null && task.state !== "draft";
 
@@ -257,6 +235,11 @@ export function TaskComposer({
       const res = task
         ? await vectorApi.updateTaskDraft(task.id, task.revision, payload)
         : await vectorApi.createTaskDraft(payload);
+      if (!task) {
+        // Reloading or sharing the page then leads back to this draft.
+        created.current = res.task.id;
+        window.history.replaceState(null, "", `/workspace?view=compose&task=${encodeURIComponent(res.task.id)}`);
+      }
       setTask(res.task);
       setDraft(res.task.draft);
       notify(task ? `Draft saved (rev ${res.task.revision}).` : "Draft created.");
@@ -293,14 +276,7 @@ export function TaskComposer({
     try {
       const res = await vectorApi.commitTask(saved.id, saved.revision);
       setTask(res.task);
-      notify("Agreement committed and locked.");
-      try {
-        const fStatus = await vectorApi.getFundingStatus(res.task.id);
-        setFundingStatus(fStatus);
-        reportChainId(fStatus.chainId);
-      } catch {
-        // Funding status can be checked separately once chain is ready.
-      }
+      notify("The terms are fixed.");
     } catch (err) {
       if (err instanceof VectorApiError) {
         if (err.code === "revision-conflict") setConflict(true);
@@ -311,54 +287,6 @@ export function TaskComposer({
       }
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleFund = async () => {
-    if (!task) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      const res = await vectorApi.fundTask(task.id, currentStep => setFundingStep(currentStep));
-      notify(`Escrow funding transaction submitted (${res.txHash.slice(0, 10)}…).`);
-      const [detailRes, fStatus] = await Promise.all([
-        vectorApi.getSponsoredTask(task.id),
-        vectorApi.getFundingStatus(task.id),
-      ]);
-      setTask(detailRes.task);
-      setFundingStatus(fStatus);
-      reportChainId(fStatus.chainId);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Escrow funding failed.");
-    } finally {
-      setFundingStep(null);
-      setSaving(false);
-    }
-  };
-
-  const handleAbandon = async () => {
-    if (!task) return;
-    if (!window.confirm("Abandon this committed agreement? It can never be funded, and the commitment record stays as it is.")) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      const res = await vectorApi.abandonTask(task.id);
-      setTask(res.task);
-      notify("Unfunded agreement abandoned.");
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Unable to abandon agreement.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleLoadManifest = async () => {
-    if (!task) return;
-    try {
-      const res = await vectorApi.getTaskManifest(task.id);
-      setManifestJson(JSON.stringify(res.manifest, null, 2));
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Unable to load canonical manifest.");
     }
   };
 
@@ -447,11 +375,6 @@ export function TaskComposer({
               {saving ? "Saving…" : "Save draft"}
             </button>
           )}
-          {task && task.actions.review && (
-            <button type="button" className="va-btn va-btn-primary" onClick={() => onOpenTask(task.id)}>
-              Open workbench
-            </button>
-          )}
         </div>
       </div>
 
@@ -471,6 +394,13 @@ export function TaskComposer({
         <div className="va-callout" data-tone="fail" role="alert">
           <div>{actionError}</div>
         </div>
+      )}
+
+      {task?.state === "committed" && (
+        <>
+          <FundingStep task={task} reviewers={reviewers} settlementReady={settlementReady} onTask={setTask} />
+          <h2 className="va-section-title" style={{ marginTop: 16 }}>The terms</h2>
+        </>
       )}
 
       {/* Steps */}
@@ -1015,96 +945,6 @@ export function TaskComposer({
                 </div>
               </div>
             )}
-
-            {task && task.state === "committed" && (
-              <div className="va-stack" style={{ paddingTop: 14, borderTop: "1px solid var(--va-border)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h3 className="va-section-title">Commitment & escrow funding</h3>
-                  <button type="button" className="va-btn va-btn-ghost va-btn-sm" onClick={() => void handleLoadManifest()}>
-                    Inspect manifest JSON
-                  </button>
-                </div>
-
-                {task.reviewerAcceptance && (
-                  <div className="va-grid-2">
-                    {(["primary", "backup"] as const).map(stage => {
-                      const id = stage === "primary" ? task.draft.primaryReviewerId : task.draft.backupReviewerId;
-                      const acceptedAt = task.reviewerAcceptance![stage];
-                      return (
-                        <div key={stage} className="va-pane-soft" style={{ padding: 12 }}>
-                          <div className="va-kv-label">{stage === "primary" ? "First reviewer" : "Second reviewer"}</div>
-                          <div style={{ fontWeight: 600 }}>{reviewers.find(item => item.id === id)?.name ?? id}</div>
-                          <div style={{ marginTop: 4 }}>
-                            <StatusIndicator label={acceptedAt ? `Accepted ${formatShortTimestamp(acceptedAt)}` : "Not accepted yet"} tone={acceptedAt ? "pass" : "warn"} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                {task.reviewerAcceptance && (!task.reviewerAcceptance.primary || !task.reviewerAcceptance.backup) && (
-                  <div className="va-hint">You can fund the task when both reviewers have accepted. They do that on their account page.</div>
-                )}
-
-                <div className="va-pane-soft va-stack-sm" style={{ padding: 14 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span className="va-label">Escrow funding status</span>
-                    <StatusIndicator
-                      label={fundingStatus ? FUNDING_LABELS[fundingStatus.status] : task.lifecycle.label}
-                      tone={fundingStatus ? (fundingStatus.status === "awaiting-funding" || fundingStatus.status === "awaiting-confirmation" ? "warn" : "pass") : phaseTone(task.lifecycle.phase)}
-                    />
-                  </div>
-                  {fundingStatus && (
-                    <div className="va-hint">
-                      Network: {fundingStatus.label ? `${fundingStatus.label} · ` : ""}{formatChainLabel(fundingStatus.chainId)}
-                      {fundingStatus.escrowKey ? ` · Key ${fundingStatus.escrowKey.slice(0, 12)}…` : ""}
-                    </div>
-                  )}
-                  {!settlementReady && (
-                    <div className="va-callout" data-tone="warn">
-                      <div>On-chain settlement profile is not configured on this server. Funding transactions require a live settlement configuration.</div>
-                    </div>
-                  )}
-                  {fundingStep && (
-                    <div className="va-callout" data-tone="infra">
-                      <div>Wallet funding step in progress: <strong>{fundingStep}</strong></div>
-                    </div>
-                  )}
-                  <div className="va-actions-row">
-                    {task.actions.fund && (
-                      <button
-                        type="button"
-                        className="va-btn va-btn-primary"
-                        disabled={saving || !settlementReady}
-                        onClick={() => void handleFund()}
-                      >
-                        {saving ? "Processing wallet transaction…" : "Approve & fund escrow"}
-                      </button>
-                    )}
-                    {task.actions.abandon && (
-                      <button
-                        type="button"
-                        className="va-btn va-btn-danger"
-                        disabled={saving}
-                        onClick={() => void handleAbandon()}
-                      >
-                        Abandon unfunded agreement
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {manifestJson && (
-                  <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                      <span className="va-label">Committed canonical manifest</span>
-                      <CopyTextButton value={manifestJson} label="Copy JSON" />
-                    </div>
-                    <pre className="va-code-block" style={{ maxHeight: 280 }}>{manifestJson}</pre>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
           <aside className="va-pane-soft va-pane-pad va-stack-sm va-sticky">
@@ -1128,7 +968,7 @@ export function TaskComposer({
               </div>
             </div>
             {task?.committedAt && (
-              <div className="va-hint">Committed at {formatShortTimestamp(task.committedAt)}. Terms are immutable after commitment.</div>
+              <div className="va-hint">Fixed on {formatShortTimestamp(task.committedAt)}. The terms cannot change any more.</div>
             )}
             {task?.policies && (
               <div className="va-hint" style={{ paddingTop: 8, borderTop: "1px solid var(--va-border)" }}>

@@ -1,5 +1,5 @@
 import { URL } from "node:url";
-import { trustedProxyHops } from "../platform/request.ts";
+import { signUpTerms, trustedProxyHops } from "../platform/request.ts";
 
 export type ProductionStorage = "postgres" | "json";
 
@@ -96,7 +96,7 @@ export function getProductionConfig(): ProductionConfig {
 
   cached = {
     nodeEnv, storage, databaseUrl: database, appOrigin, sessionSecret,
-    inviteOnly: production || process.env.VECTOR_INVITE_ONLY === "true",
+    inviteOnly: signUpTerms() === "invitation",
     dataDirectory: process.env.VECTOR_DATA_DIR,
     workerAuthSecret: process.env.WORKER_AUTH_SECRET,
     baseSepoliaRpcUrl: process.env.BASE_SEPOLIA_RPC_URL,

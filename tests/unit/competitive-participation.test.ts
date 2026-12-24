@@ -289,6 +289,19 @@ describe.skipIf(!testDatabaseUrl)("participation on PostgreSQL", () => {
     await submit(task, waiting, { total: 42 });
   });
 
+  it("does not give the task to somebody whose wallet is being replaced, and keeps their proposal", async () => {
+    const task = await listed(assigned);
+    const { proposal } = await propose(task, c);
+    await pool.query(`INSERT INTO vector_wallet_changes (user_id, address, replaces, confirmed, effective_at)
+      SELECT user_id, $2, address, false, clock_timestamp() + interval '49 hours' FROM vector_competitive_wallets WHERE user_id = $1`, [c.id, `0x${"c9".repeat(20)}`]);
+    const accept = () => decideProposal(task.id, sponsor.session, { proposalId: proposal.id, decision: "accept" });
+    await expect(accept()).rejects.toMatchObject({ ...code("wallet-changing"), message: expect.stringMatching(/^This participant is replacing their wallet\. /) });
+    expect((await view(task, c)).proposal).toMatchObject({ state: "open" });
+    await pool.query("UPDATE vector_wallet_changes SET cancelled_at = clock_timestamp() WHERE user_id = $1", [c.id]);
+    await accept();
+    expect((await view(task, c)).reservation).toMatchObject({ state: "active" });
+  });
+
   it("limits, withdraws and declines proposals, and needs one that was accepted", async () => {
     const task = await listed(assigned);
     const { proposal } = await propose(task, a);

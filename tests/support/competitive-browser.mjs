@@ -70,7 +70,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await page.getByLabel("First reviewer").selectOption(primary.id);
     await page.getByLabel("Second reviewer, if the first does not act").selectOption(backup.id);
     await page.getByRole("button", { name: "Commit the agreement" }).click();
-    await page.getByRole("heading", { name: "Commitment & escrow funding" }).waitFor();
+    await page.getByRole("heading", { name: "Open the task" }).waitFor();
     const { tasks } = await (await page.request.get("/api/marketplace/v2/tasks")).json();
     const id = tasks.find(item => item.title === title).id;
     const manifest = await page.request.get(`/api/marketplace/v2/tasks/${id}/manifest`);
@@ -84,8 +84,8 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
       await reviewPage.close();
     }
     await page.goto(`/workspace?view=compose&task=${id}`);
-    await page.getByRole("button", { name: "Approve & fund escrow" }).click();
-    await page.getByText(/Escrow funding transaction submitted/).waitFor({ timeout: 60_000 });
+    await page.getByRole("button", { name: /^Deposit / }).click();
+    await page.getByText("The deposit was sent.").waitFor({ timeout: 60_000 });
     await page.screenshot({ path: `${output}/funding.png`, animations: "disabled", fullPage: true });
 
     const participant = await createPage(a);

@@ -26,9 +26,12 @@ Follow "Start everything locally" in the [owner testing guide](VECTOR_OWNER_TEST
 You need Node 25 or newer. The examples run the CLI from a checkout (`node cli/vector.ts`). If you installed the package, type `vector` wherever the examples say `node cli/vector.ts`; the commands and options are the same. The deployment serves the package itself, so no registry is involved:
 
 ```sh
-npm install -g http://127.0.0.1:<port>/downloads/vector-cli.tgz   # made by "npm run build"
+curl -fsSO http://127.0.0.1:<port>/downloads/vector-cli.tgz   # made by "npm run build"
+npm install -g ./vector-cli.tgz
 vector --help
 ```
+
+Download the file first, as shown: npm 12 no longer installs a package directly from an address.
 
 From a checkout, `npm run cli:pack` writes the same package to `dist/cli`.
 
@@ -264,7 +267,7 @@ node cli/vector.ts settlement next TASK_ID     # the transaction to send now, or
 
 ```json
 { "action": "execute", "chainId": 31337, "transaction": { "to": "0xESCROW", "data": "0x…" },
-  "progress": { "state": "ready", "text": "The announced payment has waited long enough. Anyone can send it now." } }
+  "progress": { "state": "ready", "text": "The announced payment has waited long enough. The attestor sends it next, and anyone else can too." } }
 ```
 
 Send `to` and `data` from any wallet you control on the chain `chainId`. The escrow pays the reward only to the payout wallet in the recorded outcome, whoever sends it. You pay the gas. Then run `settlement reconcile TASK_ID` until it shows `paid`. In Workspace, the task's **Payment** tab does the same with a browser wallet.

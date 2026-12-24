@@ -4,6 +4,7 @@ import { sweepDeadlines } from "../lib/competitive/deadlines.ts";
 import { reconcileChain } from "../lib/competitive/reconcile.ts";
 import { freezeEstablished } from "../lib/competitive/review.ts";
 import { poolFor } from "../lib/platform/database.ts";
+import { sweepAccounts } from "../lib/pilot-server/accounts.ts";
 import { committedEvaluator } from "../lib/verification/evaluator.ts";
 import { sandboxSource } from "../lib/sandbox/select.ts";
 import { storeFromEnv } from "../lib/storage/store.ts";
@@ -34,8 +35,8 @@ const beat = async () => poolFor(database).query(`INSERT INTO vector_worker_hear
     ...(report.sandbox ? { boundary: await boundary() } : {}) })]);
 const deliverEmail = async () => {
   if (!process.env.EMAIL_PROVIDER) return;
-  const { drainOneOutbox } = await import("../lib/production/email.ts");
-  for (let sent = 0; sent < 10 && await drainOneOutbox(workerId); sent++) { /* bounded per pass */ }
+  const { sendNextEmail } = await import("../lib/production/email.ts");
+  for (let sent = 0; sent < 25 && await sendNextEmail(poolFor(database)); sent++) { /* bounded per pass */ }
 };
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { stopping = true; });
 const failed = (what: string) => (error: unknown) => { process.stderr.write(`${what} failed (${(error as Error).message.slice(0, 200)}).\n`); };
@@ -43,6 +44,7 @@ const failed = (what: string) => (error: unknown) => { process.stderr.write(`${w
 async function housekeeping() {
   await beat().catch(failed("Worker heartbeat"));
   await deliverEmail().catch(failed("Email delivery pass"));
+  await sweepAccounts(poolFor(database)).catch(failed("Account cleanup"));
   await sweepDeadlines(database).catch(failed("Deadline pass"));
   // Bounded: at most 25 tasks per pass, each scanned from its persisted cursor.
   if (process.env.VECTOR_COMPETITIVE_RPC_URL) {

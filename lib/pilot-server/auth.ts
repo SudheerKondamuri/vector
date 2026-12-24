@@ -1,11 +1,14 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import type { PoolClient } from "pg";
 import type { PilotUser } from "../pilot-types.ts";
 import { PilotError } from "./errors.ts";
-import { audit, getPilotStore, sha256, type OutboxMessage, type PilotState, type StoredUser } from "./store.ts";
+import { audit, getPilotStore, sha256, type OutboxMessage, type PilotState, type StoredSession, type StoredUser } from "./store.ts";
 import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
 import { credentials } from "./validation.ts";
 
-import { SESSION_COOKIE, accessToken, cookieToken } from "../platform/request.ts";
+import { addSession, countAttempt, findAccount, isInvited, recordAccountEvent, returnAttempt, sessionLookup, startRecovery, startSession, type Bucket } from "./accounts.ts";
+import { insertEmail } from "./identity-store.ts";
+import { SESSION_COOKIE, accessToken, cookieToken, signUpTerms } from "../platform/request.ts";
 export { SESSION_COOKIE, accessToken, cookieToken };
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const ATTEMPT_WINDOW = 15 * 60 * 1000;
@@ -34,10 +37,7 @@ export function publicUser(user: StoredUser): PilotUser {
   return { id: user.id, name: user.name, email: user.email, createdAt: user.createdAt, emailVerified: Boolean(user.emailVerifiedAt), ...(user.role === "admin" ? { isAdmin: true } : {}) };
 }
 
-/** Whether creating an account needs an invitation. */
-export function inviteOnly(): boolean {
-  return process.env.NODE_ENV === "production" || process.env.VECTOR_INVITE_ONLY === "true";
-}
+const inviteOnly = () => signUpTerms() === "invitation";
 
 function createToken(): string { return randomBytes(32).toString("base64url"); }
 
@@ -60,8 +60,16 @@ export function openOutboxPayload(value: string): Record<string, string> {
   return parsed as Record<string, string>;
 }
 
-function outbox(state: PilotState, type: "email-verification" | "password-reset" | "invitation", to: string, payload: Record<string, string>): void {
-  state.outbox.push({ id: randomUUID(), type, to, payload: { encrypted: seal(payload) }, createdAt: new Date().toISOString(), attempts: 0 });
+const sealedEmail = (type: OutboxMessage["type"], to: string, payload: Record<string, string>): OutboxMessage =>
+  ({ id: randomUUID(), type, to, payload: { encrypted: seal(payload) }, createdAt: new Date().toISOString(), attempts: 0 });
+
+function outbox(state: PilotState, type: OutboxMessage["type"], to: string, payload: Record<string, string>): void {
+  state.outbox.push(sealedEmail(type, to, payload));
+}
+
+/** Puts an email in the queue as part of a transaction, so that it is sent if and only if the transaction commits. */
+export function queueEmail(client: PoolClient, type: OutboxMessage["type"], to: string, payload: Record<string, string>): Promise<void> {
+  return insertEmail(client, sealedEmail(type, to, payload));
 }
 
 export function queueTaskInvitation(state: PilotState, email: string, taskId: string, inviter: string): void {
@@ -110,6 +118,13 @@ export function sessionUser(state: PilotState, token?: string): PilotUser | null
   return user ? publicUser(user) : null;
 }
 
+/** The account that a session belongs to, or null. */
+export async function currentUser(token?: string): Promise<PilotUser | null> {
+  const lookup = await sessionLookup(token);
+  if (!lookup) return sessionUser(await getPilotStore().read(), token);
+  return lookup.external ? null : lookup.principal?.user ?? null;
+}
+
 export function requireUser(state: PilotState, token?: string): PilotUser {
   const user = sessionUser(state, token);
   if (!user) throw new PilotError(401, "Sign in to continue.");
@@ -118,23 +133,17 @@ export function requireUser(state: PilotState, token?: string): PilotUser {
   return user;
 }
 
-function newSession(state: PilotState, user: PilotUser): string {
+function newSession(user: PilotUser): { token: string; session: StoredSession } {
   const now = Date.now();
-  state.sessions = state.sessions.filter(session => Date.parse(session.expiresAt) > now);
-  const active = state.sessions.filter(session => session.userId === user.id);
-  if (active.length >= 8) {
-    const remove = new Set(active.slice(0, active.length - 7).map(session => session.tokenHash));
-    state.sessions = state.sessions.filter(session => !remove.has(session.tokenHash));
-  }
-  const token = randomBytes(32).toString("base64url");
-  state.sessions.push({ tokenHash: sha256(token), userId: user.id, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + SESSION_SECONDS * 1000).toISOString() });
-  return token;
+  const token = createToken();
+  return { token, session: { tokenHash: sha256(token), userId: user.id, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + SESSION_SECONDS * 1000).toISOString() } };
 }
 
-type Bucket = readonly [label: string, limit: number, windowMs: number];
+/** What is limited: signing in, creating an account, asking for a recovery email or for another link to confirm an address, and using such a link. */
+type Operation = "login" | "register" | "recover" | "resend" | "confirm";
 
 /**
- * Throttle buckets for one sign-in or registration attempt.
+ * Throttle buckets for one attempt.
  *
  * No bucket shared by every visitor can be exhausted cheaply, so one source's failures cannot lock everyone out.
  * A single targeted account can still be locked for a window: by 8 failures from anywhere when no trusted proxy is
@@ -147,35 +156,27 @@ type Bucket = readonly [label: string, limit: number, windowMs: number];
  * - Always: a flood backstop per minute. It bounds password-hashing work and stored counters, and it is set high enough
  *   that reaching it takes a sustained flood rather than a handful of requests.
  */
-export function attemptBuckets(operation: "login" | "register", email: string, source: string | null): Bucket[] {
+export function attemptBuckets(operation: Operation, email: string, source: string | null): Bucket[] {
   const minute = 60_000;
+  const day = 24 * 60 * minute;
+  // Whoever asks for one of these emails may not be the one who gets it. A day's limit for one source is far below that for the address,
+  // so that one stranger cannot use up what the owner needs.
+  if (operation === "recover") return [...(source ? [[`recover:pair:${source}:${email}`, 5, day], [`recover:source:${source}`, 20, ATTEMPT_WINDOW]] as const : []), [`recover:account:${email}`, 30, day], ["recover:flood", 60, minute]];
+  if (operation === "resend") return [[`resend:account:${email}`, 5, day]];
+  // Links hold 32 random bytes. This limit is not against guessing, it bounds the work.
+  if (operation === "confirm") return [...(source ? [[`confirm:source:${source}`, 30, ATTEMPT_WINDOW] as const] : []), ["confirm:flood", 120, minute]];
   if (operation === "login") return source
     ? [[`login:pair:${source}:${email}`, 8, ATTEMPT_WINDOW], [`login:account:${email}`, 40, ATTEMPT_WINDOW], [`login:source:${source}`, 60, ATTEMPT_WINDOW], ["login:flood", 300, minute]]
     : [[`login:account:${email}`, 8, ATTEMPT_WINDOW], ["login:flood", 300, minute]];
   return source
-    ? [[`register:account:${email}`, 8, ATTEMPT_WINDOW], [`register:source:${source}`, 30, ATTEMPT_WINDOW], ["register:flood", 120, minute]]
+    ? [[`register:account:${email}`, 8, ATTEMPT_WINDOW], [`register:source:${source}`, 30, ATTEMPT_WINDOW], [`register:day:${source}`, 100, day], ["register:flood", 120, minute]]
     : [[`register:account:${email}`, 8, ATTEMPT_WINDOW], ["register:flood", 120, minute]];
 }
 
-/** Persist throttle counters before any expensive password work; neither forged headers nor memory resets bypass them. */
-async function reserveAttempt(operation: "login" | "register", email: string, source: string | null): Promise<void> {
-  const blocked = await getPilotStore().mutate(state => {
-    const now = Date.now();
-    state.attempts = state.attempts.filter(attempt => Date.parse(attempt.resetAt) > now);
-    const buckets = attemptBuckets(operation, email, source);
-    for (const [label, limit] of buckets) {
-      const found = state.attempts.find(attempt => attempt.key === sha256(label));
-      if (found && found.count >= limit) return Math.max(1, Math.ceil((Date.parse(found.resetAt) - now) / 1000));
-    }
-    for (const [label, , windowMs] of buckets) {
-      const key = sha256(label);
-      const found = state.attempts.find(attempt => attempt.key === key);
-      if (found) found.count++;
-      else state.attempts.push({ key, count: 1, resetAt: new Date(now + windowMs).toISOString() });
-    }
-    return 0;
-  });
-  if (blocked) throw new PilotError(429, "Too many sign-in attempts. Try again later.", undefined, blocked);
+/** Counts before any expensive work. Neither forged headers nor a restart get around it. */
+async function reserveAttempt(operation: Operation, email: string, source: string | null): Promise<void> {
+  const blocked = await countAttempt(attemptBuckets(operation, email, source));
+  if (blocked) throw new PilotError(429, "Too many attempts. Try again later.", undefined, blocked);
 }
 
 /**
@@ -183,24 +184,16 @@ async function reserveAttempt(operation: "login" | "register", email: string, so
  * there and an owner signing in repeatedly is never locked out. Source and flood counters keep it: they bound how much
  * password hashing one place can cause, whatever the outcome.
  */
-function refundAccountAttempt(state: { attempts: { key: string; count: number }[] }, email: string, source: string | null) {
-  for (const [label] of attemptBuckets("login", email, source)) {
-    if (!label.includes(`:${email}`)) continue;
-    const found = state.attempts.find(attempt => attempt.key === sha256(label));
-    if (found && found.count > 0) found.count--;
-  }
-}
+const refundAccountAttempt = (email: string, source: string | null) =>
+  returnAttempt(attemptBuckets("login", email, source).map(([label]) => label).filter(label => label.endsWith(`:${email}`)));
 
 export async function register(value: unknown, source: string | null = null): Promise<{ user: PilotUser; token: string }> {
   const input = credentials(value, true);
   await reserveAttempt("register", input.email, source);
-  if (inviteOnly()) {
-    const invitation = input.invitationToken ? (await getPilotStore().read()).invitations.find(item => item.email === input.email && item.tokenHash === sha256(input.invitationToken!) && !item.usedAt && Date.parse(item.expiresAt) > Date.now()) : undefined;
-    if (!invitation) throw new PilotError(403, "This account requires a valid invitation.");
-  }
+  if (inviteOnly() && !(input.invitationToken && await isInvited(input.email, sha256(input.invitationToken)))) throw new PilotError(403, "This account requires a valid invitation.");
   const passwordHash = await hashPassword(input.password);
   return getPilotStore().mutate(state => {
-    if (state.users.some(user => user.email === input.email)) throw new PilotError(409, "Unable to create an account with those details. Try signing in.");
+    if (state.users.some(user => user.email === input.email)) throw new PilotError(409, "There is already an account with this address. Sign in, or choose “Forgot password” if you do not know its password.");
     if (state.users.length >= 10_000) throw new PilotError(503, "This pilot has reached its account capacity.");
     const invitation = input.invitationToken ? state.invitations.find(item => item.email === input.email && item.tokenHash === sha256(input.invitationToken!) && !item.usedAt && Date.parse(item.expiresAt) > Date.now()) : undefined;
     if (inviteOnly() && !invitation) throw new PilotError(403, "This account requires a valid invitation.");
@@ -211,7 +204,8 @@ export async function register(value: unknown, source: string | null = null): Pr
     const stored: StoredUser = { id: randomUUID(), name: input.name!, email: input.email, passwordHash, role: invitation?.role || "member", createdAt: now, ...(verifiedInDevelopment ? { emailVerifiedAt: now } : { emailVerificationTokenHash: sha256(verificationToken), emailVerificationExpiresAt: new Date(Date.now() + TOKEN_SECONDS * 1000).toISOString(), emailVerificationSentAt: now }) };
     state.users.push(stored);
     const user = publicUser(stored);
-    const token = newSession(state, user);
+    const { token, session } = newSession(user);
+    addSession(state, session);
     if (!verifiedInDevelopment) outbox(state, "email-verification", input.email, { kind: "email-verification", url: `${process.env.VECTOR_APP_ORIGIN || "http://localhost:3000"}/workspace?verify=${verificationToken}` });
     audit(state, user, "", "account.created", "Account created and signed in.");
     return { user, token };
@@ -221,26 +215,34 @@ export async function register(value: unknown, source: string | null = null): Pr
 export async function login(value: unknown, source: string | null = null): Promise<{ user: PilotUser; token: string }> {
   const input = credentials(value, false);
   await reserveAttempt("login", input.email, source);
-  const state = await getPilotStore().read();
-  const stored = state.users.find(user => user.email === input.email);
+  const stored = await findAccount("email", input.email);
   const matches = await passwordMatches(input.password, stored?.passwordHash);
-  if (!matches) {
-    if (stored) await getPilotStore().mutate(next => audit(next, publicUser(stored), "", "auth.failed", "A sign-in attempt failed."));
+  if (!stored || !matches) {
+    if (stored) await recordAccountEvent(publicUser(stored), "auth.failed", "A sign-in attempt failed.");
     throw new PilotError(401, "Email or password is incorrect.");
   }
-  return getPilotStore().mutate(next => {
-    const current = next.users.find(user => user.id === stored!.id);
-    if (!current || current.passwordHash !== stored!.passwordHash) throw new PilotError(401, "Email or password is incorrect.");
-    const user = publicUser(current);
-    const token = newSession(next, user);
-    refundAccountAttempt(next, input.email, source);
-    audit(next, user, "", "auth.login", "Signed in with a new private session.");
-    return { user, token };
-  });
+  const user = publicUser(stored);
+  const { token, session } = newSession(user);
+  if (!(await startSession(stored, user, session))) throw new PilotError(401, "Email or password is incorrect.");
+  await refundAccountAttempt(input.email, source);
+  return { user, token };
+}
+
+/** The password again, before something that a stolen session must not be able to do. It counts against the limits for signing in. */
+export async function confirmPassword(sessionToken: string | undefined, password: unknown, source: string | null): Promise<void> {
+  if (typeof password !== "string" || !password || password.length > 256) throw new PilotError(400, "Enter your password.", { password: "Enter your password." });
+  const user = await currentUser(sessionToken);
+  if (!user) throw new PilotError(401, "Sign in to continue.");
+  await reserveAttempt("login", user.email, source);
+  if (!(await passwordMatches(password, (await findAccount("email", user.email))?.passwordHash))) {
+    await recordAccountEvent(user, "auth.failed", "A password that was asked for again was wrong.");
+    throw new PilotError(403, "That is not the password of this account.", { password: "That is not the password of this account." });
+  }
+  await refundAccountAttempt(user.email, source);
 }
 
 export async function logout(token?: string): Promise<void> {
-  await getPilotStore().mutate(state => {
+  if (await currentUser(token)) await getPilotStore().mutate(state => {
     const user = sessionUser(state, token);
     if (token) state.sessions = state.sessions.filter(session => session.tokenHash !== sha256(token));
     if (user) audit(state, user, "", "auth.logout", "Signed out and invalidated this session.");
@@ -282,8 +284,10 @@ export async function createInvitation(value: unknown, sessionToken?: string): P
   return { email, token: invitationToken, expiresAt };
 }
 
-export async function verifyEmail(value: unknown): Promise<{ user: PilotUser }> {
+export async function verifyEmail(value: unknown, source: string | null = null): Promise<{ user: PilotUser }> {
   const raw = actionToken(value, "token");
+  await reserveAttempt("confirm", "", source);
+  if (!(await findAccount("emailVerificationTokenHash", sha256(raw)))) throw new PilotError(400, "The verification link is invalid or expired.");
   return getPilotStore().mutate(state => {
     const user = state.users.find(item => item.emailVerificationTokenHash === sha256(raw) && !!item.emailVerificationExpiresAt && Date.parse(item.emailVerificationExpiresAt) > Date.now());
     if (!user) throw new PilotError(400, "The verification link is invalid or expired.");
@@ -297,19 +301,25 @@ export async function verifyEmail(value: unknown): Promise<{ user: PilotUser }> 
   });
 }
 
+function requireQuietMinute(account: StoredUser): void {
+  const wait = account.emailVerificationSentAt ? Date.parse(account.emailVerificationSentAt) + 60_000 - Date.now() : 0;
+  if (wait > 0) throw new PilotError(429, "A verification email was sent recently. Check your inbox before requesting another.", undefined, Math.ceil(wait / 1000));
+}
+
 export async function resendVerification(sessionToken?: string): Promise<{ message: string }> {
-  const state = await getPilotStore().read();
-  const user = sessionUser(state, sessionToken);
-  if (!user) throw new PilotError(401, "Sign in to continue.");
+  const user = await currentUser(sessionToken);
+  const stored = user && await findAccount("email", user.email);
+  if (!stored) throw new PilotError(401, "Sign in to continue.");
+  if (stored.emailVerifiedAt) return { message: "Your email address is already verified." };
+  requireQuietMinute(stored);
+  await reserveAttempt("resend", stored.email, null);
   return getPilotStore().mutate(next => {
-    const current = next.users.find(item => item.id === user.id);
+    const current = next.users.find(item => item.id === stored.id);
     if (!current) throw new PilotError(401, "Sign in to continue.");
     if (current.emailVerifiedAt) return { message: "Your email address is already verified." };
-    const now = Date.now();
-    if (current.emailVerificationSentAt && Date.parse(current.emailVerificationSentAt) > now - 60_000) {
-      throw new PilotError(429, "A verification email was sent recently. Check your inbox before requesting another.", undefined, Math.max(1, Math.ceil((Date.parse(current.emailVerificationSentAt) + 60_000 - now) / 1000)));
-    }
+    requireQuietMinute(current);
     const token = createToken();
+    const now = Date.now();
     current.emailVerificationTokenHash = sha256(token);
     current.emailVerificationExpiresAt = new Date(now + TOKEN_SECONDS * 1000).toISOString();
     current.emailVerificationSentAt = new Date(now).toISOString();
@@ -330,21 +340,19 @@ export async function e2eMailbox(emailValue: string | null): Promise<{ messages:
   return { messages };
 }
 
-export async function forgotPassword(value: unknown): Promise<{ message: string }> {
+export async function forgotPassword(value: unknown, source: string | null = null): Promise<{ message: string }> {
   const email = actionEmail(value);
-  await getPilotStore().mutate(state => {
-    const user = state.users.find(item => item.email === email);
-    if (!user) return;
-    const resetToken = createToken();
-    user.passwordResetTokenHash = sha256(resetToken);
-    user.passwordResetExpiresAt = new Date(Date.now() + TOKEN_SECONDS * 1000).toISOString();
-    outbox(state, "password-reset", email, { kind: "password-reset", url: `${process.env.VECTOR_APP_ORIGIN || "http://localhost:3000"}/workspace?reset=${resetToken}` });
-  });
+  await reserveAttempt("recover", email, source);
+  const token = createToken();
+  await startRecovery(sealedEmail("password-reset", email, { kind: "password-reset", url: `${process.env.VECTOR_APP_ORIGIN || "http://localhost:3000"}/workspace?reset=${token}` }),
+    sha256(token), new Date(Date.now() + TOKEN_SECONDS * 1000).toISOString());
   return { message: "If the account is eligible, a recovery email will be sent." };
 }
 
-export async function resetPassword(value: unknown): Promise<{ user: PilotUser }> {
+export async function resetPassword(value: unknown, source: string | null = null): Promise<{ user: PilotUser }> {
   const input = actionPassword(value);
+  await reserveAttempt("confirm", "", source);
+  if (!(await findAccount("passwordResetTokenHash", sha256(input.token)))) throw new PilotError(400, "The reset link is invalid or expired.");
   const passwordHash = await hashPassword(input.password);
   return getPilotStore().mutate(state => {
     const user = state.users.find(item => item.passwordResetTokenHash === sha256(input.token) && !!item.passwordResetExpiresAt && Date.parse(item.passwordResetExpiresAt) > Date.now());
@@ -352,6 +360,11 @@ export async function resetPassword(value: unknown): Promise<{ user: PilotUser }
     user.passwordHash = passwordHash;
     delete user.passwordResetTokenHash;
     delete user.passwordResetExpiresAt;
+    // The link was sent to this address, so it also confirms it: also for somebody whose address was first used by a stranger.
+    user.emailVerifiedAt ??= new Date().toISOString();
+    delete user.emailVerificationTokenHash;
+    delete user.emailVerificationExpiresAt;
+    delete user.emailVerificationSentAt;
     state.sessions = state.sessions.filter(session => session.userId !== user.id);
     const publicAccount = publicUser(user);
     const revokedAt = new Date().toISOString();

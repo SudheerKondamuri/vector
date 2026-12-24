@@ -87,6 +87,30 @@ export async function admit(token: string | undefined, rate?: RateClass): Promis
   return admission;
 }
 
+/** Charges one after the other, until one is used up. Returns the seconds to wait, or 0. */
+async function charge(...budgets: [principal: string, limit: number][]): Promise<number> {
+  let client: PoolClient | undefined;
+  try {
+    client = await database().connect();
+    for (const [principal, limit] of budgets) {
+      const retry = await consume(client, principal, "discovery", limit);
+      if (retry) return retry;
+    }
+    return 0;
+  } catch (error) {
+    if (error instanceof PilotError) throw error;
+    throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
+  } finally { client?.release(); }
+}
+
+/** The account routes load every account, so they have a budget of their own, and somebody without an account does not get that far. */
+export async function admitToAccounts(token: string | undefined) {
+  const { lookup, principal } = await admit(token);
+  if (!principal) throw new PilotError(401, lookup.external ? "The marketplace credential is invalid, expired or revoked." : "Sign in to continue.");
+  const retry = await charge([`accounts:${principal}`, rateLimits().discovery]);
+  if (retry) throw new PilotError(429, "Too many requests for this account. Retry after the indicated delay.", undefined, retry);
+}
+
 /** All visitors together may use this many times one address's budget. */
 const VISITOR_SHARE = 20;
 
@@ -96,16 +120,7 @@ const VISITOR_SHARE = 20;
  */
 export async function admitVisitor(source: string | null) {
   const { discovery } = rateLimits();
-  let client: PoolClient | undefined;
-  let retry = 0;
-  try {
-    client = await database().connect();
-    if (source) retry = await consume(client, `visitor:${source}`, "discovery", discovery);
-    if (!retry) retry = await consume(client, "visitor:all", "discovery", discovery * VISITOR_SHARE);
-  } catch (error) {
-    if (error instanceof PilotError) throw error;
-    throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
-  } finally { client?.release(); }
+  const retry = await charge(...(source ? [[`visitor:${source}`, discovery] as [string, number]] : []), ["visitor:all", discovery * VISITOR_SHARE]);
   if (retry) throw new PilotError(429, "Too many requests without an account. Retry after the indicated delay, or sign in.", undefined, retry);
 }
 

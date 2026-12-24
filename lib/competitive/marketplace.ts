@@ -14,7 +14,8 @@ import { inspectTasks, settleObservations, type ChainView, type Observation } fr
 import { stageSchedule } from "./lifecycle.ts";
 import { cursorStart } from "./reconcile.ts";
 import { lifecycleColumns, lifecycleOf, rewardDisplay, type LifecycleRow } from "./status.ts";
-import { linkedWallet } from "./wallet.ts";
+import { linkedWallet, noWallet, requireWallet } from "./wallet.ts";
+import { testFunds } from "./network.ts";
 import { PARTICIPATION_MODES, type ParticipationMode } from "./types.ts";
 import { ownProposal, type Proposal } from "./proposals.ts";
 
@@ -64,27 +65,42 @@ export function reviewAppointment(id: string, token: string, accept: boolean, di
     const { rows: [manifest] } = await client.query<{ content: Buffer }>("SELECT content FROM vector_competitive_manifests WHERE task_id = $1", [id]);
     if (accept) {
       if (digest !== task.digest) throw new PilotError(409, "Review the exact committed agreement before accepting the appointment.");
-      if (!(await linkedWallet(client, actor.id))) throw new PilotError(409, "Link your competitive wallet before accepting the appointment.");
+      await requireWallet(client, actor.id);
       await client.query("INSERT INTO vector_competitive_appointments (task_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [id, actor.id]);
     }
     return { manifest: JSON.parse(manifest.content.toString("utf8")), manifestHash: task.digest };
   });
 }
 
-type FundingChain = { sponsor: Address | null; allowance: bigint; headTimestamp: bigint; head: bigint };
+type FundingChain = { sponsor: Address | null; allowance: bigint; tokens: bigint; ether: bigint; headTimestamp: bigint; head: bigint };
 
 async function prepareFunding(task: MarketTask, _observation: Observation | null, context: { actor: { id: string }; view: () => Promise<ChainView> }): Promise<FundingChain> {
-  const sponsor = await linkedWallet(database(), context.actor.id);
-  if (!sponsor || task.ownerId !== context.actor.id) return { sponsor, allowance: BigInt(0), headTimestamp: BigInt(0), head: BigInt(0) };
+  const sponsor = fundingRecord(task)?.sponsor ?? await linkedWallet(database(), context.actor.id);
+  if (!sponsor || task.ownerId !== context.actor.id) return { sponsor, allowance: BigInt(0), tokens: BigInt(0), ether: BigInt(0), headTimestamp: BigInt(0), head: BigInt(0) };
   try {
     const view = await context.view();
-    const allowance = await view.rpc.readContract({ address: task.profile.tokenAddress as Address, abi: erc20Abi, functionName: "allowance",
-      args: [sponsor, task.profile.contractAddress as Address] });
-    return { sponsor, allowance, headTimestamp: view.latest.timestamp, head: view.latest.number };
+    const token = { address: task.profile.tokenAddress as Address, abi: erc20Abi };
+    const [allowance, tokens, ether] = await Promise.all([
+      view.rpc.readContract({ ...token, functionName: "allowance", args: [sponsor, task.profile.contractAddress as Address] }),
+      view.rpc.readContract({ ...token, functionName: "balanceOf", args: [sponsor] }),
+      view.rpc.getBalance({ address: sponsor }),
+    ]);
+    return { sponsor, allowance, tokens, ether, headTimestamp: view.latest.timestamp, head: view.latest.number };
   } catch (error) {
     if (error instanceof PilotError) throw error;
     throw new PilotError(503, "The configured chain and escrow could not be verified.");
   }
+}
+
+/** What the wallet lacks for the deposit, or null. Said before the wallet is asked, because a wallet only shows that a transaction would fail. */
+function shortOfFunds({ sponsor, tokens, ether }: FundingChain, reward: bigint, chainId: number, planned: boolean) {
+  const show = (amount: bigint) => rewardDisplay(amount.toString()).display;
+  const lacks = [
+    ...(tokens < reward ? [`It holds ${show(tokens)} and the reward is ${show(reward)}.`] : []),
+    ...(ether === BigInt(0) ? ["It has no ether to pay the network fee."] : []),
+  ];
+  if (!lacks.length) return null;
+  return `Your wallet ${sponsor} cannot make the deposit yet. ${lacks.join(" ")} ${planned ? "If you have already sent the deposit, wait until it is confirmed. Otherwise add funds." : "Add funds, then try again."} ${testFunds(chainId)}`;
 }
 
 export function planFunding(id: string, token: string) {
@@ -96,17 +112,18 @@ export function planFunding(id: string, token: string) {
     const asset = task.profile.tokenAddress as Address;
     const { submissionEnd, reviewSeconds, challengeSeconds } = chainTimes(task.draft);
     const amount = BigInt(task.draft.rewardAtomic!);
-    const sponsor = await linkedWallet(client, actor.id);
-    if (!sponsor) throw new PilotError(409, "Link your competitive wallet to fund the reward.");
+    // Once a plan exists, its wallets stay: the deposit may already be on its way.
+    const intent = fundingRecord(task);
+    const sponsor = intent?.sponsor ?? await requireWallet(client, actor.id);
     const { primaryReviewerId: primary, backupReviewerId: backup } = task.draft;
     const reviewed = Boolean(primary && backup);
     if (reviewed && (!hasReviewerGrant(accounts, primary!) || !hasReviewerGrant(accounts, backup!))) throw new PilotError(409, "Both reviewers must hold an active grant.");
-    const { rows: appointments } = await client.query<{ user_id: string; address: Address }>(`SELECT a.user_id, w.address
-      FROM vector_competitive_appointments a JOIN vector_competitive_wallets w USING(user_id) WHERE a.task_id = $1`, [id]);
-    const primaryWallet = appointments.find(item => item.user_id === primary)?.address ?? null;
-    const backupWallet = appointments.find(item => item.user_id === backup)?.address ?? null;
+    const { rows: appointments } = await client.query<{ user_id: string }>("SELECT user_id FROM vector_competitive_appointments WHERE task_id = $1", [id]);
+    if (reviewed && [primary, backup].some(reviewer => !appointments.some(item => item.user_id === reviewer))) throw new PilotError(409, "Both appointed reviewers must accept the committed agreement.");
+    const reviewerWallet = (reviewer: string) => requireWallet(client, reviewer, "A reviewer is replacing their wallet");
+    const primaryWallet = intent ? intent.primary : reviewed ? await reviewerWallet(primary!) : null;
+    const backupWallet = intent ? intent.backup : reviewed ? await reviewerWallet(backup!) : null;
     if (reviewed && [sponsor, primaryWallet, backupWallet].includes(task.profile.attestor as Address)) throw new PilotError(409, "The attestor's wallet cannot also be the sponsor's or a reviewer's.");
-    if (reviewed && (!primaryWallet || !backupWallet)) throw new PilotError(409, "Both appointed reviewers must accept the committed agreement.");
 
     // The view behind these values checked the chain ID and the escrow's token before the transaction began.
     const prepared = chain.prepared();
@@ -116,10 +133,10 @@ export function planFunding(id: string, token: string) {
     }
     const allowance = prepared.allowance;
     const escrowKey = fundingKey(sponsor, task.digest);
-    const intent = fundingRecord(task);
-    if (intent) {
-      if ((await chain.observe(client, task))?.status) throw new PilotError(409, "The committed reward is already recorded on chain.");
-    } else {
+    if (intent && (await chain.observe(client, task))?.status) throw new PilotError(409, "The committed reward is already recorded on chain.");
+    const short = shortOfFunds(prepared, amount, task.profile.chainId, Boolean(intent));
+    if (short) throw new PilotError(409, short, undefined, undefined, "insufficient-balance");
+    if (!intent) {
       await client.query(`INSERT INTO vector_competitive_funding (task_id, sponsor, primary_wallet, backup_wallet, escrow_key)
         VALUES ($1, $2, $3, $4, $5)`, [id, sponsor, primaryWallet, backupWallet, escrowKey]);
       // Reconciliation scans this escrow's events from shortly before the head at planning time, never from block 0.
@@ -366,7 +383,10 @@ export async function reservationEligibility(client: PoolClient, task: MarketTas
   if (role === "reviewer") return refuse("reviewer", "You are an appointed reviewer of this task, so you cannot enter it.");
   if (reservation?.state === "consumed") return refuse("submitted", "You have already submitted to this task.");
   if (reservation) return { role, canReserve: false, reason: "reserved", message: "You hold an active reservation." };
-  if (!(await linkedWallet(client, actorId))) return refuse("wallet-required", "Link a payout wallet in your profile before reserving.");
+  if (!(await linkedWallet(client, actorId))) {
+    const problem = await noWallet(client, actorId);
+    return refuse(problem.code as string, problem.message, problem.retryAfter);
+  }
   const limits = participationLimits(task.policies);
   if (limits.mode === "assigned") return refuse("assigned-by-sponsor", "The sponsor chooses who does this task. Send a proposal.");
   if (availableSlots <= 0) return refuse("full", limits.mode === "claim" ? "Somebody else is working on this task. It becomes free if they do not finish." : "Every submission slot is taken.");
@@ -412,8 +432,7 @@ export function reserveSlot(id: string, token: string, digest: unknown) {
     await requireOpen(client, task, chain);
     const existing = await activeReservation(client, id, actor.id);
     if (existing) return { reservation: existing };
-    const address = await linkedWallet(client, actor.id);
-    if (!address) throw new PilotError(409, "Link your competitive payout wallet using a human session.");
+    const address = await requireWallet(client, actor.id);
     const limits = participationLimits(task.policies);
     if (limits.mode === "assigned") throw new PilotError(409, "The sponsor chooses who does this task. Send a proposal.", undefined, undefined, "assigned-by-sponsor");
     if ((await projection(client, task)).availableSlots <= 0) throw new PilotError(409, limits.mode === "claim" ? "Somebody else is working on this task." : "There are no open submission slots.", undefined, undefined, "full");

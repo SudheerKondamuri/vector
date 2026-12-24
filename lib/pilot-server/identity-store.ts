@@ -5,7 +5,7 @@
  */
 import type { Pool, PoolClient } from "pg";
 import type { MarketplaceScope } from "../marketplace-access.ts";
-import type { MarketplaceCredential, PilotState, ReviewerGrant, StoredApiToken, StoredSession, StoredUser } from "./store.ts";
+import type { MarketplaceCredential, OutboxMessage, PilotState, ReviewerGrant, StoredApiToken, StoredSession, StoredUser } from "./store.ts";
 
 export const IDENTITY_KEYS = ["users", "sessions", "apiTokens", "marketplaceCredentials", "reviewerGrants"] as const;
 export type Identity = Pick<PilotState, typeof IDENTITY_KEYS[number]>;
@@ -17,20 +17,47 @@ function compact<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined && item !== null)) as T;
 }
 
+const ACCOUNT = `id, name, email, created_at, password_hash, role, email_verified_at, email_verification_token_hash, email_verification_expires_at,
+  email_verification_sent_at, password_reset_token_hash, password_reset_expires_at`;
+const storedUser = (row: any) => compact<StoredUser>({ id: row.id, name: row.name, email: row.email, createdAt: iso(row.created_at)!, passwordHash: row.password_hash,
+  role: row.role, emailVerifiedAt: iso(row.email_verified_at), emailVerificationTokenHash: row.email_verification_token_hash ?? undefined,
+  emailVerificationExpiresAt: iso(row.email_verification_expires_at), emailVerificationSentAt: iso(row.email_verification_sent_at),
+  passwordResetTokenHash: row.password_reset_token_hash ?? undefined, passwordResetExpiresAt: iso(row.password_reset_expires_at) });
+
+const LOOKUPS = { email: "email", emailVerificationTokenHash: "email_verification_token_hash", passwordResetTokenHash: "password_reset_token_hash" } as const;
+export type AccountKey = keyof typeof LOOKUPS;
+
+export async function accountBy(db: Queryable, key: AccountKey, value: string): Promise<StoredUser | undefined> {
+  const { rows: [row] } = await db.query(`SELECT ${ACCOUNT} FROM vector_accounts WHERE ${LOOKUPS[key]} = $1`, [value]);
+  return row && storedUser(row);
+}
+
+export async function insertEmail(client: PoolClient, message: OutboxMessage): Promise<void> {
+  await client.query("INSERT INTO vector_outbox (id, type, recipient, payload, created_at) VALUES ($1, $2, $3, $4, $5)", [message.id, message.type, message.to, message.payload.encrypted, message.createdAt]);
+}
+
+export async function insertAccountEvent(db: Queryable, event: { accountId: string; type: string; message: string; at: string }): Promise<void> {
+  await db.query("INSERT INTO vector_audit_events (actor_id, resource_type, resource_id, event_type, message, created_at) VALUES ($1, 'account', $1, $2, $3, $4)", [event.accountId, event.type, event.message, event.at]);
+}
+
+/** New emails and account events go to their own tables. Nothing reads them back from the state. */
+export async function moveRecords(client: PoolClient, state: PilotState): Promise<void> {
+  for (const message of state.outbox) await insertEmail(client, message);
+  for (const { accountId, ...event } of state.events) if (accountId) await insertAccountEvent(client, { ...event, accountId });
+  state.outbox = [];
+  state.events = state.events.filter(event => !event.accountId);
+}
+
 export async function loadIdentity(db: Queryable): Promise<Identity> {
   const [users, sessions, apiTokens, credentials, grants] = await Promise.all([
-    db.query(`SELECT id, name, email, created_at, password_hash, role, email_verified_at, email_verification_token_hash, email_verification_expires_at,
-      email_verification_sent_at, password_reset_token_hash, password_reset_expires_at FROM vector_accounts ORDER BY created_at, id`),
+    db.query(`SELECT ${ACCOUNT} FROM vector_accounts ORDER BY created_at, id`),
     db.query("SELECT token_hash, user_id, created_at, expires_at FROM vector_account_sessions ORDER BY created_at, token_hash"),
     db.query("SELECT id, user_id, name, token_hash, prefix, created_at, last_used_at, revoked_at FROM vector_api_tokens ORDER BY created_at, id"),
     db.query("SELECT id, user_id, name, token_hash, prefix, scopes, created_at, expires_at, revoked_at FROM vector_marketplace_credentials ORDER BY created_at, id"),
     db.query("SELECT user_id, granted_by, granted_at, revoked_by, revoked_at FROM vector_reviewer_grants ORDER BY id"),
   ]);
   return {
-    users: users.rows.map(row => compact<StoredUser>({ id: row.id, name: row.name, email: row.email, createdAt: iso(row.created_at)!, passwordHash: row.password_hash,
-      role: row.role, emailVerifiedAt: iso(row.email_verified_at), emailVerificationTokenHash: row.email_verification_token_hash ?? undefined,
-      emailVerificationExpiresAt: iso(row.email_verification_expires_at), emailVerificationSentAt: iso(row.email_verification_sent_at),
-      passwordResetTokenHash: row.password_reset_token_hash ?? undefined, passwordResetExpiresAt: iso(row.password_reset_expires_at) })),
+    users: users.rows.map(storedUser),
     sessions: sessions.rows.map(row => ({ tokenHash: row.token_hash, userId: row.user_id, createdAt: iso(row.created_at)!, expiresAt: iso(row.expires_at)! })),
     apiTokens: apiTokens.rows.map(row => compact<StoredApiToken>({ id: row.id, userId: row.user_id, name: row.name, tokenHash: row.token_hash, prefix: row.prefix,
       createdAt: iso(row.created_at)!, lastUsedAt: iso(row.last_used_at), revokedAt: iso(row.revoked_at) })),

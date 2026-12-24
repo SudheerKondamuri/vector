@@ -195,10 +195,10 @@ try {
     const settled = JSON.parse(stdout.slice(stdout.indexOf("{")));
     if (settled.settlement !== "paid" || settled.decision !== "pay") throw new Error(`Settlement did not complete: ${stdout.slice(0, 400)}`);
   });
-  await step("with nobody acting, the attestor announces the outcome and the winner is paid after the wait", async () => {
+  await step("with nobody acting, the attestor announces the outcome and pays the winner after the wait", async () => {
     const { stdout } = await run(process.execPath, ["scripts/competitive-seed.mjs", accessPath, "--stand", code.taskId], { maxBuffer: 8 * 1024 * 1024 });
     const settled = JSON.parse(stdout.slice(stdout.indexOf("{")));
-    if (settled.settlement !== "paid" || settled.executedBy !== "operator-a") throw new Error(`The outcome did not stand: ${stdout.slice(0, 400)}`);
+    if (settled.settlement !== "paid" || settled.executedBy !== "attestor") throw new Error(`The outcome did not stand: ${stdout.slice(0, 400)}`);
   });
   await step("wallet RPC gateway passes wallet calls and refuses chain control and account signing", async () => {
     const call = async body => (await fetch(`http://127.0.0.1:${gatewayPort}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();

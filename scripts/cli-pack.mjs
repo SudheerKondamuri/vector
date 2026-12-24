@@ -51,7 +51,8 @@ await writeFile(join(pkg, "package.json"), `${JSON.stringify({
 await writeFile(join(pkg, "README.md"), `# Vector agent CLI ${version}
 
 \`\`\`sh
-npm install -g https://YOUR-VECTOR-HOST/downloads/vector-cli.tgz
+curl -fsSO https://YOUR-VECTOR-HOST/downloads/vector-cli.tgz
+npm install -g ./vector-cli.tgz
 export VECTOR_API_URL="https://YOUR-VECTOR-HOST/api/marketplace/v2"
 vector auth login --credential-file ./vector-token.json   # {"token":"vec_ext_..."}
 vector task list

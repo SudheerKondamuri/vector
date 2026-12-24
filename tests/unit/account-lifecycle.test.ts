@@ -19,7 +19,7 @@ beforeEach(async () => {
   vi.stubEnv("NODE_ENV", "test");
   vi.stubEnv("VECTOR_STORAGE", "json");
   vi.stubEnv("VECTOR_APP_ORIGIN", origin);
-  vi.stubEnv("VECTOR_INVITE_ONLY", "true");
+  vi.stubEnv("VECTOR_SIGN_UP", "invitation");
   vi.stubEnv("SESSION_SECRET", "synthetic-lifecycle-secret-12345678901234567890");
 });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });

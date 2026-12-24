@@ -17,7 +17,7 @@ import { entryState } from "./revisions.ts";
 import { chainState, recordedObservation, type ChainState } from "./settlement.ts";
 import { transaction } from "./service.ts";
 import { lifecycleColumns, lifecycleOf, rewardDisplay, type LifecycleRow } from "./status.ts";
-import { linkedWallet } from "./wallet.ts";
+import { linkedWallet, noWallet } from "./wallet.ts";
 
 export type InboxRole = "sponsor" | "participant" | "reviewer";
 export type InboxAction = "commit" | "fund" | "abandon" | "choose-participant" | "judge" | "choose-winner" | "answer-challenges" | "pay-now" | "sign-payment"
@@ -52,8 +52,8 @@ type Review = Awaited<ReturnType<typeof openReview>>;
 const SEND: Record<NonNullable<ChainState["next"]>["action"], [label: string, text: string]> = {
   "withdraw-attestor": ["Cancel a wrong announcement", "Somebody announced an outcome that is not the recorded one. The attestor signed its withdrawal, which cancels it. Send that transaction before the announcement can be executed."],
   settle: ["Send the settlement", "A reviewer signed the outcome. Anyone can send the transaction that moves the reward, and nobody does it for you."],
-  release: ["Send the payment", "The sponsor and the attestor agreed to pay now. Anyone can send the transaction, and nobody does it for you."],
-  execute: ["Send the payment", "The announced outcome has waited long enough. Anyone can send the transaction that moves the reward, and nobody does it for you."],
+  release: ["Send the payment", "The sponsor and the attestor agreed to pay now."],
+  execute: ["Send the payment", "The announced outcome has waited long enough."],
   announce: ["Announce the outcome", "The outcome is signed. Send the announcement: 48 hours later the reward can move."],
   "timeout-refund": ["Take the reward back", "Nothing was settled in time. Anyone can send the transaction that returns the reward to the sponsor."],
 };
@@ -62,7 +62,11 @@ const SEND: Record<NonNullable<ChainState["next"]>["action"], [label: string, te
 function toSend(state: ChainState, stands: "winner" | "sponsor" | "other", decision: string | null): Found[] {
   if (!state.next) return [];
   const { action } = state.next;
-  const [label, text] = SEND[action];
+  const [label, reason] = SEND[action];
+  // What the attestor signed, it also sends, if it runs and has ether for the fee.
+  const attended = Boolean(state.standing?.attestor && !state.standing.attestorWithdrawn);
+  const text = action !== "release" && action !== "execute" ? reason
+    : `${reason} ${attended ? "The attestor normally sends the transaction within a minute. If it does not, send it yourself." : "Anyone can send the transaction, and nobody does it for you."}`;
   const mine = action === "withdraw-attestor" || (action === "timeout-refund" ? stands === "sponsor" : stands === (decision === "pay" ? "winner" : "sponsor"));
   if (!mine) return [];
   const due = action === "settle" ? iso(BigInt(state.live!.validUntil)) : action === "withdraw-attestor" ? state.standing?.announced?.readyAt ?? null
@@ -148,9 +152,9 @@ async function forParticipant(client: PoolClient, task: Row, actorId: string, ph
 async function forReviewer(client: PoolClient, task: Row, actorId: string, phase: string, stage: ReviewStage, review: Review | null, state: ChainState | null): Promise<Found[]> {
   if (!task.accepted.includes(actorId)) {
     if (phase !== "awaiting-funding") return [];
-    const wallet = await linkedWallet(client, actorId);
+    const missing = (await linkedWallet(client, actorId)) ? "" : ` ${(await noWallet(client, actorId)).message}`;
     return [{ action: "accept-appointment", label: "Accept your appointment as reviewer", due: iso(chainTimes(task.draft).submissionEnd), expected: true,
-      text: `Read the agreement first. The sponsor cannot put the reward in escrow before every reviewer has accepted.${wallet ? "" : " You need a linked wallet, because you sign with it."}` }];
+      text: `Read the agreement first. The sponsor cannot put the reward in escrow before every reviewer has accepted.${missing}` }];
   }
   if (!review || !state) return [];
   const terms = standingTerms(task.policies);
