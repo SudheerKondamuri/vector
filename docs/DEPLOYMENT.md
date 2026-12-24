@@ -57,14 +57,23 @@ The example file is set up for the hosted test chain: `COMPOSE_FILE` adds `docke
 ## 3. Set up the hosted test chain (once)
 
 ```sh
+docker compose build web
+docker compose run --rm --no-deps attestor --new-key /var/lib/vector/attestor/key    # prints the attestor's address
+nano .env                                                                            # VECTOR_ATTESTOR_ADDRESS=0x…
+
 docker build -f Dockerfile.chain -t vector-chain:local .
-docker run --rm vector-chain:local node scripts/anvil-chain.mjs new
+docker run --rm -e VECTOR_ATTESTOR_ADDRESS=0x… vector-chain:local node scripts/anvil-chain.mjs new
 # ANVIL_MNEMONIC='…'
-# VECTOR_COMPETITIVE_SETTLEMENT_PROFILE='{"id":"local-competitive","version":3,...}'
+# VECTOR_COMPETITIVE_SETTLEMENT_PROFILE='{"id":"local-competitive","version":4,...}'
 ```
 
 Put both printed lines into `.env`; they belong together. On its first start the chain deploys the test token and
-escrow generation 3 at exactly those addresses (`docker compose run --rm chain setup` prints the profile again).
+escrow generation 4 at exactly those addresses (`docker compose run --rm chain setup` prints the profile again).
+
+The attestor signs settled outcomes, so that a winner is paid when no reviewer responds. Its key stays in the volume `vector-attestor`, which no other
+service mounts, and it is never printed. Read [what the key can do](VECTOR_SETTLEMENT_DESIGN.md#the-evaluation-attestor) before you use one. To run without it,
+leave out the first step and remove `COMPOSE_PROFILES` and `VECTOR_ATTESTOR_ADDRESS` from `.env`. Every task then needs two reviewers.
+Agreements name the attestor's address, so a lost key cannot be replaced for tasks that are already funded: their reviewers settle them, or the sponsor is refunded.
 
 A transaction is mined at once and confirmed about 2 seconds later; otherwise the chain adds one block a minute, because
 Anvil keeps every block in memory. The state is saved in the `vector-anvil` volume every minute and on shutdown, so
@@ -75,7 +84,7 @@ that no longer exist, so reset both together.
 
 ```sh
 scripts/deploy-host.sh "$(git rev-parse HEAD)"   # builds the image, migrates, starts everything
-docker compose ps                       # web and sandbox healthy, worker running, migrate and sandbox-image exited 0
+docker compose ps                       # web and sandbox healthy, worker and attestor running, migrate and sandbox-image exited 0
 curl -s https://vector.example.com/api/ready
 # {"status":"ready","checks":{"configuration":true,"database":true,"worker":true},...}
 ```

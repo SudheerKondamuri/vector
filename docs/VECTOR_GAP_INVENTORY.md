@@ -42,11 +42,13 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Evidence: `submitArtifacts()` refuses any second bundle; `UNIQUE (task_id, operator_id)` and `reservation_id UNIQUE` in migration 005.
 - Accept: a failed revision 1 stays readable, a permitted revision 2 passes, and limits and deadlines hold.
 
-### VG-06 A valid winner can go unpaid — critical — open (Phase 4)
+### VG-06 A valid winner can go unpaid — critical — fixed in 4 for new agreements (DR-13)
 - Evidence: `refundAfterAuthorizationTimeout()` in `contracts/src/VectorCompetitionEscrow.sol` refunds the sponsor five days after the
   challenge window when no reviewer signed, even in the objective lane with a frozen winner.
 - Fix: a new contract generation and policy version. Funded agreements keep their terms.
-- Accept: with every reviewer absent, an unchallenged objective winner is paid.
+- Accept: with every reviewer absent, an unchallenged objective winner is paid. Shown on the local chain (`competitive-standing.mjs`).
+- Remains: agreements funded on generations 1 to 3 keep their terms. A participant whose work people wrongly rejected still needs a reviewer who acts.
+  The attestor is a new trusted key, described in `VECTOR_SETTLEMENT_DESIGN.md`. The parameters need the owner's approval before any public deployment.
 
 ### VG-07 The sponsor cannot consume the work — critical — fixed in 1.4 and 3.3 (DR-12)
 - Evidence: `components/app/task-workbench.tsx` lists artifacts with one Download button. No diff, preview, comparison or integration path.
@@ -83,8 +85,9 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 - Fixed: the setup check (DR-09). Commitment is refused until the task's own checks have run on the original repository exactly as they are now.
 - Remains: it cannot show that a task can be solved, only that its checks work and that the work is not already done.
 
-### VG-13 Two reviewers are compulsory for every task — high — open (Phase 4)
+### VG-13 Two reviewers are compulsory for every task — high — fixed in 4 for tasks that automatic checks decide (DR-13)
 - Evidence: `completeDraft()` requires `primaryReviewerId` and `backupReviewerId`, and `planFunding()` requires both to accept.
+- Remains: tasks that people judge, and deployments without an attestor, still need two reviewers.
 
 ### VG-14 The task page explains the protocol, not the work — high — in progress (with each phase)
 - Evidence: see VG-02; `task-workbench.tsx` leads with provenance, policies and settlement.

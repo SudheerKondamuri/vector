@@ -135,5 +135,17 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - Only one earlier task, and only by its own sponsor. Hidden check material is never carried over. The sponsor attaches it again if the new task needs it.
 - Not done: tasks that wait for each other, or that fund themselves when an earlier one ends. That would commit money to work nobody has seen yet.
 
+## DR-13 An established outcome stands when nobody responds
+- Problem: a winner established by automatic checks went unpaid when both reviewers stayed silent, and every task needed two reviewers. Silence always favoured the sponsor.
+- Decision: a new policy set (`vector-mvp-provisional@4`) and contract (`vector-competition-escrow/4`). The rules record the outcome when the challenge window has closed. A separate
+  process, the evaluation attestor, signs it and announces it on chain. After 48 hours anyone can send the payment. A reviewer can still settle at once in between.
+- Reviewers are optional where automatic checks decide everything. The agreement then says that nobody can overrule a result, and a contested result is checked once more.
+- Silence accepts work only with one participant at a time, only if every automatic check passed, and not if a claimed task has criteria for a person. It never picks a winner among several.
+- With one participant at a time, the sponsor and the attestor together can pay before the deadline.
+- **The attestor is a new trusted authority, not a trustless mechanism.** `VECTOR_SETTLEMENT_DESIGN.md` states what it can do, what a stolen key could do, and what stays unfair.
+  It works only on local chains until the owner agrees. A deployment without it still works, and then every task needs two reviewers.
+- Agreements under earlier policy sets keep their terms, their contract and their refund rules.
+- Rejected: bonds, automatic awards among several entries, instant payment by one key. The design document has the reasons.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

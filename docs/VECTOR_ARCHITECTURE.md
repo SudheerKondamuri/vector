@@ -11,8 +11,10 @@ flowchart LR
   W --> O[(Object store)]
   K[Verification worker] --> P
   K --> O
-  K --> S[Sandbox, no network]
-  K --> E[Escrow contract]
+  K --> S[Sandbox service, no network]
+  K -- reads --> E[Escrow contract]
+  T[Attestor, own key] --> P
+  T -- announces outcomes --> E
   B -- wallet signs --> E
 ```
 
@@ -22,7 +24,8 @@ flowchart LR
 | `lib/platform` | database pool, request checks, errors, canonical JSON |
 | `lib/storage` | objects, resumable uploads, quotas, cleanup |
 | `lib/work` | repository snapshots, change sets, diffs |
-| `lib/competitive` | agreements, participation, submissions, review, settlement, reconciliation |
+| `lib/competitive` | agreements, participation (`participation`, `proposals`), submissions and revisions, review, settlement, reconciliation |
+| `lib/competitive/attestation.ts` | what the attestor signs and what it watches; run by `worker/attestor.ts` |
 | `lib/verification` | adapters, evaluator identity, what runs in a sandbox |
 | `lib/sandbox` | the sandbox interface, its two boundaries and the service |
 | `cli` | command line and MCP adapter, over the same API |
@@ -34,7 +37,31 @@ flowchart LR
 - **Sandbox service** starts a virtual machine or container per check. It has no network, no database access and no secrets (DR-08). With containers it holds the
   Docker socket, which is root-equivalent on the host.
 - **Sandbox** treats sponsor and participant material alike as hostile. It has no network. Nothing in it decides about a result.
-- **Escrow** trusts the reviewers named at funding. It cannot check off-chain work. Vector holds no key that can move funds.
+- **Attestor** holds one key and reads the database. It announces final outcomes, which pay 48 hours later unless somebody objects. It is a trusted authority:
+  `VECTOR_SETTLEMENT_DESIGN.md` states what a stolen key could do. Web process, worker and sandboxes cannot read the key.
+- **Escrow** trusts the signers named at funding: reviewers, attestor, and the sponsor for payments. It cannot check off-chain work.
+
+## From a submission to the money
+```mermaid
+sequenceDiagram
+  participant A as Participant
+  participant V as Vector (web, worker)
+  participant T as Attestor
+  participant R as Reviewer
+  participant E as Escrow
+  A->>V: submission
+  V->>V: checks, sponsor review, challenge window
+  V->>V: outcome final (by the rules, or by a reviewer)
+  alt a reviewer acts
+    R->>E: signed outcome, pays at once
+  else nobody acts
+    T->>T: derives the outcome again from the evidence
+    T->>E: announces it
+    Note over E: 48 hours. A reviewer can still settle, the attestor can cancel
+    A->>E: anybody sends the payment
+  end
+```
+Without any outcome in time, anybody can return the reward to the sponsor.
 
 ## State
 Five separate lifecycles: task (draft, committed, abandoned), participation, revision, verification job and settlement. The displayed phase is derived from

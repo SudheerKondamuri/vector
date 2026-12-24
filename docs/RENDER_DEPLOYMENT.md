@@ -66,6 +66,8 @@ by hand, because that restarts the chain (its state is on the disk and survives)
 
 - **The operator controls the test chain.** Payouts have no value and the rules hold only as long as the operator
   leaves the chain alone.
+- **No attestor.** The blueprint does not start one, so every task needs two reviewers, and a winner is paid only when a reviewer or the
+  sponsor signs. To add one, run `worker/attestor.ts` as a separate background worker with its key as a secret file and its address in the profile.
 - **Chain history grows** by one block a minute plus activity. 15,000 blocks (about 10 idle days) used under 180 MB of
   memory in a test. Watch `vector-chain` memory and move it to a larger plan if it nears 512 MB.
 - **A crash can lose up to a minute of chain activity**; a normal restart or redeploy loses none.

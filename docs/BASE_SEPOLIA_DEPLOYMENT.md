@@ -1,6 +1,6 @@
 # Base Sepolia deployment runbook
 
-This runbook deploys `VectorCompetitionEscrow` (`vector-competition-escrow/3`, settlement profile `base-sepolia-competitive` v3) to Base Sepolia (chain 84532) and connects Vector to it. It is for the testnet only. Do not use it with mainnet (Base 8453, Ethereum 1) or real funds. The deploy script refuses every chain except 31337 (local Anvil) and 84532, and the contract constructor reverts on any other chain.
+This runbook deploys `VectorCompetitionEscrow` (`vector-competition-escrow/4`, settlement profile `base-sepolia-competitive` v4) to Base Sepolia (chain 84532) and connects Vector to it. It is for the testnet only. Do not use it with mainnet (Base 8453, Ethereum 1) or real funds. The deploy script refuses every chain except 31337 (local Anvil) and 84532, and the contract constructor reverts on any other chain.
 
 **Status:** nothing has been deployed to Base Sepolia. The tooling was tested against a local Anvil chain that reports chain ID 84532 (see [What was verified](#what-was-verified)). A real deployment needs credentials only the owner can provide, and the owner's go-ahead.
 
@@ -11,6 +11,7 @@ This runbook deploys `VectorCompetitionEscrow` (`vector-competition-escrow/3`, s
 - **Token.** Circle's USDC on Base Sepolia: `0x036CbD53842c5426634e7929541eC2318f3dCF7e` (6 decimals). Verified on 2026-12-05 against Circle's [USDC contract addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses) page. Check it again before deploying. The token address is fixed in the escrow at deployment and cannot be changed.
 - **Testnet USDC for sponsors** from [Circle's faucet](https://faucet.circle.com/) (Base Sepolia, 20 USDC per address every 2 hours). Sponsors also need a little Base Sepolia ETH for the approval and funding transactions.
 - **Reviewer wallets.** Each primary and backup reviewer controls their own external wallet (browser wallet or hardware wallet). Reviewers sign settlement authorizations. Whoever submits the signed settlement transaction pays its gas, so at least one party needs some Base Sepolia ETH.
+- **The attestor's key (optional, needs the owner's decision).** The attestor signs settled outcomes, so that a winner is paid when no reviewer responds. This is a new trusted authority: read [what it can do](VECTOR_SETTLEMENT_DESIGN.md#the-evaluation-attestor) first. Create a key used for nothing else with `node worker/attestor.ts --new-key FILE`, give its address a little Base Sepolia ETH, and add `--attestor 0xADDRESS` to the commands below. Without it every task needs two reviewers, and the sponsor announces payments that a person decided.
 - **Build artifact.** `contracts/out/` is not committed. Build it from the repository root:
 
   ```sh
@@ -55,7 +56,7 @@ Before broadcasting:
 
 - The RPC URL is `https`, or `http` on a loopback host, with no embedded credentials. Chain 31337 is only accepted from loopback.
 - The RPC answers, and `eth_chainId` is 31337 or 84532. It refuses 8453, 1 and everything else before building a transaction.
-- Exactly one settlement profile in `lib/competitive/policies.ts` matches the chain, and it is version 2: `base-sepolia-competitive` for 84532, `local-competitive` for 31337.
+- Exactly one settlement profile in `lib/competitive/policies.ts` matches the chain, and it is version 4: `base-sepolia-competitive` for 84532, `local-competitive` for 31337.
 - The build artifact matches the current Solidity source.
 - The token address has code and answers `decimals()`. On 84532 the script warns if the token does not have 6 decimals or is not Circle's USDC.
 - The deployment gas estimate succeeds, which means the constructor would not revert.
@@ -65,7 +66,7 @@ Before broadcasting:
 After broadcasting, it waits for the configured confirmations, then checks on chain:
 
 - Code exists at the new address.
-- `VERSION()` is `vector-competition-escrow/3`.
+- `VERSION()` is `vector-competition-escrow/4`.
 - `token()` is the given token.
 - The deployed runtime code is byte-identical to the artifact's, with the token address in the immutable slots. This shows that the deployed contract is this source built with these settings (solc 0.8.30, optimizer 200 runs, EVM shanghai). The script prints the compiler settings and the source hash.
 
@@ -83,7 +84,7 @@ VECTOR_COMPETITIVE_RPC_URL=https://…        # your Base Sepolia RPC; the scrip
 VECTOR_COMPETITIVE_TOKEN_DISPLAY={"symbol":"USDC","decimals":6}
 ```
 
-Copy the profile line exactly as the script prints it. The profile has only those five keys. The settlement rule texts shown to participants come from the code registry, not from the environment. Then validate the full environment, which prints no values:
+Copy the profile line exactly as the script prints it. The profile has those five keys, and `attestor` if you named one. The settlement rule texts shown to participants come from the code registry, not from the environment. Then validate the full environment, which prints no values:
 
 ```sh
 node worker/competitive.ts --check-config
@@ -93,11 +94,13 @@ Optional settings: `VECTOR_COMPETITIVE_CONFIRMATIONS` (it can only raise the pro
 
 ## What the app does with it
 
-- **Confirmation depth 10.** Every chain-dependent request reads the head, then reads the escrow at the block 9 below it (the head counts as the first confirmation). That is roughly 20 seconds on Base Sepolia. Funding counts as confirmed only once the escrow is `Funded` at that block. The app also checks that the RPC's chain ID is the profile's, that the contract's `token()` is the configured token, and that the observed block is still canonical after the reads. Since 2026-12-09 it also checks the contract's identity: the deployed runtime code must match the registered code of the agreement's escrow generation in `lib/competitive/escrow-code.json` (metadata trailer and immutable token slots aside; the slots must hold the configured token) and `VERSION()` must be that generation's version (`vector-competition-escrow/3` for new agreements). A mismatch refuses funding, reconciliation and settlement with `503 escrow-mismatch`. Still run `--check` (step 3) after every change to the settings, because it reports the problem before the app is started. If the contract source or compiler settings change, regenerate the registry with `node scripts/escrow-code.mjs` and commit it with a new contract `VERSION` and settlement profile version; CI runs `node scripts/escrow-code.mjs --check`.
+- **Confirmation depth 10.** Every chain-dependent request reads the head, then reads the escrow at the block 9 below it (the head counts as the first confirmation). That is roughly 20 seconds on Base Sepolia. Funding counts as confirmed only once the escrow is `Funded` at that block. The app also checks that the RPC's chain ID is the profile's, that the contract's `token()` is the configured token, and that the observed block is still canonical after the reads. Since 2026-12-09 it also checks the contract's identity: the deployed runtime code must match the registered code of the agreement's escrow generation in `lib/competitive/escrow-code.json` (metadata trailer and immutable token slots aside; the slots must hold the configured token) and `VERSION()` must be that generation's version (`vector-competition-escrow/4` for new agreements). A mismatch refuses funding, reconciliation and settlement with `503 escrow-mismatch`. Still run `--check` (step 3) after every change to the settings, because it reports the problem before the app is started. If the contract source or compiler settings change, regenerate the registry with `node scripts/escrow-code.mjs` and commit it with a new contract `VERSION` and settlement profile version; CI runs `node scripts/escrow-code.mjs --check`.
 - **No locks during RPC.** Chain reads happen before the short database transaction that uses them. If an observation recorded concurrently disagrees, the request fails closed with `503` and `Retry-After: 1`. Reads never record chain state. Funding transitions and receipts are recorded by writes that depend on them, by the worker, and by `POST /api/marketplace/v2/settlements/:taskId/reconcile` (see "Chain I/O and concurrency" in [the architecture notes](VECTOR_COMPETITIVE_ARCHITECTURE.md)).
 - **Bounded reconciliation.** About every 15 seconds the worker runs one pass over at most 25 funded tasks. Each task has a persisted cursor. A new cursor starts `SCAN_LOOKBACK` blocks before the head at funding time. A pass scans at most 8 × `SCAN_RANGE` blocks per task, up to the confirmed block, and records `Funded`/`Settled` receipts.
 - **Reorganizations.** The cursor stores the hash of the last block it scanned. If that block is no longer canonical, the cursor stops with `reorg-detected`, nothing is deleted or rescanned automatically, and reconcile returns `503` without `Retry-After`. An operator reviews it and can restart with `scripts/competitive-cursor.mjs --rewind`. The rewind is refused while a receipt exists at or above the rewind point, because receipts are immutable evidence. A reorganization deeper than 10 blocks after an observation is not prevented. The next request detects it and closes intake.
 - **Settlement windows** (from the contract and `reviewer-authorization-lanes@1` / `sponsor-refund-after-authorization-timeout@1`). A 48-hour authorization period follows the challenge window, then a 72-hour recovery period. Objective-lane tasks: either reviewer may authorize the frozen resolution throughout. Judgment-lane tasks: primary 24 h, backup 24 h, primary 36 h, backup 36 h. From challenge end + 120 hours, anyone can call `refundAfterAuthorizationTimeout`, which returns the reward to the sponsor and makes no ruling on eligibility. Tasks funded on generation 2 keep their 24 h + 24 h windows and `refundAfterReviewerTimeout` from + 48 hours.
+
+  Agreements funded on generation 4 follow [the settlement design](VECTOR_SETTLEMENT_DESIGN.md) instead: the outcome is announced on chain, executable after 48 hours, and a reviewer can settle at once in between.
 
 ## Linking wallets
 
@@ -121,9 +124,10 @@ Use small amounts (for example a reward of 1 USDC, `rewardAtomic` 1000000) and t
 5. The sponsor creates a draft naming the two reviewers and commits it. `GET /api/marketplace/v2/tasks` shows `settlementReady: true`. Both reviewers accept the appointment for the exact manifest hash.
 6. The sponsor requests `POST /tasks/:id/funding` and signs the returned approval and funding transactions in their wallet. Within about 10 blocks, the task moves from `funding-unconfirmed` to `open`.
 7. The operator reserves and submits ([agent quickstart](VECTOR_AGENT_QUICKSTART.md)). Verification runs.
-8. After the review and challenge windows, a reviewer finalizes the resolution (either reviewer for an objective task, the primary for a judgment task). `POST /settlements/:id/plan` returns EIP-712 typed data. The reviewer signs it, and the same call with the signature returns the unsigned settlement transaction. Any party submits it.
+8. After the challenge window, the worker records the outcome if automatic checks and the rule decide it; otherwise a reviewer does. `POST /settlements/:id/plan` returns EIP-712 typed data. The reviewer signs it, and the same call with the signature returns the unsigned settlement transaction. Any party submits it.
 9. `POST /settlements/:id/reconcile` and `GET /settlements/:id` show `paid`. The `Settled` event is visible on [Basescan](https://sepolia.basescan.org).
-10. Optional: on a second task, let the authorization and recovery periods pass without settling. Before challenge end + 120 hours, `POST /settlements/:id/fallback` returns `409 fallback-not-available`. After it, the same call (or `node cli/vector.ts settlement fallback TASK_ID`) returns the `refundAfterAuthorizationTimeout` transaction. Any party sends it. After reconciliation, `GET /settlements/:id` shows `timeout-refunded` and the sponsor has the reward back.
+10. With an attestor: on a second task no reviewer acts. `node worker/attestor.ts --once` signs and announces the outcome. 48 hours later anybody sends `standing.transactions.execute`, and the winner is paid.
+11. Optional: on a third task, stop the attestor and let nobody settle. Before challenge end + 120 hours, `POST /settlements/:id/fallback` returns `409 fallback-not-available`. After it, the same call (or `node cli/vector.ts settlement fallback TASK_ID`) returns the `refundAfterTimeout` transaction. Any party sends it. After reconciliation, `GET /settlements/:id` shows `timeout-refunded` and the sponsor has the reward back.
 
 ## What was verified
 

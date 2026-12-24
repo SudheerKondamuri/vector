@@ -1,13 +1,14 @@
-# Settlement design: escrow generation 4
+# Settlement: escrow generation 4
 
-Status: design, written before revisions and participation modes because they decide who can be owed money. Nothing here is implemented yet.
-It applies only to agreements committed under a new policy set and a new contract. Existing funded agreements keep their contract and terms.
+Status: implemented for agreements committed under policy set `vector-mvp-provisional@4` and contract `vector-competition-escrow/4`, on local test chains only.
+Existing funded agreements keep their contract and terms. Generations 1 to 3 stay readable and can be settled.
 **It introduces a new signing authority, the evaluation attestor. That changes owner decision U-2 and needs the owner's sign-off before any public deployment.**
+The amounts of time below (48 hours, 5 days, 30 days) are provisional and need the same sign-off.
 
-## What is wrong today
+## What was wrong
 In generation 3 every payment needs a signature from one of two appointed reviewers. If both stay silent for five days after the challenge window, the
 sponsor gets the reward back, even when automatic checks have already established a winner. Silence therefore always favours the sponsor.
-The contract cannot tell a right outcome from a wrong one. It trusts the reviewers, and in the objective lane either one alone can settle at once.
+Every task also needs two reviewers, even when nothing is left for a person to judge.
 
 ## Principles
 1. Silence must not reverse a result that is already established. It lets that result stand.
@@ -16,37 +17,65 @@ The contract cannot tell a right outcome from a wrong one. It trusts the reviewe
 4. No one, including Vector, can send funds outside the outcomes below, change a funded agreement, or pause it.
 5. What a contract cannot check is stated as trust, not hidden.
 
-## The mechanism
-The contract keeps `settle`: a reviewer's signature executes at once, as today. It gains a slower path.
+## Two separate questions
+**What is the outcome?** Vector decides this from the agreement and its records, in the database. Once final, it never changes.
+**Who gets the money?** The contract decides this from signatures and time. It never sees the work.
 
-- **Propose.** From the end of the challenge window, anyone can post an outcome signed by the authority that the agreement allows for it.
-- **Wait 48 hours.** The proposal is public on chain. A reviewer whose turn it is can settle differently at any moment, and that ends the matter.
-- **Execute.** After the wait, anyone can execute the proposal. It cannot expire because somebody was late.
+### How an outcome becomes final
+| Situation | What happens |
+|---|---|
+| Automatic checks and the committed rule decide | The worker records the outcome when the challenge window has closed. No person takes part. |
+| A person has to choose (`sponsor-choice`, human criteria) | The sponsor decides in the review window. Without a decision, a reviewer can decide in their turn. |
+| One participant at a time, all automatic checks passed, and the sponsor neither decided nor asked for a change | Silence accepts the work. This holds for assigned tasks, and for claimed tasks without human criteria. |
+| Several participants, and the sponsor is silent about them | Silence accepts nobody. Reviewers can decide. If they are silent too, the reward returns to the sponsor. |
+| Somebody contests a result, reviewers appointed | A reviewer rules. A challenge without a ruling lapses 48 hours after the challenge window, and the contested decision stands. |
+| Somebody contests an automatic result, no reviewers | The check runs once more. The second result is final. |
 
-| Lane | Fixed when | May sign a proposal | For which outcome |
+The first reviewer can correct evidence already during the challenge window, so that a correction does not race the automatic recording.
+
+### How the money moves
+| Way | Signed by | When | Executes |
 |---|---|---|---|
-| Objective | first-valid or best-measured, no human criterion | evaluation attestor | pay the winner; refund, nothing eligible; refund, verification unresolved |
-| Judgment | a person decides, several may compete | sponsor | pay the participant the sponsor selected |
-| Assigned | a person decides, one participant holds the task (3.2) | sponsor | pay that participant |
-| | | evaluation attestor | pay that participant, only when every automatic check passed and the sponsor made no decision in the review window |
+| `settle` | A reviewer whose turn it is. Objective lane: either one. Judgment lane: the first for 24 hours, the second for 24 hours, then 36 hours each | From the end of the challenge window, for 5 days, or as long as an announcement waits | At once |
+| `propose`, then `execute` | The attestor. Without a named attestor, in the judgment lane, the sponsor, and only for a payment | Announced in the same 5 days. The first announcement stands | By anyone, 48 hours after the announcement |
+| `release` | The sponsor **and** the attestor. Only for one participant at a time, only a payment | As soon as the sponsor accepted the work, also before the deadline | At once |
+| `retireAttestor` | The attestor | Any time before its announcement can be executed | Cancels a waiting announcement. The reviewers then have at least 48 hours |
+| `refundAfterTimeout` | Nobody | 5 days after the challenge window without an announcement. With one, 30 days after it could be executed | By anyone, only to the sponsor |
 
-An unruled challenge lapses at the end of the 48-hour authorization period, and the decision it contested stands. Until then an open challenge prevents a
-frozen resolution, so nothing is attested. The sponsor can sign earlier than that: reviewers can still settle differently during the wait.
+An announcement does not expire because somebody was late. The 30 days exist so that a token which refuses the recipient cannot lock the reward for ever.
 
-Refunds without a signature stay as the last resort: five days after the challenge window when nothing was proposed. When a proposal exists, the refund
-opens 30 days after it became executable, so that a token which refuses the recipient cannot lock the funds for ever.
-
-Reviewers become optional in the objective lane. An agreement without them says so before anybody takes part: nobody can overrule the attestor, and a
-challenge can only lead to a repeated evaluation. The other lanes keep two reviewers.
+Reviewers are optional when automatic checks decide everything and the agreement names an attestor. Such an agreement says so before anybody takes part.
+All other agreements need two reviewers.
 
 ## The evaluation attestor
-- A key of the deployment. Its address is part of the manifest and is stored per escrow at funding, so the sponsor and every participant accept it knowingly.
-- It signs only a resolution that Vector has frozen, and only for the lanes and outcomes in the table.
-- It cannot act before the challenge window ends, shorten the wait, overrule a reviewer, choose an amount or token, or touch other agreements.
-- **What it could do if stolen or dishonest:** name any recipient other than the sponsor, the reviewers and the contract. The contract cannot know who took part.
-  The funds are lost if no reviewer settles within 48 hours of the public proposal. Without reviewers there is no such defence.
-- It runs apart from the web application, the worker and the sandboxes, with read access to frozen resolutions. A replacement key applies to new agreements only.
-- An agreement can name no attestor. It then works like generation 3 plus the sponsor's own proposals. This is the setting if the owner declines the new authority.
+A separate process (`worker/attestor.ts`) with one key. For every open agreement that names it, it:
+- derives the recorded outcome again from the stored evidence, and signs only if the result, the recipient and the work are the same;
+- sends its announcement, or leaves the signed transaction for anybody to send when it has no ether for fees;
+- watches the chain. If an outcome is announced that it did not sign, it withdraws from that agreement, which cancels the announcement.
+
+**What it can do**
+- Start a 48-hour wait for an outcome, in every lane. In the judgment lane this includes choices that the sponsor or a reviewer made.
+- Together with the sponsor, pay at once in tasks for one participant at a time.
+- Remove itself from an agreement.
+
+**What it cannot do**
+- Pay alone before the 48 hours have passed, or overrule a reviewer.
+- Change the amount or the token, touch another agreement, or pay the sponsor, a reviewer, itself or the contract as a "winner".
+
+**What somebody with a stolen key could do:** announce a payment to an address of their own. The contract cannot know who took part.
+- The running attestor cancels such an announcement by itself. After that it can sign nothing for this agreement, and reviewers have 48 hours.
+- If the attestor is not running, a reviewer can settle the right outcome during the wait.
+- Without reviewers, a cancelled announcement leaves only the refund to the sponsor: the thief gets nothing, but the winner is not paid either.
+- **If nobody reacts for 48 hours, or if the thief also stops the attestor and the agreement has no reviewers, the reward is lost.**
+
+The key therefore stays away from the web application, the worker and the sandboxes: its own container, its own volume, no published port. A new key applies to
+new agreements only, because the address is part of each agreement and of its escrow.
+
+The attestor is **not independent evidence**. It reads the same database as the application and derives the outcome with the same rules. It protects against a wrong or
+manipulated outcome record and against announcements by others. It does not notice a compromised verifier that produced wrong receipts.
+
+A deployment can name no attestor. Then every task needs two reviewers, the sponsor can announce a payment in the judgment lane, and nobody can pay at once.
+This is the setting if the owner declines the new authority. It leaves the old problem in the objective lane: with silent reviewers the reward returns to the sponsor.
 
 ## Alternatives considered
 | Alternative | Why not |
@@ -54,38 +83,42 @@ challenge can only lead to a repeated evaluation. The other lanes keep two revie
 | Any winner proposes with a bond, paid unless challenged (the report's plan) | When nobody watches, the first liar takes the reward. A participant without funds can neither claim nor challenge. If a challenge is raised and reviewers are silent, somebody still has to decide. |
 | Bonds only for challenges | Excludes participants without funds, and a sponsor can always afford one. |
 | The attestor pays at once | One stolen key could take every open reward without anybody having time to react. |
+| The attestor signs only automatic outcomes | Then a winner whom the sponsor chose still depends on the sponsor's or a reviewer's signature. The first design had this limit. |
 | Several independent verifiers must agree | The right direction later. Today one operator would run all of them, which would only look independent. |
 | Automatic award in open judged competitions | Nobody has judged the entries, so it would pay an arbitrary one. |
 | Splitting the reward when nobody decides | A new entitlement that no agreement promised. |
+| Closing a claimed task early by itself | It would need a stage that the chain can check. `release` gives the same result with two signatures. |
 
 ## The fifteen questions
 1. **Who establishes that an objective result is correct?** Vector's evaluator, running the committed checks. Anyone with the materials can replay it.
-2. **What can the contract verify itself?** Who signed, for which agreement, lane and outcome, the times, the amount, and that funds leave once.
-3. **Who can propose or authorize?** Reviewers authorize. The attestor and the sponsor propose, each only as in the table.
-4. **What stops a participant from naming themselves?** A participant's signature authorizes nothing. They can only submit what somebody else signed.
-5. **What if nobody watches a fraudulent proposal?** It needs a stolen attestor key, or a sponsor paying whom they like from their own funds. The first succeeds after 48 hours. Vector alerts on any proposal it did not make.
+2. **What can the contract verify itself?** Who signed, for which agreement and outcome, whose turn it is, the times, the amount, and that the reward leaves once.
+3. **Who can propose or authorize?** See the table "How the money moves". Sending a signed transaction is open to anyone.
+4. **What stops a participant from naming themselves?** A participant's signature authorizes nothing. They can only send what somebody else signed.
+5. **What if nobody watches a fraudulent proposal?** It needs a stolen attestor key. The running attestor cancels it. If nothing reacts for 48 hours, it succeeds.
 6. **Can challengers see enough evidence?** Yes for their own work and the committed criteria. For hidden material they see counts, and reviewers see everything.
-7. **Can a participant afford a challenge?** It is free. Executing a proposal costs one transaction, and anybody may pay for it.
-8. **The sponsor disappears.** Objective: no effect. Assigned: automatic checks passed and silence accepts the work. Open and judged: reviewers assess in the sponsor's place; if they are silent too, the sponsor is refunded.
-9. **The reviewers disappear.** Objective: paid 48 hours after the proposal. Judged: the sponsor's selection is paid. A disputed rejection stands and is refunded.
+7. **Can a participant afford a challenge?** It is free. Sending the final payment costs one transaction, and anybody may pay for it.
+8. **The sponsor disappears.** Automatic outcomes: no effect. One participant at a time: work that passed its checks is accepted, except claimed work with human criteria, which a reviewer must judge. Several participants to be judged: a reviewer decides, or the sponsor is refunded.
+9. **The reviewers disappear.** An outcome that is final is paid 48 hours after its announcement. A contested rejection stands.
 10. **A dispute stays unresolved.** It lapses after 48 hours, and the contested decision stands.
-11. **The verifier is compromised.** It can produce wrong results and so wrong attestations. Replay and reviewers are the defence; without reviewers, only replay, which shows the error but does not stop the payment.
+11. **The verifier is compromised.** It can produce wrong results and so wrong outcomes. Replay and reviewers are the defence. Without reviewers there is only replay, which shows the error but does not stop the payment.
 12. **Can an administrator redirect funds?** No role in the contract can. An operator who controls the attestor key has the power described above.
-13. **Payment without an active reviewer?** Yes in the objective lane and for assigned work. In judged competitions it needs the sponsor.
-14. **Can funds be locked for ever?** No. Every path ends in a payment or in a refund that anybody can trigger.
-15. **Confidential evidence and public disputes.** Only digests are on chain. Evidence is read by the parties and reviewers; confidential material never has to be published for a challenge.
+13. **Payment without an active reviewer?** Yes, whenever the outcome is final without one.
+14. **Can funds be locked for ever?** No. Every path ends in a payment, or in a refund that anybody can trigger.
+15. **Confidential evidence and public disputes.** Only digests are on chain. Evidence is read by the parties and reviewers. Confidential material never has to be published for a challenge.
 
-## What remains unfair, on purpose stated
-- In an open judged competition, a sponsor who stays silent while both reviewers are silent gets the reward back. Participants are told before they reserve.
-- A participant whose work was wrongly rejected needs one reviewer who acts.
-- A dishonest reviewer can still settle wrongly at once, as in generation 3. The reviewers are chosen by the sponsor and shown before anybody takes part.
+## What stays unfair, and is stated in the agreement
+- With several participants to be judged, a sponsor who stays silent while both reviewers are silent gets the reward back.
+- A participant whose work was wrongly rejected needs one reviewer who acts. Without reviewers, the check runs once more and nobody can overrule it.
+- A dishonest reviewer can still settle wrongly at once, as in generation 3. The sponsor chooses the reviewers, and they are shown before anybody takes part.
 
-## Accounting rules to test
-Every escrow pays exactly its reward, once, to one of the allowed addresses; the contract's balance equals the sum of open escrows; signatures bind chain,
-contract, agreement and outcome; no signature is usable for another kind of authorization; no call sequence leaves an escrow without an end.
+## What is tested
+| Rule | Where |
+|---|---|
+| Exact accounting, one payout for each escrow, allowed recipients, no path without an end, for any order of calls | `contracts/test/VectorCompetitionEscrowV4.t.sol` (fuzzing and invariants) |
+| Signatures bind chain, contract, agreement, outcome and kind of authorization | the same |
+| Each condition of the contract matters: 31 deliberate faults, each caught by a test | recorded in the progress document |
+| When outcomes become final, silence, lapsed challenges, the attestor's checks and its watch | `tests/unit/competitive-standing.test.ts` |
+| The complete way with real processes and a local chain, including a stolen key | `tests/support/competitive-standing.mjs`, run by `scripts/competitive-local.mjs --check` |
+| The Payment page and the composer in a browser | `verifyPayments` in `tests/support/competitive-work.mjs`, run by `--work-check` |
 
-## Open question for Phase 4: tasks with one participant
-Since 3.2 a task can have one participant at a time (`claim`, `assigned`). When the sponsor has accepted that person's work, nobody else can still win, yet the current stages
-wait for the submission deadline and the review periods. Generation 4 should let such a task close when the sponsor accepts, or when automatic checks passed and nothing else is
-left to judge. The deadline sealed in the agreement stays the latest moment, and the time for challenges and proposals starts at the earlier close. This needs a stage
-that the chain can check, because the escrow computes its periods from the committed deadline.
+Not done: an outside audit, a public testnet, and formal verification.

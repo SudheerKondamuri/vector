@@ -1,6 +1,6 @@
 # Owner decision memo
 
-Date: 2026-12-05, updated 2026-12-23. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. U-4, U-5, U-7, P2-1 and wallet replacement were confirmed on 2026-12-23 as provisional MVP decisions (below). No decision in this memo is open.**
+Date: 2026-12-05, updated 2026-12-24. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. U-4, U-5, U-7, P2-1 and wallet replacement were confirmed on 2026-12-23 as provisional MVP decisions (below). Policy set @4 below needs your decision before any public deployment.**
 
 This memo collects the open product and financial decisions that stand between the local competitive MVP and a Base Sepolia pilot. For each one it records what the code does today, the options, a recommendation and what the decision blocks. The recommendations are input to the owner, not decisions. The code keeps every item below unresolved: U-1 and U-2 stay fixture-only, and the U-8 limits stay opt-in and off. *(Superseded 2026-12-05 for U-1, U-2, P2-7 and U-8: see each section's "Decision" and "Implemented" notes. The original analysis is kept below as the record.)*
 
@@ -20,6 +20,18 @@ policy: each can be revisited, and none changes a committed agreement, the settl
 | U-7 | **Installable CLI package, not published** | `npm run cli:pack` builds `dist/cli/vector-cli-<version>.tgz` (commands `vector` and `vector-mcp`), installed from the file. Nothing is published to a registry. |
 | Wallets | **Permanent wallet linking** | Option A of [WALLET_REPLACEMENT_EVALUATION.md](WALLET_REPLACEMENT_EVALUATION.md): a linked payout wallet cannot be changed (trigger `competitive_wallet_immutable`). A user who loses a wallet uses a new account. Vector never asks for seed phrases or private keys. |
 | P2-1 | **Keep `outcome-impact@1`** | An unresolved entry blocks selection only if it could change the outcome; if every such entry is declared unrecoverable, the reviewers authorize an unresolved-verification refund. Earlier policy sets keep their rules. |
+
+## Policy set @4 (2026-12-24): built and tested locally, your decision is needed before any public deployment
+
+The transformation mandate asked for a new settlement policy, because a valid winner could go unpaid when both reviewers stayed silent. It is described in
+[VECTOR_SETTLEMENT_DESIGN.md](VECTOR_SETTLEMENT_DESIGN.md). It applies to new agreements on local test chains. Existing agreements keep their terms.
+
+| To decide | What is built | If you say no |
+|---|---|---|
+| **A new signing authority (changes U-2).** The "attestor", a separate process with its own key, announces final outcomes. Its announcement pays after 48 hours unless a reviewer settles or the attestor cancels it. Whoever steals the key could take open rewards if nobody reacts in that time. | On when the deployment names an attestor | Name none. Every task then needs two reviewers, and with silent reviewers a winner of automatic checks can go unpaid, as in @3. |
+| **Tasks without reviewers.** Where automatic checks decide everything, the sponsor may appoint nobody. Nobody can then overrule a check. | Offered only with an attestor | Remove the choice from the composer and from `commitDraft`. |
+| **Silence accepts work** when one participant at a time works and every automatic check passed. | In the agreement, shown before anybody takes part | A new policy set without it. |
+| **The times:** 48 hours wait, 5 days until the refund, 30 days after an unsent payment | Constants of the contract | A new contract version. |
 
 ## Policy set @3 (2026-12-10, owner-approved settlement direction)
 

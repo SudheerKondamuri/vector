@@ -111,6 +111,16 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
   a later judgment by the sponsor could give the task back to failed work; and the time to replace failed work could pass while it was still being checked.
 - The time limit of unit tests is 30 seconds now. Two tests that pass alone ran into the old limit of 5 seconds when all suites ran together.
 
+## 4 Settlement (2026-12-24)
+- New agreements use escrow generation 4 and the settlement part of `vector-mvp-provisional@4` (DR-13, `VECTOR_SETTLEMENT_DESIGN.md`). An outcome that the rules decide stands without anybody
+  acting: the attestor signs it, it is announced on chain, and after 48 hours anyone can send the payment. A reviewer can still settle at once. Funded agreements keep their terms.
+- Where automatic checks decide, a sponsor can go without reviewers. Where one person at a time works on a task, the sponsor can pay accepted work at once, together with the attestor.
+- The attestor (`worker/attestor.ts`) is a new trusted key. It can announce outcomes, and every announcement can be cancelled for 48 hours. What a thief of that key could do is in the design record.
+- The Payment tab says where the reward is, what happens next and when, and offers the one transaction that is due. The CLI (`settlement next`) and MCP give the same answer from the server.
+- Found by using the screens, and fixed: no payment button worked, because the page asked for a task ID that the server never sent; the page did not show the reward; and the composer
+  called a draft complete that the server then refused. Two checks now guard against a repeat: `tests/types/api-contract.ts` compares every field the pages rely on with what the server
+  returns, and the composer and the server share one table of limits.
+
 ## Working notes
 - `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.
 - S3 tests: `eval "$(tests/support/s3-server.sh)"` first; they skip without it.
