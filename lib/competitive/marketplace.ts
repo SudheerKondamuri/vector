@@ -159,7 +159,7 @@ export function fundingStatus(id: string, token: string) {
   });
 }
 
-async function projection(client: PoolClient, task: MarketTask) {
+export async function projection(client: PoolClient, task: MarketTask) {
   const { rows: [{ used }] } = await client.query<{ used: number }>("SELECT vector_competitive_slots_used($1) AS used", [task.id]);
   const { title, objective, scope, deliverables, criteria, selection, capacity, submissionDeadline, rewardAtomic } = task.draft;
   const work = task.draft.work ?? null;
@@ -206,7 +206,7 @@ export type DiscoveryQuery = { q: string | null; mode: "automatic" | "sponsor-re
   selection: "sponsor-choice" | "first-valid" | "best-measured" | null; participation: ParticipationMode | null; openSlots: boolean; sort: "newest" | "reward" | "deadline"; limit: number; offset: number };
 
 const discoveryParams = ["q", "mode", "selection", "participation", "open", "sort", "limit", "cursor"];
-const discoveryOrder = {
+export const discoveryOrder = {
   newest: "t.created_at DESC, t.id",
   reward: "(t.draft->>'rewardAtomic')::numeric DESC, t.created_at DESC, t.id",
   deadline: "(t.draft->>'submissionDeadline')::timestamptz ASC, t.created_at DESC, t.id",
@@ -247,14 +247,8 @@ function likePattern(text: string) {
   return `%${text.replace(/[\\%_]/g, character => `\\${character}`)}%`;
 }
 
-/**
- * Lists funded tasks without locking task rows, filtered, sorted and paged in SQL. All tasks share one chain view;
- * their observations are validated and recorded in one short transaction. A task whose chain state is unavailable, stale
- * or contested is omitted (fail closed), so a page can hold fewer than `limit` tasks; `nextCursor` is null on the last page.
- */
-export async function discover(token: string, query: DiscoveryQuery = discoveryQuery(new URLSearchParams())) {
-  const admission = await chainAdmission(token);
-  const actor = authorize(admission.lookup, "tasks:read");
+/** SQL conditions for the funded tasks that match a search, for a task row `t` and its funding row `f`. */
+export function discoveryFilter(query: DiscoveryQuery) {
   const where = ["t.state = 'committed'", "f.task_id IS NOT NULL", "(t.draft->>'submissionDeadline')::timestamptz > statement_timestamp()",
     "NOT EXISTS (SELECT FROM vector_competitive_resolutions r WHERE r.task_id = t.id)"];
   const values: unknown[] = [];
@@ -270,6 +264,18 @@ export async function discover(token: string, query: DiscoveryQuery = discoveryQ
   }
   if (query.participation) { values.push(query.participation); where.push(`coalesce(t.draft->'participation'->>'mode', 'open') = $${values.length}`); }
   if (query.openSlots) where.push("(t.draft->>'capacity')::int > vector_competitive_slots_used(t.id)");
+  return { where, values };
+}
+
+/**
+ * Lists funded tasks without locking task rows, filtered, sorted and paged in SQL. All tasks share one chain view;
+ * their observations are validated and recorded in one short transaction. A task whose chain state is unavailable, stale
+ * or contested is omitted (fail closed), so a page can hold fewer than `limit` tasks; `nextCursor` is null on the last page.
+ */
+export async function discover(token: string, query: DiscoveryQuery = discoveryQuery(new URLSearchParams())) {
+  const admission = await chainAdmission(token);
+  const actor = authorize(admission.lookup, "tasks:read");
+  const { where, values } = discoveryFilter(query);
   values.push(query.limit + 1, query.offset);
   let rows: MarketTask[];
   try {

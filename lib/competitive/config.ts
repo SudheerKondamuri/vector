@@ -9,6 +9,7 @@ import { scanSettings } from "./reconcile.ts";
 import { tokenDisplay } from "./status.ts";
 import { settlementProfile } from "./validation.ts";
 import { sandboxProfile } from "../verification/profile.ts";
+import { publicBrowsing } from "../platform/request.ts";
 import { storeFromEnv } from "../storage/store.ts";
 import { storageLimits } from "../storage/uploads.ts";
 
@@ -30,6 +31,7 @@ export function configurationReport(env: Record<string, string | undefined> = pr
   } else notes.push("No chain RPC: funding, discovery and settlement report the chain as unavailable.");
   check("VECTOR_LOCAL_CHAIN_HOST", () => localChainHost(env));
   check("VECTOR_COMPETITIVE_RATE_LIMITS", rateLimits);
+  if (check("VECTOR_PUBLIC_BROWSING", () => publicBrowsing(env))) notes.push("Open tasks can be read without an account.");
   check("VECTOR_COMPETITIVE_TOKEN_DISPLAY", () => tokenDisplay(env.VECTOR_COMPETITIVE_TOKEN_DISPLAY));
   check("VECTOR_COMPETITIVE_SCAN_RANGE / SCAN_LOOKBACK", () => scanSettings(env));
   check("VECTOR_VERIFICATION_LEASE_SECONDS / RETRY_BASE_MS", jobSettings);

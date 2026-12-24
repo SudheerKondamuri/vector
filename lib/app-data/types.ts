@@ -152,8 +152,11 @@ export interface DiscoveryTask {
   feasibility?: { count: number; sizeBytes: number; hiddenChecks: number; repository?: { fileCount: number; contentBytes: number; types: { type: string; files: number; bytes: number }[] } | null };
   inputs?: InputDescriptor[];
   /** The caller's relation to the task, derived by the server. */
-  role?: TaskRole;
+  role?: TaskRole | null;
 }
+
+/** What this deployment allows without an account, and what creating one takes. */
+export interface AccessTerms { browsing: boolean; signUp: "open" | "invitation" }
 
 export type TaskRole = "sponsor" | "reviewer" | "participant";
 
@@ -161,7 +164,7 @@ export type TaskRole = "sponsor" | "reviewer" | "participant";
 export interface ReservationEligibility {
   role: TaskRole;
   canReserve: boolean;
-  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "wallet-required" | "full" | "assigned-by-sponsor" | "reservation-limit" | "reservation-cooldown" | null;
+  reason: "sponsor" | "reviewer" | "submitted" | "reserved" | "wallet-required" | "full" | "assigned-by-sponsor" | "reservation-limit" | "reservation-cooldown" | "sign-in" | null;
   message: string | null;
   retryAfter?: number;
 }

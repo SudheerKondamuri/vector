@@ -87,6 +87,28 @@ export async function admit(token: string | undefined, rate?: RateClass): Promis
   return admission;
 }
 
+/** All visitors together may use this many times one address's budget. */
+const VISITOR_SHARE = 20;
+
+/**
+ * Charges somebody without an account. Each address has its own budget when a trusted proxy names it, and all visitors share
+ * a larger one. The address is charged first, so an address that is refused does not use up what the others share.
+ */
+export async function admitVisitor(source: string | null) {
+  const { discovery } = rateLimits();
+  let client: PoolClient | undefined;
+  let retry = 0;
+  try {
+    client = await database().connect();
+    if (source) retry = await consume(client, `visitor:${source}`, "discovery", discovery);
+    if (!retry) retry = await consume(client, "visitor:all", "discovery", discovery * VISITOR_SHARE);
+  } catch (error) {
+    if (error instanceof PilotError) throw error;
+    throw new PilotError(503, "Competitive storage is unavailable. Check PostgreSQL and the installed migrations.");
+  } finally { client?.release(); }
+  if (retry) throw new PilotError(429, "Too many requests without an account. Retry after the indicated delay, or sign in.", undefined, retry);
+}
+
 export function withAdmission<T>(admission: Admission, operation: () => Promise<T>) {
   return scope.run(admission, operation);
 }

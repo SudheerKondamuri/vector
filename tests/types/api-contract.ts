@@ -4,6 +4,7 @@
  * An error names the missing fields.
  */
 import type { vectorApi } from "../../lib/app-data/client";
+import type * as browse from "../../lib/competitive/browse";
 import type * as marketplace from "../../lib/competitive/marketplace";
 import type * as notifications from "../../lib/competitive/notifications";
 import type * as proposals from "../../lib/competitive/proposals";
@@ -38,6 +39,9 @@ type In<Name extends string, Handler extends Call> = () => Promise<{ [Key in Nam
 export type Contract = [
   Complete<Check<"listDiscoveryTasks", typeof marketplace.discover>>,
   Complete<Check<"getDiscoveryTask", typeof marketplace.discoverTask>>,
+  Complete<Check<"listDiscoveryTasks", typeof browse.browseTasks>>,
+  Complete<Check<"getDiscoveryTask", typeof browse.browseTask>>,
+  Complete<Check<"listCapabilities", typeof browse.browseCapabilities>>,
   Complete<Check<"reserveSlot", typeof marketplace.reserveSlot>>,
   Complete<Check<"extendSlot", typeof marketplace.extendSlot>>,
   Complete<Check<"listParticipation", typeof marketplace.participationHistory>>,

@@ -13,7 +13,7 @@ import { CheckTerms } from "./check-terms";
 import { DeliverForm, formatName } from "./deliver-form";
 import { ProposalForm } from "./proposals";
 import { CopyTextButton, HashDigest, ServiceConnectionNotice, StatusIndicator } from "./status-primitives";
-import { Feasibility, MaterialList } from "./task-materials";
+import { Feasibility, MaterialList, MaterialNames } from "./task-materials";
 
 const METHOD_NAMES: Record<AdapterId, string> = {
   "sponsor-review@1": "Judged by the sponsor", "artifact-format@1": "Format checked automatically", "json-array-length@1": "Number of entries checked automatically",
@@ -69,6 +69,7 @@ function Terms({ task }: { task: DiscoveryTask }) {
 function Participation({ detail, busy, delivering, onReserve, onExtend, onRelease, onDeliver, onProposal }: {
   detail: TaskDetail; busy: boolean; delivering: boolean; onReserve: () => void; onExtend: () => void; onRelease: () => void; onDeliver: () => void; onProposal: (message: string) => Promise<void>;
 }) {
+  const { enter, access } = useVectorApp();
   const { task, reservation, eligibility, entry, proposal, actions } = detail;
   const terms = task.policies?.participation;
   const exclusive = oneAtATime(task.policies);
@@ -109,6 +110,15 @@ function Participation({ detail, busy, delivering, onReserve, onExtend, onReleas
         <div style={{ fontWeight: 600 }}>{eligibility.role === "sponsor" ? "You sponsor this task" : "You are a reviewer on this task"}</div>
         <div className="va-hint">{eligibility.message}</div>
         <Link href={workspace} className="va-btn">Open task</Link>
+      </div>
+    );
+  }
+  if (eligibility.reason === "sign-in") {
+    return (
+      <div className="va-stack-sm">
+        <button type="button" className="va-btn va-btn-primary" onClick={() => enter("login")}>{eligibility.message?.replace(/\.$/, "")}</button>
+        <button type="button" className="va-btn" onClick={() => enter("register")}>Create account</button>
+        <div className="va-hint">Taking part is free. You need an account and a wallet that can receive the reward.{access?.signUp === "invitation" ? " New accounts need an invitation." : ""}</div>
       </div>
     );
   }
@@ -168,7 +178,8 @@ export function TaskPage({ taskId }: { taskId: string }) {
   if (loadError) return <div className="va-stack"><div>{back}</div><ServiceConnectionNotice title={loadError.unavailable ? "Tasks are unavailable right now" : "This task cannot be shown"} message={loadError.message} onRetry={() => void load()} busy={false} /></div>;
   if (!detail) return <div className="va-stack"><div>{back}</div><div className="va-hint">Loading task…</div></div>;
 
-  const { task, reservation, entry } = detail;
+  const { task, reservation, entry, eligibility } = detail;
+  const visitor = eligibility.reason === "sign-in";
   const { work } = task;
   const commands = workCommands(task.id, task.manifestHash, task.policies?.participation.mode === "assigned" && !reservation);
   const hidden = task.feasibility?.hiddenChecks ?? 0;
@@ -195,7 +206,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
           </section>
           <section>
             <h2>What you start from</h2>
-            {task.materials ? (task.materials.length ? <MaterialList taskId={task.id} materials={task.materials} continues={task.continues} /> : <p className="va-prose">This task has no files. Everything you need is in the description.</p>)
+            {visitor && task.materials?.length ? <MaterialNames materials={task.materials} summary={work?.summary} /> : task.materials ? (task.materials.length ? <MaterialList taskId={task.id} materials={task.materials} continues={task.continues} /> : <p className="va-prose">This task has no files. Everything you need is in the description.</p>)
               : task.feasibility?.count ? <Feasibility facts={task.feasibility} summary={work?.summary} /> : <p className="va-prose">This task has no files. Everything you need is in the description.</p>}
           </section>
           {(work?.runtime || work?.setup || work?.test) && (
@@ -244,7 +255,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
           </section>
           <section>
             <details className="va-details" onToggle={event => {
-              if (event.currentTarget.open && !manifest) void vectorApi.getDiscoveryManifest(task.id).then(result => setManifest(JSON.stringify(result.manifest, null, 2)), () => undefined);
+              if (event.currentTarget.open && !manifest && !visitor) void vectorApi.getDiscoveryManifest(task.id).then(result => setManifest(JSON.stringify(result.manifest, null, 2)), () => undefined);
             }}>
               <summary>Agreement record</summary>
               <div className="va-stack-sm">

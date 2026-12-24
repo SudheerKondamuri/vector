@@ -811,7 +811,7 @@
 .va-setup-head .va-btn { flex: none; }
 .va-setup .va-callout p { margin: 0; overflow-wrap: anywhere; }
 .va-setup .va-callout p + p { margin-top: 6px; }
-@media (max-width: 640px) { .va-setup-head { flex-direction: column; } }
+@media (max-width: 640px) { .va-setup-head { flex-direction: column; } .va-wide-only { display: none; } }
 
 .va-grid-2 {
   display: grid;

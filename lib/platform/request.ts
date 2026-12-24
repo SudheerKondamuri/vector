@@ -60,6 +60,13 @@ export function trustedProxyHops(env: Record<string, string | undefined> = proce
   return Number(raw);
 }
 
+/** Whether this deployment shows open tasks to people without an account. Off unless the operator says so. */
+export function publicBrowsing(env: Record<string, string | undefined> = process.env) {
+  const value = env.VECTOR_PUBLIC_BROWSING || "disabled";
+  if (value !== "enabled" && value !== "disabled") throw new Error('VECTOR_PUBLIC_BROWSING must be "enabled" or "disabled".');
+  return value === "enabled";
+}
+
 /** Expands an IPv6 address to eight hextets, for prefix grouping. */
 function hextets(address: string): string[] {
   const [head, tail = ""] = address.split("::");

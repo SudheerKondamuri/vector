@@ -33,6 +33,8 @@ x-app: &app
     VECTOR_CHECK_ENVIRONMENTS: ${VECTOR_CHECK_ENVIRONMENTS:-}
     # Caddy replaces any client-supplied X-Forwarded-For with the connecting address, so one hop is trusted.
     VECTOR_TRUSTED_PROXY_HOPS: ${VECTOR_TRUSTED_PROXY_HOPS:-1}
+    # "enabled" lets anybody read open tasks and the developer pages without an account. Taking part always needs one.
+    VECTOR_PUBLIC_BROWSING: ${VECTOR_PUBLIC_BROWSING:-disabled}
     # Uploaded files: the shared volume by default, or an S3-compatible service (then set VECTOR_OBJECT_STORE_DIR empty).
     VECTOR_OBJECT_STORE_DIR: ${VECTOR_OBJECT_STORE_DIR-/var/lib/vector/objects}
     VECTOR_S3_ENDPOINT: ${VECTOR_S3_ENDPOINT:-}

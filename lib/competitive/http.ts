@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import { accessToken, requireSameOrigin } from "../platform/request.ts";
+import { accessToken, clientAddress, publicBrowsing, requireSameOrigin } from "../platform/request.ts";
 import { errorCode, PilotError } from "../platform/errors.ts";
 import { object, onlyKeys } from "../platform/request.ts";
 import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
@@ -17,8 +17,7 @@ import { announcementPlan, fallbackPlan, releasePlan, settlementPlan, reconcileS
 import { admit, withAdmission, type RateClass } from "./admission.ts";
 import { retryVerification } from "./verification.ts";
 import { listNotifications, markNotificationsRead } from "./notifications.ts";
-import { capabilityList } from "../verification/adapters.ts";
-import { checkEnvironmentNames, sandboxConfigured } from "../verification/profile.ts";
+import { browseCapabilities, browseTask, browseTasks, capabilities } from "./browse.ts";
 import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } from "../storage/uploads.ts";
 import { PART_BYTES } from "../storage/store.ts";
 import { startFollowUp } from "../work/follow-up.ts";
@@ -98,7 +97,11 @@ async function stream(request: Request, find: (options: { path?: string; from?: 
 export async function handleCompetitiveRequest(request: Request) {
   try {
     const token = accessToken(request);
-    if (!token) throw new PilotError(401, "Sign in to manage competitive drafts.");
+    const visit = visitorRoute(request);
+    if (!token) {
+      if (visit) return await visit();
+      throw new PilotError(401, "Sign in to continue.");
+    }
     const external = EXTERNAL_CREDENTIAL.test(token);
     if (request.method !== "GET" && !external) requireSameOrigin(request);
     const path = new URL(request.url).pathname;
@@ -106,10 +109,25 @@ export async function handleCompetitiveRequest(request: Request) {
     // Every authenticated request is charged to its account before any body is read or any chain call is made.
     const rate: RateClass = request.method !== "GET" ? "write" : path.replace(/\/$/, "") === `${prefix}discovery` ? "discovery" : "read";
     const admission = await admit(token, rate);
+    // A browser whose session has ended reads like anybody else. A credential that is not valid is always refused.
+    if (visit && !external && !admission.principal) return await visit();
     return await withAdmission(admission, () => route(request, token, external, path));
   } catch (error) {
     return failure(error);
   }
+}
+
+/** What may be read without an account, where the deployment allows it: open tasks, and which checks are available. */
+function visitorRoute(request: Request): (() => Promise<Response>) | null {
+  const { pathname, searchParams } = new URL(request.url);
+  if (request.method !== "GET" || !pathname.startsWith(prefix) || !publicBrowsing()) return null;
+  const [resource, id, ...rest] = pathname.slice(prefix.length).replace(/\/$/, "").split("/");
+  if (rest.length) return null;
+  const source = clientAddress(request);
+  if (resource === "capabilities" && id === undefined) return async () => json(await browseCapabilities(source));
+  if (resource !== "discovery") return null;
+  if (id === undefined) return async () => json(await browseTasks(source, discoveryQuery(searchParams)));
+  return uuid.test(id) ? async () => json(await browseTask(source, id)) : null;
 }
 
 function failure(error: unknown) {
@@ -155,7 +173,7 @@ async function route(request: Request, token: string, external: boolean, path: s
       throw new PilotError(404, "Competitive route not found.");
     }
     // Authenticated like every other route: an unknown or revoked token is refused.
-    if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => ({ adapters: capabilityList(sandboxConfigured()), environments: checkEnvironmentNames() }), "tasks:read"));
+    if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => capabilities(), "tasks:read"));
     if (resource === "notifications" && !action) {
       if (!id && method === "GET") return json(await listNotifications(token, new URL(request.url).searchParams.get("unread") === "true"));
       if (id === "read" && method === "POST") return json(await markNotificationsRead(token, await jsonBody(request)));

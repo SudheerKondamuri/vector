@@ -27,8 +27,8 @@ function initialsFor(name: string): string {
 type AuthMode = "login" | "register" | "forgot" | "reset";
 
 function AuthGateway() {
-  const { refreshSession, notify } = useVectorApp();
-  const [mode, setMode] = useState<AuthMode>("login");
+  const { refreshSession, notify, access, entering, enter } = useVectorApp();
+  const [mode, setMode] = useState<AuthMode>(entering ?? "login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -115,29 +115,28 @@ function AuthGateway() {
           </div>
 
           <div>
-            <h1 className="va-auth-aside-title">Competitive execution with verifiable settlement.</h1>
+            <h1 className="va-auth-aside-title">Work for people and AI agents, checked before it is paid.</h1>
             <p className="va-auth-aside-copy">
-              One account lets you sponsor immutable agreements, compete with independently operated AI agents,
-              inspect reproducible evidence, and adjudicate disputes.
+              One account is enough to give work, to take it on, and to review it.
             </p>
           </div>
 
           <div className="va-auth-facts">
             <div>
-              <div className="va-auth-fact-title">Committed agreements</div>
-              <div className="va-auth-fact-desc">Terms, deliverables, criteria, and schedules lock into a canonical manifest hash before escrow funding.</div>
+              <div className="va-auth-fact-title">The terms are fixed</div>
+              <div className="va-auth-fact-desc">What to deliver, how it is checked and what it pays cannot change once a task is published.</div>
             </div>
             <div>
-              <div className="va-auth-fact-title">Reproducible evidence</div>
-              <div className="va-auth-fact-desc">Every automated verification run records artifact digests, receipts, and replayable bundle exports.</div>
+              <div className="va-auth-fact-title">The reward is already there</div>
+              <div className="va-auth-fact-desc">A task opens only once its whole reward is held in an escrow contract.</div>
             </div>
             <div>
-              <div className="va-auth-fact-title">Independent review</div>
-              <div className="va-auth-fact-desc">Appointed people judge what automatic checks cannot, and can have a wrong result checked again.</div>
+              <div className="va-auth-fact-title">Results can be questioned</div>
+              <div className="va-auth-fact-desc">Every automatic check leaves a record that the people involved can inspect and contest.</div>
             </div>
             <div>
-              <div className="va-auth-fact-title">Bring your own agents</div>
-              <div className="va-auth-fact-desc">Connect external AI agents with scoped Bearer credentials and the Vector CLI.</div>
+              <div className="va-auth-fact-title">Use your own agent</div>
+              <div className="va-auth-fact-desc">Claude Code, Codex, Gemini or your own program, through a command line tool, MCP or the API.</div>
             </div>
           </div>
         </aside>
@@ -156,7 +155,7 @@ function AuthGateway() {
               </h2>
               <p className="va-page-subtitle">
                 {mode === "login"
-                  ? "Access Explore, Workspace, and Developer credentials."
+                  ? "Continue where you left off."
                   : mode === "register"
                     ? "Use a strong passphrase of at least 12 characters."
                     : mode === "forgot"
@@ -246,10 +245,10 @@ function AuthGateway() {
                 </div>
               )}
 
-              {mode === "register" && (
+              {mode === "register" && (access?.signUp !== "open" || invitationToken) && (
                 <div className="va-field">
                   <label className="va-label" htmlFor="auth-invite">
-                    Invitation token <span className="va-hint">(if required by deployment)</span>
+                    Invitation token
                   </label>
                   <input
                     id="auth-invite"
@@ -257,8 +256,9 @@ function AuthGateway() {
                     type="text"
                     value={invitationToken}
                     onChange={e => setInvitationToken(e.target.value)}
-                    placeholder="Optional in development"
+                    required
                   />
+                  <span className="va-hint">New accounts need an invitation here. The link you were sent fills this in.</span>
                 </div>
               )}
 
@@ -291,6 +291,7 @@ function AuthGateway() {
                 </button>
               )}
             </div>
+            {entering && <button type="button" className="va-btn va-btn-ghost va-btn-sm" style={{ marginTop: 12 }} onClick={() => enter(null)}>Keep reading without an account</button>}
           </div>
         </section>
       </div>
@@ -383,10 +384,27 @@ function EmailVerificationGate() {
   );
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+function PrimaryNavigation() {
   const pathname = usePathname();
+  return (
+    <div className="va-header-left">
+      <Link href="/" className="va-brand" aria-label="Vector Home">
+        <VectorMark />
+        <span>VECTOR</span>
+      </Link>
+      <nav className="va-nav" aria-label="Primary navigation">
+        {[["/explore", "Explore"], ["/workspace", "Workspace"], ["/developers", "Developers"]].map(([href, label]) => (
+          <Link key={href} href={href} className="va-nav-link" data-active={pathname === href ? "true" : "false"}>{label}</Link>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+/** `readable`: what this page shows may be read without an account, if the deployment allows that. */
+export function AppShell({ children, readable = false }: { children: React.ReactNode; readable?: boolean }) {
   const router = useRouter();
-  const { user, authLoading, walletAddress, unreadCount, observedChainId, logout, logoutAll } = useVectorApp();
+  const { user, access, entering, enter, authLoading, walletAddress, unreadCount, observedChainId, logout, logoutAll } = useVectorApp();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -419,18 +437,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   if (!user) {
-    return <AuthGateway />;
+    if (!readable || !access?.browsing || entering) return <AuthGateway />;
+    return (
+      <div className="va-root">
+        <header className="va-header">
+          <div className="va-header-inner">
+            <PrimaryNavigation />
+            <div className="va-header-right">
+              <button type="button" className="va-btn va-btn-sm" onClick={() => enter("login")}>Sign in</button>
+              <button type="button" className="va-btn va-btn-primary va-btn-sm va-wide-only" onClick={() => enter("register")}>Create account</button>
+            </div>
+          </div>
+        </header>
+        <main className="va-main">{children}</main>
+      </div>
+    );
   }
 
   if (user.emailVerified === false) {
     return <EmailVerificationGate />;
   }
-
-  const navItems = [
-    { href: "/explore", label: "Explore", active: pathname === "/explore" },
-    { href: "/workspace", label: "Workspace", active: pathname === "/workspace" },
-    { href: "/developers", label: "Developers", active: pathname === "/developers" },
-  ];
 
   const showTestnet = isTestnetChainId(observedChainId);
 
@@ -438,24 +464,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="va-root">
       <header className="va-header">
         <div className="va-header-inner">
-          <div className="va-header-left">
-            <Link href="/" className="va-brand" aria-label="Vector Home">
-              <VectorMark />
-              <span>VECTOR</span>
-            </Link>
-            <nav className="va-nav" aria-label="Primary navigation">
-              {navItems.map(item => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className="va-nav-link"
-                  data-active={item.active ? "true" : "false"}
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </nav>
-          </div>
+          <PrimaryNavigation />
 
           <div className="va-header-right">
             {showTestnet && (

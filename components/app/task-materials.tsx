@@ -84,6 +84,24 @@ export function MaterialList({ taskId, materials, continues }: { taskId: string;
   );
 }
 
+/** The materials by name, for somebody who has to sign in to open them. */
+export function MaterialNames({ materials, summary }: { materials: Material[]; summary?: string }) {
+  return (
+    <div className="va-stack-sm">
+      {summary && <p className="va-prose">{summary}</p>}
+      <ul className="va-item-list">
+        {materials.map(item => (
+          <li key={item.id}>
+            <span className="va-mono">{item.name}</span>
+            <span className="va-hint">{item.repository ? `Repository, ${item.repository.fileCount.toLocaleString()} files` : formatBytes(item.sizeBytes)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="va-hint" style={{ margin: 0 }}>Sign in to open the files.</p>
+    </div>
+  );
+}
+
 /** What can be known about materials that only participants may read. */
 export function Feasibility({ facts, summary }: { facts: NonNullable<DiscoveryTask["feasibility"]>; summary?: string }) {
   const { repository } = facts;

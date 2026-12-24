@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 export default function ExplorePage() {
   return (
     <VectorAppProvider>
-      <AppShell>
+      <AppShell readable>
         <Suspense fallback={<div className="va-hint">Loading marketplace…</div>}>
           <ExploreView />
         </Suspense>

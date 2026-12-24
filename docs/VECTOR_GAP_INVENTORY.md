@@ -92,8 +92,9 @@ Vector was built from the escrow outwards. The data model has a task's *agreemen
 ### VG-14 The task page explains the protocol, not the work — high — in progress (with each phase)
 - Evidence: see VG-02; `task-workbench.tsx` leads with provenance, policies and settlement.
 
-### VG-15 No signed-out browsing — medium — open (Phase 5)
+### VG-15 No signed-out browsing — medium — fixed in 5.1, off by default (DR-14)
 - Evidence: `discover()` and `discoverTask()` require an account.
+- Fixed: with `VECTOR_PUBLIC_BROWSING=enabled` anybody can read open tasks. Files, manifests and everything about participants still need an account.
 
 ### VG-16 Agent obligations are scattered — medium — open (Phase 5)
 - Evidence: notifications, participation and review state are separate; there is no single list of pending decisions. MCP is stdio only.

@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { vectorApi, VectorApiError } from "@/lib/app-data/client";
-import type { NotificationItem, PilotUser, TokenDisplayConfig } from "@/lib/app-data/types";
+import type { AccessTerms, NotificationItem, PilotUser, TokenDisplayConfig } from "@/lib/app-data/types";
 
 interface ToastEntry {
   id: number;
@@ -12,6 +12,11 @@ interface ToastEntry {
 
 interface VectorAppContextValue {
   user: PilotUser | null;
+  /** What this deployment allows without an account; null until the server has said so. */
+  access: AccessTerms | null;
+  /** Set while a visitor signs in or creates an account from a page they were reading. */
+  entering: "login" | "register" | null;
+  enter: (mode: "login" | "register" | null) => void;
   authLoading: boolean;
   walletAddress: string | null;
   walletError: string | null;
@@ -34,6 +39,8 @@ const VectorAppContext = createContext<VectorAppContextValue | null>(null);
 
 export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<PilotUser | null>(null);
+  const [access, setAccess] = useState<AccessTerms | null>(null);
+  const [entering, enter] = useState<"login" | "register" | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
@@ -87,6 +94,8 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await vectorApi.getSession();
       setUser(res.user);
+      setAccess(res.access);
+      if (res.user) enter(null);
       if (res.user && res.user.emailVerified !== false) {
         void Promise.allSettled([refreshWallet(), refreshNotifications()]);
       } else {
@@ -136,6 +145,9 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<VectorAppContextValue>(
     () => ({
       user,
+      access,
+      entering,
+      enter,
       authLoading,
       walletAddress,
       walletError,
@@ -155,6 +167,8 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       user,
+      access,
+      entering,
       authLoading,
       walletAddress,
       walletError,

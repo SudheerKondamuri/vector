@@ -103,7 +103,7 @@ try {
   const environment = { ...process.env, DATABASE_URL: database, VECTOR_STORAGE: "postgres", VECTOR_APP_ORIGIN: origin,
     SESSION_SECRET: randomBytes(32).toString("hex"), VECTOR_E2E_MODE: "true", VECTOR_ALLOW_JSON_TEST_STORAGE: "false",
     VECTOR_COMPETITIVE_SETTLEMENT_PROFILE: profileSetting(testPolicyV4, contractAddress, tokenAddress, attestor.address),
-    VECTOR_COMPETITIVE_RPC_URL: rpcUrl, NEXT_TELEMETRY_DISABLED: "1", VECTOR_OBJECT_STORE_DIR: join(scratch, "objects"),
+    VECTOR_COMPETITIVE_RPC_URL: rpcUrl, VECTOR_PUBLIC_BROWSING: "enabled", NEXT_TELEMETRY_DISABLED: "1", VECTOR_OBJECT_STORE_DIR: join(scratch, "objects"),
     // node-test@1 runs submitted code only inside the isolated Docker sandbox. Pass a locally available image pinned by
     // digest (VECTOR_SANDBOX_IMAGE=name@sha256:…) to enable it; without one, that criterion is unavailable.
     ...(process.env.VECTOR_SANDBOX_IMAGE && !process.env.VECTOR_VERIFICATION_SANDBOX ? { VECTOR_VERIFICATION_SANDBOX: "docker" } : {}) };
@@ -130,7 +130,7 @@ try {
     const secondary = `http://127.0.0.1:${otherPort}`;
     await startWeb(otherPort, secondary, proxies[1].url);
     await ready("second Vector process", async () => (await fetch(`${secondary}/api/health`, { signal: AbortSignal.timeout(1500) })).ok);
-    const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database, tokenAddress, contractAddress, attestor, pass, attest };
+    const context = { origin, secondary, rpcUrl, accounts, chain, scratch, database, tokenAddress, contractAddress, attestor, pass, attest, password };
     const { verifyChecks, verifyFollowUp, verifyParticipation, verifyPayments, verifyWork } = await import("../tests/support/competitive-work.mjs");
     // Only what happens after the work is done: outcomes that stand without a response, and the payment screens.
     if (mode === "--payment-check") {
@@ -146,7 +146,7 @@ try {
       await verifyMcp({ ...context, tokenAddress });
       if (mode === "--browser-check") {
         const { verifyBrowser } = await import("../tests/support/competitive-browser.mjs");
-        await verifyBrowser({ ...context, ...verified, password });
+        await verifyBrowser({ ...context, ...verified });
       }
     }
     if (mode === "--work-check" || mode === "--browser-check") {

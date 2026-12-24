@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function DevelopersPage() {
   return (
     <VectorAppProvider>
-      <AppShell>
+      <AppShell readable>
         <DevelopersView />
       </AppShell>
     </VectorAppProvider>

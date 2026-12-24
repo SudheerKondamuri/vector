@@ -31,6 +31,17 @@ Before any body is read and before any chain call is made, each request is charg
 
 `VECTOR_COMPETITIVE_RATE_LIMITS` overrides the limits, for example `{"write":30}`. Each limit must be an integer from 1 to 100000. An invalid value makes every request fail with `503`. All of an account's sessions and credentials share one budget. The charge is kept even when the request is then refused. A request over the limit returns `429` with code `rate-limited`, a `retryAfter` field and a `Retry-After` header, both in seconds.
 
+## Reading without an account
+
+`VECTOR_PUBLIC_BROWSING=enabled` lets anybody read three routes without a session or credential: `GET /discovery`, `GET /discovery/{id}` and `GET /capabilities` (`lib/competitive/browse.ts`). It is off by default, and any value other than `enabled` or `disabled` stops the process at startup.
+
+- The answer is what a signed-in account sees before taking part. `eligibility.reason` and the actions' `reason` are `sign-in`, `reservation` is `null`, and each listed task has `role: null`. Files, manifests, submissions and accounts still need an account.
+- These reads use only what the worker last recorded about the chain and never cause a chain request. A task without a recorded deposit, or past its deadline, is not shown.
+- Requests are charged to the `discovery` limit per client address, if `VECTOR_TRUSTED_PROXY_HOPS` names a trusted proxy. All visitors together share 20 times that limit, separate from every account's budget.
+- An ended browser session reads like a visitor. An invalid, expired or revoked bearer credential is refused with `401`.
+
+`GET /api/pilot/auth` tells a client what applies: `{ "user": null, "access": { "browsing": true, "signUp": "invitation" } }`.
+
 ## Requests and the error envelope
 
 JSON writes need `Content-Type: application/json` (otherwise `415`). The body must be a strict UTF-8 JSON object without duplicate keys (otherwise `400`). JSON bodies are limited to 256 KiB, except submissions, which allow 6 MiB (otherwise `413`). Unknown fields are rejected with `400`, and `fields` names each one. Routes that take no input still need an empty object `{}` where shown.

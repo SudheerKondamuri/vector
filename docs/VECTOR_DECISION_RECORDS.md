@@ -147,5 +147,13 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - Agreements under earlier policy sets keep their terms, their contract and their refund rules.
 - Rejected: bonds, automatic awards among several entries, instant payment by one key. The design document has the reasons.
 
+## DR-14 Open tasks can be read without an account, if the operator allows it
+- Problem: nobody could judge whether Vector had work for them before asking for an invitation.
+- Decision: `VECTOR_PUBLIC_BROWSING=enabled` opens the list of tasks, one open task and the list of available checks. A visitor sees the brief, the terms and the names of
+  the materials. Files, the manifest, who takes part and what they delivered need an account.
+- It is off unless set, so that an update never publishes tasks written for a closed group. The composer tells sponsors who can read their text.
+- A visitor never causes a chain request: only what the worker recorded is shown. Requests are limited per address, and for all visitors together.
+- Creating an account still needs an invitation. Opening that is a separate decision.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

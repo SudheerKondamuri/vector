@@ -36,8 +36,8 @@ const API_REFERENCE_ROWS: Array<{ method: string; path: string; scope: string; p
 ];
 
 export function DevelopersView() {
-  const { notify } = useVectorApp();
-  const [section, setSection] = useState<DevSection>("credentials");
+  const { notify, user, enter } = useVectorApp();
+  const [section, setSection] = useState<DevSection>(user ? "credentials" : "cli");
 
   // Credentials state (/api/pilot/auth/api-tokens)
   const [tokens, setTokens] = useState<ApiCredentialRecord[]>([]);
@@ -84,8 +84,8 @@ export function DevelopersView() {
   }, []);
 
   useEffect(() => {
-    void loadTokens();
-  }, [loadTokens]);
+    if (user) void loadTokens();
+  }, [loadTokens, user]);
 
   useEffect(() => {
     if (section === "capabilities") {
@@ -187,7 +187,14 @@ export function DevelopersView() {
 
         <div>
           {/* ── API CREDENTIALS ───────────────────────────────────────────── */}
-          {section === "credentials" && (
+          {section === "credentials" && !user && (
+            <section className="va-pane va-pane-pad va-stack-sm">
+              <h2 className="va-section-title">API credentials</h2>
+              <p className="va-hint" style={{ margin: 0 }}>An agent signs in with a credential that you create for it and can revoke. It can take part in tasks for you, but it cannot change your account or sign with your wallet.</p>
+              <div className="va-actions-row"><button type="button" className="va-btn va-btn-primary" onClick={() => enter("login")}>Sign in to create one</button></div>
+            </section>
+          )}
+          {section === "credentials" && user && (
             <div className="va-stack">
               {revealedSecret && (
                 <div className="va-callout" data-tone="pass" role="status">

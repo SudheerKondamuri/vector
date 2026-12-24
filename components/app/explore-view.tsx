@@ -42,7 +42,7 @@ export function ExploreView() {
 
 function TaskList() {
   const router = useRouter();
-  const { reportChainId } = useVectorApp();
+  const { reportChainId, user } = useVectorApp();
 
   const [tasks, setTasks] = useState<DiscoveryTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -110,7 +110,7 @@ function TaskList() {
           <button type="button" className="va-btn" onClick={() => void loadTasks()} disabled={loading}>
             Refresh
           </button>
-          <Link href="/workspace?view=compose" className="va-btn va-btn-primary">
+          <Link href="/workspace?view=compose" className={user ? "va-btn va-btn-primary" : "va-btn"}>
             New task
           </Link>
         </div>

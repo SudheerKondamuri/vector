@@ -49,7 +49,7 @@ async function solve(directory, solution) {
 const tests = directory => run(process.execPath, ["--test"], { cwd: directory, env: { PATH: process.env.PATH } });
 
 /** Browser, API and screenshot helpers shared by the journeys. `body` gets them; every page is closed afterwards. */
-async function stage({ origin, scratch, chain, accounts }, name, body) {
+async function stage({ origin, scratch, chain, accounts, password }, name, body) {
   const output = resolve(process.env.VECTOR_COMPETITIVE_SCREENSHOTS || `${scratch}/screenshots`);
   await mkdir(output, { recursive: true });
   const browser = await chromium.launch();
@@ -59,7 +59,8 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
   async function open(account, viewport = { width: 1440, height: 1000 }, wallet = false) {
     const context = await browser.newContext({ viewport, baseURL: origin, acceptDownloads: true, timezoneId: "UTC" });
     contexts.push(context);
-    await context.addCookies([{ name: "vector_pilot_session", value: account.session, url: origin }]);
+    // Without an account: somebody who has not signed in.
+    if (account) await context.addCookies([{ name: "vector_pilot_session", value: account.session, url: origin }]);
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));
     if (wallet) await connectWallet(page, account, chain);
@@ -128,7 +129,7 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
       const { message } = await api(account, "POST", "marketplace/v2/wallet/challenge", { address: account.key.address });
       await api(account, "POST", "marketplace/v2/wallet/link", { signature: await account.key.signMessage({ message }) });
     }
-    const result = await body({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b });
+    const result = await body({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b, password });
     assert.deepEqual(errors, []);
     return result;
   } catch (error) {
@@ -148,7 +149,7 @@ async function stage({ origin, scratch, chain, accounts }, name, body) {
  * The participants are scripted; their solutions are real and run against the project's tests.
  */
 export async function verifyWork({ title = "Fix tax rounding on invoices", ...context }) {
-  return stage(context, "work-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, a, b }) => {
+  return stage(context, "work-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, a, b, password }) => {
     // ── The sponsor describes the work and attaches the project ──────────────────────────────────────────────────────
     const compose = await open(sponsor);
     await compose.goto("/workspace?view=compose");
@@ -171,6 +172,33 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
     await shot(compose, "compose-deliverables");
     await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
     const { id, task } = await commitAndFund(compose, title, "40");
+
+    // ── Somebody without an account reads the task and signs in from it ─────────────────────────────────────────────
+    // Visitors see what the worker has recorded about the chain.
+    await context.pass();
+    const visitor = await open(null);
+    await visitor.goto("/explore");
+    await visitor.getByRole("link", { name: title }).waitFor();
+    await shot(visitor, "visitor-explore");
+    await visitor.getByRole("link", { name: title }).click();
+    await visitor.getByText("Sign in to open the files.").waitFor();
+    for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
+      await visitor.setViewportSize({ width, height });
+      await shot(visitor, `visitor-task-${width}`);
+    }
+    await visitor.setViewportSize({ width: 1440, height: 1000 });
+    await visitor.getByRole("link", { name: "Developers", exact: true }).first().click();
+    await visitor.getByRole("heading", { name: "Developers", exact: true }).waitFor();
+    await shot(visitor, "visitor-developers");
+    await visitor.goBack();
+    await visitor.getByRole("button", { name: "Sign in to take part" }).click();
+    await visitor.getByRole("button", { name: "Keep reading without an account" }).waitFor();
+    await shot(visitor, "visitor-sign-in");
+    await visitor.getByLabel("Email").fill(a.email);
+    await visitor.getByLabel("Password", { exact: true }).fill(password);
+    await visitor.getByRole("button", { name: "Sign in", exact: true }).click();
+    await visitor.getByRole("heading", { name: title }).waitFor();
+    await visitor.getByRole("button", { name: "Reserve slot" }).waitFor();
 
     // ── A participant understands the task and works in the browser ──────────────────────────────────────────────────
     const work = await open(a);

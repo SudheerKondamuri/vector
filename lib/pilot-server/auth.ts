@@ -34,7 +34,8 @@ export function publicUser(user: StoredUser): PilotUser {
   return { id: user.id, name: user.name, email: user.email, createdAt: user.createdAt, emailVerified: Boolean(user.emailVerifiedAt), ...(user.role === "admin" ? { isAdmin: true } : {}) };
 }
 
-function inviteOnly(): boolean {
+/** Whether creating an account needs an invitation. */
+export function inviteOnly(): boolean {
   return process.env.NODE_ENV === "production" || process.env.VECTOR_INVITE_ONLY === "true";
 }
 

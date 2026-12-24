@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  AccessTerms,
   AdapterCapability,
   AgreementDraft,
   ApiCredentialRecord,
@@ -247,7 +248,7 @@ async function sendSettlementTransaction(taskId: string, chainId: number, transa
 
 export const vectorApi = {
   // ── Authentication & account lifecycle (/api/pilot/auth/*) ────────────────
-  getSession(): Promise<{ user: PilotUser | null }> {
+  getSession(): Promise<{ user: PilotUser | null; access: AccessTerms }> {
     return requestJson("/api/pilot/auth");
   },
 
@@ -372,7 +373,7 @@ export const vectorApi = {
   },
 
   // ── Capabilities & Notifications ──────────────────────────────────────────
-  listCapabilities(): Promise<{ adapters: AdapterCapability[]; environments: string[] }> {
+  listCapabilities(): Promise<{ adapters: AdapterCapability[]; environments: string[]; publicBrowsing: boolean }> {
     return requestJson("/api/marketplace/v2/capabilities");
   },
 

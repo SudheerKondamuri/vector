@@ -145,6 +145,7 @@ export function TaskComposer({
   const [fundingStep, setFundingStep] = useState<string | null>(null);
   const [manifestJson, setManifestJson] = useState<string | null>(null);
   const [environments, setEnvironments] = useState<string[]>([]);
+  const [publicTasks, setPublicTasks] = useState(false);
   const [configTextByIdx, setConfigTextByIdx] = useState<Record<number, string>>({});
 
   const loadContext = useCallback(async () => {
@@ -163,6 +164,7 @@ export function TaskComposer({
       reportTokenConfig(metaRes.token);
       setAdapters(capRes.adapters);
       setEnvironments(capRes.environments);
+      setPublicTasks(capRes.publicBrowsing);
 
       if (taskId) {
         const detailRes = await vectorApi.getSponsoredTask(taskId);
@@ -559,6 +561,7 @@ export function TaskComposer({
               onChange={e => setDraft(prev => ({ ...prev, scope: e.target.value }))}
               placeholder="Define allowed files, external dependencies, runtime limits, and out-of-scope behavior."
             />
+            <span className="va-hint">{publicTasks ? "Anyone on the internet" : "Anyone with an account"} can read this page of your task while it is open. Put confidential details in files that only participants can read.</span>
           </div>
 
           <div style={{ display: "flex", justifyContent: "flex-end" }}>

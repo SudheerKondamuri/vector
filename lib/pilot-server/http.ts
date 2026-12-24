@@ -1,9 +1,9 @@
 import { isLegacyPilotWrite, legacyWritesEnabled, refuseLegacyWrite } from "../platform/legacy.ts";
-import { accessToken, createInvitation, e2eMailbox, forgotPassword, login, logout, logoutAll, register, resendVerification, resetPassword, sessionCookie, sessionUser, verifyEmail } from "./auth";
+import { accessToken, createInvitation, e2eMailbox, forgotPassword, inviteOnly, login, logout, logoutAll, register, resendVerification, resetPassword, sessionCookie, sessionUser, verifyEmail } from "./auth";
 import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access";
 import { requireMarketplace, authorizeExternalRoute, createApiToken, grantReviewer, listApiTokens, listReviewerGrants, revokeApiToken, revokeReviewer } from "./marketplace-access";
 import { requireSameOrigin } from "./origin";
-import { clientAddress } from "../platform/request.ts";
+import { clientAddress, publicBrowsing } from "../platform/request.ts";
 import { errorCode, PilotError } from "./errors";
 import { getPilotStore } from "./store";
 import { archiveTask, createTask, editTask, exportTask, getProfile, getTask, inspectMarketplaceTask, listTasks, marketplaceProfiles, openChallenge, recordReport, referenceBundle, releaseTaskReservation, reviewSubmission, submissionArtifact, submissionResult, taskMaterials, updateLedger, updateProfile, verifySubmission } from "./service";
@@ -121,7 +121,7 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     if (path === "auth") {
       supportedMethod(request, ["GET"]);
       const state = await getPilotStore().read();
-      return json({ user: sessionUser(state, token) });
+      return json({ user: sessionUser(state, token), access: { browsing: publicBrowsing(), signUp: inviteOnly() ? "invitation" : "open" } });
     }
     if (path === "auth/register" || path === "auth/login") {
       supportedMethod(request, ["POST"]);

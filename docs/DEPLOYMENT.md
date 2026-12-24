@@ -105,6 +105,10 @@ docker compose run --rm -e VECTOR_ADMIN_EMAIL=you@example.com -e VECTOR_ADMIN_NA
 
 Reviewers need a reviewer grant from an admin in the same panel before sponsors can appoint them.
 
+Reading is separate from signing up. With `VECTOR_PUBLIC_BROWSING=enabled` anybody can read the open, funded tasks: the brief, the
+terms and the names of the materials, never the files. Leave it `disabled` if your tasks are not meant for the public. Set
+`VECTOR_TRUSTED_PROXY_HOPS` to match your proxy, or visitors are limited only as one group and not by address.
+
 ## 6. Connect wallets to the hosted test chain
 
 Funding, payout wallets and reviewer signatures use a browser wallet (MetaMask or similar). Each tester adds a custom
