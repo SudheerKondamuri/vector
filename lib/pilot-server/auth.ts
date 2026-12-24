@@ -159,12 +159,12 @@ type Operation = "login" | "register" | "recover" | "resend" | "confirm";
 export function attemptBuckets(operation: Operation, email: string, source: string | null): Bucket[] {
   const minute = 60_000;
   const day = 24 * 60 * minute;
-  // Whoever asks for one of these emails may not be the one who gets it. A day's limit for one source is far below that for the address,
-  // so that one stranger cannot use up what the owner needs.
-  if (operation === "recover") return [...(source ? [[`recover:pair:${source}:${email}`, 5, day], [`recover:source:${source}`, 20, ATTEMPT_WINDOW]] as const : []), [`recover:account:${email}`, 30, day], ["recover:flood", 60, minute]];
+  // Whoever asks for a recovery email may not be the one who gets it. A limit per address would let strangers use it up and keep the
+  // owner out, so there is none: `startRecovery` sends nothing while a link that was just sent still works.
+  if (operation === "recover") return [...(source ? [[`recover:source:${source}`, 20, ATTEMPT_WINDOW] as const] : []), ["recover:flood", 600, minute]];
   if (operation === "resend") return [[`resend:account:${email}`, 5, day]];
   // Links hold 32 random bytes. This limit is not against guessing, it bounds the work.
-  if (operation === "confirm") return [...(source ? [[`confirm:source:${source}`, 30, ATTEMPT_WINDOW] as const] : []), ["confirm:flood", 120, minute]];
+  if (operation === "confirm") return [...(source ? [[`confirm:source:${source}`, 30, ATTEMPT_WINDOW] as const] : []), ["confirm:flood", 600, minute]];
   if (operation === "login") return source
     ? [[`login:pair:${source}:${email}`, 8, ATTEMPT_WINDOW], [`login:account:${email}`, 40, ATTEMPT_WINDOW], [`login:source:${source}`, 60, ATTEMPT_WINDOW], ["login:flood", 300, minute]]
     : [[`login:account:${email}`, 8, ATTEMPT_WINDOW], ["login:flood", 300, minute]];
@@ -344,9 +344,8 @@ export async function forgotPassword(value: unknown, source: string | null = nul
   const email = actionEmail(value);
   await reserveAttempt("recover", email, source);
   const token = createToken();
-  await startRecovery(sealedEmail("password-reset", email, { kind: "password-reset", url: `${process.env.VECTOR_APP_ORIGIN || "http://localhost:3000"}/workspace?reset=${token}` }),
-    sha256(token), new Date(Date.now() + TOKEN_SECONDS * 1000).toISOString());
-  return { message: "If the account is eligible, a recovery email will be sent." };
+  await startRecovery(sealedEmail("password-reset", email, { kind: "password-reset", url: `${process.env.VECTOR_APP_ORIGIN || "http://localhost:3000"}/workspace?reset=${token}` }), sha256(token));
+  return { message: "If there is an account with this address, a link to set a new password arrives there within a minute. If you asked for one a short time ago, that link still works and no other is sent." };
 }
 
 export async function resetPassword(value: unknown, source: string | null = null): Promise<{ user: PilotUser }> {

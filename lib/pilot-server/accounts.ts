@@ -121,18 +121,36 @@ export async function recordAccountEvent(user: PilotUser, type: string, message:
   else await getPilotStore().mutate(state => audit(state, user, "", type, message));
 }
 
-/** Sets the account's recovery token and queues the email with it. Without such an account it does nothing, and takes as long. */
-export async function startRecovery(message: OutboxMessage, tokenHash: string, expiresAt: string): Promise<void> {
+/** How long the link in a recovery email works. */
+export const RECOVERY_SECONDS = 60 * 60;
+/** How long after a recovery email no other is sent: five minutes, and after five emails in a day for as long as its link works. */
+const PAUSE = { emails: 5, seconds: 5 * 60, longer: RECOVERY_SECONDS };
+
+/**
+ * Sets the account's recovery token and queues the email with it. Without such an account it does nothing, and takes as long.
+ *
+ * Anybody can ask for any address. So there is no limit that a stranger could use up, which would keep the owner out. Instead a link
+ * that was sent a short time ago stays the one that works, and nothing is sent. The owner always has a link that works, and at most
+ * about thirty emails a day.
+ */
+export async function startRecovery(message: OutboxMessage, tokenHash: string): Promise<void> {
   const pool = database();
+  const expiresAt = new Date(Date.now() + RECOVERY_SECONDS * 1000).toISOString();
   if (pool) {
-    await answered(pool.query(`WITH account AS (UPDATE vector_accounts SET password_reset_token_hash = $3, password_reset_expires_at = $4 WHERE email = $2 RETURNING email)
+    // Two requests at once: the second waits for the row, then sees the link of the first.
+    await answered(pool.query(`WITH account AS (UPDATE vector_accounts SET password_reset_token_hash = $3, password_reset_expires_at = $4
+        WHERE email = $2 AND (password_reset_expires_at IS NULL OR password_reset_expires_at <= $4::timestamptz - make_interval(secs => CASE
+          WHEN (SELECT count(*) FROM vector_outbox WHERE recipient = $2 AND type = 'password-reset' AND created_at > clock_timestamp() - interval '1 day') < $7 THEN $8::int ELSE $9::int END)) RETURNING email)
       INSERT INTO vector_outbox (id, type, recipient, payload, created_at) SELECT $1, 'password-reset', email, $5, $6 FROM account`,
-    [message.id, message.to, tokenHash, expiresAt, message.payload.encrypted, message.createdAt]));
+    [message.id, message.to, tokenHash, expiresAt, message.payload.encrypted, message.createdAt, PAUSE.emails, PAUSE.seconds, PAUSE.longer]));
     return;
   }
   await getPilotStore().mutate(state => {
     const user = state.users.find(item => item.email === message.to);
     if (!user) return;
+    const recent = state.outbox.filter(item => item.to === message.to && item.type === "password-reset" && Date.parse(item.createdAt) > Date.now() - 86_400_000).length;
+    const pause = recent < PAUSE.emails ? PAUSE.seconds : PAUSE.longer;
+    if (user.passwordResetExpiresAt && Date.parse(user.passwordResetExpiresAt) > Date.parse(expiresAt) - pause * 1000) return;
     user.passwordResetTokenHash = tokenHash;
     user.passwordResetExpiresAt = expiresAt;
     state.outbox.push(message);

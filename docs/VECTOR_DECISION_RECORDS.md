@@ -195,6 +195,8 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
   proxy, because sign-up is limited per address (30 in 15 minutes and 100 a day).
 - An account whose address is not confirmed can do nothing but confirm it. The link ends after an hour and can be sent again.
 - What every page and every visitor without an account causes now reads and writes only its own rows: sessions, limits, recovery and confirmation. With 10,000 accounts a page load costs 1 to 3 ms, before 338 ms.
+- Anybody can ask for a recovery email for any address. There is no limit per address, because a stranger could use it up and keep the owner out. Instead nothing is sent while a link that was just sent still works: for five minutes,
+  and after five emails in a day for an hour. The owner always has a link that works.
 - Emails wait in their own table, and the worker sends them. A slow mail server holds up nobody. Links travel only over an encrypted connection, except to a mail server on the same machine.
 - Remains: creating an account and changing a profile still load all accounts, and an installation takes at most 10,000.
 

@@ -113,6 +113,6 @@ describe("invite-only account lifecycle", () => {
   it("reset requests do not disclose account membership", async () => {
     const response = await request("/auth/forgot-password", { email: "absent@example.test" });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ message: "If the account is eligible, a recovery email will be sent." });
+    expect(await response.json()).toEqual({ message: expect.stringMatching(/^If there is an account with this address, /) });
   });
 });

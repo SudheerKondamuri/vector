@@ -215,17 +215,34 @@ describe.skipIf(!testDatabaseUrl)("accounts on PostgreSQL", () => {
     const answers = await Promise.all([who.email, "unknown@example.test"].map(async email => (await send("/auth/forgot-password", { email }, { from: who.from })).text()));
     expect(answers[0]).toBe(answers[1]);
     expect(await links("unknown@example.test")).toEqual([]);
-    // One stranger cannot use up what the owner needs.
-    const stranger = "192.0.2.66";
-    const statuses = [];
-    for (let index = 0; index < 6; index++) statuses.push((await send("/auth/forgot-password", { email: who.email }, { from: stranger })).status);
-    expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
-    expect((await send("/auth/forgot-password", { email: who.email }, { from: who.from })).status).toBe(200);
-    const all = (await links(who.email)).filter(link => link.searchParams.has("reset")).map(link => link.searchParams.get("reset"));
-    expect(all).toHaveLength(7);
+    const tokens = async () => (await links(who.email)).filter(link => link.searchParams.has("reset")).map(link => link.searchParams.get("reset"));
+    const ask = async (from: string) => (await send("/auth/forgot-password", { email: who.email }, { from })).status;
+    expect(await tokens()).toHaveLength(1);
+    // Whoever keeps asking neither fills the mailbox, nor keeps the owner from getting a link, nor makes the owner's link stop working.
+    expect(new Set(await Promise.all(Array.from({ length: 40 }, (_, index) => ask(`198.51.100.${index}`))))).toEqual(new Set([200]));
+    expect(await tokens()).toHaveLength(1);
+    const sentAgo = (minutes: number) => pool.query("UPDATE vector_accounts SET password_reset_expires_at = now() + make_interval(mins => 60 - $2) WHERE id = $1", [who.id, minutes]);
+    for (const expected of [2, 3, 4, 5]) {
+      await sentAgo(6);
+      expect([await ask(who.from), (await tokens()).length]).toEqual([200, expected]);
+    }
+    // After five in a day the next one is sent when the link before it has ended.
+    await sentAgo(50);
+    expect([await ask(who.from), (await tokens()).length]).toEqual([200, 5]);
+    await sentAgo(61);
+    expect([await ask(who.from), (await tokens()).length]).toEqual([200, 6]);
+    // Requests at the same moment send one email, also when there was none before.
+    const busy = await account();
+    await Promise.all(Array.from({ length: 10 }, (_, index) => send("/auth/forgot-password", { email: busy.email }, { from: `198.51.100.${100 + index}` })));
+    expect((await links(busy.email)).filter(link => link.searchParams.has("reset"))).toHaveLength(1);
+    // One place cannot ask without end, for whichever addresses.
+    const greedy = [];
+    for (let index = 0; index < 21; index++) greedy.push((await send("/auth/forgot-password", { email: `nobody-${index}@example.test` }, { from: "192.0.2.66" })).status);
+    expect([greedy.slice(0, 20).every(status => status === 200), greedy[20]]).toEqual([true, 429]);
+    const all = await tokens();
     // Only the newest link works, and it ends every session.
-    expect((await send("/auth/reset-password", { token: all[5], password: "another password for it" }, { from: who.from })).status).toBe(400);
-    expect((await send("/auth/reset-password", { token: all[6], password: "another password for it" }, { from: who.from })).status).toBe(200);
+    expect((await send("/auth/reset-password", { token: all[4], password: "another password for it" }, { from: who.from })).status).toBe(400);
+    expect((await send("/auth/reset-password", { token: all[5], password: "another password for it" }, { from: who.from })).status).toBe(200);
     expect(await (await send("/auth", undefined, { token: who.token })).json()).toMatchObject({ user: null });
     expect((await signIn(who.email, who.from)).status).toBe(401);
     expect((await signIn(who.email, who.from, "another password for it")).status).toBe(200);

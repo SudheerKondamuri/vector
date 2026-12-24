@@ -20,6 +20,8 @@ CREATE TABLE vector_outbox (
   error_message text
 );
 CREATE INDEX vector_outbox_waiting ON vector_outbox (created_at) WHERE sent_at IS NULL;
+-- Anybody can ask for a recovery email, and each request looks at what the address was sent lately.
+CREATE INDEX vector_outbox_recipient ON vector_outbox (recipient, created_at);
 
 INSERT INTO vector_outbox (id, type, recipient, payload, created_at, attempts, sent_at, error_message)
 SELECT m->>'id', m->>'type', m->>'to', m->'payload'->>'encrypted', (m->>'createdAt')::timestamptz, least((m->>'attempts')::int, 10), (m->>'sentAt')::timestamptz, m->>'errorMessage'
