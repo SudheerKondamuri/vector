@@ -743,6 +743,11 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     const byAgent = (who: Person) => handleCompetitiveRequest(new Request(`${api}/accepted-work`, { headers: { authorization: `Bearer ${who.credential}` } })).then(response => response.json());
     expect((await byAgent(alice)).work).toHaveLength(1);
     expect((await byAgent(sponsor)).work).toEqual([]);
+    // It describes submissions, so a credential that may only read tasks does not get it.
+    await pool.query("UPDATE vector_marketplace_credentials SET scopes = ARRAY['tasks:read'] WHERE user_id = $1", [alice.id]);
+    const limited = await handleCompetitiveRequest(new Request(`${api}/accepted-work`, { headers: { authorization: `Bearer ${alice.credential}` } }));
+    expect([limited.status, (await limited.json()).error]).toEqual([403, expect.stringContaining("lacks the required marketplace permission")]);
+    await pool.query("UPDATE vector_marketplace_credentials SET scopes = ARRAY['tasks:read', 'reservations:write', 'submissions:write', 'submissions:read'] WHERE user_id = $1", [alice.id]);
 
     // The sponsor brings it home on the command line: every file is compared with what was judged.
     const home = join(root, "home");

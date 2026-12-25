@@ -19,6 +19,7 @@ export const API_ROUTES: Array<{ method: "GET" | "POST" | "PATCH" | "DELETE"; pa
   { method: "POST", path: "/discovery/:taskId/submissions", scope: "submissions:write", purpose: "Submit your work, or replace an earlier submission." },
   { method: "GET", path: "/inbox", scope: "submissions:read", purpose: "Everything that waits for you now, and until when." },
   { method: "GET", path: "/participation", scope: "tasks:read", purpose: "The tasks you take part in, and how they ended." },
+  { method: "GET", path: "/accepted-work", scope: "submissions:read", purpose: "Work of yours that was accepted and paid, with its files." },
   { method: "GET", path: "/submissions/:submissionId", scope: "submissions:read", purpose: "Results for each requirement, feedback and earlier versions." },
   { method: "GET", path: "/submissions/:submissionId/evidence", scope: "submissions:read", purpose: "Everything needed to repeat the checks yourself." },
   { method: "POST", path: "/submissions/:submissionId/retry", scope: "submissions:write", purpose: "Run checks again that could not finish." },

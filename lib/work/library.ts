@@ -48,5 +48,5 @@ export function acceptedWork(token: string, human: boolean) {
     return { work: rows.slice(0, LIMIT).map(({ sponsored, rewardAtomic, followUps, ...item }) => ({ ...item, role: sponsored ? "sponsor" : "participant", followUps: followUps ?? [], reward: rewardDisplay(rewardAtomic) } satisfies AcceptedWork & { reward: unknown })),
       /** Whether older work was left out. It is still in the list of tasks. */
       incomplete: rows.length > LIMIT };
-  }, "tasks:read");
+  }, "submissions:read");
 }
