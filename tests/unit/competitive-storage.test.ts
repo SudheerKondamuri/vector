@@ -68,6 +68,14 @@ describe("a request that stops arriving", () => {
     expect(String(await slow)).toBe("part".repeat(5));
     await broken;
   });
+
+  it("may have no body, and one that is too large is refused even if its connection breaks at that moment", async () => {
+    expect(await boundedBody(new Request("http://vector.test"), 100)).toHaveLength(0);
+    const large = new Request("http://vector.test", { method: "POST", duplex: "half", body: new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(101)); }, cancel() { throw new Error("The connection is gone."); },
+    }) } as RequestInit);
+    await expect(boundedBody(large, 100)).rejects.toMatchObject({ status: 413 });
+  });
 });
 
 for (const kind of ["directory", "s3"] as const) {

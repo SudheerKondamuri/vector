@@ -27,8 +27,8 @@ test("commits and abandons a private task without changing its manifest bytes", 
   // The reward is entered in display units and stored exactly in base units (6 decimals: 1 = 1000000).
   await page.getByLabel(/Reward amount/).fill("1");
   await expect(page.getByText("Base units: 1000000")).toBeVisible();
-  await page.getByLabel("First reviewer").selectOption({ label: "Test Primary (no wallet yet, so cannot accept)" });
-  await page.getByLabel("Second reviewer, if the first does not act").selectOption({ label: "Test Backup (no wallet yet, so cannot accept)" });
+  await page.getByLabel("First reviewer").selectOption({ label: "Test Primary (no wallet in use, so cannot accept)" });
+  await page.getByLabel("Second reviewer, if the first does not act").selectOption({ label: "Test Backup (no wallet in use, so cannot accept)" });
   await page.getByRole("button", { name: "Commit the agreement" }).click();
   await expect(page.getByRole("heading", { name: "Open the task" })).toBeVisible();
 

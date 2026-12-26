@@ -93,6 +93,15 @@ describe.skipIf(!testDatabaseUrl)("competitive wallet linking on PostgreSQL", ()
     expect(await walletStatus(dave.session)).toMatchObject({ address: null });
   });
 
+  it("keeps the wallet that an account got while the challenge was open", async () => {
+    const erin = person("wl-erin-account"), [first, second] = [privateKeyToAccount(generatePrivateKey()), privateKeyToAccount(generatePrivateKey())];
+    await seedPeople([erin]);
+    const { message } = await walletChallenge(erin.session, walletAddress(second.address), origin);
+    await pool.query("INSERT INTO vector_competitive_wallets (user_id, address) VALUES ($1, $2)", [erin.id, first.address.toLowerCase()]);
+    await expect(linkWallet(erin.session, await second.signMessage({ message }))).rejects.toMatchObject({ status: 409, message: "Your account has a wallet already." });
+    expect((await pool.query("SELECT address FROM vector_competitive_wallets WHERE user_id = $1", [erin.id])).rows).toEqual([{ address: first.address.toLowerCase() }]);
+  });
+
   it("requires a signed-in human session", async () => {
     const owner = privateKeyToAccount(generatePrivateKey());
     await expect(walletStatus(alice.credential)).rejects.toMatchObject({ status: 401 });

@@ -165,6 +165,14 @@ export async function startRecovery(message: OutboxMessage, tokenHash: string): 
   });
 }
 
+/** The emails to an address that were not sent yet, oldest first. */
+export async function waitingEmails(to: string): Promise<Pick<OutboxMessage, "type" | "payload">[]> {
+  const pool = database();
+  if (!pool) return (await getPilotStore().read()).outbox.filter(message => message.to === to && !message.sentAt);
+  const { rows } = await answered(pool.query<{ type: OutboxMessage["type"]; encrypted: string }>("SELECT type, payload AS encrypted FROM vector_outbox WHERE recipient = $1 AND sent_at IS NULL ORDER BY created_at, id", [to]));
+  return rows.map(({ type, encrypted }) => ({ type, payload: { encrypted } }));
+}
+
 /**
  * Removes what nobody needs any more: ended counters and sessions, emails after 30 days (they hold sealed links), and, where anybody
  * can sign up, accounts whose address was not confirmed within two days. Such an account can do nothing, so nothing should refer to

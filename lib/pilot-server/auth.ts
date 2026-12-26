@@ -6,7 +6,7 @@ import { audit, getPilotStore, sha256, type OutboxMessage, type PilotState, type
 import { EXTERNAL_CREDENTIAL } from "../marketplace-access.ts";
 import { credentials } from "./validation.ts";
 
-import { addSession, countAttempt, findAccount, isInvited, recordAccountEvent, returnAttempt, sessionLookup, startRecovery, startSession, type Bucket } from "./accounts.ts";
+import { addSession, countAttempt, findAccount, isInvited, recordAccountEvent, returnAttempt, sessionLookup, startRecovery, startSession, waitingEmails, type Bucket } from "./accounts.ts";
 import { insertEmail } from "./identity-store.ts";
 import { SESSION_COOKIE, accessToken, cookieToken, signUpTerms } from "../platform/request.ts";
 export { SESSION_COOKIE, accessToken, cookieToken };
@@ -352,12 +352,8 @@ export async function e2eMailbox(emailValue: string | null): Promise<{ messages:
   if (process.env.VECTOR_E2E_MODE !== "true" || process.env.VECTOR_ALLOW_JSON_TEST_STORAGE !== "true") throw new PilotError(404, "Endpoint not found.");
   const email = normalizedActionEmail(emailValue);
   if (!email) throw new PilotError(400, "Enter a valid email address.");
-  const state = await getPilotStore().read();
-  const messages = state.outbox.filter(message => message.to === email && !message.sentAt).map(message => {
-    const payload = openOutboxPayload(message.payload.encrypted || "");
-    return { type: message.type, url: payload.url };
-  }).filter(message => !!message.url);
-  return { messages };
+  const messages = (await waitingEmails(email)).map(message => ({ type: message.type, url: openOutboxPayload(message.payload.encrypted || "").url }));
+  return { messages: messages.filter(message => !!message.url) };
 }
 
 export async function forgotPassword(value: unknown, source: string | null = null): Promise<{ message: string }> {

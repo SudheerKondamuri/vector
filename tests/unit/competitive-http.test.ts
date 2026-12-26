@@ -222,6 +222,11 @@ describe.skipIf(!testDatabaseUrl)("competitive HTTP router on PostgreSQL", () =>
       expect((await call(`${api}/settlements/${task.id}`, { token: outsider.credential })).status).toBe(404);
       // The reviewer-timeout refund is executable by any party, but only once both reviewer windows have ended.
       expect(await call(`${api}/settlements/${task.id}/fallback`, { method: "POST", token, body: {} })).toMatchObject({ status: 409, body: { code: "fallback-not-available" } });
+      // An agreement that its reviewers settle has nothing for the sponsor to sign, and an agent can never sign for the sponsor.
+      for (const action of ["announce", "release"]) {
+        expect(await call(`${api}/settlements/${task.id}/${action}`, { method: "POST", token, body: {} })).toMatchObject({ status: 403 });
+        expect(await call(`${api}/settlements/${task.id}/${action}`, { method: "POST", token: sponsor.session, body: {} })).toMatchObject({ status: 409, body: { code: "not-in-agreement" } });
+      }
       // Corrections are a reviewer action: the sponsor is refused, and malformed requests are rejected before any lookup.
       const correction = { submissionId: randomUUID(), disposition: "re-execute", basis: "adapter-defect", reason: "The adapter misread a valid file." };
       expect((await call(`${api}/reviews/${task.id}/corrections`, { method: "POST", token: sponsor.session, body: correction })).status).toBe(403);

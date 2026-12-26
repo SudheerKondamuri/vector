@@ -1,9 +1,11 @@
+import { scryptSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handlePilotRequest } from "../../lib/pilot-server/http";
-import { openOutboxPayload, sessionCookie } from "../../lib/pilot-server/auth";
+import { confirmPassword, openOutboxPayload, sessionCookie } from "../../lib/pilot-server/auth";
+import { SESSION_COOKIE } from "../../lib/platform/request";
 import { sha256, getPilotStore } from "../../lib/pilot-server/store";
 
 const origin = "http://localhost:3000";
@@ -114,5 +116,85 @@ describe("invite-only account lifecycle", () => {
     const response = await request("/auth/forgot-password", { email: "absent@example.test" });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ message: expect.stringMatching(/^If there is an account with this address, /) });
+  });
+});
+
+describe("account requests that are refused", () => {
+  // As stored by an earlier release, with less work.
+  const salt = "5".repeat(32), stored = `scrypt$16384$8$1$${salt}$${scryptSync(password, Buffer.from(salt, "hex"), 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString("hex")}`;
+  const user = (id: string, more: object = {}) => ({ id, name: "Member", email: `${id}@example.test`, createdAt: new Date().toISOString(), passwordHash: stored, role: "member" as const, ...more });
+  const sessionOf = (id: string, token: string) => ({ tokenHash: sha256(token), userId: id, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 100_000).toISOString() });
+  const cookieOf = (token: string) => `${SESSION_COOKIE}=${token}`;
+  const [memberToken, adminToken] = ["m".repeat(43), "n".repeat(43)];
+  const said = async (response: Response) => [response.status, (await response.json()).error];
+  beforeEach(() => getPilotStore().mutate(state => {
+    state.users.push(user("member-0001", { emailVerifiedAt: new Date().toISOString() }), user("admin-0001", { role: "admin", emailVerifiedAt: new Date().toISOString() }));
+    state.sessions.push(sessionOf("member-0001", memberToken), sessionOf("admin-0001", adminToken));
+  }));
+
+  it("names what is wrong with links and addresses, and changes nothing", async () => {
+    const before = JSON.stringify(await getPilotStore().read());
+    const unsupported = [400, "The request contains unsupported fields."], link = [400, "The token is invalid or expired."];
+    for (const [path, body, answer] of [
+      ["verify-email", { token: "short" }, link], ["verify-email", { token: 7 }, link], ["verify-email", { token: "a".repeat(43), email: "x" }, unsupported],
+      ["forgot-password", { email: "nobody" }, [400, "Enter a valid email address."]], ["forgot-password", { email: ["a@b.test"] }, [400, "Enter a valid email address."]],
+      ["forgot-password", { email: "member-0001@example.test", to: "me" }, unsupported], ["reset-password", { token: "a".repeat(43), password, role: "admin" }, unsupported],
+    ] as const) expect([path, body, await said(await request(`/auth/${path}`, body))]).toEqual([path, body, answer]);
+    for (const body of [{ token: "short", password }, { token: "a".repeat(43), password: "too short" }, { token: "a".repeat(43), password: "x".repeat(257) }, { token: "a".repeat(43) }]) {
+      expect((await request("/auth/reset-password", body)).status).toBe(400);
+    }
+    expect(JSON.stringify(await getPilotStore().read())).toBe(before);
+  });
+
+  it("lets only administrators invite, only members, and only people without an account", async () => {
+    const invite = (body: unknown, token?: string) => request("/auth/invitations", body, token && cookieOf(token)).then(said);
+    expect(await invite({ email: "new@example.test" })).toEqual([401, expect.any(String)]);
+    expect(await invite({ email: "new@example.test" }, memberToken)).toEqual([403, "Only workspace administrators can create invitations."]);
+    expect(await invite({ email: "new@example.test", role: "admin" }, adminToken)).toEqual([400, "Only member invitations can be created from the application."]);
+    expect(await invite({ email: "new" }, adminToken)).toEqual([400, "Enter a valid email address."]);
+    expect(await invite({ email: "new@example.test", name: "New" }, adminToken)).toEqual([400, "The request contains unsupported fields."]);
+    expect(await invite({ email: "Member-0001@example.test" }, adminToken)).toEqual([409, "That email already has an account."]);
+    expect((await getPilotStore().read()).invitations).toEqual([]);
+    // A second invitation replaces the first one, so only the newest link works.
+    const first = await (await request("/auth/invitations", { email: "new@example.test" }, cookieOf(adminToken))).json();
+    const second = await (await request("/auth/invitations", { email: "new@example.test", role: "member" }, cookieOf(adminToken))).json();
+    expect((await getPilotStore().read()).invitations.map(item => item.tokenHash)).toEqual([sha256(second.token)]);
+    expect((await request("/auth/register", { name: "New", email: "new@example.test", password, invitationToken: first.token })).status).toBe(403);
+    expect((await request("/auth/register", { name: "New", email: "new@example.test", password, invitationToken: second.token })).status).toBe(201);
+  });
+
+  it("sends no further verification email to a confirmed address or to nobody", async () => {
+    expect((await request("/auth/resend-verification", {})).status).toBe(401);
+    expect(await (await request("/auth/resend-verification", {}, cookieOf(memberToken))).json()).toEqual({ message: "Your email address is already verified." });
+    expect((await getPilotStore().read()).outbox).toEqual([]);
+  });
+
+  it("asks for the password again, and counts and records wrong answers", async () => {
+    const asked = (value: unknown, token: string | undefined = memberToken) => confirmPassword(token, value, null).then(() => "confirmed", error => [error.status, error.message]);
+    for (const value of [undefined, "", 5, "x".repeat(257)]) expect(await asked(value)).toEqual([400, "Enter your password."]);
+    expect(await confirmPassword(undefined, password, null).catch(error => error.status)).toBe(401);
+    expect(await asked(password)).toBe("confirmed");
+    expect(await asked("another password 123")).toEqual([403, "That is not the password of this account."]);
+    const state = await getPilotStore().read();
+    expect(state.events.filter(item => item.type === "auth.failed").map(item => item.message)).toEqual(["A password that was asked for again was wrong."]);
+    // The right answer gave the account its attempt back. The limit for everybody together counts both.
+    expect(state.attempts.map(item => item.count).sort()).toEqual([1, 2]);
+  });
+
+  it("keeps a recovery link that was just sent, and sends no second email", async () => {
+    const ask = () => request("/auth/forgot-password", { email: "member-0001@example.test" });
+    expect((await ask()).status).toBe(200);
+    const { passwordResetTokenHash } = (await getPilotStore().read()).users[0];
+    expect(passwordResetTokenHash).toBeDefined();
+    expect((await ask()).status).toBe(200);
+    const state = await getPilotStore().read();
+    expect(state.users[0].passwordResetTokenHash).toBe(passwordResetTokenHash);
+    expect(state.outbox.map(item => [item.to, item.type])).toEqual([["member-0001@example.test", "password-reset"]]);
+  });
+
+  it("ends every session of the account at once, and only with a session", async () => {
+    expect((await request("/auth/logout-all", {})).status).toBe(401);
+    expect((await request("/auth/logout-all", {}, cookieOf(memberToken))).status).toBe(200);
+    expect((await getPilotStore().read()).sessions.map(item => item.userId)).toEqual(["admin-0001"]);
   });
 });

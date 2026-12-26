@@ -460,6 +460,35 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       expect(await settled(task)).toMatchObject({ status: "unrecognized-chain-record", progress: { state: "unread", text: expect.stringMatching(/the reward went to 0x.*no record of how this was decided: it was restored from a backup on \d{4}-\d\d-\d\d/) } });
     });
 
+    it("says who sends an announcement that cannot be checked, and what it does as far as that is known", async () => {
+      const judged = { attested: false, selection: { method: "sponsor-choice", rules: "The clearest answer." } } as const;
+      const refund = (task: Listed) => {
+        const typed = outcomeTypedData(stubProfileV4 as never, { escrowKey: task.escrow, decision: "refund", recipient: keys.sponsor.address.toLowerCase() } as ResolutionDocument, "77".repeat(32), "Proposal");
+        return { typed, detail: { ...typed.message }, proposal: hashTypedData(typed) };
+      };
+      // The last one is an event that does not belong to the announcement the contract holds.
+      const unread = (task: Listed) => ({ ...unknown(task), proposal: `0x${"66".repeat(32)}` as Hex });
+      for (const [options, made, move, waiting, waited] of [
+        [judged, unknown, "A payment to 0x", "anyone can send it, unless a reviewer settles it first.", "Anyone can send it now."],
+        [{ reviewed: false }, refund, "A refund to the sponsor", "the attestor sends it. If it is wrong", "The attestor sends it next"],
+        [{}, unread, "An outcome", "the attestor sends it, unless a reviewer settles it first.", "The attestor sends it next"],
+      ] as const) {
+        const { task } = await decided(options as Options);
+        await pool.query("DELETE FROM vector_restores");
+        await restored(task.challengeEnd);
+        announce(task, made(task));
+        await reach(task, task.challengeEnd + BigInt(120));
+        const { progress } = await settled(task);
+        expect(progress.state).toBe("announced");
+        expect(progress.text.startsWith(`${move}`)).toBe(true);
+        expect(progress.text).toContain(waiting);
+        await reach(task, task.challengeEnd + BigInt(60) + WAIT);
+        const later = await settled(task);
+        expect(later.progress).toMatchObject({ state: "ready", text: expect.stringContaining(waited) });
+        expect(Boolean(later.standing!.transactions.execute)).toBe(made !== unread);
+      }
+    });
+
     it("a payment made in that time is recorded again, because the records lead to exactly what the contract paid", async () => {
       const { task, submission } = await decided();
       const paid = await lost(task);
@@ -563,13 +592,62 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       const signed = await announce({ signature: await keys.sponsor.signTypedData(plan.typedData!) });
       expect(calls(signed.transaction!.data).functionName).toBe("propose");
       expect((await settlementStatus(task.id, early.credential, false)).standing).toMatchObject({ signed: true, sponsorCanAnnounce: false, transactions: { announce: expect.anything() } });
+      expect((await settled(task)).progress).toMatchObject({ state: "signed", text: expect.stringContaining("Anyone involved can announce it on chain now.") });
+      // Signing twice tells nobody twice.
+      const told = await notified(task, "outcome-signed");
+      expect(await announce({ signature: await keys.sponsor.signTypedData(plan.typedData!) })).toMatchObject({ signed: true });
+      expect(await notified(task, "outcome-signed")).toEqual(told);
+      const readyAt = task.challengeEnd + BigInt(2) * DAY;
+      announceOutcome(chain, task.escrow, keys.sponsor.address, hashTypedData(plan.typedData!), readyAt, block(), { ...plan.typedData!.message });
+      await reach(task, task.challengeEnd + HOUR);
+      await expect(announce()).rejects.toMatchObject({ code: "already-announced" });
+      expect((await settled(task)).progress).toMatchObject({ state: "announced", text: "The payment is announced on chain. When the wait is over, anyone can send it, unless a reviewer settles it first." });
+      await reach(task, readyAt);
+      expect((await settled(task)).progress).toMatchObject({ state: "ready", text: "The announced payment has waited long enough. Anyone can send it now." });
 
       const empty = await listed({ attested: false, selection: { method: "sponsor-choice", rules: "The clearest answer." } });
       await reach(empty, empty.challengeEnd + SECOND);
       expect(await freeze(empty)).toBe(true);
       await expect(attempt(() => announcementPlan(empty.id, sponsor.session, {}))).rejects.toMatchObject({ code: "payment-only" });
+      const slow = await listed({ attested: false, selection: { method: "sponsor-choice", rules: "The clearest answer." } });
+      const chosen = await enter(slow, early);
+      await reach(slow, slow.submissionEnd + BigInt(10));
+      await nominateWinner(slow.id, sponsor.session, { submissionId: chosen.id, reason });
+      await reach(slow, slow.challengeEnd + SECOND);
+      expect((await settled(slow)).progress).toMatchObject({ state: "undecided", text: expect.stringContaining("is still open") });
+      expect(await freeze(slow)).toBe(true);
+      await reach(slow, slow.challengeEnd + BigInt(5) * DAY);
+      await expect(attempt(() => announcementPlan(slow.id, sponsor.session, {}))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/until the refund opens/) });
       const attested = await listed();
       await expect(attempt(() => announcementPlan(attested.id, sponsor.session, {}))).rejects.toMatchObject({ code: "attestor-announces" });
+    });
+
+    it("announces the payment itself after the attestor withdrew", async () => {
+      const task = await listed({ selection: { method: "sponsor-choice", rules: "The clearest answer." } });
+      const submission = await enter(task, early);
+      await reach(task, task.submissionEnd + BigInt(10));
+      await nominateWinner(task.id, sponsor.session, { submissionId: submission.id, reason });
+      await reach(task, task.challengeEnd + SECOND);
+      expect(await freeze(task)).toBe(true);
+      await expect(attempt(() => announcementPlan(task.id, sponsor.session, {}))).rejects.toMatchObject({ code: "attestor-announces" });
+      retireAttestor(chain, task.escrow, block());
+      await reach(task, task.challengeEnd + HOUR);
+      expect(await standing(task)).toMatchObject({ attestorWithdrawn: true, proposer: { role: "sponsor" }, sponsorCanAnnounce: true });
+      const plan = await announcementPlan(task.id, sponsor.session, {});
+      expect(await announcementPlan(task.id, sponsor.session, { signature: await keys.sponsor.signTypedData(plan.typedData!) })).toMatchObject({ signed: true, transaction: { to: stubContract } });
+    });
+
+    it("reads that nobody but the attestor is waited for where the agreement has no reviewers", async () => {
+      const task = await listed({ reviewed: false });
+      const submission = await enter(task, early);
+      await reach(task, task.challengeEnd + SECOND);
+      expect(await freeze(task)).toBe(true);
+      const document = await frozen(task) as ResolutionDocument;
+      const typed = outcomeTypedData(stubProfileV4 as never, document, (await settled(task)).resolutionHash!, "Proposal");
+      announceOutcome(chain, task.escrow, keys.attestor.address, hashTypedData(typed), task.challengeEnd + BigInt(2) * DAY, block(), { ...typed.message });
+      await reach(task, task.challengeEnd + HOUR);
+      expect((await settled(task)).progress).toMatchObject({ state: "announced", text: "The payment is announced on chain. When the wait is over, the attestor sends it." });
+      expect(document.winner).toBe(submission.id);
     });
 
     it("can have accepted work paid at once with the attestor, which makes the outcome final", async () => {
@@ -591,6 +669,11 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       expect((await settled(task)).resolutionHash).toBeNull();
       await release({ signature: await keys.sponsor.signTypedData(plan.typedData!) });
       expect(await standing(task)).toMatchObject({ releaseRequested: true, releaseAgreed: false, transactions: {} });
+      // Asked again, it is the same outcome, and nobody is told twice.
+      const told = await notified(task, "release-requested");
+      expect(await release()).toMatchObject({ resolutionHash: plan.resolutionHash, winner: submission.id });
+      expect(await release({ signature: await keys.sponsor.signTypedData(plan.typedData!) })).toMatchObject({ signed: true });
+      expect(await notified(task, "release-requested")).toEqual(told);
       expect(await events(task)).toEqual([{ taskId: task.id, action: "agreed" }]);
       const { transactions } = (await settlementStatus(task.id, early.credential, false)).standing!;
       expect(calls(transactions.release!.data).functionName).toBe("release");
@@ -618,6 +701,13 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
       await enter(competition, early);
       await reach(competition, competition.submissionEnd - DAY);
       await expect(attempt(() => releasePlan(competition.id, sponsor.session, {}))).rejects.toMatchObject({ code: "not-in-agreement" });
+      const nobody = await listed({ participation });
+      await reach(nobody, nobody.challengeEnd + SECOND);
+      expect(await freeze(nobody)).toBe(true);
+      await expect(attempt(() => releasePlan(nobody.id, sponsor.session, {}))).rejects.toMatchObject({ code: "payment-only" });
+      retireAttestor(chain, nobody.escrow, block());
+      await reach(nobody, nobody.challengeEnd + HOUR);
+      await expect(attempt(() => releasePlan(nobody.id, sponsor.session, {}))).rejects.toMatchObject({ code: "attestor-withdrawn" });
     });
   });
 

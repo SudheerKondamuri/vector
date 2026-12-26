@@ -119,6 +119,7 @@ describe.skipIf(!testDatabaseUrl)("policy set @3 on escrow generation 3", () => 
     chain.at(task.challengeEnd + BigInt(10));
     expect(await reviewView(task.id, backup.session, true)).toMatchObject({ lane: "judgment", actions: { finalize: false, sign: false } });
     await expect(attempt(() => finalizeResolution(task.id, backup.session, { reason }))).rejects.toMatchObject({ status: 403 });
+    expect((await settlementStatus(task.id, sponsor.session, true)).progress).toMatchObject({ state: "undecided", text: expect.stringContaining("a reviewer makes it final") });
     const { resolution, resolutionHash } = await finalizeResolution(task.id, primary.session, { reason });
     expect(resolution).toMatchObject({ version: 1, reviewerId: primary.id, decision: "pay", winner: submission.id });
     await expect(plan(task.id, backup.session)).rejects.toMatchObject({ status: 403 });

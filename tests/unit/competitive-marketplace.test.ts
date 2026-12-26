@@ -7,12 +7,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { decodeFunctionData, erc20Abi, type Hex } from "viem";
-import { chainTimes, competitionAbi, competitionAbiV3, fundingKey } from "../../lib/competitive/funding";
+import { chainTimes, competitionAbi, competitionAbiV3, competitionAbiV4, fundingKey } from "../../lib/competitive/funding";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot } from "../../lib/competitive/marketplace";
 import { reconcileChain } from "../../lib/competitive/reconcile";
 import { poolFor } from "../../lib/platform/database";
 import { appoint, disposableSchema, fixtureProfile, fixtureWallet, person, seedPeople, seedTask, testDatabaseUrl, type SeedOptions } from "../support/pg-fixture";
-import { mirrorEscrow, StubChain, stubContract, stubProfile, stubProfileV3, stubToken } from "../support/stub-chain";
+import { mirrorEscrow, StubChain, stubContract, stubProfile, stubProfileV3, stubProfileV4, stubToken } from "../support/stub-chain";
 
 const deliverables = [{ name: "answer.json", format: "json" }];
 const automatic = [{ id: "shape", method: "artifact-format@1", deliverable: "answer.json" }];
@@ -99,6 +99,17 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
         expect(() => discoveryQuery(new URLSearchParams(params))).toThrow(expect.objectContaining({ status: 400, fields: expect.objectContaining({ [field]: expect.any(String) }) }));
       }
       expect(() => discoveryQuery(new URLSearchParams("sort=reward&sort=newest"))).toThrow(expect.objectContaining({ status: 400 }));
+    });
+
+    it("says that the list is unavailable when the database fails, without its message", async () => {
+      const shared = poolFor(database), query = shared.query.bind(shared) as (...values: unknown[]) => unknown;
+      const failing = vi.spyOn(shared, "query").mockImplementation(((...values: unknown[]) =>
+        String(values[0]).includes("OFFSET") ? Promise.reject(new Error("secret host 10.0.0.1 refused")) : query(...values)) as never);
+      try {
+        const error = await discover(a.credential).catch(problem => problem);
+        expect(error).toMatchObject({ status: 503, message: expect.stringMatching(/Reference: /) });
+        expect(error.message).not.toContain("secret");
+      } finally { failing.mockRestore(); }
     });
 
     it("puts tasks without a deposit after every open one, and finds a deposit that arrives later", async () => {
@@ -428,6 +439,25 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       await mirrorEscrow(chain, pool, task);
       expect(await fundingStatus(task.id, funder.session)).toEqual({ status: "confirmed", escrowKey: plan.escrowKey, enabled: true, chainId: 31337, label: "Local Anvil (disposable), escrow generation 2" });
       await expect(planFunding(task.id, funder.session)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/already recorded/) });
+    });
+
+    it("tells the escrow of generation 4 the attestor, the lane and whether one participant works alone", async () => {
+      const owner = person("mk-generation-4");
+      await seedPeople([owner]);
+      await link(owner.id);
+      chain.useGeneration4();
+      const attestor = fixtureWallet("mk-attestor");
+      const claim = { mode: "claim" as const, reservationMinutes: 60, maxReservationsPerAccount: 2, cooldownMinutes: 5 };
+      for (const [options, expected] of [
+        [{ profile: { ...stubProfileV4, attestor }, capacity: 1, participation: claim }, { attestor, exclusive: true }],
+        [{ profile: { ...stubProfileV4, attestor: null } }, { attestor: `0x${"0".repeat(40)}`, exclusive: false }],
+      ] as const) {
+        const task = await unfunded({ owner: owner.id, primary: null, backup: null, ...options });
+        const { functionName, args } = decodeFunctionData({ abi: competitionAbiV4, data: (await planFunding(task.id, owner.session)).funding.data });
+        const terms = args![0] as Record<string, unknown>;
+        expect([functionName, { ...terms, attestor: String(terms.attestor).toLowerCase() }]).toEqual(["fund", { manifest: `0x${task.manifestHash}`, reward: BigInt(task.draft.rewardAtomic),
+          primary: `0x${"0".repeat(40)}`, backup: `0x${"0".repeat(40)}`, submissionEnd: task.submissionEnd, reviewSeconds: task.reviewSeconds, challengeSeconds: task.challengeSeconds, lane: 1, ...expected }]);
+      }
     });
 
     it("keeps the wallets of an existing plan, and waits for wallets that are being replaced before it makes one", async () => {

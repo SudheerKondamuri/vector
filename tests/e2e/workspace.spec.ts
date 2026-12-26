@@ -68,7 +68,7 @@ test("landing leads to real signup, session restoration, navigation and login", 
     await expect(page.getByRole("heading", { name: /Get started · 2 steps left/ })).toBeVisible();
   } else {
     // Without PostgreSQL the competitive workspace says so instead of showing an empty or broken task list.
-    await expect(page.getByRole("heading", { name: "Competitive workspace storage is offline" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your tasks are unavailable right now" })).toBeVisible();
   }
   await noOverflow(page);
   await page.screenshot({ path: `test-results/workspace-${test.info().project.name}.png`, fullPage: true });
