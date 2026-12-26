@@ -155,7 +155,7 @@ async function run(criterion: CommittedCriterion, subject: CheckSubject, materia
     const report = await launch(config.environment, { archives, stopOnFailure: true, steps: config.commands.map(command => ({ command })) });
     if (report.kind !== "ran") return blocked(report);
     const passed = report.steps.filter(step => step.exit === 0).length;
-    const extra = { metric: passed, details: { commands: report.steps.map((step, index) => ({ command: config.commands[index], exit: step.exit })), tests: config.commands.length, passed, failed: config.commands.length - passed } };
+    const extra = { metric: passed, details: { commands: report.steps.map((step, index) => ({ command: config.commands[index], exit: step.exit })) } };
     const limit = exceeded(report, config.timeoutSeconds);
     if (limit) return failed(`"${config.commands[report.steps.length]}" ${limit}.`, { ...extra, cause: "resource-limit" });
     const last = report.steps.at(-1)!;

@@ -62,10 +62,10 @@ describe("results of checks", () => {
 
   it("passes only when every command succeeds, and names the one that did not", async () => {
     const good = answering(ran([step(0), step(0)]));
-    expect((await evaluateCheck(tests, subject({ "a.js": "1" }), materials(), good.launcher)).result).toMatchObject({ status: "passed", metric: 2, details: { tests: 2, passed: 2, failed: 0 } });
+    expect((await evaluateCheck(tests, subject({ "a.js": "1" }), materials(), good.launcher)).result).toMatchObject({ status: "passed", metric: 2, details: { commands: [{ command: "build", exit: 0 }, { command: "test", exit: 0 }] } });
     expect(good.plans[0]).toMatchObject({ timeoutMs: 60_000, stopOnFailure: true, image: image("node") });
     const bad = await evaluateCheck(tests, subject({ "a.js": "1" }), materials(), answering(ran([step(0), step(3, "1 failing")])).launcher);
-    expect(bad.result).toMatchObject({ status: "failed", cause: "participant-invalid", summary: "\"test\" exited with 3.", metric: 1 });
+    expect(bad.result).toMatchObject({ status: "failed", cause: "participant-invalid", summary: "\"test\" exited with 3.", metric: 1, details: { commands: [{ command: "build", exit: 0 }, { command: "test", exit: 3 }] } });
     expect(bad.logs).toContain("c: 1 failing");
   });
 

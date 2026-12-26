@@ -123,10 +123,11 @@ export function brief(manifest: Manifest, reward: string | null, submitBy: strin
   if (work?.runtime || work?.setup || work?.test) {
     lines.push("", "## Environment", "", "Not run for you. Read these before running them, and run them where untrusted code is acceptable.", "");
     for (const [label, value] of [["Runtime", work.runtime], ["Setup", work.setup], ["Tests", work.test]]) if (value) lines.push(`${label}:`, "", quote(value), "");
+    if (packages.length) lines.push(`The checks install nothing, because they have no network. They unpack ${packages.map(name => `\`materials/${name}\``).join(" and ")} instead, and so can you: see "What you have".`, "");
   }
   lines.push("", "## Time and payment", "", ...(submitBy ? [`- Submit by ${submitBy}.${longest ? ` If you need longer, extend it with \`vector work extend\`, up to ${formatDuration(longest)} in total.` : ""}`] : []),
     ...(mode === "open" ? [] : [`- Only you have this task now. It passes to somebody else if you do not submit in time${revisions > 1 ? `, or if a submission fails and you do not replace it within ${formatDuration(period)}` : ", or if your submission fails"}.`]), `- The task closes at ${manifest.submissionDeadline}.`,
-    revisions > 1 ? `- You can submit up to ${revisions} times until then. Only the latest submission counts, from the time you sent it.` : "- You can submit once.", ...(reward ? [`- Reward: ${reward}, paid from escrow to the wallet you linked.`] : []),
+    revisions > 1 ? `- You can submit up to ${revisions} times until then. A replacement needs no new place. Only the latest submission counts, from the time you sent it.` : "- You can submit once.", ...(reward ? [`- Reward: ${reward}, paid from escrow to the wallet you linked.`] : []),
     "- The full terms are in `manifest.json`.", "", "## Commands", "", "```sh", "vector work status    # your changes and the deadline", "vector work check     # what can be checked before you submit", ...(checked(manifest).length ? ["vector work check --run  # also runs the checks above, in a local Docker sandbox"] : []), "vector work submit    # deliver", ...(longest ? ["vector work extend    # keep your place for longer"] : []), ...(revisions > 1 ? ["vector work submit --revise  # replace your submission with a better one"] : []), "```", "");
   return lines.join("\n");
 }
@@ -306,6 +307,7 @@ async function check(context: WorkContext, args: string[]) {
   const inline = manifest.criteria.some(item => !people.includes(item.id) && !running.includes(item.id));
   const ran = running.length && flags.has("--run") && !problems.length
     ? await runChecks(directory, manifest, change && await sourceTree(change.tree, (await baseOf(directory, state)).map(file => file.path), await treeEntries(change.tree), change.changes), await context.launcher()) : null;
+  const tested = ran && checked(manifest).some(item => checkTerms(item)!.commands.includes(manifest.work?.test ?? ""));
   const failing = ran?.results.filter(item => item.status !== "passed") ?? [];
   // A sandbox that cannot run says nothing about the work.
   const broken = failing.find(item => item.status === "execution-error");
@@ -313,7 +315,7 @@ async function check(context: WorkContext, args: string[]) {
   const result = !missing.length && inline ? await context.check(directory, artifacts) : null;
   return { ready: !problems.length && !result?.failed.length && !failing.length, problems, ...(change ? { changes: summary(change.changes) } : {}), ...(files.length ? { files: files.map(({ name, sizeBytes }) => ({ name, sizeBytes })) } : {}),
     ...(result ? { criteria: result } : {}), ...(ran ? { ran: { results: ran.results, output: ran.logs, ...(ran.notChecked.length ? { notChecked: ran.notChecked } : {}) } } : {}),
-    ...(running.length && !ran ? { notRun: running, runThem: "vector work check --run runs these exactly as the verifier will, in a local Docker sandbox without a network." } : {}), ...(people.length ? { decidedByPeople: people } : {}), ...(manifest.work?.test ? { testCommand: manifest.work.test, note: "The sponsor's test command was not run." } : {}) };
+    ...(running.length && !ran ? { notRun: running, runThem: "vector work check --run runs these exactly as the verifier will, in a local Docker sandbox without a network." } : {}), ...(people.length ? { decidedByPeople: people } : {}), ...(manifest.work?.test && !tested ? { testCommand: manifest.work.test, note: "This test command was not run. Run it yourself, where untrusted code is acceptable." } : {}) };
 }
 
 /** Fetches a public pull request's commit with Git, into a repository of its own that is never checked out. */
