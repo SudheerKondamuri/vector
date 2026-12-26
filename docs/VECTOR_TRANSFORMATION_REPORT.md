@@ -34,7 +34,7 @@ All results are from this computer (Linux, Node.js 26.8.1). The [acceptance matr
 | `forge test --root contracts` | passed: 90 tests | contracts unchanged since |
 | `--browser-check`: every journey, every role | passed | `88ebfcf` |
 | `--scenario-check`: seven larger scenarios | passed | `3649351` |
-| `--upgrade-check` from `e9c3187` | passed: 9 tasks, 227 rows in 47 tables, none lost | `f231e1b` |
+| `--upgrade-check` from `e9c3187` | passed: 9 tasks, 227 rows in 47 tables, none lost | `3649351` |
 | Older browser suites, with files and with PostgreSQL | passed: 8 tests each. In each mode 2 are skipped that only apply to the other | `7f58b62` |
 | `scripts/compose-verify.mjs`: images, deployment, payment, backup, two restores | passed, with containers and with virtual machines | `6c80abb` |
 
