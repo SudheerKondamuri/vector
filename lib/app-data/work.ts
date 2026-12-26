@@ -8,6 +8,7 @@ import { CHANGE_FILE, changeDocument, compareTrees, FILES_PREFIX, type ChangedFi
 import { entryHeader, orderedTree, padding, pathProblem, TRAILER, type FileMode } from "../work/tar";
 import type { Material, SnapshotSource } from "../work/records";
 import { requestJson, VectorApiError } from "./client";
+import { readPicture } from "./pictures";
 
 const API = "/api/marketplace/v2";
 const CHUNK = 4 * 1024 * 1024;
@@ -35,7 +36,7 @@ export async function uploadBlob(blob: Blob, progress?: Progress): Promise<strin
   const sum = await digest(blob, share => progress?.("reading", share));
   type State = { id: string; offset: number; state: string; partBytes: number };
   const json = (path: string, method: string, body?: object) => requestJson<State>(`${API}/uploads${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
-  const passing = (error: unknown): error is VectorApiError => error instanceof VectorApiError && ([0, 429, 502, 503, 504].includes(error.status) || ["upload-busy", "upload-offset"].includes(error.code ?? ""));
+  const passing = (error: unknown): error is VectorApiError => error instanceof VectorApiError && ([0, 408, 429, 502, 503, 504].includes(error.status) || ["upload-busy", "upload-offset"].includes(error.code ?? ""));
   const persist = async <T,>(step: () => Promise<T>): Promise<T> => {
     for (let attempt = 1; ; attempt++) {
       try { return await step(); } catch (error) {
@@ -136,15 +137,29 @@ export const workApi = {
   snapshot: (uploadId: string) => requestJson<{ snapshot: Snapshot }>(`${API}/snapshots`, { method: "POST", body: JSON.stringify({ uploadId, source: { kind: "folder" } }) }),
 };
 
-/** A file as text, or why it is not shown. Reads at most `limit` bytes, whatever the server sends. */
-export async function readText(url: string, sizeBytes: number, limit = 512 * 1024): Promise<{ text: string } | { reason: string }> {
+/** The bytes of a file, or why it is not shown. */
+async function readBytes(url: string, sizeBytes: number, limit: number): Promise<Uint8Array<ArrayBuffer> | { reason: string }> {
   if (sizeBytes > limit) return { reason: `This file is ${formatBytes(sizeBytes)}, too large to show here. Download it instead.` };
   const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: string } | null;
     throw new VectorApiError(response.status, payload?.error ?? `The file could not be read (${response.status}).`);
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+/** A picture to show, or why it is not shown. */
+export async function loadPicture(url: string, sizeBytes: number): Promise<{ picture: Blob; width: number; height: number } | { reason: string }> {
+  const bytes = await readBytes(url, sizeBytes, 20 * 1024 * 1024);
+  if ("reason" in bytes) return bytes;
+  const found = readPicture(bytes);
+  return "reason" in found ? found : { picture: new Blob([bytes], { type: found.type }), width: found.width, height: found.height };
+}
+
+/** A file as text, or why it is not shown. */
+export async function readText(url: string, sizeBytes: number): Promise<{ text: string } | { reason: string }> {
+  const bytes = await readBytes(url, sizeBytes, 512 * 1024);
+  if ("reason" in bytes) return bytes;
   if (bytes.includes(0)) return { reason: "This is a binary file. Download it to open it." };
   try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; } catch { return { reason: "This file is not UTF-8 text. Download it to open it." }; }
 }

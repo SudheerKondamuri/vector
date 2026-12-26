@@ -2,8 +2,10 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { structuredPatch, type StructuredPatchHunk } from "diff";
-import { formatBytes, readText } from "@/lib/app-data/work";
+import { isPicture } from "@/lib/app-data/pictures";
+import { formatBytes, loadPicture, readText } from "@/lib/app-data/work";
 import type { ChangeKind } from "@/lib/work/changes";
+import { FormattedFile, readableKind, readAside } from "./formatted-file";
 
 export interface ListedFile { path: string; sizeBytes: number; change?: ChangeKind }
 interface Folder { name: string; path: string; folders: Folder[]; files: ListedFile[]; count: number }
@@ -116,11 +118,12 @@ export function LoadError({ message, onRetry }: { message: string; onRetry: () =
   );
 }
 
-export function FileHeader({ path, note, href, name }: { path: string; note?: string; href?: string; name?: string }) {
+export function FileHeader({ path, note, href, name, children }: { path: string; note?: string; href?: string; name?: string; children?: React.ReactNode }) {
   return (
     <div className="va-file-head">
       <span className="va-mono va-file-path">{path}</span>
       {note && <span className="va-hint">{note}</span>}
+      {children}
       {href && <a className="va-btn va-btn-ghost va-btn-sm" href={href} download={name ?? path.split("/").at(-1)}>Download</a>}
     </div>
   );
@@ -140,14 +143,65 @@ function Lines({ text, prose }: { text: string; prose: boolean }) {
   );
 }
 
-/** One file as plain text. Nothing in it is rendered or executed. */
-export function FileText({ url, path, sizeBytes }: { url: string; path: string; sizeBytes: number }) {
-  const { value, error, retry } = useLoaded(url, () => readText(url, sizeBytes));
+/** A picture in the space there is. The browser draws it from the bytes that were read, so nothing else is loaded. */
+function Picture({ url, sizeBytes, label }: { url: string; sizeBytes: number; label: string }) {
+  const { value, error, retry } = useLoaded(url, () => loadPicture(url, sizeBytes));
+  const picture = value && "picture" in value ? value.picture : null;
+  const [shown, setShown] = useState<{ of: Blob; address: string; broken?: boolean } | null>(null);
+  useEffect(() => {
+    if (!picture) return;
+    const address = URL.createObjectURL(picture);
+    setShown({ of: picture, address });
+    return () => URL.revokeObjectURL(address);
+  }, [picture]);
+  if (error) return <LoadError message={error} onRetry={retry} />;
+  if (value && "reason" in value) return <div className="va-hint va-file-note">{value.reason}</div>;
+  if (!value || shown?.of !== picture) return <div className="va-hint va-file-note">Loading…</div>;
+  if (shown.broken) return <div className="va-hint va-file-note">This picture is damaged and cannot be shown. Download it to look at it.</div>;
+  return (
+    <figure className="va-picture">
+      {/* eslint-disable-next-line @next/next/no-img-element -- The address exists only in this page. */}
+      <img src={shown.address} alt={label} width={value.width} height={value.height} onError={() => setShown({ ...shown, broken: true })} />
+      <figcaption className="va-hint">{value.width.toLocaleString()} × {value.height.toLocaleString()} pixels</figcaption>
+    </figure>
+  );
+}
+
+/** One file to look at: a picture, a report or a table formatted, everything else as plain text. Nothing in it is executed or loaded. */
+export function FileView({ url, path, sizeBytes, format }: { url: string; path: string; sizeBytes: number; format?: string }) {
+  if (!isPicture(path)) return <FileText url={url} path={path} sizeBytes={sizeBytes} format={format} />;
+  return <><FileHeader path={path} note={formatBytes(sizeBytes)} href={url} /><Picture url={url} sizeBytes={sizeBytes} label={path} /></>;
+}
+
+function FileText({ url, path, sizeBytes, format }: { url: string; path: string; sizeBytes: number; format?: string }) {
+  const [source, setSource] = useState(false);
+  const { value, error, retry } = useLoaded(url, async () => {
+    const file = await readText(url, sizeBytes);
+    const kind = readableKind(path, format);
+    // JSON that has lines already is shown as it is.
+    if ("reason" in file || !kind || (kind === "json" && file.text.trim().includes("\n"))) return file;
+    return { ...file, formatted: await readAside(kind, file.text) };
+  });
+  const formatted = value && "formatted" in value ? value.formatted : undefined;
   return (
     <>
-      <FileHeader path={path} note={formatBytes(sizeBytes)} href={url} />
+      <FileHeader path={path} note={formatBytes(sizeBytes)} href={url}>
+        {formatted && (
+          <div className="va-segmented" role="group" aria-label="How to show this file">
+            <button type="button" className="va-seg-btn" data-active={!source} aria-pressed={!source} onClick={() => setSource(false)}>Formatted</button>
+            <button type="button" className="va-seg-btn" data-active={source} aria-pressed={source} onClick={() => setSource(true)}>Source</button>
+          </div>
+        )}
+      </FileHeader>
       {error ? <LoadError message={error} onRetry={retry} /> : !value ? <div className="va-hint va-file-note">Loading…</div>
-        : "reason" in value ? <div className="va-hint va-file-note">{value.reason}</div> : <Lines text={value.text} prose={/\.(md|markdown|txt)$/i.test(path)} />}
+        : "reason" in value ? <div className="va-hint va-file-note">{value.reason}</div>
+        : formatted && !source ? formatted.kind === "json" ? <Lines text={formatted.text} prose={false} /> : <FormattedFile file={formatted} />
+        : (
+          <>
+            {formatted === null && <div className="va-hint va-file-note" style={{ paddingBottom: 0 }}>This file could not be formatted, so here is its text.</div>}
+            <Lines text={value.text} prose={readableKind(path, format) === "document" || /\.txt$/i.test(path)} />
+          </>
+        )}
     </>
   );
 }
@@ -157,8 +211,26 @@ const MAX_DIFF_LINES = 4000;
 type Side = { url: string; sizeBytes: number; mode?: string } | null;
 const absent = { text: "" };
 
-/** What changed in one file, or between two versions of it. */
-export function FileDiff({ path, before, after, downloadUrl, labels = ["before", "after"] }: { path: string; before: Side; after: Side; downloadUrl?: string; labels?: [string, string] }) {
+/** What changed in one file, or between two versions of it. Two versions of a picture are shown next to each other. */
+export function FileDiff(props: { path: string; before: Side; after: Side; downloadUrl?: string; labels?: [string, string] }) {
+  const { path, before, after, downloadUrl, labels = ["before", "after"] } = props;
+  if (!isPicture(path)) return <TextDiff {...props} labels={labels} />;
+  return (
+    <>
+      <FileHeader path={path} href={downloadUrl} />
+      <div className="va-pictures" tabIndex={0} role="region" aria-label={`${path}, ${labels[0]} and ${labels[1]}`}>
+        {[before, after].map((side, index) => (
+          <div key={labels[index]}>
+            <div className="va-label">{labels[index].replace(/^./, first => first.toUpperCase())}</div>
+            {side ? <Picture url={side.url} sizeBytes={side.sizeBytes} label={`${path}, ${labels[index]}`} /> : <div className="va-hint va-file-note">There is no such file.</div>}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function TextDiff({ path, before, after, downloadUrl, labels }: { path: string; before: Side; after: Side; downloadUrl?: string; labels: [string, string] }) {
   const { value, error, retry } = useLoaded(`${before?.url} ${after?.url}`, async (): Promise<{ hunks: StructuredPatchHunk[] } | { reason: string }> => {
     const [old, next] = await Promise.all([before ? readText(before.url, before.sizeBytes) : absent, after ? readText(after.url, after.sizeBytes) : absent]);
     if ("reason" in old || "reason" in next) return { reason: "reason" in next ? next.reason : (old as { reason: string }).reason };
