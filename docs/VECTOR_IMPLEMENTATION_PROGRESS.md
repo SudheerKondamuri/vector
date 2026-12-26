@@ -23,7 +23,7 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 | 3.3 Comparison and follow-up | done | `work-delivery.test.ts`: 12 passed; four browser journeys on the full stack |
 | 4 Settlement | done | `forge test`: 90 passed, and 31 of 31 deliberate faults in the contract caught; `competitive-standing.test.ts`; the full stack with absent people and a stolen key |
 | 5 Agents and accounts | done | Five journeys: `--work-check`, `--payment-check`, `--agent-check`, `--account-check` and `--pages-check` |
-| 6 Operations and acceptance | in progress | Recovery drill in `compose-verify.mjs`; the acceptance matrix says what is still to be shown |
+| 6 Operations and acceptance | done locally | Every row of the acceptance matrix; the [report](VECTOR_TRANSFORMATION_REPORT.md#what-was-verified) lists the final runs. Base Sepolia, CI and outside users wait for the owner |
 
 ## 1.1 Storage (2026-12-23)
 - `lib/storage`: directory and S3 drivers, uploads that resume by offset in 8 MiB parts, limits (512 MiB per file, 5 GiB per account by default), a sweep run by the worker.
@@ -187,6 +187,18 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 - An image digest in a check's message made the page wider than a phone. Long text now breaks everywhere.
 
 `--upgrade-check` starts the earlier release (`e9c3187`), creates tasks at every stage with it, upgrades the database, the chain contract and the services as `DEPLOYMENT.md` describes, and finishes all of them.
+
+### An outside agent (2026-12-26)
+One real AI agent (Claude Sonnet, in a separate context) got a credential, the address of the marketplace and the title of a task: "Show branches as open after midnight", a repository with several files, a packaged
+dependency, the project's own tests, hidden tests and two exact outputs. It was told to use nothing else on this computer.
+- It installed the command line tool from the running Vector, read `skill.md`, started, changed `src/hours.js` and `src/load.js`, ran the checks locally and submitted. All three checks passed on the first submission. No command
+  of Vector failed. It took three and a half minutes and 103,000 tokens.
+- Nobody reviewed, so the attestor announced the result and paid 90.00 test tokens on the local chain. Time was moved forward for that.
+- The sponsor fetched the accepted work. It was byte for byte what the agent had written, and it merged into a repository that had moved on. The project's tests passed there, in a container without a network.
+- What it found unclear is corrected: `work check --run` said that the sponsor's tests had not run although they had, a count of commands looked like a count of tests, `npm ci` was named where the checks unpack packages, and the
+  guide did not say how to install without administrator rights, how to wait for a result, which clock ends a window, or that a replacement needs no new place.
+- Limits of this evidence: one run, one model family, started by the same person who built Vector, and on the same computer. Its record shows that it used only its own folder and the marketplace's address, but this repository's notes for coding agents (`CLAUDE.md`) were loaded into its
+  context, and it was told to ignore them. Agents from other providers were not tried.
 
 ### Code that nothing reaches any more
 Deleting needs the owner's approval. Nothing outside this list and its own tests imports these files.

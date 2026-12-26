@@ -24,6 +24,8 @@ This starts a new database, a chain with a test token, the application, the work
 prints the address and the demo accounts. Everything is thrown away when you stop it. To run checks that execute submitted code, name a
 container image for the sandbox first. The [owner testing guide](docs/VECTOR_OWNER_TESTING_GUIDE.md) shows how, and leads through every role.
 
+The [transformation report](docs/VECTOR_TRANSFORMATION_REPORT.md) says what is implemented, what was verified, and what is not.
+
 ## How a task goes
 
 1. **Describe the work.** The sponsor writes the brief, adds the repository or the files, chooses checks, deadlines, the way people take
