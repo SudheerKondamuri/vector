@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
 import { formatChainLabel, isTestnetChainId, vectorApi, VectorApiError } from "@/lib/app-data/client";
 import { truncateHash } from "@/lib/app-data/selectors";
+import { ServiceConnectionNotice } from "./status-primitives";
 import "./vector-app.css";
 
 function VectorMark({ inverted = false }: { inverted?: boolean }) {
@@ -367,7 +368,8 @@ function PrimaryNavigation() {
 /** `readable`: what this page shows may be read without an account, if the deployment allows that. */
 export function AppShell({ children, readable = false }: { children: React.ReactNode; readable?: boolean }) {
   const router = useRouter();
-  const { user, access, entering, enter, authLoading, walletAddress, unreadCount, observedChainId, logout, logoutAll } = useVectorApp();
+  const { user, access, entering, enter, authLoading, unreachable, refreshSession, walletAddress, unreadCount, observedChainId, logout, logoutAll } = useVectorApp();
+  const [retrying, setRetrying] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -381,7 +383,7 @@ export function AppShell({ children, readable = false }: { children: React.React
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, []);
 
-  if (authLoading) {
+  if (authLoading || (!user && unreachable)) {
     return (
       <div className="va-root">
         <header className="va-header">
@@ -393,7 +395,10 @@ export function AppShell({ children, readable = false }: { children: React.React
           </div>
         </header>
         <main className="va-main">
-          <div className="va-hint">Checking session…</div>
+          {authLoading ? <div className="va-hint">Checking session…</div> : (
+            <ServiceConnectionNotice title="Vector cannot answer right now" message={unreachable!.reason} guidance="Nothing is lost. This page tries again every few seconds."
+              busy={retrying} onRetry={() => { setRetrying(true); void refreshSession().finally(() => setRetrying(false)); }} />
+          )}
         </main>
       </div>
     );

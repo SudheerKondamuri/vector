@@ -27,7 +27,7 @@ export async function measure(path: string): Promise<Source> {
   return { path, sizeBytes, sha256: hash.digest("hex") };
 }
 
-const passing = (error: unknown) => error instanceof CliError && (error.code === "network_error" || ["storage-unavailable", "upload-busy", "upload-offset", "upload-incomplete", "http_502", "http_503", "http_504", "rate-limited", "http_429"].includes(error.code));
+const passing = (error: unknown) => error instanceof CliError && (error.code === "network_error" || ["storage-unavailable", "upload-busy", "upload-offset", "upload-incomplete", "request-stalled", "http_408", "http_502", "http_503", "http_504", "rate-limited", "http_429"].includes(error.code));
 
 /** Repeats a step while it fails for a passing reason, waiting longer each time or as long as the server asks. */
 async function persist<T>(connection: Connection, step: () => Promise<T>): Promise<T> {

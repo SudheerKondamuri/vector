@@ -28,6 +28,8 @@ interface VectorAppContextValue {
   reportChainId: (chainId: number | null | undefined) => void;
   reportTokenConfig: (token: TokenDisplayConfig | null | undefined) => void;
   refreshSession: () => Promise<PilotUser | null>;
+  /** Set while the server cannot say who is signed in. */
+  unreachable: { reason: string } | null;
   refreshNotifications: () => Promise<void>;
   refreshWallet: () => Promise<void>;
   markNotificationsRead: (ids: string[]) => Promise<void>;
@@ -43,6 +45,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const [access, setAccess] = useState<AccessTerms | null>(null);
   const [entering, enter] = useState<"login" | "register" | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [unreachable, setUnreachable] = useState<{ reason: string } | null>(null);
   const [wallet, setWallet] = useState<WalletStatus | null>(null);
   const walletAddress = wallet?.address ?? null;
   const [walletError, setWalletError] = useState<string | null>(null);
@@ -93,6 +96,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const refreshSession = useCallback(async (): Promise<PilotUser | null> => {
     try {
       const res = await vectorApi.getSession();
+      setUnreachable(null);
       setUser(res.user);
       setAccess(res.access);
       if (res.user) enter(null);
@@ -104,9 +108,9 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       }
       return res.user;
     } catch (err) {
-      if (err instanceof VectorApiError && err.status === 401) {
-        setUser(null);
-      }
+      const signedOut = err instanceof VectorApiError && err.status === 401;
+      if (signedOut) setUser(null);
+      setUnreachable(signedOut ? null : { reason: err instanceof Error ? err.message : "The server did not answer." });
       return null;
     } finally {
       setAuthLoading(false);
@@ -116,6 +120,13 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refreshSession();
   }, [refreshSession]);
+
+  // The page comes back by itself when the server does.
+  useEffect(() => {
+    if (!unreachable || user) return;
+    const again = window.setTimeout(() => void refreshSession(), 10_000);
+    return () => window.clearTimeout(again);
+  }, [refreshSession, unreachable, user]);
 
   const markNotificationsRead = useCallback(async (ids: string[]) => {
     if (!ids.length) return;
@@ -159,6 +170,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       reportChainId,
       reportTokenConfig,
       refreshSession,
+      unreachable,
       refreshNotifications,
       refreshWallet,
       markNotificationsRead,
@@ -181,6 +193,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       reportChainId,
       reportTokenConfig,
       refreshSession,
+      unreachable,
       refreshNotifications,
       refreshWallet,
       markNotificationsRead,

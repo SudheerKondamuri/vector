@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
@@ -20,6 +21,69 @@ import { disposableSchema, fixtureProfile, person, seedPeople, seedSubmission, s
 const command = (script: string, env: Record<string, string>) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve =>
   execFile(process.execPath, ["--no-warnings", script], { env: { PATH: process.env.PATH!, NODE_ENV: "test", ...env } }, (error, stdout, stderr) =>
     resolve({ code: error ? Number(error.code) : 0, stdout, stderr })));
+
+describe.skipIf(!testDatabaseUrl)("a database that fails while the application runs", () => {
+  // An error event that nobody handles ends a worker, with the check that it is running. Vitest reports it as a failure of this file.
+  it("fails the queries on the connections that it ends, and nothing else", async () => {
+    const target = new URL(testDatabaseUrl!);
+    target.searchParams.set("application_name", `ends-${randomUUID()}`);
+    const pool = poolFor(target.toString());
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const admin = new pg.Client({ connectionString: testDatabaseUrl! });
+    await admin.connect();
+    try {
+      const [asking, thinking, idle] = await Promise.all([pool.connect(), pool.connect(), pool.connect()]);
+      idle.release();
+      const answer = expect(asking.query("SELECT pg_sleep(20)")).rejects.toThrow("terminating connection");
+      const ended = Promise.all([asking, thinking, idle].map(client => new Promise(done => client.once("end", done))));
+      await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1", [target.searchParams.get("application_name")]);
+      await answer;
+      await ended;
+      await expect(thinking.query("SELECT 1")).rejects.toThrow();
+      asking.release();
+      thinking.release();
+      expect((await pool.query("SELECT 1 AS works")).rows).toEqual([{ works: 1 }]);
+      expect(said.mock.calls.map(call => String(call[0])).filter(line => line.includes("database connection"))).toHaveLength(1);
+    } finally {
+      said.mockRestore();
+      await admin.end();
+      await pool.end();
+    }
+  });
+
+  it("does not hold a request that it never answers", async () => {
+    const real = new URL(testDatabaseUrl!);
+    let silent = false;
+    const between = createServer(near => {
+      const far = connect(Number(real.port), real.hostname);
+      near.on("data", data => far.write(data));
+      far.on("data", data => { if (!silent) near.write(data); });
+      for (const [one, other] of [[near, far], [far, near]]) { one.on("error", () => undefined); one.on("close", () => other.destroy()); }
+    });
+    await new Promise<void>(done => between.listen(0, "127.0.0.1", done));
+    const target = new URL(testDatabaseUrl!);
+    target.hostname = "127.0.0.1";
+    target.port = String((between.address() as AddressInfo).port);
+    vi.stubEnv("VECTOR_DB_ANSWER_TIMEOUT_MS", "1000");
+    const pool = poolFor(target.toString());
+    try {
+      const client = await pool.connect();
+      await client.query("BEGIN");
+      silent = true;
+      const asked = Date.now();
+      await expect(client.query("SELECT 1")).rejects.toThrow("did not answer");
+      await expect(client.query("ROLLBACK")).rejects.toThrow();
+      expect(Date.now() - asked).toBeLessThan(3000);
+      client.release();
+      silent = false;
+      expect((await pool.query("SELECT 1 AS works")).rows).toEqual([{ works: 1 }]);
+    } finally {
+      vi.unstubAllEnvs();
+      await pool.end();
+      await new Promise(done => between.close(done));
+    }
+  });
+});
 
 describe.skipIf(!testDatabaseUrl)("migrations", () => {
   const schema = `operations_${randomUUID().replaceAll("-", "")}`;
@@ -196,6 +260,7 @@ describe.skipIf(!testDatabaseUrl)("what an administrator sees of the server", ()
   });
 
   it("finds nothing wrong with a server that works, and names what is not set up", async () => {
+    const space = vi.spyOn(DirectoryStore.prototype, "space").mockResolvedValue({ free: 40 * 1024 ** 3, total: 200 * 1024 ** 3 });
     await working();
     await beat(pool, "a1", "attestor", { kind: "attestor", address: attestor, funded: true });
     await clock(31337, "5 seconds", "3 days");
@@ -206,6 +271,7 @@ describe.skipIf(!testDatabaseUrl)("what an administrator sees of the server", ()
     // A private chain only makes blocks when something happens, so its old last block means nothing.
     expect(found.find(item => item.name === "Chain")!.text).toBe("Vector test chain answers. Its last block is 77.");
     expect(found.find(item => item.name === "Attestor")!.text).toBe(`It runs as ${attestor}.`);
+    space.mockRestore();
   });
 
   it("says when a process has stopped, and what that means", async () => {

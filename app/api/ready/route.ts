@@ -17,6 +17,9 @@ function storageReady() {
   return probe.result;
 }
 
+/** Whoever asks does so every few seconds, so a part that hangs counts as down long before the limits of ordinary requests. */
+const soon = <T>(answer: Promise<T>) => Promise.race([answer, new Promise<never>((_, fail) => { setTimeout(fail, 5000, new Error("No answer in time.")).unref(); })]);
+
 /**
  * Ready when the marketplace configuration is valid, PostgreSQL answers, file storage (when configured) is writable and, in production, a verification worker
  * has reported within VECTOR_WORKER_HEARTBEAT_MAX_AGE_MS (default 2 minutes). Reports which check failed, never values.
@@ -25,12 +28,12 @@ export async function GET() {
   const checks = { configuration: false, database: false, storage: false, worker: false };
   try {
     checks.configuration = configurationReport().ok;
-    if (checks.configuration) checks.storage = await storageReady();
+    if (checks.configuration) checks.storage = await soon(storageReady());
     if (process.env.DATABASE_URL) {
-      await checkPostgresHealth(process.env.DATABASE_URL);
+      await soon(checkPostgresHealth(process.env.DATABASE_URL));
       checks.database = true;
       checks.worker = process.env.NODE_ENV !== "production"
-        || await createPostgresPilotStore(process.env.DATABASE_URL).workerReady(Number(process.env.VECTOR_WORKER_HEARTBEAT_MAX_AGE_MS || 120_000));
+        || await soon(createPostgresPilotStore(process.env.DATABASE_URL).workerReady(Number(process.env.VECTOR_WORKER_HEARTBEAT_MAX_AGE_MS || 120_000)));
     }
   } catch { /* The failing check stays false. */ }
   const ready = checks.configuration && checks.database && checks.storage && checks.worker;

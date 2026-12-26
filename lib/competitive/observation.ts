@@ -59,7 +59,7 @@ function deployment(profile: Profile) {
   return `${process.env.VECTOR_COMPETITIVE_RPC_URL ?? ""}|${profile.chainId}|${profile.contractAddress}|${profile.tokenAddress}`;
 }
 
-export const chainUnavailable = () => new PilotError(503, "Competitive chain confirmation is temporarily unavailable.");
+export const chainUnavailable = () => new PilotError(503, "The blockchain does not answer right now, and without it nobody can say what is open or paid. Nothing is lost. Try again in a minute.");
 export const chainChanged = () => new PilotError(503, "The chain state changed while this request was in progress. Retry the request.", undefined, 1);
 
 /** One consistent read of the chain head and the block at the configured confirmation depth below it. */

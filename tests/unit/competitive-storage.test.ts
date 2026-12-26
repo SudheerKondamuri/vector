@@ -10,8 +10,8 @@ import { join } from "node:path";
 import type pg from "pg";
 import { signedHeaders, S3Store } from "../../lib/storage/s3";
 import { DirectoryStore, measure, objectStore, PART_BYTES, storeFromEnv, type ObjectStore } from "../../lib/storage/store";
-import { OBJECT_REFERENCES, storageLimits, sweepStorage } from "../../lib/storage/uploads";
-import { handleCompetitiveRequest } from "../../lib/competitive/http";
+import { appendPart, OBJECT_REFERENCES, storageLimits, sweepStorage } from "../../lib/storage/uploads";
+import { boundedBody, handleCompetitiveRequest } from "../../lib/competitive/http";
 import { configurationReport } from "../../lib/competitive/config";
 import { sha256 } from "../../lib/platform/canonical";
 import { poolFor } from "../../lib/platform/database";
@@ -45,6 +45,28 @@ describe("configuration", () => {
     expect(() => storageLimits({ VECTOR_MAX_UPLOAD_MIB: "0" })).toThrow("VECTOR_MAX_UPLOAD_MIB");
     expect(storageLimits({ VECTOR_MAX_UPLOAD_MIB: "2" }).objectBytes).toBe(2 * 1024 * 1024);
     expect(configurationReport({ DATABASE_URL: "postgres://x", VECTOR_OBJECT_STORE_DIR: "relative" }).problems.join()).toContain("VECTOR_OBJECT_STORE_DIR");
+  });
+});
+
+describe("a request that stops arriving", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  /** Sends `chunks` pieces, one every `seconds`, and then nothing more, without closing the connection. */
+  const trickle = (chunks: number, seconds: number, close: boolean) => new Request("http://vector.test", { method: "POST", duplex: "half", body: new ReadableStream({
+    async pull(controller) {
+      if (!chunks) return close ? controller.close() : new Promise(() => undefined);
+      await new Promise(done => setTimeout(done, seconds * 1000));
+      chunks--;
+      controller.enqueue(new TextEncoder().encode("part"));
+    },
+  }) } as RequestInit);
+
+  it("is given up after a pause, and a slow one is not", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const slow = boundedBody(trickle(5, 15, true), 100);
+    const broken = expect(boundedBody(trickle(2, 1, false), 100)).rejects.toMatchObject({ status: 408, code: "request-stalled" });
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(String(await slow)).toBe("part".repeat(5));
+    await broken;
   });
 });
 
@@ -214,6 +236,27 @@ describe.skipIf(!testDatabaseUrl)("resumable uploads on PostgreSQL", () => {
     expect([await objectStore().has(used), await objectStore().has(unused)]).toEqual([true, false]);
     expect(await readdir(join(root, "staging"))).not.toContain(abandoned.id);
     expect((await append(abandoned.id, 0, Buffer.from("abandoned"))).body.code).toBe("upload-expired");
+  });
+
+  it("keeps an upload while its request lives, and only seconds longer", async () => {
+    const { body } = await begin(Buffer.from("alive"));
+    const left = async () => (await pool.query("SELECT extract(epoch FROM claimed_until - clock_timestamp())::float8 AS left FROM vector_uploads WHERE id = $1", [body.id])).rows[0].left;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let arrive!: (bytes: Buffer) => void;
+      const writing = appendPart(body.id, owner.credential, 0, () => new Promise(done => { arrive = done; }));
+      while (!arrive) await new Promise(done => setTimeout(done, 5));
+      expect(await left()).toBeLessThanOrEqual(20);
+      await pool.query("UPDATE vector_uploads SET claimed_until = clock_timestamp() + interval '3 seconds' WHERE id = $1", [body.id]);
+      // The answer to anybody else says when to come back, which is what the browser and the command line do.
+      expect((await append(body.id, 0, Buffer.from("alive"))).body).toMatchObject({ code: "upload-busy", retryAfter: 3 });
+      vi.advanceTimersByTime(5000);
+      while (await left() < 15) await new Promise(done => setTimeout(done, 5));
+      arrive(Buffer.from("alive"));
+      expect((await writing).offset).toBe(5);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+    expect((await complete(body.id)).body.state).toBe("complete");
   });
 
   it("frees an upload whose writer died, and reports storage faults without internal detail", async () => {

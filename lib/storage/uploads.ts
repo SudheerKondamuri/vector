@@ -19,7 +19,8 @@ const columns = `id, owner_id AS "ownerId", size_bytes::float8 AS "sizeBytes", s
   (state = 'open' AND expires_at <= clock_timestamp()) AS expired`;
 const missing = () => new PilotError(404, "Upload not found.");
 const LIFETIME_HOURS = 24;
-const CLAIM_SECONDS = 330;
+/** How long an upload stays with a request that gives no sign of life. Only one whose process died is waited for that long. */
+const CLAIM_SECONDS = 20;
 const MAX_OPEN = 10;
 
 export interface StorageLimits { objectBytes: number; accountBytes: number }
@@ -89,13 +90,13 @@ export function readUpload(id: string, token: string) {
 /** Takes the upload's claim, or explains why it cannot be written now. */
 function claimUpload(id: string, token: string, offset: number | null) {
   return transaction(token, async (client, actor) => {
-    const { rows: [row] } = await client.query<UploadRow & { claimed: boolean }>(`SELECT ${columns}, coalesce(claimed_until > clock_timestamp(), false) AS claimed
+    const { rows: [row] } = await client.query<UploadRow & { claimed: number }>(`SELECT ${columns}, coalesce(ceil(extract(epoch FROM claimed_until - clock_timestamp())), 0)::int AS claimed
       FROM vector_uploads WHERE id = $1 AND owner_id = $2 FOR UPDATE`, [id, actor.id]);
     if (!row) throw missing();
     if (row.state === "complete") return { row, claim: null };
     if (row.state === "rejected") throw new PilotError(409, "The uploaded bytes did not match the declared SHA-256. Start a new upload.", undefined, undefined, "upload-rejected");
     if (row.expired) throw new PilotError(410, "This upload expired. Start a new one.", undefined, undefined, "upload-expired");
-    if (row.claimed) throw new PilotError(409, "Another request is writing this upload. Retry shortly.", undefined, 2, "upload-busy");
+    if (row.claimed > 0) throw new PilotError(409, "Another request is writing this upload. Retry shortly.", undefined, row.claimed, "upload-busy");
     if (offset !== null && offset !== row.received) throw new PilotError(409, `The next byte expected is ${row.received}.`, { offset: String(row.received) }, undefined, "upload-offset");
     const claim = randomUUID();
     await client.query("UPDATE vector_uploads SET claim = $2, claimed_until = clock_timestamp() + make_interval(secs => $3) WHERE id = $1", [id, claim, CLAIM_SECONDS]);
@@ -103,13 +104,21 @@ function claimUpload(id: string, token: string, offset: number | null) {
   }, "submissions:write");
 }
 
-const release = (id: string, claim: string) => database().query("UPDATE vector_uploads SET claim = NULL, claimed_until = NULL WHERE id = $1 AND claim = $2", [id, claim]).catch(() => undefined);
+/** Renews the claim for as long as `work` takes, and gives it back if `work` fails. */
+async function holding<T>(id: string, claim: string, work: () => Promise<T>): Promise<T> {
+  const renewal = setInterval(() => void database().query("UPDATE vector_uploads SET claimed_until = clock_timestamp() + make_interval(secs => $3) WHERE id = $1 AND claim = $2",
+    [id, claim, CLAIM_SECONDS]).catch(() => undefined), CLAIM_SECONDS * 250);
+  try { return await work(); } catch (error) {
+    await database().query("UPDATE vector_uploads SET claim = NULL, claimed_until = NULL WHERE id = $1 AND claim = $2", [id, claim]).catch(() => undefined);
+    throw error;
+  } finally { clearInterval(renewal); }
+}
 
 export async function appendPart(id: string, token: string, offset: number, read: () => Promise<Buffer>) {
   const store = objectStore();
   const { row, claim } = await claimUpload(id, token, offset);
   if (!claim) throw new PilotError(409, "This upload is already complete.", undefined, undefined, "upload-complete");
-  try {
+  return holding(id, claim, async () => {
     const bytes = await read();
     const expected = Math.min(PART_BYTES, row.sizeBytes - row.received);
     if (!expected) throw new PilotError(409, "Every byte has arrived. Complete the upload.", undefined, undefined, "upload-offset");
@@ -120,10 +129,7 @@ export async function appendPart(id: string, token: string, offset: number, read
       WHERE id = $1 AND claim = $2 RETURNING ${columns}`, [id, claim, bytes.length, JSON.stringify([{ index, tag }])]);
     if (!next) throw new PilotError(409, "This request took too long and another one continued the upload. Read its offset and resume.", undefined, 1, "upload-busy");
     return view(next);
-  } catch (error) {
-    await release(id, claim);
-    throw error;
-  }
+  });
 }
 
 /** Removes the staged bytes now; if that fails the sweep does it, and until then they count towards the account's allowance. */
@@ -135,7 +141,7 @@ export async function completeUpload(id: string, token: string) {
   const store = objectStore();
   const { row, claim } = await claimUpload(id, token, null);
   if (!claim) return view(row);
-  try {
+  return holding(id, claim, async () => {
     if (row.received !== row.sizeBytes) throw new PilotError(409, `${row.sizeBytes - row.received} bytes are still missing. Continue at offset ${row.received}.`, { offset: String(row.received) }, undefined, "upload-incomplete");
     const measured = await storage(() => store.finish(row.handle, row.parts));
     if (measured.sha256 !== row.sha256 || measured.sizeBytes !== row.sizeBytes) {
@@ -150,10 +156,7 @@ export async function completeUpload(id: string, token: string) {
     });
     await clearStaging(store, row);
     return view(complete);
-  } catch (error) {
-    await release(id, claim);
-    throw error;
-  }
+  });
 }
 
 /**
