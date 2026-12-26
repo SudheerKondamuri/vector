@@ -62,6 +62,13 @@ const stopped = new Promise(resolve => {
   process.once("SIGINT", resolve);
   process.once("SIGTERM", resolve);
 });
+const endChildren = () => {
+  for (const child of children) if (child.pid && child.exitCode === null) {
+    try { process.kill(-child.pid, "SIGTERM"); } catch { /* Already exited. */ }
+  }
+};
+// A check has nobody who waits for the signal. Without its processes it fails at once, and then cleans up as usual.
+if (!serving) void stopped.then(endChildren);
 
 try {
   const password = randomBytes(20).toString("hex");
@@ -250,9 +257,7 @@ try {
   }
   throw error;
 } finally {
-  for (const child of children) if (child.pid && child.exitCode === null) {
-    try { process.kill(-child.pid, "SIGTERM"); } catch { /* Already exited. */ }
-  }
+  endChildren();
   for (const proxy of proxies) await proxy.close().catch(() => undefined);
   await mailbox?.close();
   if (container) await run("docker", ["stop", container]).catch(() => undefined);
