@@ -140,7 +140,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
   const browser = await chromium.launch();
   const contexts = [];
   const errors = [];
-  const [sponsor, primary, backup, a] = accounts;
+  const [sponsor, primary, backup, a, b] = accounts;
   async function createPage(account, viewport = { width: 1440, height: 1000 }, inject = false) {
     const context = await browser.newContext({ viewport, baseURL: origin, acceptDownloads: true, timezoneId: "UTC" });
     contexts.push(context);
