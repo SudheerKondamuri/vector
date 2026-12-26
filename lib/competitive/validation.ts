@@ -6,7 +6,7 @@ import { ARTIFACT_FORMATS, CRITERION_METHODS, DELIVERABLE_FORMATS, PARTICIPATION
 import { automatedCriterion } from "./evaluation.ts";
 import { adapter } from "../verification/adapters.ts";
 import { sandboxConfigured } from "../verification/profile.ts";
-import { DEFAULT_RESERVATION_MINUTES, deployableProfile, localChainHost, TERM_LIMITS } from "./policies.ts";
+import { DEFAULT_RESERVATION_MINUTES, deployableProfile, localChainHost, registeredProfile, TERM_LIMITS } from "./policies.ts";
 
 const fields = ["title", "objective", "scope", "capacity", "submissionDeadline", "reviewHours", "challengeHours", "primaryReviewerId", "backupReviewerId", "rewardAtomic", "deliverables", "criteria", "selection", "participation", "work"];
 export const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -37,19 +37,23 @@ function list<T>(value: unknown, field: string, parse: (item: Record<string, unk
   return value.map(item => parse(object(item)));
 }
 
+/** Text that the sponsor may still have to write. A draft can be saved without it, and `completeDraft` asks for it. */
+const unwritten = (value: unknown) => value === undefined || (typeof value === "string" && !value.trim());
+
+/** Refuses what no agreement could hold. A draft may be unfinished, so what is missing is refused by `completeDraft`. */
 export function draftInput(value: unknown): AgreementDraft {
   const raw = object(value);
   onlyKeys(raw, fields);
   const draft: AgreementDraft = {};
   for (const [key, limit] of [["title", 160], ["objective", 8000], ["scope", 8000]] as const) {
-    if (raw[key] !== undefined) draft[key] = text(raw[key], key, limit);
+    if (!unwritten(raw[key])) draft[key] = text(raw[key], key, limit);
   }
   for (const key of ["primaryReviewerId", "backupReviewerId"] as const) {
     if (raw[key] !== undefined) draft[key] = text(raw[key], key, 80, identifier);
   }
   if (raw.capacity !== undefined) draft.capacity = integer(raw.capacity, "capacity", ...TERM_LIMITS.capacity);
   for (const key of ["reviewHours", "challengeHours"] as const) {
-    if (raw[key] !== undefined) draft[key] = integer(raw[key], key, ...TERM_LIMITS[key]);
+    if (raw[key] !== undefined) draft[key] = integer(raw[key], key === "reviewHours" ? "the sponsor's review window (reviewHours)" : "the challenge window (challengeHours)", ...TERM_LIMITS[key]);
   }
   if (raw.submissionDeadline !== undefined) {
     const value = text(raw.submissionDeadline, "submission deadline", 24, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
@@ -76,7 +80,7 @@ export function draftInput(value: unknown): AgreementDraft {
       config = adapter(method).config(item.config);
     } catch (error) { invalid(`Criterion ${id} (${method}): ${(error as Error).message}`); }
     return {
-      id, description: text(item.description, "criterion description", 2000), method,
+      id, description: unwritten(item.description) ? "" : text(item.description, "criterion description", 2000), method,
       deliverable: text(item.deliverable, "criterion deliverable", 100, safeFilename), ...(config === undefined ? {} : { config }),
     };
   });
@@ -85,10 +89,11 @@ export function draftInput(value: unknown): AgreementDraft {
     const method = choice(selection.method, SELECTION_METHODS, "selection method");
     if (method === "sponsor-choice") {
       onlyKeys(selection, ["method", "rules"]);
-      draft.selection = { method, rules: text(selection.rules, "sponsor selection rules", 2000) };
+      draft.selection = { method, ...(unwritten(selection.rules) ? {} : { rules: text(selection.rules, "sponsor selection rules", 2000) }) };
     } else if (method === "best-measured") {
       onlyKeys(selection, ["method", "metric", "direction"]);
-      draft.selection = { method, metric: text(selection.metric, "ranking metric", 80, identifier), direction: choice(selection.direction, ["min", "max"] as const, "ranking direction") };
+      draft.selection = { method, ...(unwritten(selection.metric) ? {} : { metric: text(selection.metric, "ranking metric", 80, identifier) }),
+        ...(selection.direction === undefined ? {} : { direction: choice(selection.direction, ["min", "max"] as const, "ranking direction") }) };
     } else {
       onlyKeys(selection, ["method"]);
       draft.selection = { method };
@@ -137,6 +142,10 @@ export function completeDraft(draft: AgreementDraft, attestor = false) {
     || !rewardAtomic || !deliverables?.length || !criteria?.length || !selection) {
     invalid("Complete the brief, deliverables, criteria, schedule, selection and reward before committing.");
   }
+  const silent = criteria.find(item => !item.description);
+  if (silent) invalid(`Criterion ${silent.id}: say what a submission has to meet.`);
+  if (selection.method === "sponsor-choice" && !selection.rules) invalid("Say how you will choose the winner. Participants read it before they start, and can contest a choice that does not follow it.");
+  if (selection.method === "best-measured" && !selection.direction) invalid("Say whether the lowest or the highest result wins.");
   if (Date.parse(submissionDeadline) <= Date.now()) invalid("Set a future submission deadline.");
   const human = criteria.some(item => item.method === "sponsor-review@1") || selection.method === "sponsor-choice";
   if (Boolean(primaryReviewerId) !== Boolean(backupReviewerId)) invalid("Appoint two reviewers, or none.");
@@ -164,7 +173,7 @@ export function completeDraft(draft: AgreementDraft, attestor = false) {
   }
   if (work?.access === "participants" && !work.summary) invalid("Describe the materials so that people can judge the work before reserving, or make them open.");
   if (selection.method === "best-measured" && !criteria.some(criterion => criterion.id === selection.metric && adapter(criterion.method).capabilities.metric)) {
-    invalid("Measured selection must name a committed criterion whose method produces a measurement.");
+    invalid("Name the criterion whose result decides. Its check has to measure something.");
   }
   checkParticipation({ capacity, participation, selection });
   return { title, objective, scope, capacity, submissionDeadline, reviewHours, challengeHours,
@@ -197,6 +206,7 @@ export function validateInputContent(content: Buffer, format: ArtifactFormat) {
  */
 export function settlementProfile(source = process.env.VECTOR_COMPETITIVE_SETTLEMENT_PROFILE) {
   if (!source) return null;
+  let earlier = false;
   try {
     if (Buffer.byteLength(source) > 4096) throw new Error();
     const raw = object(parseStrictJson(source));
@@ -205,8 +215,9 @@ export function settlementProfile(source = process.env.VECTOR_COMPETITIVE_SETTLE
     if (chainId !== 31337 && chainId !== 84532) throw new Error();
     // The disposable local chain runs in production only where the deployment hosts it (VECTOR_LOCAL_CHAIN_HOST).
     if (process.env.NODE_ENV === "production" && chainId === 31337 && process.env.VECTOR_E2E_MODE !== "true" && !localChainHost()) throw new Error();
-    const registered = deployableProfile({ id: text(raw.id, "settlement profile ID", 80, identifier), version: integer(raw.version, "settlement profile version", 1, 1000), chainId });
-    if (!registered) throw new Error();
+    const named = { id: text(raw.id, "settlement profile ID", 80, identifier), version: integer(raw.version, "settlement profile version", 1, 1000), chainId };
+    const registered = deployableProfile(named);
+    if (!registered) { earlier = registeredProfile(named) !== null; throw new Error(); }
     const contractAddress = text(raw.contractAddress, "contract address", 42, address).toLowerCase();
     const tokenAddress = text(raw.tokenAddress, "token address", 42, address).toLowerCase();
     if ([contractAddress, tokenAddress].includes(`0x${"0".repeat(40)}`) || contractAddress === tokenAddress) throw new Error();
@@ -215,5 +226,8 @@ export function settlementProfile(source = process.env.VECTOR_COMPETITIVE_SETTLE
     if (attestor && [contractAddress, tokenAddress, `0x${"0".repeat(40)}`].includes(attestor)) throw new Error();
     const { label: _label, confirmations: _confirmations, ...rules } = registered;
     return { ...rules, contractAddress, tokenAddress, attestor };
-  } catch { throw new PilotError(503, "The deployment's competitive settlement profile is invalid."); }
+  } catch {
+    throw new PilotError(503, earlier ? "The deployment's settlement profile names the escrow of an earlier release. Agreements made with it are still settled, but new ones need the current escrow: see \"Upgrading\" in docs/DEPLOYMENT.md."
+      : "The deployment's competitive settlement profile is invalid.");
+  }
 }

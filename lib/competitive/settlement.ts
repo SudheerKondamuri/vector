@@ -241,7 +241,8 @@ function progressOf({ task, status, decision, observation, standing, authorizedU
   if (!decision) {
     const { challengeEnd } = chainTimes(task.draft);
     return observation.headTimestamp < challengeEnd ? { state: "held", until: iso(challengeEnd), text: "The reward is held in escrow. The outcome becomes final after the challenge window." }
-      : { state: "undecided", until: iso(end), text: "The outcome is not final yet, because a challenge, a decision or a check is still open." };
+      : { state: "undecided", until: iso(end), text: standing ? "The outcome is not final yet, because a challenge, a decision or a check is still open."
+        : "The outcome is not final yet. When no challenge, decision or check is open any more, a reviewer makes it final." };
   }
   if (standing?.transactions.release) return { state: "ready", text: "The sponsor and the attestor agreed to pay at once. The attestor sends the payment next, and anyone else involved can too." };
   if (authorizedUntil) return { state: "ready", until: authorizedUntil, text: `A reviewer signed the ${what}. Anyone involved can send it now.` };

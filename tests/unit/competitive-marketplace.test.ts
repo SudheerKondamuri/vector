@@ -9,6 +9,7 @@ import type pg from "pg";
 import { decodeFunctionData, erc20Abi, type Hex } from "viem";
 import { chainTimes, competitionAbi, competitionAbiV3, fundingKey } from "../../lib/competitive/funding";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, reserveSlot } from "../../lib/competitive/marketplace";
+import { reconcileChain } from "../../lib/competitive/reconcile";
 import { poolFor } from "../../lib/platform/database";
 import { appoint, disposableSchema, fixtureProfile, fixtureWallet, person, seedPeople, seedTask, testDatabaseUrl, type SeedOptions } from "../support/pg-fixture";
 import { mirrorEscrow, StubChain, stubContract, stubProfile, stubProfileV3, stubToken } from "../support/stub-chain";
@@ -98,6 +99,23 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
         expect(() => discoveryQuery(new URLSearchParams(params))).toThrow(expect.objectContaining({ status: 400, fields: expect.objectContaining({ [field]: expect.any(String) }) }));
       }
       expect(() => discoveryQuery(new URLSearchParams("sort=reward&sort=newest"))).toThrow(expect.objectContaining({ status: 400 }));
+    });
+
+    it("puts tasks without a deposit after every open one, and finds a deposit that arrives later", async () => {
+      const tag = `tag${randomUUID().slice(0, 8)}`;
+      const funded = await listed({ title: `${tag} funded`, rewardAtomic: "1000000" });
+      const promised = await Promise.all([1, 2, 3].map(index => listed({ title: `${tag} promised ${index}`, rewardAtomic: `${index}000000000` }, 0)));
+      const page = async (cursor?: string) => discover(a.session, discoveryQuery(new URLSearchParams({ q: tag, sort: "reward", limit: "2", ...(cursor ? { cursor } : {}) })));
+      // Nobody has looked yet: the promised rewards are the highest, so the first page holds none that is open.
+      expect(await page()).toMatchObject({ tasks: [], nextCursor: "o2" });
+      await reconcileChain(database, { taskIds: [funded, ...promised].map(task => task.id) });
+      expect((await page()).tasks.map(task => task.id)).toEqual([funded.id]);
+      // The deposit is seen at once, before the worker has recorded it.
+      promised[0].escrow!.record.status = 1;
+      const after = [await page(), await page("o2")].flatMap(result => result.tasks.map(task => task.id));
+      expect(after.sort()).toEqual([funded.id, promised[0].id].sort());
+      await reconcileChain(database, { taskIds: [promised[0].id] });
+      expect((await page()).tasks.map(task => task.id)).toEqual([promised[0].id, funded.id]);
     });
 
     it("lists only open tasks whose exact escrow is confirmed, with the reward, mode and schedule projected from the manifest", async () => {

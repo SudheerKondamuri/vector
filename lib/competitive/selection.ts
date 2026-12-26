@@ -31,6 +31,11 @@ function outranks(left: Candidate, right: Candidate, direction: "min" | "max" | 
   return byTime(left, right) < 0;
 }
 
+/** The entries of a measured competition that met every requirement, best first, by the same order that decides the winner. */
+export function ranking<T extends Candidate>(direction: "min" | "max" | undefined, entries: T[]): T[] {
+  return entries.filter(entry => entry.eligibility === "eligible" && typeof entry.metric === "number").sort((left, right) => outranks(left, right, direction) ? -1 : 1);
+}
+
 /**
  * Applies the committed selection rule and says which unresolved entries, if any, keep the outcome open.
  *

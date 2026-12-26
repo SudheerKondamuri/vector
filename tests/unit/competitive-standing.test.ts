@@ -107,6 +107,48 @@ describe.skipIf(!testDatabaseUrl)("standing outcomes on escrow generation 4", ()
   /** Moves the chain to `at` and lets Vector see it, as the worker's reconciliation pass does. */
   async function reach(task: Listed, at: bigint) { chain.at(at); await reconcileChain(pool, { taskIds: [task.id] }); }
 
+  it("ranks a measured competition for the sponsor at once, and for the others without names when it is over", async () => {
+    const total = { id: "total", method: "numeric-metric@1", deliverable: "answer.json", config: { aggregate: "value", pointer: "/total", maximum: 10 } };
+    const task = await listed({ criteria: [total], selection: { method: "best-measured", metric: "total", direction: "min" } });
+    const [second, first] = [await enter(task, early, { total: 9 }), await enter(task, late, { total: 3 })];
+    expect((await review(task)).standings).toEqual([{ id: first.id, result: 3, own: false }, { id: second.id, result: 9, own: false }]);
+    const theirs = async () => (await review(task, early)).standings;
+    expect(await theirs()).toBeNull();
+    await reach(task, task.reviewEnd + SECOND);
+    expect(await theirs()).toEqual([{ result: 3, own: false }, { result: 9, own: true }]);
+    await reach(task, task.challengeEnd + SECOND);
+    expect(await freeze(task)).toBe(true);
+    expect(await theirs()).toEqual([{ result: 3, own: false }, { result: 9, own: true }]);
+    expect((await review(await listed())).standings).toBeNull();
+  });
+
+  it("tells those who may contest it why another submission is ahead, and shows its files to nobody", async () => {
+    const task = await listed({ criteria: [automatic, human], selection: { method: "sponsor-choice", rules: "The clearest answer." } });
+    const [chosen, other] = [await enter(task, early), await enter(task, late)];
+    const why = { chosen: "The shortest of the two, and complete.", good: "Every figure has its source.", also: "Correct, and rather long.", late: "The first one leaves out the second year." };
+    for (const [{ id }, text] of [[chosen, why.good], [other, why.also]] as const) await sponsorAssessment(task.id, sponsor.session, { submissionId: id, criterion: "quality", outcome: "passed", reason: text });
+    await reach(task, task.submissionEnd + SECOND);
+    await nominateWinner(task.id, sponsor.session, { submissionId: chosen.id, reason: why.chosen });
+    const leading = async (who: typeof early) => (await review(task, who)).leading;
+    expect(await leading(late)).toBeNull();
+    await reach(task, task.reviewEnd + SECOND);
+    expect(await leading(late)).toEqual({ submissionId: chosen.id, chosen: { by: "sponsor", reason: why.chosen }, decisions: [{ criterion: "quality", by: "sponsor", reason: why.good }] });
+    expect([await leading(early), await leading(sponsor)]).toEqual([null, null]);
+    const seen = await review(task, late);
+    expect([seen.candidates.map(item => item.id), Object.keys(seen.deliveries)]).toEqual([[other.id], [other.id]]);
+
+    // The choice falls, and a reviewer decides for the other one.
+    const { id: disputeId } = await openDispute(task.id, late.credential, { submissionId: other.id, reason: why.late });
+    await reach(task, task.challengeEnd + SECOND);
+    await ruleOnDispute(task.id, primary.session, { disputeId, outcome: "upheld", reason });
+    expect(await leading(late)).toBeNull();
+    await finalizeResolution(task.id, primary.session, { selection: other.id, reason: why.late });
+    expect(await leading(early)).toEqual({ submissionId: other.id, chosen: { by: "reviewer", reason: why.late }, decisions: [{ criterion: "quality", by: "sponsor", reason: why.also }] });
+    expect(await leading(late)).toBeNull();
+    const { audit } = await reviewView(task.id, late.credential, false, true);
+    expect(audit!.decisions.at(-1)).toMatchObject({ kind: "resolution", actorId: primary.id, outcome: "pay", reason: why.late });
+  });
+
   describe("without anybody acting", () => {
     it("pays the winner of automatic checks: frozen after the challenge window, signed, announced, and executable by anyone after 48 hours", async () => {
       const task = await listed();

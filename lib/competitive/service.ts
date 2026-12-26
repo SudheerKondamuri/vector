@@ -141,8 +141,11 @@ export async function processTransaction<T>(taskId: string, operation: (client: 
   } finally { client.release(); }
 }
 
+/** SQL: a draft that its sponsor deleted. Only its ID is left, for the audit record. */
+const deleted = "(state = 'abandoned' AND draft = '{}'::jsonb)";
+
 async function taskFor(client: PoolClient, id: string, owner: string, lock = false): Promise<TaskRow> {
-  const result = await client.query<TaskRow>(`SELECT ${taskColumns} FROM vector_competitive_tasks WHERE id = $1 AND owner_id = $2 ${lock ? "FOR UPDATE" : "FOR SHARE"}`, [id, owner]);
+  const result = await client.query<TaskRow>(`SELECT ${taskColumns} FROM vector_competitive_tasks WHERE id = $1 AND owner_id = $2 AND NOT ${deleted} ${lock ? "FOR UPDATE" : "FOR SHARE"}`, [id, owner]);
   if (!result.rowCount) throw new PilotError(404, "Competitive task not found.");
   return result.rows[0];
 }
@@ -200,7 +203,7 @@ export function listTasks(token?: string) {
       `SELECT t.id, t.state, t.draft, t.draft->>'title' AS title, t.created_at AS "createdAt", ${lifecycleColumns},
         (SELECT count(*)::int FROM vector_competitive_entries s WHERE s.task_id = t.id) AS submissions,
         CASE WHEN vector_competitive_slots_used(t.id) = 0 THEN (SELECT count(*)::int FROM vector_proposals p WHERE p.task_id = t.id AND p.state = 'open') ELSE 0 END AS proposals
-       FROM vector_competitive_tasks t WHERE t.owner_id = $1 ORDER BY t.created_at DESC, t.id`, [actor.id],
+       FROM vector_competitive_tasks t WHERE t.owner_id = $1 AND NOT ${deleted} ORDER BY t.created_at DESC, t.id`, [actor.id],
     );
     const items = { rows: rows.rows.map(({ id, state, title, createdAt, submissions, proposals, ...row }) => {
       const lifecycle = lifecycleOf({ ...row, state });
@@ -226,12 +229,38 @@ export function getTask(id: string, token?: string) {
   return transaction(token, async (client, actor) => detail(client, await taskFor(client, id, actor.id)));
 }
 
+/** Drafts, and agreements that still wait for their deposit. */
+export const MAX_UNFUNDED_TASKS = 100;
+
+/** Starts a draft and returns its ID. An account that lets many tasks lie is asked to tidy up first. */
+export async function newDraft(client: PoolClient, owner: string, draft: AgreementDraft) {
+  const { rows: [{ unfunded }] } = await client.query<{ unfunded: number }>(`SELECT count(*)::int AS unfunded FROM vector_competitive_tasks t WHERE t.owner_id = $1 AND (t.state = 'draft'
+    OR (t.state = 'committed' AND (t.draft->>'submissionDeadline')::timestamptz > clock_timestamp()
+      AND NOT EXISTS (SELECT FROM vector_competitive_chain_observations o WHERE o.task_id = t.id AND o.status > 0)))`, [owner]);
+  if (unfunded >= MAX_UNFUNDED_TASKS) {
+    throw new PilotError(409, `You have ${MAX_UNFUNDED_TASKS} drafts and tasks without a deposit. Delete a draft or cancel a task first.`, undefined, undefined, "too-many-drafts");
+  }
+  const id = randomUUID();
+  await client.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3::jsonb)", [id, owner, JSON.stringify(draft)]);
+  return id;
+}
+
 export function createDraft(draft: AgreementDraft, token?: string) {
+  return transaction(token, async (client, actor) => detail(client, await taskFor(client, await newDraft(client, actor.id, draft), actor.id)));
+}
+
+/** Deletes a draft with its text and files. The worker removes stored files that nothing else uses. */
+export function deleteDraft(id: string, revision: number, token?: string) {
   return transaction(token, async (client, actor) => {
-    const { rows: [task] } = await client.query<TaskRow>(
-      `INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3::jsonb) RETURNING ${taskColumns}`, [randomUUID(), actor.id, JSON.stringify(draft)],
-    );
-    return detail(client, task);
+    const task = await taskFor(client, id, actor.id, true);
+    if (task.state !== "draft") throw new PilotError(409, "Only a draft can be deleted. Fixed terms stay on record.");
+    requireRevision(task, revision);
+    await client.query("DELETE FROM vector_competitive_inputs WHERE task_id = $1", [id]);
+    await client.query("DELETE FROM vector_task_materials WHERE task_id = $1", [id]);
+    await client.query("UPDATE vector_setup_checks SET status = 'superseded' WHERE task_id = $1 AND status IN ('queued', 'running')", [id]);
+    await client.query("UPDATE vector_setup_checks SET results = '[]', logs = '[]' WHERE task_id = $1 AND status = 'done'", [id]);
+    await client.query("UPDATE vector_competitive_tasks SET state = 'abandoned', draft = '{}' WHERE id = $1", [id]);
+    return { deleted: id };
   });
 }
 
@@ -249,8 +278,7 @@ export function copyTask(id: string, token?: string) {
     const primary = usable(primaryReviewerId, answers?.primary), backup = usable(backupReviewerId, answers?.backup);
     const draft: AgreementDraft = { ...terms, ...(submissionDeadline && Date.parse(submissionDeadline) > Date.now() ? { submissionDeadline } : {}),
       ...(primary ? { primaryReviewerId: primary } : {}), ...(backup ? { backupReviewerId: backup } : {}) };
-    const copy = randomUUID();
-    await client.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3::jsonb)", [copy, actor.id, JSON.stringify(draft)]);
+    const copy = await newDraft(client, actor.id, draft);
     await client.query(`INSERT INTO vector_competitive_inputs (id, task_id, name, format, content, visibility)
       SELECT gen_random_uuid(), $2, name, format, content, visibility FROM vector_competitive_inputs WHERE task_id = $1`, [id, copy]);
     await client.query(`INSERT INTO vector_task_materials (id, task_id, kind, name, snapshot_id, object_sha256, size_bytes)
@@ -373,13 +401,13 @@ export function abandonCommitment(id: string, token?: string) {
   return chainTransaction(token, { taskId: id }, async (client, actor, _accounts, chain) => {
     const task = await taskFor(client, id, actor.id, true);
     if (task.state === "abandoned") return detail(client, task);
-    if (task.state !== "committed") throw new PilotError(409, "Only an unfunded commitment can be abandoned.");
+    if (task.state !== "committed") throw new PilotError(409, "This is still a draft. Delete it instead.");
     const { rows: [market] } = await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id=$1`, [id]);
     const intent = market && fundingRecord(market);
     if (intent) {
       const observation = (await chain.observe(client, market))!;
       if (observation.recorded || observation.timestamp < chainTimes(task.draft).submissionEnd) {
-        throw new PilotError(409, "A funding plan exists. Abandonment needs a confirmed elapsed submission deadline with no deposit.");
+        throw new PilotError(409, "You asked for the deposit already, and it can still arrive. The task can be closed once its time to submit has passed without it.", undefined, undefined, "deposit-may-arrive");
       }
     }
     const { rows: [abandoned] } = await client.query<TaskRow>(

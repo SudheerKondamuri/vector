@@ -80,7 +80,7 @@ export const TOOLS = [
     inputSchema: { type: "object", additionalProperties: false, required: ["submissionId"], properties: { submissionId: id } } },
   { name: "list_participation", description: "Your recent reservations with task lifecycle, submission and verification status, your proposals with the sponsor's answers, and your record: what sponsors see when you propose.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} } },
-  { name: "get_review", description: "The task's review stage, schedule, your submission's outcome and the challenge window.",
+  { name: "get_review", description: "The task's review stage, schedule, your submission's outcome, the challenge window and, if another submission is ahead, why.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
   { name: "challenge", description: "Challenge during the challenge window: a rejection of your own failed criterion (criterion), the provisional winner's sponsor-passed criterion (target), or the selection (neither).",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId", "submissionId", "reason"], properties: {

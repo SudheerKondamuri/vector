@@ -39,7 +39,7 @@ import { chainTimes, type MarketTask } from "./funding.ts";
 import { authorityOf, DAY, stageAt, stageSchedule, type ChainDeadlines, type Decision, type ReviewStage } from "./lifecycle.ts";
 import { marketSnapshot, marketTask } from "./marketplace.ts";
 import { notify } from "./notifications.ts";
-import { analyzeSelection, selectWinner, type Candidate } from "./selection.ts";
+import { analyzeSelection, ranking, selectWinner, type Candidate } from "./selection.ts";
 import { chainTransaction, processTransaction, type TaskChain } from "./service.ts";
 import { appointedReviewer, currentSubmission, entryTables, evidenceData, submissionColumns, submissionTables, type Submission } from "./submissions.ts";
 import { CHALLENGE_LAPSE_HOURS, CORRECTION_BASES, correctionsEnabled, laneOf, participationLimits, PROPOSAL_HOURS, selectionRuleOf, STANDING_SETTLEMENT_POLICY, standingTerms, type CorrectionBasis, type Lane } from "./policies.ts";
@@ -323,6 +323,16 @@ export async function openReview(client: PoolClient, task: MarketTask, { actorId
   return { initial, record, cases, entries, selected, supersession, current, activeReviewer, choosing, lane, mode, maxRevisions, open, actions };
 }
 
+/** What people wrote in favour of the submission that is ahead. */
+async function whyAhead(client: PoolClient, task: MarketTask, { id, outcomes }: JudgedSubmission, chosen: { by: "sponsor" | "reviewer"; reason: string } | null) {
+  const { rows } = await client.query<{ criterion: string; by: string; reason: string }>(`SELECT criterion, reason, 'sponsor' AS by FROM vector_competitive_assessments WHERE submission_id = $1
+    UNION ALL SELECT criterion, reason, 'reviewer' FROM vector_competitive_reviewer_assessments WHERE submission_id = $1`, [id]);
+  return { submissionId: id, chosen, decisions: task.draft.criteria!.filter(item => item.method === "sponsor-review@1").map(({ id: criterion }) => {
+    const by = outcomes.find(item => item.criterion === criterion)?.source as "sponsor" | "reviewer" | "silence" | null;
+    return { criterion, by, reason: rows.find(row => row.criterion === criterion && row.by === by)?.reason ?? null };
+  }) };
+}
+
 export function reviewView(taskId: string, token: string, human: boolean, includeAudit = false) {
   return chainTransaction(token, { scope: "submissions:read", taskId, readOnly: true }, async (client, actor, accounts, chain) => {
     const task = await marketSnapshot(client, taskId);
@@ -340,7 +350,16 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const relevant = (value: OutcomeDocument | null | undefined) => !value ? null : full ? value : {
       status: disclosed ? value.status : "pending", winner: disclosed ? value.winner : null,
       candidates: value.candidates.filter(item => item.id === entry?.id) };
-    const audit = includeAudit ? await auditHistory(client, taskId, full ? undefined : actor.id) : null;
+    // The results of a measured competition. Other participants are not named, and see it from the challenge window on.
+    const { method, direction } = task.draft.selection!;
+    const standings = method !== "best-measured" || !disclosed ? null
+      : ranking(direction, record?.document.candidates ?? entries).map(item => ({ result: item.metric!, own: item.id === entry?.id, ...(full ? { id: item.id } : {}) }));
+    // Whoever may contest what people decided about another submission gets their reasons, and not the files. Before @4, sponsors
+    // wrote these reasons for the reviewers alone.
+    const ahead = full || !disclosed || !standingTerms(task.policies) ? undefined : (record?.document.candidates ?? entries).find(item => item.id === (record?.document ?? current)!.winner && item.id !== entry?.id);
+    const leading = !ahead ? null : await whyAhead(client, task, ahead, record?.document.reviewerId ? { by: "reviewer", reason: record.document.reason! }
+      : selected && !supersession.superseded ? { by: "sponsor", reason: selected.reason } : null);
+    const audit = includeAudit ? await auditHistory(client, taskId, full ? undefined : actor.id, full || standingTerms(task.policies) !== null) : null;
     const { rows: corrections } = await client.query(`SELECT id, submission_id AS "submissionId", sequence, evidence_digest AS "invalidatedEvidence", disposition, basis,
       reason, actor_id AS "actorId", dispute_id AS "disputeId", created_at AS "createdAt" FROM vector_competitive_corrections
       WHERE task_id = $1 AND ($2::uuid IS NULL OR submission_id = $2) ORDER BY created_at, sequence`, [taskId, full ? null : entry?.id ?? null]);
@@ -362,7 +381,7 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
       provisional: relevant(initial?.document), provisionalRecorded: initial?.recorded ?? false,
       current: relevant(current), resolution: relevant(record?.document), resolutionHash: record?.digest ?? null,
       // A participant sees its own entry (its outcomes and eligibility only) so the task page can show its evidence.
-      candidates: full ? entries : entries.filter(item => item.id === entry?.id), disputes: full ? cases : cases.filter(item => item.actorId === actor.id), corrections,
+      candidates: full ? entries : entries.filter(item => item.id === entry?.id), leading, standings, disputes: full ? cases : cases.filter(item => item.actorId === actor.id), corrections,
       lane, recovery: stage === "recovery-primary" || stage === "recovery-backup",
       policies: task.policies ? { correction: task.policies.correction, fallback: task.policies.fallback, settlement: task.policies.settlement,
         ...(task.policies.selection ? { selection: task.policies.selection } : {}) } : null,
@@ -370,19 +389,22 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
   });
 }
 
-async function auditHistory(client: PoolClient, taskId: string, actor?: string) {
+/** For everybody involved, or for one participant (`actor`). `rationale`: with a reviewer's reason for the final outcome. */
+async function auditHistory(client: PoolClient, taskId: string, actor: string | undefined, rationale: boolean) {
   const { rows: lifecycle } = await client.query(`SELECT action, occurred_at AS at FROM vector_competitive_audit WHERE task_id=$1 ORDER BY id`, [taskId]);
   const { rows: reservations } = await client.query(`SELECT id, operator_id AS "operatorId", payout_address AS "payoutAddress",
     created_at AS "createdAt", expires_at AS "expiresAt", closed_at AS "closedAt", state FROM vector_competitive_reservations
     WHERE task_id=$1 AND ($2::text IS NULL OR operator_id=$2) ORDER BY created_at,id`, [taskId, actor ?? null]);
   const { rows: submissions } = await client.query<Submission>(`SELECT ${submissionColumns} FROM ${submissionTables}
     WHERE s.task_id=$1 AND ($2::text IS NULL OR s.operator_id=$2) ORDER BY s.created_at,s.id`, [taskId, actor ?? null]);
-  const evidence = await Promise.all(submissions.map(async item => {
+  const evidence = [];
+  // One after the other: a connection answers one question at a time.
+  for (const item of submissions) {
     const record = await evidenceData(client, item.id);
-    return { submission: item, job: record.job, verification: record.verification,
+    evidence.push({ submission: item, job: record.job, verification: record.verification,
       receipts: record.receipts.map(receipt => ({ attempt: receipt.attempt, status: receipt.status, evidenceHash: receipt.evidenceHash, current: receipt.current })),
-      assessments: record.assessments, reviewerAssessments: record.reviewerAssessments };
-  }));
+      assessments: record.assessments, reviewerAssessments: record.reviewerAssessments });
+  }
   // One chronological record of review decisions, built from the immutable tables.
   const { rows: decisions } = await client.query(`SELECT * FROM (
       SELECT 'nomination' AS kind, n.actor_id AS "actorId", n.created_at AS at, n.submission_id::text AS subject, NULL AS outcome, n.reason
@@ -400,8 +422,9 @@ async function auditHistory(client: PoolClient, taskId: string, actor?: string) 
         FROM vector_competitive_corrections c JOIN vector_competitive_submissions s ON s.id = c.submission_id WHERE c.task_id = $1 AND ($2::text IS NULL OR s.operator_id = $2)
       UNION ALL SELECT 'verification-retry', q.actor_id, q.created_at, q.submission_id || ':' || q.round, NULL, q.reason
         FROM vector_competitive_retry_requests q JOIN vector_competitive_submissions s ON s.id = q.submission_id WHERE s.task_id = $1 AND ($2::text IS NULL OR s.operator_id = $2)
-      UNION ALL SELECT 'resolution', NULL, r.created_at, r.digest, convert_from(r.content, 'UTF8')::jsonb->>'decision', NULL FROM vector_competitive_resolutions r WHERE r.task_id = $1
-    ) events ORDER BY at, kind`, [taskId, actor ?? null]);
+      UNION ALL SELECT 'resolution', o.outcome->>'reviewerId', r.created_at, r.digest, o.outcome->>'decision', CASE WHEN $3::boolean THEN o.outcome->>'reason' END
+        FROM vector_competitive_resolutions r, LATERAL (SELECT convert_from(r.content, 'UTF8')::jsonb AS outcome) o WHERE r.task_id = $1
+    ) events ORDER BY at, kind`, [taskId, actor ?? null, rationale]);
   return { lifecycle, reservations, evidence, decisions };
 }
 

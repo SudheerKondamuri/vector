@@ -32,11 +32,13 @@ describe("competitive funding boundary", () => {
     for (const bad of [addresses.contractAddress, addresses.tokenAddress, `0x${"0".repeat(40)}`, "0x12", 7]) {
       expect(() => settlementProfile(JSON.stringify({ ...current, attestor: bad }))).toThrow(/settlement profile is invalid/);
     }
-    // Profiles of earlier generations are settle-only: a deployment can no longer commit against them.
-    for (const bad of [{ id: "local-competitive", version: 4, chainId: 84532 }, { id: "local-competitive", version: 3, chainId: 31337 }, { id: "base-sepolia-competitive", version: 3, chainId: 84532 }, { id: "local-competitive", version: 2, chainId: 31337 },
-      { id: "base-sepolia-competitive", version: 2, chainId: 84532 }, { id: "local-competitive", version: 1, chainId: 31337 },
+    for (const bad of [{ id: "local-competitive", version: 4, chainId: 84532 }, { id: "local-competitive", version: 1, chainId: 31337 }, { id: "local-competitive", version: 3, chainId: 84532 },
       { id: "base-sepolia-competitive", version: 4, chainId: 8453 }, { ...testPolicyV3 }, { ...testPolicyV4 }]) {
       expect(() => settlementProfile(JSON.stringify({ ...bad, ...addresses }))).toThrow(/settlement profile is invalid/);
+    }
+    // Profiles of earlier generations are settle-only: a deployment can no longer commit against them, and is told what to do.
+    for (const version of [2, 3]) for (const earlier of [{ id: "local-competitive", chainId: 31337 }, { id: "base-sepolia-competitive", chainId: 84532 }]) {
+      expect(() => settlementProfile(JSON.stringify({ ...earlier, version, ...addresses }))).toThrow(/names the escrow of an earlier release.*"Upgrading" in docs\/DEPLOYMENT\.md/);
     }
   });
 

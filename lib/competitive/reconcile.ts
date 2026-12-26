@@ -14,7 +14,7 @@ import type { Address, Hex } from "viem";
 import type { Pool, PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import { poolFor } from "../platform/database.ts";
-import { competitionAbi, competitionAbiV4, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
+import { chainTimes, competitionAbi, competitionAbiV4, fundingRecord, marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { chainView, inspectTasks, observationTicket, settleObservations, type Observation } from "./observation.ts";
 import { contractGeneration } from "./contracts.ts";
 import { notify } from "./notifications.ts";
@@ -81,6 +81,19 @@ async function scan(task: MarketTask, view: Awaited<ReturnType<typeof chainView>
   return { receipts, anchor };
 }
 
+/**
+ * What one pass looks at, longest unseen first. Tasks without a deposit have a smaller share of their own, so that many abandoned
+ * ones cannot hold up those whose reward is in escrow.
+ */
+async function pending(pool: Pool, limit: number) {
+  const { rows } = await pool.query<{ id: string }>(`WITH pending AS (
+      SELECT f.task_id AS id, c.updated_at AS seen, coalesce((SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = f.task_id ORDER BY o.id DESC LIMIT 1), 1) = 0 AS empty
+      FROM vector_competitive_funding f LEFT JOIN vector_competitive_chain_cursors c ON c.task_id = f.task_id WHERE c.task_id IS NULL OR NOT c.complete)
+    (SELECT id FROM pending WHERE NOT empty ORDER BY seen NULLS FIRST, id LIMIT $1) UNION ALL (SELECT id FROM pending WHERE empty ORDER BY seen NULLS FIRST, id LIMIT $2)`,
+  [limit, Math.ceil(limit * 0.4)]);
+  return rows.map(row => row.id);
+}
+
 type Planned = { task: MarketTask; cursor: Cursor; to: bigint | null; receipts: Receipt[]; anchor: Hex | null; error: string | null; observation: Observation | null };
 
 /**
@@ -90,12 +103,10 @@ type Planned = { task: MarketTask; cursor: Cursor; to: bigint | null; receipts: 
 export async function reconcileChain(database: string | Pool, options: { taskIds?: string[]; limit?: number } = {}) {
   const pool = typeof database === "string" ? poolFor(database) : database;
   const { range, chunks } = scanSettings();
-  const filter = options.taskIds ? "t.id = ANY($1::uuid[])" : "c.task_id IS NULL OR NOT c.complete";
   const { rows } = await pool.query<MarketTask & { cursor: Cursor | null }>(`SELECT ${marketColumns},
       CASE WHEN c.task_id IS NULL THEN NULL ELSE json_build_object('next_block', c.next_block::text, 'anchor_hash', c.anchor_hash, 'complete', c.complete) END AS cursor
     FROM ${marketTables} LEFT JOIN vector_competitive_chain_cursors c ON c.task_id = t.id
-    WHERE f.task_id IS NOT NULL AND (${filter}) ORDER BY c.updated_at NULLS FIRST, t.id LIMIT $${options.taskIds ? 2 : 1}`,
-  options.taskIds ? [options.taskIds, options.limit ?? 25] : [options.limit ?? 25]);
+    WHERE f.task_id IS NOT NULL AND t.id = ANY($1::uuid[]) ORDER BY c.updated_at NULLS FIRST, t.id`, [options.taskIds ?? await pending(pool, options.limit ?? 25)]);
   await recordChainClock(pool);
   const tasks = rows.filter(task => fundingRecord(task));
   if (!tasks.length) return [];
@@ -145,7 +156,9 @@ export async function reconcileChain(database: string | Pool, options: { taskIds
         await announce(client, item.task, recorded);
         const { rows: [{ terminal }] } = await client.query<{ terminal: boolean }>(`SELECT EXISTS (SELECT FROM vector_competitive_settlement_receipts
           WHERE task_id = $1 AND event = ANY($2)) AS terminal`, [item.task.id, TERMINAL_EVENTS]);
-        const complete = terminal && (item.observation?.status ?? 0) >= 2;
+        // Over, or never begun: the contract takes no deposit any more once the time to submit has ended.
+        const complete = (terminal && (item.observation?.status ?? 0) >= 2)
+          || (item.observation?.status === 0 && item.observation.timestamp >= chainTimes(item.task.draft).submissionEnd);
         if (item.to !== null) {
           await client.query(`UPDATE vector_competitive_chain_cursors SET next_block = $2, anchor_hash = $3, complete = $4, last_error = NULL, updated_at = clock_timestamp()
             WHERE task_id = $1`, [item.task.id, (item.to + BigInt(1)).toString(), item.anchor, complete]);

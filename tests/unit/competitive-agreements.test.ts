@@ -139,6 +139,55 @@ describe.skipIf(!url)("M2 agreements on PostgreSQL", () => {
     }
   }, 15000);
 
+  it("deletes a draft with its text and files, keeps agreements, and limits what an account leaves unfunded", async () => {
+    const pool = poolFor(database);
+    const listed = async () => (await (await request(api, "GET")).json()).tasks.map((item: { id: string }) => item.id) as string[];
+    const secret = { ...draft("json", "result.json"), title: "Not for anybody else" };
+    const created = await taskOf(await request(api, "POST", secret), 201);
+    const path = `${api}/${created.id}`;
+    const t = await taskOf(await request(path + "/inputs", "POST", Buffer.from("{}"), sponsor, { ...match(created), "x-vector-input-name": "input.json", "x-vector-input-format": "json" }), 201);
+    await pool.query("INSERT INTO vector_setup_checks (id, task_id, configuration, status, finished_at, results, logs) VALUES ($1, $2, $3, 'done', clock_timestamp(), '[]', $4)",
+      [randomUUID(), t.id, "a".repeat(64), JSON.stringify(["what the sponsor's own tests printed"])]);
+    await pool.query("INSERT INTO vector_setup_checks (id, task_id, configuration) VALUES ($1, $2, $3)", [randomUUID(), t.id, "b".repeat(64)]);
+    expect((await request(path, "DELETE", undefined, accounts[1], match(t))).status).toBe(404);
+    expect((await request(path, "DELETE")).status).toBe(428);
+    expect((await request(path, "DELETE", undefined, sponsor, { ...match(t), origin: "https://example.test" })).status).toBe(403);
+    const stale = await request(path, "DELETE", undefined, sponsor, match(created));
+    expect([stale.status, (await stale.json()).code]).toEqual([409, "revision-conflict"]);
+    // The database keeps the files of a draft that was not deleted with them.
+    await expect(pool.query("UPDATE vector_competitive_tasks SET state = 'abandoned', draft = '{}' WHERE id = $1", [t.id])).rejects.toMatchObject({ code: "23514" });
+    expect(await (await request(path, "DELETE", undefined, sponsor, match(t))).json()).toEqual({ deleted: t.id });
+    expect(await listed()).not.toContain(t.id);
+    for (const [method, action] of [["GET", ""], ["DELETE", ""], ["POST", "/copy"], ["POST", "/abandon"]] as const) {
+      expect((await request(path + action, method, method === "POST" ? {} : undefined, sponsor, match(t))).status).toBe(404);
+    }
+    const { rows: [left] } = await pool.query(`SELECT draft, state, (SELECT count(*)::int FROM vector_competitive_inputs WHERE task_id = t.id) AS inputs,
+      (SELECT json_agg(json_build_array(status, logs) ORDER BY configuration) FROM vector_setup_checks WHERE task_id = t.id) AS checks,
+      (SELECT json_agg(action ORDER BY id) FROM vector_competitive_audit WHERE task_id = t.id) AS audit FROM vector_competitive_tasks t WHERE id = $1`, [t.id]);
+    expect(left).toMatchObject({ draft: {}, state: "abandoned", inputs: 0, checks: [["done", []], ["superseded", null]] });
+    expect([left.audit[0], left.audit.at(-1)]).toEqual(["draft", "abandoned"]);
+
+    const second = await taskOf(await request(api, "POST", draft("json", "result.json")), 201);
+    const fixed = await taskOf(await request(`${api}/${second.id}/commit`, "POST", {}, sponsor, match(second)), 200);
+    expect((await request(`${api}/${fixed.id}`, "DELETE", undefined, sponsor, match(fixed))).status).toBe(409);
+    expect(await listed()).toContain(fixed.id);
+
+    const { rows: [{ open }] } = await pool.query("SELECT count(*)::int AS open FROM vector_competitive_tasks WHERE owner_id = $1 AND state <> 'abandoned'", [sponsor.id]);
+    await pool.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) SELECT gen_random_uuid(), $1, '{\"title\":\"One of many\"}' FROM generate_series(1, $2::int)", [sponsor.id, 100 - open]);
+    for (const [target, body] of [[api, draft("json", "result.json")], [`${api}/${fixed.id}/copy`, {}]] as const) {
+      const full = await request(target, "POST", body);
+      expect([full.status, (await full.json()).code]).toEqual([409, "too-many-drafts"]);
+    }
+    // Cancelling the agreement makes room for one more.
+    expect((await request(`${api}/${fixed.id}/abandon`, "POST", {})).status).toBe(200);
+    expect((await request(api, "POST", draft("json", "result.json"))).status).toBe(201);
+    expect((await request(api, "POST", draft("json", "result.json"))).status).toBe(409);
+    expect((await request(api, "POST", draft("json", "result.json"), accounts[1])).status).toBe(201);
+    for (const { id } of (await pool.query("SELECT id FROM vector_competitive_tasks WHERE owner_id = $1 AND state = 'draft' AND draft->>'title' = 'One of many'", [sponsor.id])).rows) {
+      await pool.query("UPDATE vector_competitive_tasks SET state = 'abandoned', draft = '{}' WHERE id = $1", [id]);
+    }
+  });
+
   it("rejects unsafe writes, invalid policy and conflicting edits", async () => {
     const t = await taskOf(await request(api, "POST", draft("json", "result.json")), 201);
     const path = api + "/" + t.id;

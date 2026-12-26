@@ -8,7 +8,7 @@ import { parseStrictJson } from "../platform/canonical.ts";
 import { MAX_INPUT_BYTES } from "./types.ts";
 import { draftInput, inputMetadata, validateInputContent } from "./validation.ts";
 import { getSetupCheck, requestSetupCheck } from "./setup.ts";
-import { abandonCommitment, addInput, commitDraft, copyTask, createDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
+import { abandonCommitment, addInput, commitDraft, copyTask, createDraft, deleteDraft, downloadInput, downloadManifest, getTask, listTasks, removeInput, transaction, updateDraft } from "./service.ts";
 import { discover, discoveryQuery, discoverTask, fundingStatus, participationHistory, participationInput, planFunding, releaseSlot, extendSlot, reserveSlot } from "./marketplace.ts";
 import { acceptAppointment, declineAppointment, readAppointment, reviewerAppointments } from "./appointments.ts";
 import { cancelWalletChange, linkWallet, replaceWallet, walletAddress, walletChallenge, walletStatus } from "./wallet.ts";
@@ -39,26 +39,31 @@ const headers = {
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const json = (value: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(value, { status, headers: { ...headers, ...extra } });
 
+/** The longest pause within a request's body. A connection that broke off without a word must not keep what its request holds. */
+const PAUSE_SECONDS = 20;
+
 /** The request's body, refused as soon as it is larger than `limit`. */
 export async function boundedBody(request: Request, limit: number) {
   const length = request.headers.get("content-length");
   if (length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) throw new PilotError(413, "Request exceeds the byte limit.");
   const reader = request.body?.getReader();
   if (!reader) return Buffer.alloc(0);
+  const chunk = () => new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new PilotError(408, "The rest of the request did not arrive. Send it again.", undefined, 1, "request-stalled")), PAUSE_SECONDS * 1000);
+    reader.read().then(resolve, reject).finally(() => clearTimeout(timer));
+  });
   let size = 0;
   const chunks: Uint8Array[] = [];
   try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
+    for (let next = await chunk(); !next.done; next = await chunk()) {
       size += next.value.byteLength;
-      if (size > limit) {
-        await reader.cancel();
-        throw new PilotError(413, "Request exceeds the byte limit.");
-      }
+      if (size > limit) throw new PilotError(413, "Request exceeds the byte limit.");
       chunks.push(next.value);
     }
     return Buffer.concat(chunks, size);
+  } catch (error) {
+    void reader.cancel().catch(() => undefined);
+    throw error;
   } finally { reader.releaseLock(); }
 }
 
@@ -310,6 +315,7 @@ async function route(request: Request, token: string, external: boolean, path: s
     } else if (!action) {
       if (method === "GET") return json({ task: await getTask(id, token) });
       if (method === "PATCH") return json({ task: await updateDraft(id, revision(request), draftInput(await jsonBody(request)), token) });
+      if (method === "DELETE") return json(await deleteDraft(id, revision(request), token));
     } else if (action === "manifest" && !inputId && method === "GET") {
       const manifest = await downloadManifest(id, token);
       return download(manifest.content, `vector-manifest-${id}.json`, "application/json; charset=utf-8", manifest.digest);

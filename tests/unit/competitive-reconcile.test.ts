@@ -124,6 +124,28 @@ describe.skipIf(!testDatabaseUrl)("bounded chain reconciliation and read-only vi
     expect(after).toMatchObject({ next_block: before.next_block, anchor_hash: before.anchor_hash, last_error: "reorg-detected" });
   });
 
+  it("reaches funded tasks past many without a deposit, and stops asking once a deposit is impossible", async () => {
+    const { reconcileChain } = await import("../../lib/competitive/reconcile");
+    await pool.query("INSERT INTO vector_competitive_chain_cursors (task_id, next_block, complete) SELECT task_id, 0, true FROM vector_competitive_funding ON CONFLICT (task_id) DO UPDATE SET complete = true");
+    const empty = [];
+    for (let index = 0; index < 4; index++) empty.push(await fundedTask());
+    for (const task of empty) { task.record.status = 0; chain.escrows.delete(task.escrow); }
+    expect((await reconcileChain(database, { limit: 4 })).map(item => item.complete)).toEqual([false, false, false, false]);
+    const funded = await fundedTask();
+    chain.funded(funded.escrow, funded.record, BigInt(5));
+    // Of the four without a deposit only two have a place in this pass, and the funded one does not wait for them.
+    const pass = (await reconcileChain(database, { limit: 4 })).map(item => item.taskId);
+    expect(pass).toHaveLength(3);
+    expect(pass).toContain(funded.id);
+    // The next pass takes the other two.
+    const next = (await reconcileChain(database, { limit: 4 })).map(item => item.taskId);
+    expect(new Set([...pass, ...next])).toEqual(new Set([funded, ...empty].map(task => task.id)));
+    // The contract takes no deposit after the time to submit, so there is nothing left to wait for. The funded one goes on.
+    chain.at(funded.record.submissionEnd);
+    expect((await reconcileChain(database, { limit: 10 })).filter(item => item.complete).map(item => item.taskId).sort()).toEqual(empty.map(task => task.id).sort());
+    expect((await reconcileChain(database, { limit: 10 })).map(item => item.taskId)).toEqual([funded.id]);
+  });
+
   it("lets only parties to the task trigger reconciliation", async () => {
     const { reconcileSettlement } = await import("../../lib/competitive/settlement");
     const task = await fundedTask();

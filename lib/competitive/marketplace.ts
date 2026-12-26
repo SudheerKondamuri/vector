@@ -202,6 +202,13 @@ export type DiscoveryQuery = { q: string | null; mode: "automatic" | "sponsor-re
   selection: "sponsor-choice" | "first-valid" | "best-measured" | null; participation: ParticipationMode | null; openSlots: boolean; sort: "newest" | "reward" | "deadline"; limit: number; offset: number };
 
 const discoveryParams = ["q", "mode", "selection", "participation", "open", "sort", "limit", "cursor"];
+/** SQL: the last recorded state of the escrow of task `t`, or null while Vector has not looked at it yet. */
+export const recordedStatus = "(SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1)";
+/**
+ * SQL: Vector looked and saw no deposit. Sponsors can stop halfway, so such tasks come last and never push open ones off a page.
+ * They stay in the list, because the deposit may have arrived since.
+ */
+const withoutDeposit = `coalesce(${recordedStatus}, 1) = 0`;
 export const discoveryOrder = {
   newest: "t.created_at DESC, t.id",
   reward: "(t.draft->>'rewardAtomic')::numeric DESC, t.created_at DESC, t.id",
@@ -276,7 +283,7 @@ export async function discover(token: string, query: DiscoveryQuery = discoveryQ
   let rows: MarketTask[];
   try {
     rows = (await database().query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE ${where.join(" AND ")}
-      ORDER BY ${discoveryOrder[query.sort]} LIMIT $${values.length - 1} OFFSET $${values.length}`, values)).rows;
+      ORDER BY ${withoutDeposit}, ${discoveryOrder[query.sort]} LIMIT $${values.length - 1} OFFSET $${values.length}`, values)).rows;
   } catch (error) { throw known(error, "discovery", unavailable()); }
   const more = rows.length > query.limit;
   rows = rows.slice(0, query.limit);

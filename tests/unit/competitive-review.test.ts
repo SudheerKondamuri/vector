@@ -91,7 +91,8 @@ describe.skipIf(!testDatabaseUrl)("review, challenges and resolution on PostgreS
     expect(early.candidates.map(item => item.id)).toEqual([third]);
     chain.now = END + HOUR;
     const opening = await view(taskId, a);
-    expect(opening).toMatchObject({ stage: "challenge", role: "participant", provisional: { winner: second }, provisionalRecorded: false, actions: { challenge: true, rule: false } });
+    // Under these earlier terms the sponsor wrote their reasons for the reviewers, so nobody else gets to read them now.
+    expect(opening).toMatchObject({ stage: "challenge", role: "participant", provisional: { winner: second }, provisionalRecorded: false, actions: { challenge: true, rule: false }, leading: null });
     expect((await pool.query("SELECT FROM vector_competitive_provisional WHERE task_id = $1", [taskId])).rowCount).toBe(0);
     // Spec 2.9: participants may challenge any rejection or selection. Under reviewer-evidence-correction@1 an automated
     // result can be upheld only as invalidation and re-execution; a computed selection is heard but cannot be upheld.
@@ -131,8 +132,12 @@ describe.skipIf(!testDatabaseUrl)("review, challenges and resolution on PostgreS
     const order = ["sponsor-assessment", "challenge", "counterargument", "ruling", "resolution"].map(kind => kinds.indexOf(kind));
     expect(order.every(index => index >= 0)).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
-    const participantAudit = (await view(taskId, b)).audit!.decisions as { kind: string; actorId: string | null }[];
+    const participantAudit = (await view(taskId, b)).audit!.decisions as { kind: string; actorId: string | null; reason: string | null }[];
     expect(participantAudit.some(item => item.kind === "challenge")).toBe(false);
+    // Under these earlier terms a reviewer wrote the reason for the sponsor and the other reviewer.
+    const final = (decisions: typeof participantAudit) => decisions.find(item => item.kind === "resolution");
+    expect(final(participantAudit)).toMatchObject({ actorId: primary.id, reason: null });
+    expect(final((await view(taskId, sponsor)).audit!.decisions)).toMatchObject({ actorId: primary.id, reason: "The upheld challenge makes the first entry the earliest valid one." });
     const inbox = async (who: string, kind: string) => (await pool.query("SELECT 1 FROM vector_competitive_notifications WHERE recipient_id = $1 AND task_id = $2 AND kind = $3", [who, taskId, kind])).rowCount;
     expect(await inbox(sponsor.id, "dispute-opened")).toBe(3); // the rejection, automated-result and selection challenges
     expect(await inbox(primary.id, "dispute-countered")).toBe(1);

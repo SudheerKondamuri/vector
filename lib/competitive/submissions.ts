@@ -18,6 +18,7 @@ import { baseTree, changedFiles, deliverySource, inspectChange, isLarge, resultA
 import type { ChangeSummary } from "../work/changes.ts";
 import { FILES_PREFIX } from "../work/changes.ts";
 import type { MaterialRead } from "../work/materials.ts";
+import type { Material } from "../work/records.ts";
 import { objectStore } from "../storage/store.ts";
 import { completedUpload } from "../storage/uploads.ts";
 
@@ -212,8 +213,10 @@ export function inspectSubmission(id: string, token: string, human: boolean, rep
     const restricted = privileged ? (await client.query<{ attempt: number; content: Buffer; digest: string }>(`SELECT attempt, content, digest
       FROM vector_competitive_restricted_evidence WHERE submission_id = $1 ORDER BY attempt DESC`, [id])).rows
       .map(row => ({ attempt: row.attempt, digest: row.digest, ...JSON.parse(row.content.toString("utf8")) })) : [];
+    const origin = (committed.materials as Material[] | undefined)?.find(item => item.repository)?.repository?.source;
+    const startedFrom = artifacts.some(item => item.change) && origin && "commit" in origin ? origin.commit : null;
     // Only its own operator learns which of their agents delivered it.
-    return { submission, ...(agent && submission.operatorId === actor.id ? { agent } : {}), artifacts, ...(await history(client, submission)), ...evidence, manifestHash: manifest.digest, ...(privileged && restricted.length ? { restricted } : {}),
+    return { submission, ...(agent && submission.operatorId === actor.id ? { agent } : {}), artifacts, ...(startedFrom ? { startedFrom } : {}), ...(await history(client, submission)), ...evidence, manifestHash: manifest.digest, ...(privileged && restricted.length ? { restricted } : {}),
       ...(replay ? { manifest: committed, inputs, ...(hiddenSalts.length ? { hiddenSalts } : {}),
         ...(!privileged && hiddenNames.size ? { withheldInputs: [...hiddenNames].sort() } : {}) } : {}) };
   }, "submissions:read");

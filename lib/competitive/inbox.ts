@@ -52,7 +52,7 @@ type Review = Awaited<ReturnType<typeof openReview>>;
 
 const SEND: Record<NonNullable<ChainState["next"]>["action"], [label: string, text: string]> = {
   "withdraw-attestor": ["Cancel a wrong announcement", "Somebody announced an outcome that is not the recorded one. The attestor signed its withdrawal, which cancels it. Send that transaction before the announcement can be executed."],
-  settle: ["Send the settlement", "A reviewer signed the outcome. Anyone can send the transaction that moves the reward, and nobody does it for you."],
+  settle: ["Send the payment", "A reviewer signed the outcome. Anyone can send the transaction that moves the reward, and nobody does it for you."],
   release: ["Send the payment", "The sponsor and the attestor agreed to pay now."],
   execute: ["Send the payment", "The announced outcome has waited long enough."],
   announce: ["Announce the outcome", "The outcome is signed. Send the announcement: 48 hours later the reward can move."],
@@ -72,7 +72,7 @@ function toSend(state: ChainState, stands: "winner" | "sponsor" | "other"): Foun
   if (!mine) return [];
   const due = action === "settle" ? iso(BigInt(state.live!.validUntil)) : action === "withdraw-attestor" ? state.standing?.announced?.readyAt ?? null
     : action === "announce" ? iso(state.settlementEnds) : action === "timeout-refund" ? null : iso(state.fallbackAt);
-  return [{ action: "send-transaction", label: action === "execute" && decision !== "pay" ? "Take the reward back" : label, text, due, expected: true }];
+  return [{ action: "send-transaction", label: ["settle", "execute"].includes(action) && decision !== "pay" ? "Take the reward back" : label, text, due, expected: true }];
 }
 
 /** What is open among the sponsor's own criteria, in submissions that nobody has decided. */
@@ -187,7 +187,7 @@ async function forReviewer(client: PoolClient, task: Row, actorId: string, phase
     const wrong = Boolean(announced && !announced.matches);
     const alone = !terms || state.standing?.proposer === null;
     if (wrong || alone || state.standing?.proposer?.role === "sponsor") {
-      found.push({ action: "sign-settlement", label: "Sign the settlement", due: wrong ? announced!.readyAt : review.lane === "objective" ? iso(state.settlementEnds) : due, expected: true,
+      found.push({ action: "sign-settlement", label: "Sign the payment", due: wrong ? announced!.readyAt : review.lane === "objective" ? iso(state.settlementEnds) : due, expected: true,
         text: wrong ? "Somebody announced an outcome that is not the recorded one. Your signature settles the recorded one first."
           : alone ? "The outcome is final. The reward cannot move without a reviewer's signature." : "The outcome is final. You or the sponsor must sign it, or the reward goes back to the sponsor." });
     }

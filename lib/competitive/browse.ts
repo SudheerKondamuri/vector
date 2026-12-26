@@ -10,7 +10,7 @@ import { PilotError, unavailable } from "../platform/errors.ts";
 import { known } from "../platform/report.ts";
 import { publicBrowsing } from "../platform/request.ts";
 import { admitVisitor, database } from "./admission.ts";
-import { discoveryFilter, discoveryOrder, participantActions, projection, sponsorRecord, type DiscoveryQuery, type Reservation, type ReservationEligibility } from "./marketplace.ts";
+import { discoveryFilter, discoveryOrder, participantActions, projection, recordedStatus, sponsorRecord, type DiscoveryQuery, type Reservation, type ReservationEligibility } from "./marketplace.ts";
 import { marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { participationLimits } from "./policies.ts";
 import { lifecycleColumns, lifecycleOf, type LifecycleRow } from "./status.ts";
@@ -38,7 +38,7 @@ async function visitorView(client: PoolClient, task: Row) {
   return { ...rest, continues: null, materials: materials && materials.map(({ id, kind, name, sizeBytes, repository }) =>
     ({ id, kind, name, sizeBytes, repository: repository && { fileCount: repository.fileCount } })) };
 }
-const recordedOpen = "(SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1) = 1";
+const recordedOpen = `${recordedStatus} = 1`;
 const isOpen = (row: Row) => lifecycleOf(row).phase === "open";
 
 /** Everything in one read-only transaction, so that a page is consistent and cannot write. */

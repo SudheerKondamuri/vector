@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
 import { MAX_TASK_INPUTS, type AgreementDraft, type ArtifactFormat } from "../competitive/types.ts";
-import { transaction } from "../competitive/service.ts";
+import { newDraft, transaction } from "../competitive/service.ts";
 import { storageLimits } from "../storage/uploads.ts";
 import type { ChangeSummary } from "./changes.ts";
 import { resultArchive } from "./deliver.ts";
@@ -43,9 +43,7 @@ export async function startFollowUp(taskId: string, token: string) {
   const snapshot = repository && (await buildSnapshot(token, async () => ({ content: await repository.archive.open(), source: { kind: "accepted", taskId, submissionId } as const }))).snapshot;
   if (snapshot && snapshot.treeDigest !== repository.tree) throw new Error("The assembled repository is not the accepted one.");
   return transaction(token, async (client, actor) => {
-    const id = randomUUID();
-    const start: AgreementDraft = { title: `Follow-up: ${draft.title}`.slice(0, 160).trim(), ...(draft.work ? { work: draft.work } : {}) };
-    await client.query("INSERT INTO vector_competitive_tasks (id, owner_id, draft) VALUES ($1, $2, $3::jsonb)", [id, actor.id, JSON.stringify(start)]);
+    const id = await newDraft(client, actor.id, { title: `Follow-up: ${draft.title}`.slice(0, 160).trim(), ...(draft.work ? { work: draft.work } : {}) });
     await client.query("INSERT INTO vector_follow_ups (task_id, submission_id) VALUES ($1, $2)", [id, submissionId]);
     if (snapshot) await client.query("INSERT INTO vector_task_materials (id, task_id, kind, name, snapshot_id, size_bytes) VALUES ($1,$2,'repository',$3,$4,$5)", [randomUUID(), id, repository.name, snapshot.id, snapshot.sizeBytes]);
     for (const item of delivered) {
