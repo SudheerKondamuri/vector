@@ -48,6 +48,7 @@ export function PaymentPanel({ taskId, review, settlement, busy, run, name, onRe
     "timeout-refund": ["Return the reward to the sponsor", "The reward was returned to the sponsor."],
   };
   const next = settlement.next;
+  const returned = progress.state === "settled" && settlement.status !== "paid";
   const { rule, assessIndependently, finalize } = review.actions;
   const actions = [
     progress.state === "undecided" && (rule || assessIndependently || finalize) && <button key="review" type="button" className="va-btn va-btn-primary" onClick={onReview}>Go on with the review</button>,
@@ -72,16 +73,17 @@ export function PaymentPanel({ taskId, review, settlement, busy, run, name, onRe
   return (
     <div className="va-stack">
       <section className="va-pane va-pane-pad va-stack-sm" data-tone={tone}>
-        <h2 className="va-section-title">{settlement.status === "paid" ? "Paid" : progress.state === "settled" ? "Returned to the sponsor" : "Where the reward is"}</h2>
+        <h2 className="va-section-title">{settlement.status === "paid" ? "Paid" : returned ? "Returned to the sponsor" : "Where the reward is"}</h2>
         <p style={{ margin: 0, maxWidth: "68ch" }}>
           {progress.text}
-          {review.resolution?.winner && (review.resolution.winner === review.ownSubmission ? <> <strong>You won.</strong></> : <> The winner is <strong>{name(review.resolution.winner)}</strong>.</>)}
+          {review.resolution?.winner && (returned ? (review.resolution.winner === review.ownSubmission ? <> <strong>You had won, but you were not paid.</strong></> : <> <strong>{name(review.resolution.winner)}</strong> had won, but was not paid.</>)
+            : review.resolution.winner === review.ownSubmission ? <> <strong>You won.</strong></> : <> The winner is <strong>{name(review.resolution.winner)}</strong>.</>)}
         </p>
         {progress.until && !["settled", "unread"].includes(progress.state) && (
           <div className="va-hint va-num">{progress.state === "held" ? "The challenge window ends " : progress.state === "announced" ? "It can be sent from " : "Until "}{formatShortTimestamp(progress.until)} ({formatRelativeTime(progress.until)})</div>
         )}
         {actions.length > 0 && <div className="va-actions-row" style={{ marginTop: 6 }}>{actions}</div>}
-        {review.role === "sponsor" && progress.state === "settled" && settlement.status !== "paid" && (
+        {review.role === "sponsor" && returned && (
           <div className="va-actions-row" style={{ marginTop: 6 }}>
             <CopyTerms task={{ id: taskId }} label="Offer the work again" onError={onError} />
             <span className="va-hint">Makes a new draft with the same terms and materials. You can change everything in it.</span>
