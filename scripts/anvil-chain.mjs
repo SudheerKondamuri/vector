@@ -6,7 +6,9 @@
  *                                                       its contracts will have. Offline; run it before deploying.
  *   node scripts/anvil-chain.mjs setup                  Deploys the test token and the generation 4 escrow from the
  *                                                       chain's first account (once; later runs find them) and prints
- *                                                       the VECTOR_COMPETITIVE_SETTLEMENT_PROFILE line.
+ *                                                       the VECTOR_COMPETITIVE_SETTLEMENT_PROFILE line. On a chain that
+ *                                                       an earlier release set up, it adds the generation 4 escrow. The
+ *                                                       earlier one stays for the agreements made with it.
  *   node scripts/anvil-chain.mjs fund ADDRESS [TOKENS]  Sends 1 test ETH for gas and mints TOKENS test tokens
  *                                                       (default 1000) to ADDRESS, so a tester can fund tasks.
  *
@@ -19,6 +21,7 @@
 import { createPublicClient, createWalletClient, getContractAddress, http, isAddress, parseAbi, parseEther, parseUnits } from "viem";
 import { english, generateMnemonic, mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
+import { escrowCodeMatches } from "../lib/competitive/contracts.ts";
 import { profileSetting, testPolicyV4 } from "../lib/competitive/funding.ts";
 import { compile } from "./local-fixtures.mjs";
 
@@ -45,25 +48,38 @@ const chain = createPublicClient({ chain: foundry, transport: http(rpcUrl, { tim
 if (await chain.getChainId() !== 31337) fail("This tool only works on the disposable chain 31337.");
 const deployer = mnemonicToAccount(mnemonic, { addressIndex: 0 });
 const wallet = createWalletClient({ account: deployer, chain: foundry, transport: http(rpcUrl) });
-const { tokenAddress, contractAddress } = contractsOf(deployer);
-const deployed = async address => ((await chain.getCode({ address })) ?? "0x") !== "0x";
+const { tokenAddress, ...first } = contractsOf(deployer);
+const codeAt = async address => (await chain.getCode({ address })) ?? "0x";
+const deployed = async address => await codeAt(address) !== "0x";
+const isCurrent = async address => escrowCodeMatches(testPolicyV4.version, await codeAt(address), tokenAddress);
+async function confirmed(sent) {
+  const receipt = await chain.waitForTransactionReceipt({ hash: await sent });
+  if (receipt.status !== "success") fail("A transaction of the chain setup failed.");
+}
+const deploy = (from, artifact, args) => confirmed(from.deployContract({ abi: artifact.abi, bytecode: `0x${artifact.evm.bytecode.object}`, args }));
 
 if (command === "setup") {
+  let { contractAddress } = first;
   if (!(await deployed(tokenAddress)) || !(await deployed(contractAddress))) {
     if (await chain.getTransactionCount({ address: deployer.address }) !== 0) {
       fail("The deployer account has sent transactions but the contracts are missing: this chain was not set up by this tool.");
     }
     const [escrow, token] = await compile();
-    for (const [artifact, args] of [[token, []], [escrow, [tokenAddress]]]) {
-      const hash = await wallet.deployContract({ abi: artifact.abi, bytecode: `0x${artifact.evm.bytecode.object}`, args });
-      const receipt = await chain.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") fail("A deployment transaction failed.");
-    }
+    await deploy(wallet, token, []);
+    await deploy(wallet, escrow, [tokenAddress]);
     process.stderr.write("Deployed the test token and escrow generation 4.\n");
-  } else process.stderr.write("The test token and escrow are already deployed.\n");
-  if (attestor && await chain.getBalance({ address: attestor }) === 0n) {
-    await chain.waitForTransactionReceipt({ hash: await wallet.sendTransaction({ to: attestor, value: parseEther("10") }) });
-  }
+  } else if (!(await isCurrent(contractAddress))) {
+    // An earlier release put its escrow there. This generation has an account of its own, so that its address is known without a search.
+    const owner = mnemonicToAccount(mnemonic, { addressIndex: 1000 + testPolicyV4.version });
+    contractAddress = getContractAddress({ from: owner.address, nonce: 0n });
+    if (!(await deployed(contractAddress))) {
+      await confirmed(wallet.sendTransaction({ to: owner.address, value: parseEther("1") }));
+      await deploy(createWalletClient({ account: owner, chain: foundry, transport: http(rpcUrl) }), (await compile())[0], [tokenAddress]);
+      process.stderr.write("Deployed escrow generation 4. The escrow of the earlier release stays for the agreements made with it.\n");
+    } else process.stderr.write("The test token and escrow generation 4 are already deployed.\n");
+  } else process.stderr.write("The test token and escrow generation 4 are already deployed.\n");
+  if (!(await isCurrent(contractAddress))) fail(`The contract at ${contractAddress} is not escrow generation 4.`);
+  if (attestor && await chain.getBalance({ address: attestor }) === 0n) await confirmed(wallet.sendTransaction({ to: attestor, value: parseEther("10") }));
   process.stdout.write(`VECTOR_COMPETITIVE_SETTLEMENT_PROFILE='${profileSetting(testPolicyV4, contractAddress, tokenAddress, attestor)}'\n`);
 } else {
   if (!(await deployed(tokenAddress))) fail("Run setup first.");

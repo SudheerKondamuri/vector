@@ -2,8 +2,8 @@
 /**
  * Builds and runs the production Docker Compose stack with its hosted test chain (docker-compose.yml +
  * docker-compose.anvil.yml) and checks it end to end, the way an operator deploys it: one-time chain setup, readiness,
- * sign-in, task commitment and funding, an agent submission verified by the containerized worker (including
- * node-test@1 in a sandbox of the separate sandbox service), reviewer-signed settlement paid on chain and
+ * sign-in, the demonstration tasks, two deliveries of an agent verified by the containerized worker (one of them with the
+ * repository's tests in a sandbox of the separate sandbox service), reviewer-signed settlement paid on chain and
  * reconciled, the public wallet RPC gateway, the faucet, chain state surviving a restart, and recovery from a backup:
  * once with the chain still there, as a public one would be, and once with nothing left. Everything is removed
  * afterwards (containers, volumes, scratch files).
@@ -26,6 +26,7 @@ import { promisify } from "node:util";
 import { createPublicClient, http, parseAbi } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
+import { shopOrders, SOLUTIONS, summarizeOrders } from "../tests/support/demo-content.mjs";
 import { ANVIL_MNEMONIC, DEMO_ACCOUNTS, seed } from "./local-fixtures.mjs";
 
 const run = promisify(execFile);
@@ -137,11 +138,12 @@ try {
   const accessPath = join(scratch, "access.json");
   await writeFile(accessPath, JSON.stringify({ origin, rpcUrl, chainId: 31337, tokenAddress, contractAddress,
     accounts: accounts.map((account, index) => ({ email: account.email, password, wallet: account.key.address, anvilIndex: index })) }), { mode: 0o600 });
-  const seeded = await step("sponsor commits and funds two tasks through the API (seed script)", async () => {
+  const seeded = await step("the demonstration tasks go through the API and the command line (seed script)", async () => {
     const { stdout } = await run(process.execPath, ["scripts/competitive-seed.mjs", accessPath], { maxBuffer: 8 * 1024 * 1024 });
     return JSON.parse(stdout);
   });
-  const token = JSON.parse(await readFile(seeded.operators[0].credentialFile, "utf8")).token;
+  const { credentialFile } = seeded.operators[0];
+  const token = JSON.parse(await readFile(credentialFile, "utf8")).token;
   const agent = async (path, body) => {
     const response = await fetch(`${origin}/api/marketplace/v2${path}`, { method: body ? "POST" : "GET",
       headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -149,14 +151,19 @@ try {
     if (!response.ok) throw new Error(`${path}: ${response.status} ${data.error ?? JSON.stringify(data)}`);
     return data;
   };
-  const submit = async (title, artifacts) => {
+  const vector = async (...args) => JSON.parse((await run(process.execPath, ["cli/vector.ts", ...args], { env: { PATH: process.env.PATH, HOME: scratch, VECTOR_API_URL: `${origin}/api/marketplace/v2`, VECTOR_CREDENTIALS: credentialFile } })).stdout);
+  /** An agent's whole work on an open task: each entry replaces a file of its workspace, or changes the text that is there. */
+  const submit = async (title, files) => {
     const task = seeded.tasks.find(item => item.title === title);
     if (!task) throw new Error(`The seed did not create "${title}".`);
-    const { task: detail } = await agent(`/discovery/${task.id}`);
-    await agent(`/discovery/${task.id}/reserve`, { manifestHash: detail.manifestHash });
-    const { submission } = await agent(`/discovery/${task.id}/submissions`, { manifestHash: detail.manifestHash,
-      artifacts: artifacts.map(item => ({ name: item.name, base64: Buffer.from(item.content).toString("base64") })) });
-    return { taskId: task.id, submissionId: submission.id };
+    const { task: { manifestHash } } = await agent(`/discovery/${task.id}`);
+    const directory = join(scratch, `work-${task.id}`);
+    await vector("work", "start", task.id, "--accept", manifestHash, "--output", directory);
+    for (const [path, content] of Object.entries(files)) {
+      const target = join(directory, path);
+      await writeFile(target, typeof content === "function" ? content(await readFile(target, "utf8").catch(() => "")) : content);
+    }
+    return { taskId: task.id, submissionId: (await vector("work", "submit", directory)).submission.id };
   };
   const verified = async ({ submissionId }) => until(`verification of ${submissionId}`, async () => {
     const view = await agent(`/submissions/${submissionId}`);
@@ -164,19 +171,15 @@ try {
     return view.verification?.status === "complete" ? view : null;
   }, 180);
 
-  const summary = JSON.stringify({ customers: [{ customer: "ACME", orders: 2, totalCents: 16800 }, { customer: "GLOBEX", orders: 1, totalCents: 2100 },
-    { customer: "INITECH", orders: 1, totalCents: 15000 }] });
-  const orders = await submit("Summarize paid orders by customer", [{ name: "summary.json", content: summary }]);
+  const orders = await submit("Summarize paid orders by customer", { "deliverables/summary.json": JSON.stringify(summarizeOrders(shopOrders())) });
   const ordersView = await step("agent submission verified by the containerized worker", () => verified(orders));
   const receipt = ordersView.receipts.find(item => item.evidenceHash === ordersView.verification.currentEvidence);
   if (!receipt.results.every(item => item.status === "passed")) throw new Error(`Expected every criterion to pass: ${JSON.stringify(receipt.results)}`);
 
-  const patch = ["--- a/slugify.mjs", "+++ b/slugify.mjs", "@@ -1,4 +1,4 @@", " /** Converts a title into a URL slug. */", " export function slugify(text) {",
-    "-  return text.toLowerCase().replace(\" \", \"-\");", "+  return text.toLowerCase().replace(/[^a-z0-9\\s-]/g, \"\").trim().split(/\\s+/).join(\"-\");", " }", ""].join("\n");
-  const code = await submit("Fix slugify", [{ name: "fix.patch", content: patch }]);
-  const codeView = await step(`node-test@1 ran in a ${microvm ? "virtual machine" : "container"} of the sandbox service`, () => verified(code));
+  const code = await submit("Make invoice totals follow the rounding rules", Object.fromEntries(Object.entries(SOLUTIONS.second).map(([path, change]) => [`repo/${path}`, change])));
+  const codeView = await step(`the repository's tests ran in a ${microvm ? "virtual machine" : "container"} of the sandbox service`, () => verified(code));
   const codeReceipt = codeView.receipts.find(item => item.evidenceHash === codeView.verification.currentEvidence);
-  if (codeReceipt.results[0]?.status !== "passed" || codeReceipt.environment?.isolation !== (microvm ? "microvm" : "container")) {
+  if (!codeReceipt.results.every(item => item.status === "passed") || codeReceipt.environment?.isolation !== (microvm ? "microvm" : "container")) {
     throw new Error(`Expected the sandboxed tests to pass: ${JSON.stringify(codeReceipt.results)}`);
   }
 

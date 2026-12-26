@@ -25,6 +25,7 @@ services:
     volumes: [vector-anvil:/data]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    logging: { driver: local }
     stop_grace_period: 30s
     healthcheck:   # ready once Anvil answers and the contracts are deployed
       test: ["CMD", "test", "-f", "/tmp/chain-ready"]
@@ -39,6 +40,7 @@ services:
     command: ["node", "scripts/rpc-gateway.mjs"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    logging: { driver: local }
     environment:
       VECTOR_RPC_UPSTREAM: http://anvil:8545
       VECTOR_RPC_PER_MINUTE: ${VECTOR_RPC_PER_MINUTE:-600}

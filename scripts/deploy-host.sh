@@ -12,8 +12,16 @@ main() {
   cd "$(dirname "$0")/.."
   [ -f .env ] || { echo ".env is missing (see .env.production.example)" >&2; return 1; }
   git fetch --quiet origin
+  local before; before="$(git rev-parse HEAD)"
   git checkout --quiet --detach "$sha"
-  docker build --quiet -t "vector-app:$sha" -t vector-app:local .
+  docker build --quiet -t "vector-app:$sha" .
+  # Settings that this version does not accept are found now, while the earlier version still runs.
+  if ! VECTOR_IMAGE_TAG="$sha" docker compose run --rm --no-deps -T worker node worker/competitive.ts --check-config; then
+    git checkout --quiet --detach "$before"
+    echo "Nothing was deployed: .env does not fit commit $sha. See \"Upgrading\" in docs/DEPLOYMENT.md of that commit." >&2
+    return 1
+  fi
+  docker tag "vector-app:$sha" vector-app:local
   # A rollback may reach a commit from before the sandbox service.
   if [ -f Dockerfile.sandbox ]; then
     docker build --quiet -f Dockerfile.sandbox -t vector-sandbox:local .
