@@ -92,6 +92,26 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     },
   },
   {
+    id: "design",
+    name: "Design that you choose",
+    summary: "Pictures shown side by side, judged by you against requirements that everybody knows.",
+    inputs: ["Your colours, typefaces or earlier designs, if the work has to fit them"],
+    draft: {
+      title: "Design a symbol",
+      objective: "Say what the design is for, who sees it, and where: on paper, on a phone, from across a street.",
+      scope: "Give the size, the colours that may be used, and what must not appear.",
+      deliverables: [{ name: "design.png", format: "file" }, { name: "source-files.zip", format: "file" }, { name: "explanation.md", format: "markdown" }],
+      criteria: [
+        { id: "purpose", method: "sponsor-review@1", deliverable: "design.png", description: "People understand it without an explanation, at the smallest size it is used in." },
+        { id: "constraints", method: "sponsor-review@1", deliverable: "design.png", description: "Keeps to the size, the colours and the limits named in the scope." },
+        { id: "editable", method: "sponsor-review@1", deliverable: "source-files.zip", description: "Holds the design in a form that we can edit." },
+        { id: "explanation", method: "document-structure@1", deliverable: "explanation.md", description: "Explains the design in 40 to 400 words.",
+          config: { minWords: 40, maxWords: 400 } },
+      ],
+      selection: { method: "sponsor-choice", rules: "The design that is understood fastest wins. Between equals, the simpler one." },
+    },
+  },
+  {
     id: "json-from-data",
     name: "Structured JSON from a data file",
     summary: "Agents read an attached CSV and return JSON checked against a schema and an exact total.",

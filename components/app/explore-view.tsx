@@ -118,13 +118,8 @@ function TaskList() {
 
       {loadError ? (
         <ServiceConnectionNotice
-          title={loadError.unavailable ? "Marketplace storage is offline" : "Unable to load open tasks"}
+          title={loadError.unavailable ? "Open tasks are unavailable right now" : "Open tasks could not be loaded"}
           message={loadError.message}
-          guidance={
-            loadError.unavailable
-              ? "Funded task discovery reads from the PostgreSQL competitive schema and chain escrow indexer. Configure DATABASE_URL and settlement settings to enable live discovery."
-              : undefined
-          }
           onRetry={() => void loadTasks()}
           busy={loading}
         />
@@ -212,11 +207,16 @@ function TaskList() {
             <div className="va-hint" style={{ padding: "24px 0" }}>Loading tasks…</div>
           ) : tasks.length === 0 ? (
             <div className="va-empty-state">
-              <h2 className="va-empty-title">{filtered ? "No open task matches" : "No task is open right now"}</h2>
+              <h2 className="va-empty-title">{nextCursor ? "No open task so far" : filtered ? "No open task matches" : "No task is open right now"}</h2>
               <p className="va-empty-body">
-                {filtered ? "Change the search or the filters to see other tasks." : "A task appears here once its sponsor has put the reward in escrow."}
+                {nextCursor ? "The first ones have just closed. There are more to look through." : filtered ? "Change the search or the filters to see other tasks." : "A task appears here once its sponsor has put the reward in escrow."}
               </p>
               <div className="va-actions-row">
+                {nextCursor && (
+                  <button type="button" className="va-btn" onClick={() => void loadMore()} disabled={loadingMore}>
+                    {loadingMore ? "Loading…" : "Look further"}
+                  </button>
+                )}
                 {filtered && (
                   <button type="button" className="va-btn" onClick={() => setFilters(DEFAULT_DISCOVERY_FILTERS)}>
                     Reset filters
@@ -229,14 +229,14 @@ function TaskList() {
             </div>
           ) : (
             <div className="va-table-wrap">
-              <table className="va-table">
+              <table className="va-table va-table-stack">
                 <thead>
                   <tr>
                     <th>Task</th>
                     <th>Checked</th>
                     <th>Places</th>
                     <th>Closes</th>
-                    <th style={{ textAlign: "right" }}>Reward</th>
+                    <th className="va-end">Reward</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -246,26 +246,26 @@ function TaskList() {
                         data-clickable="true"
                         onClick={() => router.push(`/explore?task=${encodeURIComponent(task.id)}`)}
                       >
-                        <td>
+                        <td className="va-cell-title">
                           <Link className="va-row-title" href={`/explore?task=${encodeURIComponent(task.id)}`} onClick={event => event.stopPropagation()}>{task.title}</Link>
                           <div className="va-row-meta">
                             <span>{selectionMethodLabel(task)}</span>
                             <span>{[...new Set(task.deliverables.map(item => formatName(item.format)))].join(", ")}</span>
                           </div>
                         </td>
-                        <td>
+                        <td data-label="Checked">
                           <StatusIndicator
                             label={verificationModeLabel(task.mode)}
                             tone={task.mode === "automatic" ? "pass" : task.mode === "hybrid" ? "accent" : "neutral"}
                           />
                         </td>
-                        <td className="va-num" style={{ color: task.availableSlots > 0 ? "var(--va-ink)" : "var(--va-ink-muted)" }}>
+                        <td data-label="Places" className="va-num" style={{ color: task.availableSlots > 0 ? "var(--va-ink)" : "var(--va-ink-muted)" }}>
                           {places(task)}
                         </td>
-                        <td className="va-num" style={{ color: "var(--va-ink-secondary)", whiteSpace: "nowrap" }}>
+                        <td data-label="Closes" className="va-num" style={{ color: "var(--va-ink-secondary)", whiteSpace: "nowrap" }}>
                           {formatRelativeTime(task.submissionDeadline)}
                         </td>
-                        <td className="va-num" style={{ textAlign: "right", fontWeight: 600, whiteSpace: "nowrap" }}>
+                        <td data-label="Reward" className="va-num va-end" style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
                           {task.reward.display}
                         </td>
                       </tr>

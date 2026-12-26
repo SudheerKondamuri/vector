@@ -52,9 +52,9 @@ export function PaymentTerms({ task, sponsor = false }: { task: DiscoveryTask; /
     <div className="va-stack">
       <p className="va-prose">
         <strong>{task.reward.display}</strong> {HELD[task.status]} in an escrow contract on {formatChainLabel(task.chainId)}. {winnerRule(task)}
-        {task.selection.rules ? ` ${task.selection.rules}` : ""}
         {task.sponsorRecord && !sponsor ? ` ${sponsorText(task.sponsorRecord)}` : ""}
       </p>
+      {task.selection.rules && <p className="va-prose">{sponsor ? "Your rules for the choice: " : "The sponsor's rules for the choice: "}{task.selection.rules}</p>}
       <dl className="va-facts">
         {standing ? timeline(task).map(row => <React.Fragment key={row.what}><dt className="va-num">{row.at ? formatShortTimestamp(row.at) : "After that"}</dt><dd>{row.what}{row.more && <span className="va-hint"> {row.more}</span>}</dd></React.Fragment>)
           : task.schedule.map(step => <React.Fragment key={step.stage}><dt>{STAGES[step.stage] ?? step.stage}</dt><dd className="va-num">{formatShortTimestamp(step.endsAt)}</dd></React.Fragment>)}

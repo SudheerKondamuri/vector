@@ -62,7 +62,7 @@ export function DevelopersView() {
       setAdapters(res.adapters);
     } catch (err) {
       setCapsError({
-        message: err instanceof Error ? err.message : "Unable to load verification adapter capabilities.",
+        message: err instanceof Error ? err.message : "The list of checks could not be loaded.",
         unavailable: isServiceUnavailableError(err),
       });
     } finally {
@@ -294,7 +294,7 @@ export function DevelopersView() {
                   <div className="va-hint">No API credentials issued for this account yet.</div>
                 ) : (
                   <div className="va-table-wrap">
-                    <table className="va-table">
+                    <table className="va-table va-table-stack">
                       <thead>
                         <tr>
                           <th>Name</th>
@@ -311,21 +311,21 @@ export function DevelopersView() {
                           const expired = Date.parse(tok.expiresAt) <= Date.now();
                           return (
                             <tr key={tok.id}>
-                              <td style={{ fontWeight: 500, whiteSpace: "nowrap" }}>{tok.name}</td>
-                              <td className="va-mono" style={{ whiteSpace: "nowrap" }}>{tok.prefix}…</td>
-                              <td className="va-mono" style={{ fontSize: 12, color: "var(--va-ink-secondary)" }}>
+                              <td className="va-cell-title" style={{ fontWeight: 500 }}>{tok.name}</td>
+                              <td data-label="Prefix" className="va-mono" style={{ whiteSpace: "nowrap" }}>{tok.prefix}…</td>
+                              <td data-label="Scopes" className="va-mono" style={{ fontSize: 12, color: "var(--va-ink-secondary)" }}>
                                 {tok.scopes.join(", ")}
                               </td>
-                              <td className="va-num" style={{ color: "var(--va-ink-muted)", whiteSpace: "nowrap" }}>
+                              <td data-label="Expires" className="va-num" style={{ color: "var(--va-ink-muted)", whiteSpace: "nowrap" }}>
                                 {formatShortTimestamp(tok.expiresAt)}
                               </td>
-                              <td>
+                              <td data-label="Status">
                                 <StatusIndicator
                                   label={revoked ? "Revoked" : expired ? "Expired" : "Active"}
                                   tone={revoked || expired ? "neutral" : "pass"}
                                 />
                               </td>
-                              <td style={{ textAlign: "right" }}>
+                              <td className="va-cell-action va-end">
                                 {!revoked && (
                                   <button
                                     type="button"
@@ -469,18 +469,13 @@ export function DevelopersView() {
             <div className="va-stack">
               {capsError ? (
                 <ServiceConnectionNotice
-                  title={capsError.unavailable ? "Verification capabilities endpoint is offline" : "Unable to load capabilities"}
+                  title={capsError.unavailable ? "The list of checks is unavailable right now" : "The list of checks could not be loaded"}
                   message={capsError.message}
-                  guidance={
-                    capsError.unavailable
-                      ? "GET /api/marketplace/v2/capabilities validates your session against PostgreSQL before returning runtime adapter availability."
-                      : undefined
-                  }
                   onRetry={() => void loadCapabilities()}
                   busy={capsLoading}
                 />
               ) : capsLoading ? (
-                <div className="va-hint">Querying live deployment capabilities…</div>
+                <div className="va-hint">Loading…</div>
               ) : (
                 <div className="va-pane va-pane-pad va-stack-sm">
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -490,7 +485,7 @@ export function DevelopersView() {
                     </button>
                   </div>
                   <div className="va-table-wrap">
-                    <table className="va-table">
+                    <table className="va-table va-table-stack">
                       <thead>
                         <tr>
                           <th>Adapter</th>
@@ -503,14 +498,14 @@ export function DevelopersView() {
                       <tbody>
                         {adapters.map(ad => (
                           <tr key={ad.id}>
-                            <td>
+                            <td className="va-cell-title">
                               <div style={{ fontWeight: 500 }}>{ad.title}</div>
                               <div className="va-hint va-mono">{ad.id} · v{ad.version}</div>
                             </td>
-                            <td>{ad.capabilities.category}</td>
-                            <td className="va-mono" style={{ fontSize: 12 }}>{ad.capabilities.formats.join(", ")}</td>
-                            <td>{ad.capabilities.deterministic ? "Deterministic" : "Non-deterministic / human"}</td>
-                            <td>
+                            <td data-label="Category">{ad.capabilities.category}</td>
+                            <td data-label="Formats" className="va-mono" style={{ fontSize: 12 }}>{ad.capabilities.formats.join(", ")}</td>
+                            <td data-label="Determinism">{ad.capabilities.deterministic ? "Deterministic" : "Non-deterministic / human"}</td>
+                            <td data-label="Status">
                               <StatusIndicator
                                 label={ad.available ? "Available" : ad.unavailableReason || "Unavailable"}
                                 tone={ad.available ? "pass" : "warn"}

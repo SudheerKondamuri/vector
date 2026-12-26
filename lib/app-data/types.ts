@@ -408,13 +408,17 @@ export interface DisputeRecord {
   ruledAt: string | null;
 }
 
+/** Why a reviewer sets evidence aside. */
+export type CorrectionBasis = "replay-mismatch" | "environment-defect" | "adapter-defect" | "infrastructure-defect";
+
 export interface VerificationCorrection {
   id: string;
   submissionId: string;
   sequence: number;
   invalidatedEvidence: string | null;
   disposition: "re-execute" | "unrecoverable";
-  basis: "replay-mismatch" | "environment-defect" | "adapter-defect" | "infrastructure-defect";
+  /** `contested-result`: without reviewers, a contested check is repeated once by the rules. */
+  basis: CorrectionBasis | "contested-result";
   reason: string;
   actorId: string;
   disputeId: string | null;
@@ -457,6 +461,10 @@ export interface ReviewView {
   /** Every submission of a participant, by the ID of the latest. Empty when a participant submits once. */
   revisions: Record<string, Revision[]>;
   candidates: CandidateView[];
+  /** The results of a measured competition, best first. Participants see them without names once submissions are closed. */
+  standings: { result: number; own: boolean; id?: string }[] | null;
+  /** For participants whose work is not ahead: why another submission is, in the words of those who decided. */
+  leading: { submissionId: string; chosen: { by: "sponsor" | "reviewer"; reason: string } | null; decisions: { criterion: string; by: "sponsor" | "reviewer" | "silence" | null; reason: string | null }[] } | null;
   /** What each participant delivered, by the ID of the latest submission. */
   deliveries: Record<string, { name: string; format: DeliverableFormat; sizeBytes: number; change: { added: number; modified: number; deleted: number } | null }[]>;
   actions: {
@@ -539,6 +547,8 @@ export interface SubmissionEvidenceView {
     change?: ChangeSummary;
     /** Where the participant says the work came from. */
     source?: { pullRequest?: string; commit?: string } }[];
+  /** For repository changes: the commit that the sponsor says participants got. */
+  startedFrom?: string;
   job: { status: string };
   verification: {
     status: "queued" | "running" | "complete" | "unresolved";
@@ -556,8 +566,8 @@ export interface SubmissionEvidenceView {
     retries: { round: number; actorId: string; reason: string; at: string }[];
     corrections?: {
       sequence: number;
-      disposition: string;
-      basis: string;
+      disposition: VerificationCorrection["disposition"];
+      basis: VerificationCorrection["basis"];
       reason: string;
       evidenceHash: string | null;
       createdAt: string;

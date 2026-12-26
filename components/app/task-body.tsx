@@ -57,7 +57,7 @@ export function TaskBody({ task, visitor = false, role = "participant" }: { task
             <li key={item.id} style={{ display: "block" }}>
               <div>{item.description}</div>
               <div className="va-hint">{methodName(item.method)} · <span className="va-mono">{item.deliverable}</span></div>
-              <CheckTerms criterion={item} original={task.setupCheck?.results.find(result => result.criterion === item.id)} />
+              <CheckTerms criterion={item} format={task.deliverables.find(other => other.name === item.deliverable)?.format} original={task.setupCheck?.results.find(result => result.criterion === item.id)} />
             </li>
           ))}
         </ul>

@@ -441,12 +441,16 @@ export const vectorApi = {
   },
 
   // ── Discovery & Participation ─────────────────────────────────────────────
-  /** Server-side search, filters, sort and paging; pass `cursor` (the previous page's nextCursor) for the next page. */
-  listDiscoveryTasks(query: DiscoveryQuery = {}): Promise<{ tasks: DiscoveryTask[]; nextCursor: string | null }> {
+  /**
+   * Server-side search, filters, sort and paging; pass `cursor` (the previous page's nextCursor) for the next page. A page leaves
+   * out tasks that closed a moment ago. When nothing is left on it, the following ones are read as well, up to `ahead`.
+   */
+  async listDiscoveryTasks(query: DiscoveryQuery = {}, ahead = 3): Promise<{ tasks: DiscoveryTask[]; nextCursor: string | null }> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
     const search = params.toString();
-    return requestJson(`/api/marketplace/v2/discovery${search ? `?${search}` : ""}`);
+    const page = await requestJson<{ tasks: DiscoveryTask[]; nextCursor: string | null }>(`/api/marketplace/v2/discovery${search ? `?${search}` : ""}`);
+    return page.tasks.length || !page.nextCursor || !ahead ? page : vectorApi.listDiscoveryTasks({ ...query, cursor: page.nextCursor }, ahead - 1);
   },
 
   getDiscoveryTask(taskId: string): Promise<TaskDetail> {
@@ -621,6 +625,11 @@ export const vectorApi = {
     return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/copy`, { method: "POST", body: "{}" });
   },
 
+  /** Deletes a draft with its text and files. */
+  deleteDraft(taskId: string, revision: number): Promise<{ deleted: string }> {
+    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE", headers: { "If-Match": `"${revision}"` } });
+  },
+
   abandonTask(taskId: string): Promise<{ task: SponsoredTaskDetail }> {
     return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/abandon`, {
       method: "POST",
@@ -676,6 +685,8 @@ export const vectorApi = {
 
     onStep?.("confirming");
     await waitForTransactionReceipt(ethereum, txHash);
+    // Records the deposit at once. If this fails, the worker finds it a few seconds later.
+    await requestJson(`/api/marketplace/v2/settlements/${encodeURIComponent(taskId)}/reconcile`, { method: "POST", body: "{}" }).catch(() => undefined);
     return { txHash, approvalTxHash };
   },
 

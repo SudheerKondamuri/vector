@@ -1,5 +1,6 @@
 import { settlementLane, TERM_LIMITS } from "../competitive/policies.ts";
 import type {
+  AdapterCapability,
   AgreementDraft,
   CriterionOutcomeStatus,
   CriterionOutcomeView,
@@ -159,13 +160,40 @@ export function mergeUnifiedWorkspaceTasks(input: {
   });
 }
 
-/** Participants stay unnamed while their work is judged: they are numbered by their first submission, so another submission changes no number. */
+/** Whoever submitted first comes first. Another submission of somebody changes nothing about that. */
+export function byParticipant({ candidates, revisions }: Pick<ReviewView, "candidates" | "revisions">) {
+  const started = (item: CandidateView) => Date.parse(revisions[item.id]?.[0]?.createdAt ?? item.at);
+  return [...candidates].sort((x, y) => started(x) - started(y));
+}
+
+/** Participants stay unnamed while their work is judged, so they are numbered. */
 export function participantName(review: Pick<ReviewView, "candidates" | "ownSubmission" | "revisions">, submissionId: string) {
   const entry = review.candidates.find(item => item.id === submissionId || review.revisions[item.id]?.some(earlier => earlier.id === submissionId));
   if (!entry) return `Submission ${submissionId.slice(0, 8)}`;
   if (entry.id === review.ownSubmission) return "Your submission";
-  const started = (item: CandidateView) => Date.parse(review.revisions[item.id]?.[0]?.createdAt ?? item.at);
-  return `Participant ${[...review.candidates].sort((x, y) => started(x) - started(y)).indexOf(entry) + 1}`;
+  return `Participant ${byParticipant(review).indexOf(entry) + 1}`;
+}
+
+/** Something a participant can contest: their own result, or what a person decided in favour of the submission that is ahead. */
+export interface Contestable { key: string; about: "own" | "leader"; text: string; criterion?: string; target?: { submissionId: string; criterion: string } }
+
+/** What the viewer, a participant, can still contest with a chance to be right. The server decides by the same rules. */
+export function contestable({ candidates, ownSubmission, criteria, current, selection, disputes, corrections, reviewed }: Pick<ReviewView, "candidates" | "ownSubmission" | "criteria" | "current" | "selection" | "disputes" | "corrections" | "reviewed">): Contestable[] {
+  const own = candidates.find(item => item.id === ownSubmission);
+  if (!own) return [];
+  const human = (id: string) => criteria.find(item => item.id === id)?.method === "sponsor-review@1";
+  const text = (id: string) => criteria.find(item => item.id === id)?.description || id;
+  // Without reviewers only an automatic check can be repeated, and only once.
+  const rejected = own.outcomes.filter(item => item.status !== "passed" && (reviewed || (!human(item.criterion) && !corrections.length)))
+    .map(({ criterion, status }): Contestable => ({ key: `own/${criterion}`, about: "own", text: `${status === "failed" ? "Not met" : "No result"}: ${text(criterion)}`, criterion }));
+  const leader = reviewed && current?.winner !== own.id ? current?.winner : null;
+  const accepted = !leader ? [] : [
+    // A winner that follows from the rules changes only with the results behind it.
+    ...(selection.method === "sponsor-choice" ? [{ key: "choice", about: "leader" as const, text: "Chosen as the winner" }] : []),
+    ...criteria.filter(item => human(item.id)).map(({ id }): Contestable => ({ key: `leader/${id}`, about: "leader", text: `Met: ${text(id)}`, target: { submissionId: leader, criterion: id } })),
+  ];
+  const done = new Set(disputes.map(item => item.kind === "rejection" ? `own/${item.criterion}` : item.kind === "selection" ? "choice" : `leader/${item.targetCriterion}`));
+  return [...rejected, ...accepted].filter(item => !done.has(item.key));
 }
 
 export function classifyCriterionOutcome(status: CriterionOutcomeStatus): {
@@ -179,18 +207,18 @@ export function classifyCriterionOutcome(status: CriterionOutcomeStatus): {
     case "failed":
       return { category: "fail", label: "Failed", isInfrastructureError: false };
     case "execution-error":
-      return { category: "infra-error", label: "Execution error", isInfrastructureError: true };
+      return { category: "infra-error", label: "Could not finish", isInfrastructureError: true };
     case "unresolved":
-      return { category: "infra-error", label: "Unresolved (infra)", isInfrastructureError: true };
+      return { category: "infra-error", label: "No result", isInfrastructureError: true };
     case "inconclusive":
       return { category: "pending", label: "Inconclusive", isInfrastructureError: false };
     case "re-executing":
-      return { category: "pending", label: "Re-executing", isInfrastructureError: false };
+      return { category: "pending", label: "Running again", isInfrastructureError: false };
     case "pending-human-review":
-      return { category: "pending", label: "Awaiting human review", isInfrastructureError: false };
+      return { category: "pending", label: "Waits for a decision", isInfrastructureError: false };
     case "not-evaluated":
     default:
-      return { category: "pending", label: "Not evaluated", isInfrastructureError: false };
+      return { category: "pending", label: "Not checked yet", isInfrastructureError: false };
   }
 }
 
@@ -215,23 +243,55 @@ export function splitCriteriaByVerificationType(
   return { automated, human };
 }
 
-/** `attested`: the deployment has an attestor, so a task that automatic checks decide can do without reviewers. */
-export function validateDraftReadiness(draft: AgreementDraft, hasRepository = false, attested = false): { ready: boolean; issues: string[] } {
+/** What to send when a draft is saved: not what is still to be chosen, and only the terms that its way to select a winner has. */
+export function draftToSave({ selection, ...draft }: AgreementDraft): AgreementDraft {
+  const saved: AgreementDraft = { ...draft };
+  for (const key of ["primaryReviewerId", "backupReviewerId", "rewardAtomic"] as const) if (!saved[key]) delete saved[key];
+  if (selection?.method === "sponsor-choice") saved.selection = { method: selection.method, rules: selection.rules };
+  else if (selection?.method === "best-measured") saved.selection = { method: selection.method, metric: selection.metric, direction: selection.direction ?? "min" };
+  else if (selection) saved.selection = { method: selection.method };
+  return saved;
+}
+
+/** Renames a deliverable, and with it what the criteria refer to. While its name equals another one, it is not clear which of them a criterion means. */
+export function renameDeliverable(draft: AgreementDraft, index: number, name: string): AgreementDraft {
+  const { deliverables = [], criteria } = draft;
+  const before = deliverables[index].name;
+  const unclear = deliverables.some((item, at) => at !== index && (item.name === before || item.name === name));
+  return { ...draft, deliverables: deliverables.map((item, at) => at === index ? { ...item, name } : item),
+    criteria: unclear ? criteria : criteria?.map(item => item.deliverable === before ? { ...item, deliverable: name } : item) };
+}
+
+/** Renames a criterion, and with it the result that decides who wins. */
+export function renameCriterion(draft: AgreementDraft, index: number, id: string): AgreementDraft {
+  const { criteria = [], selection } = draft;
+  const before = criteria[index].id;
+  const unclear = criteria.some((item, at) => at !== index && (item.id === before || item.id === id));
+  return { ...draft, criteria: criteria.map((item, at) => at === index ? { ...item, id } : item),
+    selection: selection && !unclear && selection.metric === before ? { ...selection, metric: id } : selection };
+}
+
+/** `attested`: the deployment has an attestor, so a task that automatic checks decide can do without reviewers. `checks`: what the deployment's checks can do. */
+export function validateDraftReadiness(draft: AgreementDraft, hasRepository = false, attested = false, checks: Pick<AdapterCapability, "id" | "capabilities">[] = []): { ready: boolean; issues: string[] } {
+  const able = (method: string) => checks.find(item => item.id === method)?.capabilities;
   const issues: string[] = [];
-  if (!draft.title?.trim() || draft.title.trim().length < 4) issues.push("Add a clear task title (at least 4 characters).");
-  if (!draft.objective?.trim() || draft.objective.trim().length < 10) issues.push("Describe the objective clearly.");
-  if (!draft.scope?.trim() || draft.scope.trim().length < 10) issues.push("Define explicit scope boundaries.");
+  if (!draft.title?.trim()) issues.push("Add a task title.");
+  if (!draft.objective?.trim()) issues.push("Describe the objective.");
+  if (!draft.scope?.trim()) issues.push("Say what participants may change or use, and what is out of scope.");
   if (!draft.deliverables?.length) issues.push("Add at least one deliverable file.");
   const deliverableNames = new Set((draft.deliverables ?? []).map(d => d.name.trim()).filter(Boolean));
   if (deliverableNames.size !== (draft.deliverables ?? []).length) {
     issues.push("Deliverable filenames must be unique and non-empty.");
   }
   if (!draft.criteria?.length) issues.push("Add at least one acceptance criterion.");
+  const criterionIds = (draft.criteria ?? []).map(item => item.id.trim());
+  if (criterionIds.includes("") || new Set(criterionIds).size !== criterionIds.length) issues.push("Give every criterion an ID of its own.");
   for (const criterion of draft.criteria ?? []) {
-    if (!criterion.id.trim()) issues.push("Every criterion needs a unique identifier.");
     if (!criterion.description.trim()) issues.push(`Criterion "${criterion.id || "unnamed"}" needs a description.`);
-    if (!deliverableNames.has(criterion.deliverable)) {
-      issues.push(`Criterion "${criterion.id || "unnamed"}" references unknown deliverable "${criterion.deliverable}".`);
+    const format = draft.deliverables?.find(item => item.name === criterion.deliverable)?.format;
+    if (!format) issues.push(`Choose the deliverable that criterion "${criterion.id || "unnamed"}" is about.`);
+    else if (criterion.method !== "sponsor-review@1" && !(able(criterion.method)?.formats ?? [format]).includes(format)) {
+      issues.push(`The method of criterion "${criterion.id || "unnamed"}" cannot check this kind of deliverable.`);
     }
   }
   for (const { name } of draft.deliverables ?? []) {
@@ -239,10 +299,10 @@ export function validateDraftReadiness(draft: AgreementDraft, hasRepository = fa
   }
   if (draft.deliverables?.some(item => item.format === "change-set") && !hasRepository) issues.push("Attach the repository that participants should change, under Materials.");
   if (draft.work?.access === "participants" && !draft.work.summary?.trim()) issues.push("Describe the materials for people who have not reserved a slot, or let everyone read them.");
-  if (!draft.selection?.method) issues.push("Choose a winner selection method.");
-  if (draft.selection?.method === "best-measured" && !draft.selection.metric?.trim()) {
-    issues.push("Best-measured selection requires a metric name.");
-  }
+  const { method, rules, metric } = draft.selection ?? {};
+  if (!method) issues.push("Say who wins.");
+  if (method === "sponsor-choice" && !rules?.trim()) issues.push("Say how you will choose the winner.");
+  if (method === "best-measured" && !draft.criteria?.some(item => item.id === metric && able(item.method)?.metric !== null)) issues.push("Choose the check whose result decides who wins.");
   if (!draft.rewardAtomic || !/^\d+$/.test(draft.rewardAtomic) || BigInt(draft.rewardAtomic) <= BigInt(0)) {
     issues.push("Enter a positive escrow reward amount.");
   }

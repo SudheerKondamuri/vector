@@ -2,10 +2,11 @@
 
 import React, { useMemo, useState } from "react";
 import { vectorApi } from "@/lib/app-data/client";
+import { isPicture } from "@/lib/app-data/pictures";
 import { artifactUrl, formatBytes, materialUrl, workApi, type ChangeView } from "@/lib/app-data/work";
 import type { SubmissionEvidenceView } from "@/lib/app-data/types";
 import { formatName } from "./deliver-form";
-import { FileDiff, FileExplorer, FileText, LoadError, useLoaded } from "./files";
+import { FileDiff, FileExplorer, FileView, LoadError, useLoaded } from "./files";
 import { Commands } from "./status-primitives";
 
 type Artifact = SubmissionEvidenceView["artifacts"][number];
@@ -52,9 +53,9 @@ function Changes({ taskId, submissionId, artifact, other }: { taskId: string; su
   );
 }
 
-function Integrate({ submissionId, artifact }: { submissionId: string; artifact: Artifact }) {
+function Integrate({ submissionId, artifact, startedFrom }: { submissionId: string; artifact: Artifact; startedFrom?: string }) {
   const file = `changes-${submissionId.slice(0, 8)}.tar`;
-  const command = `vector work apply ${file} --repo PATH_TO_YOUR_REPOSITORY --tree ${artifact.change!.resultTree}`;
+  const command = `vector work apply ${file} --repo PATH_TO_YOUR_REPOSITORY${startedFrom ? ` --commit ${startedFrom}` : ""} --tree ${artifact.change!.resultTree}`;
   return (
     <details className="va-details">
       <summary>Bring this into your repository</summary>
@@ -73,9 +74,9 @@ function Integrate({ submissionId, artifact }: { submissionId: string; artifact:
   );
 }
 
-function Delivered({ taskId, submissionId, artifact, other, onError }: { taskId: string; submissionId: string; artifact: Artifact; other: Entry | null; onError: (message: string) => void }) {
-  const [open, setOpen] = useState(false);
+function Delivered({ taskId, submissionId, artifact, startedFrom, other, onError }: { taskId: string; submissionId: string; artifact: Artifact; startedFrom?: string; other: Entry | null; onError: (message: string) => void }) {
   const { change, source } = artifact;
+  const [open, setOpen] = useState(isPicture(artifact.name));
   const link = artifactUrl(submissionId, artifact.name);
   const size = artifact.sizeBytes ?? 0;
   const theirs = useLoaded(other && !change && open ? other.id : null, async () => (await vectorApi.getSubmissionDetail(other!.id)).artifacts.find(item => item.name === artifact.name));
@@ -90,17 +91,17 @@ function Delivered({ taskId, submissionId, artifact, other, onError }: { taskId:
           </div>
         </div>
         <div className="va-actions-row">
-          {!change && artifact.format !== "file" && <button type="button" className="va-btn va-btn-sm" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Close" : "View"}</button>}
+          {!change && (artifact.format !== "file" || isPicture(artifact.name)) && <button type="button" className="va-btn va-btn-sm" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Close" : "View"}</button>}
           {change && <a className="va-btn va-btn-sm" href={artifactUrl(submissionId, artifact.name, { view: "repository" })} download={`repository-${submissionId.slice(0, 8)}.tar`}>Download complete repository</a>}
           {change ? <a className="va-btn va-btn-sm" href={link} download={`changes-${submissionId.slice(0, 8)}.tar`}>Download changes</a>
             : <button type="button" className="va-btn va-btn-sm" onClick={() => void vectorApi.downloadSubmissionArtifact(submissionId, artifact.name).catch(error => onError(error instanceof Error ? error.message : "Download failed."))}>Download</button>}
         </div>
       </div>
       {change && <Changes key={`${submissionId} ${other?.id}`} taskId={taskId} submissionId={submissionId} artifact={artifact} other={other} />}
-      {change && <Integrate submissionId={submissionId} artifact={artifact} />}
+      {change && <Integrate submissionId={submissionId} artifact={artifact} startedFrom={startedFrom} />}
       {!change && open && (
-        <div className="va-pane" style={{ maxHeight: 520, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-          {!other ? <FileText url={link} path={artifact.name} sizeBytes={size} />
+        <div className="va-pane va-file-pane">
+          {!other ? <FileView url={link} path={artifact.name} sizeBytes={size} format={artifact.format} />
             : theirs.error ? <LoadError message={theirs.error} onRetry={theirs.retry} />
             : theirs.value ? <FileDiff path={artifact.name} before={{ url: artifactUrl(other.id, artifact.name), sizeBytes: theirs.value.sizeBytes ?? 0 }} after={{ url: link, sizeBytes: size }} downloadUrl={link} labels={[other.label, "this submission"]} />
             : <div className="va-hint va-file-note">Loading…</div>}
@@ -124,13 +125,13 @@ export function DeliveredWork({ taskId, submission, entries, onError }: { taskId
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
             Compare with
             <select className="va-select" style={{ width: "auto", height: 32 }} value={other?.id ?? ""} onChange={event => setOtherId(event.target.value)}>
-              <option value="">the original</option>
+              <option value="">{submission.artifacts.some(artifact => artifact.change) ? "the original" : "nothing"}</option>
               {others.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
             </select>
           </label>
         )}
       </div>
-      {submission.artifacts.map(artifact => <Delivered key={`${id} ${artifact.name}`} taskId={taskId} submissionId={id} artifact={artifact} other={other} onError={onError} />)}
+      {submission.artifacts.map(artifact => <Delivered key={`${id} ${artifact.name}`} taskId={taskId} submissionId={id} artifact={artifact} startedFrom={submission.startedFrom} other={other} onError={onError} />)}
     </section>
   );
 }

@@ -218,7 +218,7 @@ export function WorkspaceView() {
             </div>
           ) : (
             <div className="va-table-wrap">
-              <table className="va-table">
+              <table className="va-table va-table-stack">
                 <thead>
                   <tr>
                     <th>Event</th>
@@ -230,11 +230,11 @@ export function WorkspaceView() {
                 <tbody>
                   {visibleNotifications.map(item => (
                     <tr key={item.id} style={{ background: item.readAt ? undefined : "var(--va-accent-soft)" }}>
-                      <td>
+                      <td className="va-cell-title">
                         <div style={{ fontWeight: item.readAt ? 400 : 600 }}>{item.message}</div>
                         <div className="va-hint va-mono">{item.kind}</div>
                       </td>
-                      <td>
+                      <td data-label="Task">
                         <Link
                           href={`/workspace?view=task&task=${encodeURIComponent(item.taskId)}`}
                           style={{ color: "var(--va-accent)", fontWeight: 500 }}
@@ -242,10 +242,10 @@ export function WorkspaceView() {
                           {item.taskTitle || item.taskId}
                         </Link>
                       </td>
-                      <td className="va-num" style={{ color: "var(--va-ink-muted)", whiteSpace: "nowrap" }}>
+                      <td data-label="Time" className="va-num" style={{ color: "var(--va-ink-muted)", whiteSpace: "nowrap" }}>
                         {formatShortTimestamp(item.createdAt)}
                       </td>
-                      <td style={{ textAlign: "right" }}>
+                      <td className="va-cell-action va-end">
                         {!item.readAt && (
                           <button
                             type="button"
@@ -283,13 +283,8 @@ export function WorkspaceView() {
         <>
           {loadError ? (
             <ServiceConnectionNotice
-              title={loadError.unavailable ? "Competitive workspace storage is offline" : "Unable to load tasks"}
+              title={loadError.unavailable ? "Your tasks are unavailable right now" : "Your tasks could not be loaded"}
               message={loadError.message}
-              guidance={
-                loadError.unavailable
-                  ? "Task agreements, participation records, and reviewer appointments require PostgreSQL (DATABASE_URL). Account profile settings and Developer API credentials remain available."
-                  : undefined
-              }
               onRetry={() => void loadWorkspace()}
               busy={loading}
             />
@@ -376,7 +371,7 @@ export function WorkspaceView() {
                           data-clickable="true"
                           onClick={() => router.push(item.href)}
                         >
-                          <td data-label="Task">
+                          <td className="va-cell-title">
                             <Link className="va-row-title" href={item.href} onClick={event => event.stopPropagation()}>{item.title}</Link>
                             <div className="va-row-meta">
                               <span className="va-mono">{item.taskId.slice(0, 8)}</span>

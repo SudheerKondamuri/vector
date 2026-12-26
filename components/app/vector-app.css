@@ -52,6 +52,10 @@
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* Text looks as it was written ("->" is no arrow). With these letter shapes one very long word also stops the page for seconds. */
+  font-variant-ligatures: no-contextual;
+  /* A digest or an address without spaces breaks instead of making the page wider than the screen. */
+  overflow-wrap: break-word;
 }
 
 .va-root {
@@ -75,6 +79,7 @@
 .va-root select,
 .va-root textarea {
   font-family: inherit;
+  font-variant-ligatures: inherit;
 }
 
 .va-root :focus-visible {
@@ -705,6 +710,10 @@
   .va-table-stack tbody td { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 2px 12px; padding: 5px 0; border: 0; overflow-wrap: anywhere; }
   .va-table-stack tbody td::before { content: attr(data-label); grid-row: 1 / span 4; font-size: 12px; font-weight: 400; color: var(--va-ink-muted); }
   .va-table-stack tbody td > * { grid-column: 2; }
+  .va-table-stack tbody .va-cell-title { display: block; padding: 0 0 8px; }
+  .va-table-stack tbody .va-cell-title::before, .va-table-stack tbody .va-cell-action::before { content: none; }
+  .va-table-stack tbody .va-cell-action { display: block; padding-top: 8px; }
+  .va-table-stack tbody .va-cell-action:empty { display: none; }
   .va-table-stack tbody .va-end { text-align: left; }
   .va-table-stack .va-status { white-space: normal; }
 }
@@ -812,12 +821,15 @@
   gap: 10px;
 }
 
+.va-deliverable-fields { display: grid; grid-template-columns: minmax(0, 1fr) 210px auto; gap: 10px; align-items: center; }
+
 .va-choices { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .va-choices legend { padding: 0; margin-bottom: 6px; }
 .va-choices label, .va-check-toggle { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; overflow-wrap: anywhere; }
-.va-check-toggle { align-self: end; min-height: 36px; }
-.va-check-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 12px; align-items: end; padding-bottom: 10px; border-bottom: 1px solid var(--va-border); }
-.va-check-row > .va-btn { justify-self: start; }
+.va-check-toggle { align-self: flex-end; min-height: 36px; }
+.va-check-row { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; padding-bottom: 10px; border-bottom: 1px solid var(--va-border); }
+.va-check-row > .va-field { flex: 1 1 150px; min-width: 0; }
+.va-check-row > .va-field-wide { flex: 3 1 260px; }
 
 .va-check-terms { margin-top: 8px; }
 .va-check-terms ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--va-ink-secondary); }
@@ -829,7 +841,12 @@
 .va-setup-head .va-btn { flex: none; }
 .va-setup .va-callout p { margin: 0; overflow-wrap: anywhere; }
 .va-setup .va-callout p + p { margin-top: 6px; }
-@media (max-width: 640px) { .va-setup-head { flex-direction: column; } .va-wide-only { display: none; } }
+@media (max-width: 640px) {
+  .va-setup-head { flex-direction: column; }
+  .va-wide-only { display: none; }
+  .va-deliverable-fields { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: 10px; border-bottom: 1px solid var(--va-border); }
+  .va-deliverable-fields > .va-input { grid-column: 1 / -1; }
+}
 
 .va-grid-2 {
   display: grid;
@@ -1164,12 +1181,15 @@
   .va-main {
     padding: 20px 16px 48px;
   }
+  .va-account-name {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
   .va-grid-2,
   .va-grid-3 {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .va-account-name {
-    display: none;
   }
 }
 
@@ -1225,7 +1245,10 @@
   border: 1px solid var(--va-border);
   border-radius: var(--va-radius-md);
   overflow: hidden;
-  height: 520px;
+  /* As high as the longer side, up to a limit. Beyond it each side scrolls on its own. */
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 200px;
+  max-height: 520px;
 }
 .va-files-tree {
   overflow: auto;
@@ -1312,7 +1335,16 @@
 .va-tree-mark[data-change="added"] { color: var(--va-pass); }
 .va-tree-mark[data-change="modified"] { color: var(--va-warn); }
 .va-tree-mark[data-change="deleted"] { color: var(--va-fail); }
+/* One file on its own. Text scrolls inside, pictures are shown whole. */
+.va-file-pane {
+  display: flex;
+  flex-direction: column;
+  max-height: 520px;
+  overflow: hidden;
+}
+.va-file-pane:has(.va-picture) { max-height: none; }
 .va-file-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1328,6 +1360,29 @@
 .va-file-note {
   padding: 16px 14px;
 }
+.va-picture {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 14px;
+  overflow: auto;
+  text-align: center;
+}
+/* Light and dark squares, so that transparent parts are seen as such. */
+.va-picture img {
+  max-width: 100%;
+  max-height: 400px;
+  width: auto;
+  height: auto;
+  background: repeating-conic-gradient(#e7e9ee 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+}
+.va-pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  overflow: auto;
+}
+.va-pictures > div { padding: 14px 0 0 14px; }
+.va-pictures .va-picture { padding: 8px 14px 14px 0; }
 .va-code {
   flex: 1;
   overflow: auto;
@@ -1353,6 +1408,42 @@
   white-space: pre;
   tab-size: 4;
 }
+.va-doc {
+  flex: 1;
+  overflow: auto;
+  padding: 20px 24px 28px;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.va-doc > *, .va-doc li > *, .va-doc blockquote > * { margin: 0; }
+.va-doc > * { max-width: 78ch; }
+.va-doc > * + *, .va-doc li > * + *, .va-doc blockquote > * + * { margin-top: 12px; }
+.va-doc :is(h3, h4, h5, h6) { font-weight: 600; line-height: 1.35; }
+.va-doc > * + :is(h3, h4, h5, h6) { margin-top: 26px; }
+.va-doc h3 { font-size: 20px; }
+.va-doc h4 { font-size: 16.5px; }
+.va-doc :is(h5, h6) { font-size: 14px; }
+.va-doc :is(ul, ol) { padding-left: 24px; }
+.va-doc ul { list-style: disc; }
+.va-doc ol { list-style: decimal; }
+.va-doc li + li { margin-top: 4px; }
+.va-doc li[data-checked] { display: flex; gap: 8px; margin-left: -20px; }
+.va-doc li[data-checked] > * + * { margin-top: 0; }
+.va-doc blockquote { padding-left: 14px; border-left: 2px solid var(--va-border-strong); color: var(--va-ink-secondary); }
+.va-doc hr { border: 0; border-top: 1px solid var(--va-border); }
+.va-doc code { font-family: var(--va-font-mono); font-size: 0.9em; }
+.va-doc pre { padding: 12px 14px; font-family: var(--va-font-mono); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; background: var(--va-surface); border-radius: var(--va-radius-sm); }
+.va-doc-table { overflow-x: auto; }
+.va-doc table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.va-doc :is(th, td) { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--va-border); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.va-doc th { font-weight: 600; }
+/* A data file fills the pane, and its column names stay in view. */
+.va-doc[data-table] { padding: 0; font-size: 13px; }
+.va-doc[data-table] > * { max-width: none; }
+.va-doc[data-table] :is(th, td) { padding: 7px 14px; }
+.va-doc[data-table] th { position: sticky; top: 0; background: var(--va-bg); white-space: nowrap; }
+.va-doc[data-table] > .va-hint { padding: 12px 14px; }
 .va-code tr[data-sign="added"] { background: var(--va-pass-bg); }
 .va-code tr[data-sign="removed"] { background: var(--va-fail-bg); }
 .va-code-gap td {
@@ -1431,6 +1522,7 @@
 .va-accepted-title { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .va-bullets { margin: 0; padding-left: 18px; max-width: 72ch; font-size: 14.5px; line-height: 1.6; }
 .va-bullets > li + li { margin-top: 6px; }
+.va-standings { margin: 8px 0; padding-left: 24px; font-size: 14px; line-height: 1.8; }
 .va-tab-count[data-tone="warn"] { color: var(--va-warn); font-weight: 600; }
 .va-inline-form { display: flex; gap: 8px; margin-top: 6px; }
 .va-inline-form > .va-input { min-width: 0; }
@@ -1466,7 +1558,12 @@
   accent-color: var(--va-accent);
 }
 /* Terms and messages can contain addresses, digests and paths. */
-.va-details, .va-callout { overflow-wrap: anywhere; }
+.va-details, .va-callout, .va-dispute { overflow-wrap: anywhere; }
+.va-dispute { padding: 14px 16px; border: 1px solid var(--va-border); border-radius: 6px; }
+.va-dispute-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.va-dispute-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.va-dispute-said { margin: 0; max-width: 88ch; font-size: 13.5px; white-space: pre-wrap; }
+.va-dispute-form { max-width: 640px; padding-top: 12px; border-top: 1px solid var(--va-border); }
 .va-details > summary {
   cursor: pointer;
   font-weight: 500;
@@ -1485,12 +1582,25 @@
   }
 }
 @media (max-width: 720px) {
+  .va-file-head {
+    flex-wrap: wrap;
+  }
+  .va-file-path {
+    flex-basis: 100%;
+    padding-top: 4px;
+  }
   .va-files {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(120px, 220px) minmax(240px, 420px);
-    height: auto;
+    grid-template-rows: auto;
+    min-height: 0;
+    max-height: none;
+  }
+  .va-files-view {
+    min-height: 120px;
+    max-height: 420px;
   }
   .va-files-tree {
+    max-height: 220px;
     border-right: none;
     border-bottom: 1px solid var(--va-border);
   }

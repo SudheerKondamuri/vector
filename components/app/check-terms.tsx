@@ -1,6 +1,7 @@
 import React from "react";
 import type { DiscoveryCriterion, OriginalResult, SubmissionEvidenceView } from "@/lib/app-data/types";
-import { hasCheckFields } from "./check-fields";
+import { checkSettings } from "@/lib/work/settings";
+import { runsCommands } from "./check-fields";
 import { CodeBlock } from "./status-primitives";
 
 type Settings = { environment?: string; timeoutSeconds?: number; protected?: string[]; dependencies?: string[]; commands?: string[]; tests?: { path: string }[]; build?: string; cases?: { command: string }[];
@@ -8,9 +9,18 @@ type Settings = { environment?: string; timeoutSeconds?: number; protected?: str
 
 const duration = (seconds: number) => seconds % 60 ? `${seconds} seconds` : seconds === 60 ? "1 minute" : `${seconds / 60} minutes`;
 
-/** What a check runs and what it does not allow, for whoever has to pass it. */
-export function CheckTerms({ criterion, original }: { criterion: DiscoveryCriterion; original?: OriginalResult }) {
-  if (!hasCheckFields(criterion.method)) return null;
+/** What a check runs, asks for and does not allow, for whoever has to pass it. `format`: of the deliverable. */
+export function CheckTerms({ criterion, format, original }: { criterion: DiscoveryCriterion; format?: string; original?: OriginalResult }) {
+  if (!runsCommands(criterion.method)) {
+    const { lines, schema } = checkSettings(criterion.method, criterion.config, format);
+    if (!lines.length) return null;
+    return (
+      <div className="va-check-terms">
+        <ul>{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
+        {schema !== undefined && <details className="va-details"><summary>JSON Schema</summary><CodeBlock label="JSON Schema">{JSON.stringify(schema, null, 2)}</CodeBlock></details>}
+      </div>
+    );
+  }
   const check = (criterion.config ?? {}) as Settings;
   const commands = check.commands ?? (check.cases ? [...(check.build ? [check.build] : []), ...new Set(check.cases.map(item => item.command))] : check.run ? [check.run.command] : []);
   const ends = [check.minimum !== undefined ? `at least ${check.minimum}` : "", check.maximum !== undefined ? `at most ${check.maximum}` : ""].filter(Boolean).join(" and ");
@@ -24,7 +34,7 @@ export function CheckTerms({ criterion, original }: { criterion: DiscoveryCriter
         {check.tests?.length ? <li>Added before the commands run: {check.tests.map(item => item.path).join(", ")}.</li> : null}
         {check.protected?.length ? <li>Do not change <span className="va-mono">{check.protected.join(", ")}</span>. A submission that does fails.</li> : null}
         {original && <li>{original.score !== undefined ? `The original repository scores ${original.score}${original.status === "passed" ? "." : ", which is not enough."}` : original.status === "passed" ? "The original repository passes this. Keep it that way." : "The original repository fails this."}</li>}
-        {check.dependencies?.length ? <li>Unpacked first: <span className="va-mono">{check.dependencies.join(", ")}</span>.</li> : null}
+        {check.dependencies?.length ? <li>Unpacked into the repository first: <span className="va-mono">{check.dependencies.join(", ")}</span>.</li> : null}
       </ul>
     </div>
   );
@@ -32,7 +42,7 @@ export function CheckTerms({ criterion, original }: { criterion: DiscoveryCriter
 
 /** Output of a check that ran commands. For hidden checks only those who may see it receive any. */
 export function CheckOutput({ criterion, submission }: { criterion: DiscoveryCriterion; submission: SubmissionEvidenceView }) {
-  if (!hasCheckFields(criterion.method)) return null;
+  if (!runsCommands(criterion.method)) return null;
   const [receipt] = submission.receipts;
   if (!receipt) return null;
   const restricted = submission.restricted?.find(item => item.attempt === receipt.attempt);

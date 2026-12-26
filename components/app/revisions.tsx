@@ -21,7 +21,7 @@ export function ChangeRequestNote({ request, own }: { request: ChangeRequest; ow
 
 /** The numbered submissions of one participant. Shown when there is more than one, or when the sponsor can still ask for another. */
 export function Revisions({ taskId, open, revisions, maxRevisions, shown, own, mayRequest, criteria, onShow, onRequested }: {
-  taskId: string; /** The task still takes submissions. */ open: boolean; revisions: Revision[]; maxRevisions: number; shown: string; own: boolean; mayRequest: boolean; criteria: DiscoveryCriterion[];
+  taskId: string; /** The task takes another submission in place of the latest one. */ open: boolean; revisions: Revision[]; maxRevisions: number; shown: string; own: boolean; mayRequest: boolean; criteria: DiscoveryCriterion[];
   onShow: (id: string) => void; onRequested: () => void;
 }) {
   const [asking, setAsking] = useState(false);

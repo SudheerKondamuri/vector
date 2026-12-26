@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TERM_LIMITS } from "@/lib/competitive/policies";
 import { formatAmount, parseAmount } from "@/lib/competitive/lifecycle";
 import { isServiceUnavailableError, vectorApi, VectorApiError } from "@/lib/app-data/client";
-import { formatShortTimestamp, validateDraftReadiness } from "@/lib/app-data/selectors";
+import { draftToSave, formatShortTimestamp, renameCriterion, renameDeliverable, validateDraftReadiness } from "@/lib/app-data/selectors";
 import type {
   AdapterCapability,
   AdapterId,
@@ -17,7 +17,7 @@ import type {
 import { isLarge } from "@/lib/work/formats";
 import { useVectorApp } from "./app-provider";
 import { ComposerMaterials } from "./composer-materials";
-import { CheckFields, hasCheckFields, startingConfig } from "./check-fields";
+import { CheckFields, hasCheckFields, runsCommands, startingConfig } from "./check-fields";
 import { CopyTerms, FundingStep } from "./funding-step";
 import { ModeField, TimeAndTries, withMode } from "./participation-fields";
 import { PaymentTerms, SettlingFields } from "./settling-fields";
@@ -72,6 +72,19 @@ function emptyDraft(): AgreementDraft {
     work: { access: "open" },
   };
 }
+
+/** A name for a new row that none of the others has. */
+function free(name: (number: number) => string, taken: string[] = []) {
+  let number = taken.length + 1;
+  while (taken.includes(name(number))) number++;
+  return name(number);
+}
+
+/** What the checks measure, by the name that the server gives it. */
+const MEASURED: Record<string, string> = {
+  elements: "number of entries", rows: "number of rows", value: "the measured value", words: "number of words", "changed-lines": "number of changed lines", "passed-tests": "number of tests passed",
+  mismatches: "number of differences", "passed-commands": "number of commands that succeed", "passed-cases": "number of cases that match", score: "the score",
+};
 
 /** A follow-up task that has not been written yet: its materials are there, and everything else starts like a new task. */
 const unwritten = (task: SponsoredTaskDetail | null) => task?.state === "draft" && Boolean(task.continues) && !task.draft.deliverables;
@@ -166,7 +179,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
       }
     } catch (err) {
       setLoadError({
-        message: err instanceof Error ? err.message : "Unable to load agreement composer.",
+        message: err instanceof Error ? err.message : "The draft could not be loaded.",
         unavailable: isServiceUnavailableError(err),
       });
     } finally {
@@ -192,12 +205,13 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
 
   const hasRepository = task?.materials.some(item => item.kind === "repository") ?? false;
   const { setup, error: setupError, setSetup } = useSetupCheck(task);
-  const runsCommands = (draft.criteria ?? []).some(item => hasCheckFields(item.method));
+  // Only checks that run commands can be tried on the original repository.
+  const triable = (draft.criteria ?? []).some(item => runsCommands(item.method));
   const readiness = useMemo(() => {
-    const { issues } = validateDraftReadiness(draft, hasRepository, attestor !== null);
-    const untried = runsCommands ? setupIssue(setup) : null;
+    const { issues } = validateDraftReadiness(draft, hasRepository, attestor !== null, adapters);
+    const untried = triable ? setupIssue(setup) : null;
     return { issues: untried ? [...issues, untried] : issues, ready: !issues.length && !untried };
-  }, [draft, hasRepository, attestor, runsCommands, setup]);
+  }, [draft, hasRepository, attestor, triable, setup, adapters]);
 
   const parseCriteriaConfigs = (): AgreementDraft | null => {
     const nextCriteria = (draft.criteria ?? []).map((crit, idx) => {
@@ -213,7 +227,8 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
     return { ...draft, criteria: nextCriteria };
   };
 
-  const handleSaveDraft = async (): Promise<SponsoredTaskDetail | null> => {
+  /** `forFiles`: a file needs a saved draft to belong to. A check may still wait for that very file, so it can be saved later. */
+  const handleSaveDraft = async (forFiles = false): Promise<SponsoredTaskDetail | null> => {
     setActionError(null);
     setFieldErrors({});
     setConflict(false);
@@ -221,29 +236,30 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
     try {
       prepared = parseCriteriaConfigs();
     } catch {
-      setActionError("One of the criterion JSON configuration fields contains invalid JSON.");
-      return null;
-    }
-    if (!prepared) return null;
-    // A draft may be saved at any step: fields not chosen yet (reviewers, reward) are left out, not sent empty.
-    const payload: AgreementDraft = { ...prepared };
-    for (const key of ["primaryReviewerId", "backupReviewerId", "rewardAtomic"] as const) {
-      if (!payload[key]) delete payload[key];
+      if (!forFiles) {
+        setActionError("The settings of one of the checks are not valid JSON. See step 3.");
+        return null;
+      }
     }
 
     setSaving(true);
+    let unfinished = prepared === null;
     try {
-      const res = task
-        ? await vectorApi.updateTaskDraft(task.id, task.revision, payload)
-        : await vectorApi.createTaskDraft(payload);
+      const create = async () => {
+        if (prepared) try { return await vectorApi.createTaskDraft(draftToSave(prepared)); }
+        catch (err) { if (!forFiles || !(err instanceof VectorApiError) || err.status !== 400) throw err; }
+        unfinished = true;
+        return vectorApi.createTaskDraft(draftToSave({ ...draft, criteria: undefined }));
+      };
+      const res = task ? await vectorApi.updateTaskDraft(task.id, task.revision, draftToSave(prepared!)) : await create();
       if (!task) {
         // Reloading or sharing the page then leads back to this draft.
         created.current = res.task.id;
         window.history.replaceState(null, "", `/workspace?view=compose&task=${encodeURIComponent(res.task.id)}`);
       }
       setTask(res.task);
-      setDraft(res.task.draft);
-      notify(task ? `Draft saved (rev ${res.task.revision}).` : "Draft created.");
+      if (!unfinished) setDraft(res.task.draft);
+      notify(task ? `Draft saved (rev ${res.task.revision}).` : unfinished ? "Draft created. The checks are not saved yet." : "Draft created.");
       return res.task;
     } catch (err) {
       if (err instanceof VectorApiError) {
@@ -255,6 +271,21 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
       }
       return null;
     } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!task || !window.confirm("Delete this draft? Its text and its files cannot be brought back.")) return;
+    setActionError(null);
+    setSaving(true);
+    try {
+      await vectorApi.deleteDraft(task.id, task.revision);
+      notify("Draft deleted.");
+      onBack();
+    } catch (err) {
+      if (err instanceof VectorApiError && err.code === "revision-conflict") setConflict(true);
+      setActionError(err instanceof Error ? err.message : "The draft could not be deleted.");
       setSaving(false);
     }
   };
@@ -297,19 +328,14 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
     return !format || adapter.id === "sponsor-review@1" || (adapter.capabilities.formats as string[]).includes(format);
   };
 
-  const isChangeSet = (deliverable: string) => draft.deliverables?.find(item => item.name === deliverable)?.format === "change-set";
-
-  const updateDeliverable = (index: number, patch: Partial<{ name: string; format: DeliverableFormat }>) => {
-    setDraft(prev => {
-      const next = [...(prev.deliverables ?? [])];
-      next[index] = { ...next[index], ...patch };
-      return { ...prev, deliverables: next };
-    });
-  };
+  const formatOf = (deliverable: string) => draft.deliverables?.find(item => item.name === deliverable)?.format;
+  /** What a check produces as a number, which can decide who wins. */
+  const measured = (method: string) => adapters.find(item => item.id === method)?.capabilities.metric;
+  const candidates = (draft.criteria ?? []).filter(item => measured(item.method));
 
   const updateCriterion = (
     index: number,
-    patch: Partial<{ id: string; description: string; deliverable: string; method: AdapterId }>,
+    patch: Partial<{ description: string; deliverable: string; method: AdapterId }>,
   ) => {
     setDraft(prev => {
       const next = [...(prev.criteria ?? [])];
@@ -331,13 +357,8 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
           </button>
         </div>
         <ServiceConnectionNotice
-          title={loadError.unavailable ? "Task creation requires competitive storage" : "Unable to open task composer"}
+          title={loadError.unavailable ? "Tasks are unavailable right now" : "This draft cannot be opened"}
           message={loadError.message}
-          guidance={
-            loadError.unavailable
-              ? "Drafting, committing, and funding agreements requires PostgreSQL (DATABASE_URL) and the configured settlement environment."
-              : undefined
-          }
           onRetry={() => void loadContext()}
           busy={loading}
         />
@@ -363,6 +384,11 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
         </div>
 
         <div className="va-actions-row">
+          {!isLocked && task && (
+            <button type="button" className="va-btn va-btn-ghost" onClick={() => void handleDelete()} disabled={saving}>
+              Delete draft
+            </button>
+          )}
           {!isLocked && (
             <button type="button" className="va-btn" onClick={() => void handleSaveDraft()} disabled={saving}>
               {saving ? "Saving…" : "Save draft"}
@@ -383,7 +409,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
         </div>
       )}
 
-      {actionError && (
+      {actionError && !conflict && (
         <div className="va-callout" data-tone="fail" role="alert">
           <div>{actionError}</div>
         </div>
@@ -428,7 +454,6 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
         ))}
       </nav>
 
-      {/* Step 1: Brief & Deliverables */}
       {step === 1 && (
         <div className="va-pane va-pane-pad va-stack">
           {(!task || unwritten(task)) && (
@@ -462,7 +487,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
               disabled={isLocked}
               value={draft.title ?? ""}
               onChange={e => setDraft(prev => ({ ...prev, title: e.target.value }))}
-              placeholder="Deterministic dependency vulnerability patch"
+              placeholder="What should be done, in one line"
             />
             {fieldErrors.title && <span className="va-field-error">{fieldErrors.title}</span>}
           </div>
@@ -476,7 +501,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
               rows={4}
               value={draft.objective ?? ""}
               onChange={e => setDraft(prev => ({ ...prev, objective: e.target.value }))}
-              placeholder="State the concrete engineering or analytical goal participants must achieve."
+              placeholder="What is wrong or missing today, and what should be true when the work is done."
             />
           </div>
 
@@ -489,7 +514,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
               rows={3}
               value={draft.scope ?? ""}
               onChange={e => setDraft(prev => ({ ...prev, scope: e.target.value }))}
-              placeholder="Define allowed files, external dependencies, runtime limits, and out-of-scope behavior."
+              placeholder="What participants may change or use, and what they should leave alone."
             />
             <span className="va-hint">{publicTasks ? "Anyone on the internet" : "Anyone with an account"} can read this page of your task while it is open. Put confidential details in files that only participants can read.</span>
           </div>
@@ -502,14 +527,13 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
         </div>
       )}
 
-      {/* Step 2: Verification Criteria & Reference Inputs */}
       {step === 2 && (
         <>
           <ComposerMaterials
             task={task}
             work={draft.work ?? { access: "open" }}
             locked={isLocked}
-            ensureTask={async () => task ?? handleSaveDraft()}
+            ensureTask={async () => task ?? handleSaveDraft(true)}
             onTask={setTask}
             onWork={work => setDraft(prev => ({ ...prev, work }))}
             onConflict={() => setConflict(true)}
@@ -539,7 +563,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                       ...prev,
                       deliverables: [
                         ...(prev.deliverables ?? []),
-                        { name: `artifact-${(prev.deliverables?.length ?? 0) + 1}.json`, format: "json" },
+                        { name: free(number => `artifact-${number}.json`, prev.deliverables?.map(item => item.name)), format: "json" },
                       ],
                     }))
                   }
@@ -550,12 +574,12 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
             </div>
 
             {(draft.deliverables ?? []).map((deliv, idx) => (
-              <div key={idx} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 210px auto", gap: 10, alignItems: "center" }}>
+              <div key={idx} className="va-deliverable-fields">
                 <input
                   className="va-input va-mono"
                   disabled={isLocked}
                   value={deliv.name}
-                  onChange={e => updateDeliverable(idx, { name: e.target.value })}
+                  onChange={e => setDraft(prev => renameDeliverable(prev, idx, e.target.value))}
                   aria-label={`Deliverable ${idx + 1} name`}
                   placeholder="report.md"
                 />
@@ -564,7 +588,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                   aria-label={`Deliverable ${idx + 1} kind`}
                   disabled={isLocked}
                   value={deliv.format}
-                  onChange={e => updateDeliverable(idx, { format: e.target.value as DeliverableFormat })}
+                  onChange={e => setDraft(prev => ({ ...prev, deliverables: prev.deliverables!.map((item, i) => i === idx ? { ...item, format: e.target.value as DeliverableFormat } : item) }))}
                 >
                   {FORMAT_OPTIONS.map(([value, label]) => (
                     <option key={value} value={value}>{label}</option>
@@ -574,6 +598,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                   <button
                     type="button"
                     className="va-btn va-btn-ghost va-btn-sm"
+                    aria-label={`Remove deliverable ${idx + 1}`}
                     onClick={() =>
                       setDraft(prev => ({
                         ...prev,
@@ -603,7 +628,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                     criteria: [
                       ...(prev.criteria ?? []),
                       {
-                        id: `criterion-${(prev.criteria?.length ?? 0) + 1}`,
+                        id: free(number => `criterion-${number}`, prev.criteria?.map(item => item.id)),
                         description: "",
                         deliverable: prev.deliverables?.[0]?.name ?? "",
                         method: "sponsor-review@1",
@@ -621,7 +646,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
             {(draft.criteria ?? []).map((crit, idx) => {
               const adapter = adapters.find(item => item.id === crit.method);
               return (
-                <div key={idx} className="va-pane-soft" style={{ padding: 16 }}>
+                <div key={idx} className="va-pane-soft" style={{ padding: 16 }} role="group" aria-label={`Criterion ${idx + 1}`}>
                   <div className="va-grid-3" style={{ marginBottom: 12 }}>
                     <div className="va-field">
                       <label className="va-label" htmlFor={`criterion-${idx}-id`}>Criterion ID</label>
@@ -630,7 +655,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                         className="va-input va-mono"
                         disabled={isLocked}
                         value={crit.id}
-                        onChange={e => updateCriterion(idx, { id: e.target.value })}
+                        onChange={e => setDraft(prev => renameCriterion(prev, idx, e.target.value))}
                       />
                     </div>
                     <div className="va-field">
@@ -639,9 +664,10 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                         id={`criterion-${idx}-deliverable`}
                         className="va-select va-mono"
                         disabled={isLocked}
-                        value={crit.deliverable}
+                        value={formatOf(crit.deliverable) ? crit.deliverable : ""}
                         onChange={e => updateCriterion(idx, { deliverable: e.target.value })}
                       >
+                        {!formatOf(crit.deliverable) && <option value="" disabled>Choose a deliverable</option>}
                         {(draft.deliverables ?? []).map(d => (
                           <option key={d.name} value={d.name}>{d.name}</option>
                         ))}
@@ -658,7 +684,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                           const method = e.target.value as AdapterId;
                           updateCriterion(idx, { method });
                           // Settings of one method mean nothing to another.
-                          const config = startingConfig(method, environments, isChangeSet(crit.deliverable));
+                          const config = startingConfig(method, environments, formatOf(crit.deliverable) === "change-set");
                           setConfigTextByIdx(prev => ({ ...prev, [idx]: config ? JSON.stringify(config, null, 2) : "" }));
                         }}
                       >
@@ -673,41 +699,28 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
 
                   {adapter && (
                     <div className="va-hint" style={{ marginBottom: 10 }}>
-                      {adapter.description} {adapter.configHelp && !hasCheckFields(adapter.id) ? `· ${adapter.configHelp}` : ""}
+                      {adapter.description}
                       {!adapter.available && adapter.unavailableReason ? ` (${adapter.unavailableReason})` : ""}
                     </div>
                   )}
 
                   <div className="va-field" style={{ marginBottom: 10 }}>
                     <label className="va-label" htmlFor={`criterion-${idx}-description`}>Description</label>
-                    <input
+                    <textarea
                       id={`criterion-${idx}-description`}
-                      className="va-input"
+                      className="va-textarea"
+                      style={{ minHeight: 62 }}
+                      rows={2}
                       disabled={isLocked}
                       value={crit.description}
-                      onChange={e => updateCriterion(idx, { description: e.target.value })}
+                      onChange={e => updateCriterion(idx, { description: e.target.value.replace(/\n+/g, " ") })}
                       placeholder="Explain precisely what constitutes passing this check."
                     />
                   </div>
 
                   {hasCheckFields(crit.method) && (
-                    <CheckFields id={`criterion-${idx}`} method={crit.method} changeSet={isChangeSet(crit.deliverable)} value={configTextByIdx[idx] ?? ""} environments={environments} task={task} disabled={isLocked}
+                    <CheckFields id={`criterion-${idx}`} method={crit.method} format={formatOf(crit.deliverable)} value={configTextByIdx[idx] ?? ""} environments={environments} task={task} disabled={isLocked}
                       onChange={value => setConfigTextByIdx(prev => ({ ...prev, [idx]: value }))} />
-                  )}
-
-                  {crit.method !== "sponsor-review@1" && !hasCheckFields(crit.method) && (
-                    <div className="va-field">
-                      <label className="va-label" htmlFor={`criterion-${idx}-config`}>Adapter configuration (JSON, optional)</label>
-                      <textarea
-                        id={`criterion-${idx}-config`}
-                        className="va-textarea va-mono"
-                        rows={3}
-                        disabled={isLocked}
-                        value={configTextByIdx[idx] ?? ""}
-                        onChange={e => setConfigTextByIdx(prev => ({ ...prev, [idx]: e.target.value }))}
-                        placeholder='{"schema": ...} or leave blank for defaults'
-                      />
-                    </div>
                   )}
 
                   {!isLocked && (draft.criteria?.length ?? 0) > 1 && (
@@ -730,7 +743,7 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
             })}
           </div>
 
-          {runsCommands && <SetupPanel setup={setup} error={setupError} locked={isLocked} busy={saving} onRun={() => void handleSetupCheck()} />}
+          {triable && <SetupPanel setup={setup} error={setupError} locked={isLocked} busy={saving} onRun={() => void handleSetupCheck()} />}
 
           <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <button type="button" className="va-btn" onClick={() => setStep(2)}>← Back</button>
@@ -748,12 +761,12 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
           {mode === "open" && <>
           <div className="va-grid-2">
             <div className="va-field">
-              <label className="va-label" htmlFor="draft-selection">Winner selection method</label>
+              <label className="va-label" htmlFor="draft-selection">Who wins</label>
               <select
                 id="draft-selection"
                 className="va-select"
                 disabled={isLocked}
-                value={draft.selection?.method ?? "sponsor-choice"}
+                value={draft.selection?.method ?? ""}
                 onChange={e =>
                   setDraft(prev => ({
                     ...prev,
@@ -764,9 +777,10 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                   }))
                 }
               >
-                <option value="first-valid">First valid eligible submission</option>
-                <option value="best-measured">Best measured metric</option>
-                <option value="sponsor-choice">Sponsor choice among eligible submissions</option>
+                {!draft.selection?.method && <option value="" disabled>Choose</option>}
+                <option value="first-valid">The first submission that meets every requirement</option>
+                <option value="best-measured">The best measured result</option>
+                <option value="sponsor-choice">My choice among those that meet every requirement</option>
               </select>
             </div>
 
@@ -788,18 +802,20 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
           {draft.selection?.method === "best-measured" && (
             <div className="va-grid-2">
               <div className="va-field">
-                <label className="va-label" htmlFor="draft-metric">Metric identifier</label>
-                <input
+                <label className="va-label" htmlFor="draft-metric">Result that decides</label>
+                <select
                   id="draft-metric"
-                  className="va-input va-mono"
+                  className="va-select"
                   disabled={isLocked}
-                  value={draft.selection.metric ?? ""}
+                  value={candidates.some(item => item.id === draft.selection!.metric) ? draft.selection.metric : ""}
                   onChange={e => setDraft(prev => ({ ...prev, selection: { ...prev.selection!, metric: e.target.value } }))}
-                  placeholder="latency_ms or score"
-                />
+                >
+                  <option value="">{candidates.length ? "Choose a check" : "No check in step 3 measures anything yet"}</option>
+                  {candidates.map(item => <option key={item.id} value={item.id}>{item.id}: {MEASURED[measured(item.method)!] ?? "its result"}</option>)}
+                </select>
               </div>
               <div className="va-field">
-                <label className="va-label" htmlFor="draft-direction">Optimization direction</label>
+                <label className="va-label" htmlFor="draft-direction">Which result is best</label>
                 <select
                   id="draft-direction"
                   className="va-select"
@@ -812,15 +828,15 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
                     }))
                   }
                 >
-                  <option value="min">Lower is better (min)</option>
-                  <option value="max">Higher is better (max)</option>
+                  <option value="min">The lowest</option>
+                  <option value="max">The highest</option>
                 </select>
               </div>
             </div>
           )}
 
-          <div className="va-field">
-            <label className="va-label" htmlFor="draft-rules">Selection tie-breaking or preference guidance (optional)</label>
+          {draft.selection?.method === "sponsor-choice" && <div className="va-field">
+            <label className="va-label" htmlFor="draft-rules">How you will choose</label>
             <textarea
               id="draft-rules"
               className="va-textarea"
@@ -829,7 +845,8 @@ export function TaskComposer({ taskId, at, onBack }: { taskId: string | null; at
               value={draft.selection?.rules ?? ""}
               onChange={e => setDraft(prev => ({ ...prev, selection: { ...prev.selection!, rules: e.target.value } }))}
             />
-          </div>
+            <div className="va-hint">Participants read this before they start, and can contest a choice that does not follow it.</div>
+          </div>}
           </>}
 
           <div className="va-grid-3">

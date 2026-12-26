@@ -1,18 +1,24 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
+  byParticipant,
   classifyCriterionOutcome,
+  contestable,
   DEFAULT_DISCOVERY_FILTERS,
   discoveryQueryFor,
   inboxHref,
   mergeUnifiedWorkspaceTasks,
+  participantName,
   splitCriteriaByVerificationType,
   truncateHash,
+  draftToSave,
+  renameCriterion,
+  renameDeliverable,
   validateDraftReadiness,
 } from "../../lib/app-data/selectors";
-import type { AgreementDraft, DiscoveryCriterion, ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "../../lib/app-data/types";
+import type { AdapterCapability, AgreementDraft, DiscoveryCriterion, ParticipationEntry, ReviewerAppointment, SentProposal, SponsoredTaskSummary } from "../../lib/app-data/types";
 import { TERM_LIMITS } from "../../lib/competitive/policies";
-import { draftInput } from "../../lib/competitive/validation";
+import { completeDraft, draftInput } from "../../lib/competitive/validation";
 
 describe("discoveryQueryFor", () => {
   it("sends only the filters that narrow the search, as the server's parameters", () => {
@@ -178,6 +184,60 @@ describe("validateDraftReadiness & formatting", () => {
     }
   });
 
+  it("saves an unfinished draft, and an agreement says what it still needs", () => {
+    const deliverables = [{ name: "report.md", format: "markdown" as const }];
+    const blank: AgreementDraft = { title: "", objective: " ", scope: "", deliverables, criteria: [{ id: "one", description: "", deliverable: "report.md", method: "sponsor-review@1" }],
+      selection: { method: "sponsor-choice", rules: "" }, primaryReviewerId: "", backupReviewerId: "", rewardAtomic: "" };
+    assert.deepEqual(draftInput(draftToSave(blank)), { deliverables, criteria: [{ id: "one", description: "", deliverable: "report.md", method: "sponsor-review@1" }], selection: { method: "sponsor-choice" } });
+
+    // Changing one's mind about who wins leaves nothing behind that the server would refuse.
+    const selection = { rules: "The clearest one.", metric: "words", direction: undefined };
+    assert.deepEqual((["first-valid", "sponsor-choice", "best-measured"] as const).map(method => draftInput(draftToSave({ selection: { ...selection, method } })).selection),
+      [{ method: "first-valid" }, { method: "sponsor-choice", rules: "The clearest one." }, { method: "best-measured", metric: "words", direction: "min" }]);
+
+    const terms: AgreementDraft = { title: "Report", objective: "Write it.", scope: "One page.", capacity: 2, submissionDeadline: new Date(Date.now() + 3_600_000).toISOString(), reviewHours: 1, challengeHours: 1,
+      rewardAtomic: "1", primaryReviewerId: "first-reviewer", backupReviewerId: "second-reviewer", deliverables,
+      criteria: [{ id: "length", description: "Long enough.", deliverable: "report.md", method: "document-structure@1", config: { minWords: 10 } }, { id: "style", description: "Reads well.", deliverable: "report.md", method: "sponsor-review@1" }],
+      selection: { method: "sponsor-choice", rules: "The clearest one." } };
+    const checks = [{ id: "document-structure@1", capabilities: { formats: ["markdown", "text"], metric: "words" } }, { id: "sponsor-review@1", capabilities: { formats: ["markdown"], metric: null } }] as unknown as AdapterCapability[];
+    const said = (change: Partial<AgreementDraft>) => {
+      let server = "";
+      try { completeDraft(draftInput(draftToSave({ ...terms, ...change }))); } catch (error) { server = (error as Error).message; }
+      return [server, ...validateDraftReadiness({ ...terms, ...change }, false, false, checks).issues];
+    };
+    assert.deepEqual(said({}), [""]);
+    for (const [change, server, page] of [
+      [{ selection: { method: "sponsor-choice", rules: " " } }, /how you will choose/, /how you will choose/],
+      [{ selection: { method: "best-measured" } }, /whose result decides/, /whose result decides/],
+      [{ selection: { method: "best-measured", metric: "style" } }, /whose result decides/, /whose result decides/],
+      [{ criteria: [{ ...terms.criteria![0], description: "" }] }, /Criterion length: say/, /"length" needs a description/],
+      [{ objective: "" }, /Complete the brief/, /Describe the objective/],
+      [{ deliverables: [{ name: "report.md", format: "json" }] }, /not json/, /"length" cannot check this kind/],
+    ] as [Partial<AgreementDraft>, RegExp, RegExp][]) {
+      const [refusal, ...issues] = said(change);
+      assert.match(refusal, server);
+      assert.equal(issues.length, 1, issues.join(" "));
+      assert.match(issues[0], page);
+    }
+    assert.deepEqual(said({ selection: { method: "best-measured", metric: "length" } }), [""]);
+  });
+
+  it("takes along what refers to a renamed deliverable or criterion, unless two have the same name", () => {
+    const criterion = (id: string, deliverable: string) => ({ id, description: "", deliverable, method: "sponsor-review@1" as const });
+    const draft: AgreementDraft = { deliverables: [{ name: "a.md", format: "markdown" }, { name: "b.md", format: "markdown" }],
+      criteria: [criterion("one", "a.md"), criterion("two", "b.md")], selection: { method: "best-measured", metric: "one" } };
+    const about = (next: AgreementDraft) => next.criteria!.map(item => item.deliverable);
+    const typed = (next: AgreementDraft, ...names: string[]) => names.reduce((state, name) => renameDeliverable(state, 0, name), next);
+    assert.deepEqual(about(typed(draft, "a.m", "a", "", "n", "notes.md")), ["notes.md", "b.md"]);
+    // On the way, the name was the same as the other one's. The first criterion must not end up with the second deliverable.
+    const passed = typed(draft, "b.md", "b.md.txt");
+    assert.deepEqual([about(passed), passed.deliverables!.map(item => item.name)], [["a.md", "b.md"], ["b.md.txt", "b.md"]]);
+    assert.equal(validateDraftReadiness(passed).issues.filter(item => item.includes('criterion "one" is about')).length, 1);
+    assert.equal(renameCriterion(draft, 0, "speed").selection!.metric, "speed");
+    assert.equal(renameCriterion(draft, 1, "speed").selection!.metric, "one");
+    assert.equal(renameCriterion(renameCriterion(draft, 1, "one"), 1, "ones").selection!.metric, "one");
+  });
+
   it("lets a sponsor go without reviewers only where automatic checks decide and an attestor exists", () => {
     const draft: AgreementDraft = {
       criteria: [{ id: "shape", description: "An array", deliverable: "result.json", method: "json-schema@1", config: { schema: { type: "array" } } }],
@@ -194,5 +254,45 @@ describe("validateDraftReadiness & formatting", () => {
 
   it("truncates long hashes and formats CLI replay command", () => {
     assert.equal(truncateHash("0x1234567890abcdef1234567890abcdef", 8, 4), "0x123456…cdef");
+  });
+});
+
+describe("participantName", () => {
+  it("numbers participants by their first submission, whatever they send afterwards", () => {
+    const at = (hour: number) => `2026-12-25T0${hour}:00:00.000Z`;
+    const review = { candidates: [{ id: "late", at: at(2) }, { id: "again", at: at(3) }], ownSubmission: null as string | null,
+      revisions: { again: [{ id: "first", createdAt: at(1) }, { id: "again", createdAt: at(3) }] } } as unknown as Parameters<typeof participantName>[0];
+    assert.deepEqual(byParticipant(review).map(item => item.id), ["again", "late"]);
+    assert.deepEqual(["again", "first", "late"].map(id => participantName(review, id)), ["Participant 1", "Participant 1", "Participant 2"]);
+    assert.equal(participantName({ ...review, ownSubmission: "late" }, "late"), "Your submission");
+    assert.equal(participantName(review, "01234567-89ab"), "Submission 01234567");
+  });
+});
+
+describe("contestable", () => {
+  const criteria = [{ id: "shape", method: "json-schema@1", description: "Has the form." }, { id: "clear", method: "sponsor-review@1", description: "Is clear." }] as DiscoveryCriterion[];
+  const outcomes = (shape: string, clear: string) => [{ criterion: "shape", status: shape }, { criterion: "clear", status: clear }];
+  const view = (over: object) => ({ ownSubmission: "me", criteria, reviewed: true, disputes: [], corrections: [], selection: { method: "sponsor-choice" }, current: { winner: "other" },
+    candidates: [{ id: "me", outcomes: outcomes("passed", "failed") }], ...over }) as unknown as Parameters<typeof contestable>[0];
+  const keys = (over: object = {}) => contestable(view(over)).map(item => item.key);
+
+  it("offers what the server accepts: own results that did not pass, and what a person decided for the leader", () => {
+    assert.deepEqual(contestable(view({})).map(({ text, criterion, target }) => ({ text, criterion, target })), [
+      { text: "Not met: Is clear.", criterion: "clear", target: undefined },
+      { text: "Chosen as the winner", criterion: undefined, target: undefined },
+      { text: "Met: Is clear.", criterion: undefined, target: { submissionId: "other", criterion: "clear" } }]);
+    // The winner of a measured or timed competition follows from the results, so nobody can contest the choice itself.
+    assert.deepEqual(keys({ selection: { method: "first-valid" } }), ["own/clear", "leader/clear"]);
+    assert.deepEqual(keys({ current: { winner: "me" }, candidates: [{ id: "me", outcomes: outcomes("passed", "passed") }] }), []);
+    assert.deepEqual(keys({ current: { winner: null }, candidates: [{ id: "me", outcomes: outcomes("unresolved", "passed") }] }), ["own/shape"]);
+    assert.deepEqual(keys({ ownSubmission: null }), []);
+  });
+
+  it("leaves out what is contested already, and without reviewers everything but one repetition of an automatic check", () => {
+    assert.deepEqual(keys({ disputes: [{ kind: "rejection", criterion: "clear" }, { kind: "selection" }] }), ["leader/clear"]);
+    assert.deepEqual(keys({ disputes: [{ kind: "eligibility", targetCriterion: "clear" }] }), ["own/clear", "choice"]);
+    const alone = { reviewed: false, candidates: [{ id: "me", outcomes: outcomes("failed", "failed") }] };
+    assert.deepEqual(keys(alone), ["own/shape"]);
+    assert.deepEqual(keys({ ...alone, corrections: [{ basis: "contested-result" }] }), []);
   });
 });

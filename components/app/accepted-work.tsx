@@ -10,7 +10,7 @@ import { useVectorApp } from "./app-provider";
 import { formatName } from "./deliver-form";
 import { LoadError, useLoaded } from "./files";
 
-const taskPage = (taskId: string, tab = "") => `/workspace?view=task&task=${encodeURIComponent(taskId)}${tab && `&tab=${tab}`}`;
+const taskPage = (taskId: string) => `/workspace?view=task&task=${encodeURIComponent(taskId)}`;
 
 function Files({ work }: { work: AcceptedWork }) {
   const { notify } = useVectorApp();
@@ -59,7 +59,7 @@ export function AcceptedWorkList() {
             <article key={item.submissionId} className="va-accepted">
               <div className="va-accepted-head">
                 <div style={{ minWidth: 0 }}>
-                  <h3 className="va-accepted-title"><Link className="va-link" href={taskPage(item.taskId, "submissions")}>{item.title}</Link></h3>
+                  <h3 className="va-accepted-title"><Link className="va-link" href={taskPage(item.taskId)}>{item.title}</Link></h3>
                   <div className="va-hint">{item.participant && `By ${item.participant} · `}Payment recorded {formatShortTimestamp(item.recordedAt)}</div>
                 </div>
                 <div className="va-num" style={{ fontWeight: 600, whiteSpace: "nowrap" }}>{item.reward.display}</div>

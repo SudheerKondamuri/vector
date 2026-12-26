@@ -4,6 +4,7 @@ import React from "react";
 import type { ReviewView, SettlementView } from "@/lib/app-data/types";
 import { formatRelativeTime, formatShortTimestamp } from "@/lib/app-data/selectors";
 import { formatChainLabel, vectorApi } from "@/lib/app-data/client";
+import { CopyTerms } from "./funding-step";
 import { HashDigest } from "./status-primitives";
 
 type Run = (action: () => Promise<unknown>, done: string) => void;
@@ -19,7 +20,7 @@ function steps(review: ReviewView, settlement: SettlementView): { label: string;
   const settled = progress.state === "settled" || progress.state === "unread";
   const paying = !review.resolution || Boolean(review.resolution.winner);
   const byReviewer = Boolean(authorization) || (settled && settlement.authorizations.length > 0 && !settlement.history.some(item => item.event === "proposed"));
-  const decided = { label: "Outcome final", done: Boolean(review.resolution), detail: review.resolution ? "Recorded. Nothing about it can change any more." : "After the challenge window." };
+  const decided = { label: "Outcome final", done: Boolean(review.resolution), detail: review.resolution ? "Recorded. Nothing about it can change any more." : progress.state === "undecided" && !standing ? "A reviewer does this." : "After the challenge window." };
   const sent = { label: paying ? "Reward paid" : "Reward returned", done: settled,
     detail: settled ? "" : !byReviewer && standing?.proposer?.role === "attestor" ? "The attestor sends this transaction. Anyone else involved can, too." : "Anyone involved can send this transaction." };
   if (settlement.status === "timeout-refunded") return [decided, { label: "Reward returned", done: true, detail: "Not settled in time." }];
@@ -30,7 +31,9 @@ function steps(review: ReviewView, settlement: SettlementView): { label: string;
       detail: settled ? "" : standing.announced ? `Can be sent from ${formatShortTimestamp(standing.announced.readyAt)}.` : `Then a wait of 48 hours${standing.reviewed ? ". A reviewer's signature skips it" : ""}.` }] : []), sent];
 }
 
-export function PaymentPanel({ taskId, review, settlement, busy, run, name }: { taskId: string; review: ReviewView; settlement: SettlementView; busy: boolean; run: Run; name: (id: string) => string }) {
+export function PaymentPanel({ taskId, review, settlement, busy, run, name, onReview, onError }: {
+  taskId: string; review: ReviewView; settlement: SettlementView; busy: boolean; run: Run; name: (id: string) => string; onReview: () => void; onError: (message: string) => void;
+}) {
   const { progress, standing } = settlement;
   const paying = Boolean(review.resolution?.winner);
   const list = steps(review, settlement);
@@ -45,7 +48,9 @@ export function PaymentPanel({ taskId, review, settlement, busy, run, name }: { 
     "timeout-refund": ["Return the reward to the sponsor", "The reward was returned to the sponsor."],
   };
   const next = settlement.next;
+  const { rule, assessIndependently, finalize } = review.actions;
   const actions = [
+    progress.state === "undecided" && (rule || assessIndependently || finalize) && <button key="review" type="button" className="va-btn va-btn-primary" onClick={onReview}>Go on with the review</button>,
     review.actions.release && !standing?.releaseRequested && (
       <button key="pay" type="button" className="va-btn va-btn-primary" disabled={busy}
         onClick={() => run(() => vectorApi.releasePayment(taskId), "Signed. The attestor checks the records next.")}>Pay {review.current?.winner ? name(review.current.winner) : "now"} without waiting</button>
@@ -76,6 +81,12 @@ export function PaymentPanel({ taskId, review, settlement, busy, run, name }: { 
           <div className="va-hint va-num">{progress.state === "held" ? "The challenge window ends " : progress.state === "announced" ? "It can be sent from " : "Until "}{formatShortTimestamp(progress.until)} ({formatRelativeTime(progress.until)})</div>
         )}
         {actions.length > 0 && <div className="va-actions-row" style={{ marginTop: 6 }}>{actions}</div>}
+        {review.role === "sponsor" && progress.state === "settled" && settlement.status !== "paid" && (
+          <div className="va-actions-row" style={{ marginTop: 6 }}>
+            <CopyTerms task={{ id: taskId }} label="Offer the work again" onError={onError} />
+            <span className="va-hint">Makes a new draft with the same terms and materials. You can change everything in it.</span>
+          </div>
+        )}
         {review.actions.release && !standing?.releaseRequested && (
           <div className="va-hint" style={{ maxWidth: "68ch" }}>You sign with the wallet that funded the task. This makes the outcome final: you cannot ask for changes or take it back. The attestor confirms it and sends the payment.</div>
         )}
@@ -109,15 +120,15 @@ export function PaymentPanel({ taskId, review, settlement, busy, run, name }: { 
         <summary>Transactions and signatures</summary>
         {settlement.history.length === 0 ? <p className="va-hint" style={{ margin: 0 }}>Vector has not read a transaction of this task yet.</p> : (
           <div className="va-table-wrap">
-            <table className="va-table">
+            <table className="va-table va-table-stack">
               <thead><tr><th>Event</th><th>Transaction</th><th>Block</th><th>Seen by Vector</th></tr></thead>
               <tbody>
                 {settlement.history.map(item => (
                   <tr key={`${item.txHash}-${item.logIndex}`}>
-                    <td>{EVENTS[item.event] ?? item.event}</td>
-                    <td><HashDigest hash={item.txHash} leading={12} trailing={8} /></td>
-                    <td className="va-num">{item.blockNumber}</td>
-                    <td className="va-num">{formatShortTimestamp(item.observedAt)}</td>
+                    <td className="va-cell-title">{EVENTS[item.event] ?? item.event}</td>
+                    <td data-label="Transaction"><HashDigest hash={item.txHash} leading={12} trailing={8} /></td>
+                    <td data-label="Block" className="va-num">{item.blockNumber}</td>
+                    <td data-label="Seen by Vector" className="va-num">{formatShortTimestamp(item.observedAt)}</td>
                   </tr>
                 ))}
               </tbody>

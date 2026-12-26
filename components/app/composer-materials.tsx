@@ -37,7 +37,7 @@ export function ComposerMaterials({ task, work, locked, ensureTask, onTask, onWo
     setBusy({ label });
     try {
       const current = await ensureTask();
-      if (!current) { setError("Save the draft first. The message at the top of the page says what is missing."); return; }
+      if (!current) { setError("The draft could not be saved. The message at the top of the page says why."); return; }
       onTask(await operation(current, (step, share) => setBusy({ label: step === "reading" ? "Checking the file" : "Uploading", share })));
     } catch (failure) {
       if (failure instanceof VectorApiError && failure.code === "revision-conflict") onConflict();
@@ -132,7 +132,7 @@ export function ComposerMaterials({ task, work, locked, ensureTask, onTask, onWo
           {origin === "archive" && (
             <>
               <input type="file" accept=".tar" aria-label="Repository archive" disabled={busy !== null} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void addArchive(file); }} />
-              <div className="va-hint">Create it in your Git repository with <span className="va-mono">vector repo pack --output repository.tar</span>. It holds the committed files only, without history.</div>
+              <div className="va-hint">Create it in your Git repository with <span className="va-mono">vector repo pack --output repository.tar</span>. It holds the committed files only, without history. For an earlier commit or a tag, add <span className="va-mono">--commit NAME</span>.</div>
             </>
           )}
         </div>

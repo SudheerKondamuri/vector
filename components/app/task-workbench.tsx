@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatChainLabel, isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import {
+  byParticipant,
   classifyCriterionOutcome,
   formatRelativeTime,
   formatShortTimestamp,
@@ -10,14 +11,16 @@ import {
   splitCriteriaByVerificationType,
   truncateHash,
 } from "@/lib/app-data/selectors";
-import type { ReviewView, SettlementView, SubmissionEvidenceView, TaskDetail, VerificationCorrection } from "@/lib/app-data/types";
+import type { ReviewView, SettlementView, SubmissionEvidenceView, TaskDetail } from "@/lib/app-data/types";
 import { useRouter } from "next/navigation";
 import { useVectorApp } from "./app-provider";
 import { AppointmentPage } from "./appointment-page";
 import { CheckOutput } from "./check-terms";
 import { CompareSubmissions, DecisionHistory, EligibilityLabel, Judgment, mayJudge } from "./compare-submissions";
 import { DeliveredWork } from "./delivered-work";
-import { EvidencePanel } from "./evidence-panel";
+import { Ahead, Contest, CorrectEvidence, Disputes } from "./disputes";
+import { EvidencePanel, UnfinishedChecks } from "./evidence-panel";
+import { LoadError } from "./files";
 import { PaymentPanel } from "./payment-panel";
 import { ProposalList } from "./proposals";
 import { Revisions } from "./revisions";
@@ -75,22 +78,14 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
   const [unopened, setUnopened] = useState<TaskDetail | null>(null);
 
   const [selectedSubId, setSelectedSubId] = useState<string | null>(null);
-  const [submission, setSubmission] = useState<SubmissionEvidenceView | null>(null);
-  const [subLoading, setSubLoading] = useState(false);
+  const [found, setFound] = useState<SubmissionEvidenceView | null>(null);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Action form state
-  const [retryReason, setRetryReason] = useState("");
   const [nominateId, setNominateId] = useState("");
   const [nominateReason, setNominateReason] = useState("");
-  const [challengeCriterion, setChallengeCriterion] = useState("");
-  const [challengeReason, setChallengeReason] = useState("");
-  const [counterMap, setCounterMap] = useState<Record<string, string>>({});
-  const [rulingMap, setRulingMap] = useState<Record<string, { outcome: "upheld" | "dismissed"; reason: string; basis: VerificationCorrection["basis"] }>>({});
-  const [correctionDisposition, setCorrectionDisposition] = useState<"re-execute" | "unrecoverable">("re-execute");
-  const [correctionBasis, setCorrectionBasis] = useState<VerificationCorrection["basis"]>("replay-mismatch");
-  const [correctionReason, setCorrectionReason] = useState("");
   const [finalizeSelection, setFinalizeSelection] = useState("");
   const [finalizeReason, setFinalizeReason] = useState("");
 
@@ -121,7 +116,7 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
         // Judging starts with reading the work, so it opens on the submissions. Before there are any, on what was agreed.
         else if (!res.review.candidates.length) setTab("task");
       }
-      setReview(res.review);
+      setReview({ ...res.review, candidates: byParticipant(res.review) });
       setSettlement(res.settlement);
       reportChainId(res.settlement.chainId);
       setSelectedSubId(prev => {
@@ -146,15 +141,17 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
     void loadHistory();
   }, [loadHistory]);
 
-  const loadSubmission = useCallback(async (subId: string) => {
-    setSubLoading(true);
+  /** The submission that was asked for last. A slower answer about another one is dropped. */
+  const wanted = useRef<string | null>(null);
+  const loadSubmission = useCallback(async (id: string | null) => {
+    wanted.current = id;
+    setSubmissionError(null);
+    if (!id) return setFound(null);
     try {
-      const res = await vectorApi.getSubmissionDetail(subId);
-      setSubmission(res);
+      const answer = await vectorApi.getSubmissionDetail(id);
+      if (wanted.current === id) setFound(answer);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Unable to load submission evidence.");
-    } finally {
-      setSubLoading(false);
+      if (wanted.current === id) setSubmissionError(err instanceof Error ? err.message : "The submission could not be loaded.");
     }
   }, []);
 
@@ -162,13 +159,10 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
   const [earlier, setEarlier] = useState<{ of: string; id: string } | null>(null);
   const earlierId = earlier && earlier.of === selectedSubId ? earlier.id : null;
 
-  useEffect(() => {
-    if (selectedSubId) {
-      void loadSubmission(earlierId ?? selectedSubId);
-    } else {
-      setSubmission(null);
-    }
-  }, [selectedSubId, earlierId, loadSubmission]);
+  const shownId = earlierId ?? selectedSubId;
+  const submission = found?.submission.id === shownId ? found : null;
+
+  useEffect(() => { void loadSubmission(shownId); }, [shownId, loadSubmission]);
 
   const selectedCandidate = useMemo(
     () => review?.candidates.find(c => c.id === selectedSubId) ?? null,
@@ -196,13 +190,15 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
       await fn();
       notify(successMessage);
       await loadHistory();
-      if (selectedSubId) await loadSubmission(selectedSubId);
+      await loadSubmission(wanted.current);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Action failed.");
     } finally {
       setBusy(false);
     }
   };
+
+  const act = (action: () => Promise<unknown>, done: string) => { void runAction(() => action().then(() => undefined), done); };
 
   const handleExportEvidence = async () => {
     if (!selectedSubId) return;
@@ -225,9 +221,8 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
 
-  if (loading) {
-    return <div className="va-hint">Loading task…</div>;
-  }
+  // Only the first time. Later the page stays as it is until the answer is here, so nobody loses their place or what they typed.
+  if (loading && !review && !unopened) return <div className="va-hint">Loading task…</div>;
 
   if (unopened) return <AppointmentPage detail={unopened} onBack={onBack} />;
 
@@ -288,8 +283,8 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
         </div>
         <div className="va-actions-row">
           <div className="va-num" style={{ fontWeight: 600, fontSize: 16, marginRight: 8 }}>{settlement.reward.display}</div>
-          <button type="button" className="va-btn" onClick={() => void loadHistory()} disabled={busy}>
-            Refresh
+          <button type="button" className="va-btn" onClick={() => void loadHistory().then(() => loadSubmission(wanted.current))} disabled={busy || loading}>
+            {loading && !busy ? "Refreshing…" : "Refresh"}
           </button>
         </div>
       </div>
@@ -348,14 +343,15 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
               </div>
 
               {selectedSubId && (
-                <Revisions key={selectedSubId} taskId={taskId} open={review.stage === "submission"} revisions={review.revisions[selectedSubId] ?? []} maxRevisions={review.maxRevisions} shown={earlierId ?? selectedSubId}
+                <Revisions key={selectedSubId} taskId={taskId} open={review.stage === "submission" && !review.resolution && !(review.selection.method === "first-valid" && selectedCandidate?.eligibility === "eligible")} revisions={review.revisions[selectedSubId] ?? []} maxRevisions={review.maxRevisions} shown={earlierId ?? selectedSubId}
                   own={review.ownSubmission === selectedSubId} mayRequest={review.actions.requestChanges && selectedCandidate?.eligibility !== undefined && !(review.selection.method === "first-valid" && selectedCandidate.eligibility === "eligible")}
                   criteria={review.criteria} onShow={id => setEarlier(id === selectedSubId ? null : { of: selectedSubId, id })}
                   onRequested={() => { notify("Request sent. The participant can now read it."); void loadHistory(); }} />
               )}
 
-              {subLoading || !submission || !selectedCandidate ? (
-                <div className="va-hint">Loading submission evidence…</div>
+              {submissionError ? <LoadError message={submissionError} onRetry={() => void loadSubmission(shownId)} />
+                : !submission || !selectedCandidate ? (
+                <div className="va-hint">Loading the submission…</div>
               ) : (
                 <>
                 <DeliveredWork
@@ -371,52 +367,9 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
                   </div>
                 )}
                   <div className="va-stack">
-                    {hasInfraFault && (
-                      <div className="va-callout" data-tone="infra" role="alert">
-                        <div className="va-stack-sm" style={{ width: "100%" }}>
-                          <div className="va-callout-title">
-                            Verification infrastructure fault — not a failed criterion
-                          </div>
-                          <div>
-                            {submission.verification?.lastError ||
-                              "Automated verification did not complete cleanly due to an execution or environment fault."}
-                          </div>
-                          {submission.verification?.guidance && (
-                            <div style={{ fontSize: 12.5 }}>{submission.verification.guidance}</div>
-                          )}
-                          <div style={{ fontSize: 12.5 }}>
-                            Round {submission.verification?.round ?? 1} / {submission.verification?.maxRounds ?? 1} · Attempts{" "}
-                            {submission.verification?.roundAttempts ?? 0} / {submission.verification?.maxRoundAttempts ?? 0}
-                            {submission.verification?.retriesRemaining !== null && submission.verification?.retriesRemaining !== undefined
-                              ? ` · ${submission.verification.retriesRemaining} manual retries remaining`
-                              : ""}
-                          </div>
-                          {submission.verification?.retriesRemaining !== 0 && !submission.verification?.unrecoverable && !submission.supersededBy && (
-                            <form
-                              style={{ display: "flex", gap: 8, marginTop: 4 }}
-                              onSubmit={e => {
-                                e.preventDefault();
-                                void runAction(
-                                  () => vectorApi.retryVerification(submission.submission.id, retryReason || "Operator requested verification retry").then(() => setRetryReason("")),
-                                  "Verification retry queued.",
-                                );
-                              }}
-                            >
-                              <input
-                                className="va-input"
-                                style={{ height: 32 }}
-                                required
-                                placeholder="Reason for retrying verification…"
-                                value={retryReason}
-                                onChange={e => setRetryReason(e.target.value)}
-                              />
-                              <button type="submit" className="va-btn va-btn-primary va-btn-sm" disabled={busy}>
-                                Retry verification
-                              </button>
-                            </form>
-                          )}
-                        </div>
-                      </div>
+                    {hasInfraFault && submission.verification && (
+                      <UnfinishedChecks verification={submission.verification} superseded={Boolean(submission.supersededBy)} reviewed={review.reviewed} busy={busy}
+                        onRetry={() => void runAction(() => vectorApi.retryVerification(submission.submission.id, "Asked for on the page after a technical failure.").then(() => undefined), "The checks run again.")} />
                     )}
 
                     {criteriaSplit.automated.length > 0 && (
@@ -440,8 +393,8 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
                                 {receiptResult?.summary && (
                                   <div className="va-hint" style={{ marginTop: 6, color: "var(--va-ink)" }}>{receiptResult.summary}</div>
                                 )}
-                                {outcome?.metric !== undefined && (
-                                  <div className="va-hint va-num" style={{ marginTop: 4 }}>Measured metric: <strong>{outcome.metric}</strong></div>
+                                {review.selection.metric === criterion.id && outcome?.metric !== undefined && (
+                                  <div className="va-hint va-num" style={{ marginTop: 4 }}>Result: <strong>{outcome.metric.toLocaleString()}</strong></div>
                                 )}
                                 <CheckOutput criterion={criterion} submission={submission} />
                               </div>
@@ -467,16 +420,16 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
                                 <div style={{ fontSize: 13, color: "var(--va-ink-secondary)", marginTop: 4 }}>{criterion.description}</div>
                                 {sponsorNote && (
                                   <div className="va-hint" style={{ marginTop: 6 }}>
-                                    Sponsor ({sponsorNote.outcome}): {sponsorNote.reason}
+                                    {sponsorNote.outcome === "passed" ? "Meets it" : "Does not meet it"}, says the sponsor: {sponsorNote.reason}
                                   </div>
                                 )}
                                 {reviewerNote && (
                                   <div className="va-hint" style={{ marginTop: 4, color: "var(--va-accent)" }}>
-                                    Independent reviewer ({reviewerNote.outcome}, superseding): {reviewerNote.reason}
+                                    {reviewerNote.outcome === "passed" ? "Meets it" : "Does not meet it"}, says a reviewer, and that counts: {reviewerNote.reason}
                                   </div>
                                 )}
                                 {toJudge.some(item => item.criterion.id === criterion.id) && (
-                                  <Judgment key={`${selectedSubId}-${criterion.id}`} name={name(selectedSubId!)} about={criterion.id} busy={busy} onRecord={(result, reason) => judge(criterion.id, result, reason)} />
+                                  <Judgment key={`${selectedSubId}-${criterion.id}`} name={name(selectedSubId!)} about={criterion.id} busy={busy} shared={review.policies?.settlement.id === "standing-outcome@1"} onRecord={(result, reason) => judge(criterion.id, result, reason)} />
                                 )}
                               </div>
                             );
@@ -498,6 +451,8 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
       {tab === "review" && (
         <div className="va-stack">
           <CompareSubmissions review={review} onOpen={id => { setSelectedSubId(id); setTab("evidence"); }} />
+          <Ahead review={review} />
+          {review.disputes.length > 0 && <Disputes taskId={taskId} review={review} busy={busy} act={act} />}
 
           {/* Role-specific action controls strictly gated by backend permissions */}
           <div className="va-grid-2">
@@ -513,115 +468,34 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
                 }}
               >
                 <h3 className="va-section-title">Choose the winner</h3>
-                <select className="va-select" aria-label="Winner" required value={nominateId} onChange={e => setNominateId(e.target.value)}>
-                  <option value="">Choose a submission that meets every requirement</option>
-                  {review.candidates.filter(c => c.eligibility === "eligible").map(c => (
-                    <option key={c.id} value={c.id}>{name(c.id)}</option>
-                  ))}
-                </select>
-                <textarea
-                  className="va-textarea"
-                  rows={2}
-                  required
-                  aria-label="Why this submission"
-                  placeholder="Why this submission, under the rules you set? Participants can contest the choice."
-                  value={nominateReason}
-                  onChange={e => setNominateReason(e.target.value)}
-                />
-                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Record your choice</button>
+                {!review.candidates.some(c => c.eligibility === "eligible") ? (
+                  <div className="va-hint">{review.candidates.some(c => c.eligibility === "pending")
+                    ? "Nobody meets every requirement yet. Open each submission first and decide the requirements that are yours to judge."
+                    : "No submission meets every requirement, so nobody can win. The reward goes back to you after the review."}</div>
+                ) : <>
+                  <select className="va-select" aria-label="Winner" required value={nominateId} onChange={e => setNominateId(e.target.value)}>
+                    <option value="">Choose a submission that meets every requirement</option>
+                    {review.candidates.filter(c => c.eligibility === "eligible").map(c => (
+                      <option key={c.id} value={c.id}>{name(c.id)}</option>
+                    ))}
+                  </select>
+                  <textarea
+                    className="va-textarea"
+                    rows={2}
+                    required
+                    minLength={12}
+                    maxLength={2000}
+                    aria-label="Why this submission"
+                    placeholder="Why this submission, under the rules you set? Participants read this and can contest the choice."
+                    value={nominateReason}
+                    onChange={e => setNominateReason(e.target.value)}
+                  />
+                  <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Record your choice</button>
+                </>}
               </form>
             )}
 
-            {review.actions.challenge && review.ownSubmission && (
-              <form
-                className="va-pane va-pane-pad va-stack-sm"
-                onSubmit={e => {
-                  e.preventDefault();
-                  void runAction(
-                    () =>
-                      vectorApi
-                        .openChallenge(taskId, {
-                          submissionId: review.ownSubmission!,
-                          criterion: challengeCriterion || undefined,
-                          reason: challengeReason,
-                        })
-                        .then(() => setChallengeReason("")),
-                    review.reviewed ? "Contested. A reviewer decides." : "Contested. The check runs again.",
-                  );
-                }}
-              >
-                <h3 className="va-section-title">Contest a result</h3>
-                {!review.reviewed && <div className="va-hint">This agreement has no reviewers. The check runs once more on the same files, and that result stands.</div>}
-                <select className="va-select" aria-label="What you contest" required={!review.reviewed} value={challengeCriterion} onChange={e => setChallengeCriterion(e.target.value)}>
-                  {review.reviewed ? <option value="">The choice of the winner</option> : <option value="">Choose a result…</option>}
-                  {review.criteria.filter(c => review.reviewed || c.method !== "sponsor-review@1").map(c => (
-                    <option key={c.id} value={c.id}>{c.description || c.id}</option>
-                  ))}
-                </select>
-                <textarea
-                  className="va-textarea"
-                  rows={2}
-                  required
-                  aria-label="Why it is wrong"
-                  placeholder="Say what is wrong and where the evidence shows it."
-                  value={challengeReason}
-                  onChange={e => setChallengeReason(e.target.value)}
-                />
-                <button type="submit" className="va-btn va-btn-primary" disabled={busy}>Contest</button>
-              </form>
-            )}
-
-            {review.actions.correct && selectedSubId && (
-              <form
-                className="va-pane va-pane-pad va-stack-sm"
-                onSubmit={e => {
-                  e.preventDefault();
-                  void runAction(
-                    () =>
-                      vectorApi
-                        .correctVerification(taskId, {
-                          submissionId: selectedSubId,
-                          disposition: correctionDisposition,
-                          basis: correctionBasis,
-                          reason: correctionReason,
-                        })
-                        .then(() => setCorrectionReason("")),
-                    "Verification correction recorded.",
-                  );
-                }}
-              >
-                <h3 className="va-section-title">Automated evidence correction</h3>
-                <div className="va-hint">Only for demonstrably incorrect automated evidence. It re-runs verification of the same bytes or leaves the result unresolved; it never sets a result.</div>
-                <label className="va-label" htmlFor="correction-submission">Submission</label>
-                <select id="correction-submission" className="va-select" value={selectedSubId} onChange={e => setSelectedSubId(e.target.value)}>
-                  {review.candidates.map(c => (
-                    <option key={c.id} value={c.id}>{name(c.id)}</option>
-                  ))}
-                </select>
-                <div className="va-grid-2">
-                  <select className="va-select" aria-label="Correction" value={correctionDisposition} onChange={e => setCorrectionDisposition(e.target.value as "re-execute" | "unrecoverable")}>
-                    <option value="re-execute">Invalidate & re-execute</option>
-                    <option value="unrecoverable">Declare unrecoverable</option>
-                  </select>
-                  <select className="va-select" aria-label="Basis" value={correctionBasis} onChange={e => setCorrectionBasis(e.target.value as VerificationCorrection["basis"])}>
-                    <option value="replay-mismatch">Replay mismatch</option>
-                    <option value="environment-defect">Environment defect</option>
-                    <option value="adapter-defect">Adapter defect</option>
-                    <option value="infrastructure-defect">Infrastructure defect</option>
-                  </select>
-                </div>
-                <textarea
-                  className="va-textarea"
-                  rows={2}
-                  required
-                  aria-label="Correction reason"
-                  placeholder="Document the reproduction discrepancy or defect…"
-                  value={correctionReason}
-                  onChange={e => setCorrectionReason(e.target.value)}
-                />
-                <button type="submit" className="va-btn" disabled={busy}>Record correction</button>
-              </form>
-            )}
+            <Contest taskId={taskId} review={review} busy={busy} act={act} />
 
             {review.actions.finalize && (
               <form
@@ -663,12 +537,17 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
                     </select>
                   </>
                 )}
+                <label className="va-label" htmlFor="finalize-reason">
+                  {review.lane === "objective" ? "Note for everybody involved (optional)"
+                    : review.policies?.settlement.id === "standing-outcome@1" ? "Why? Everybody involved reads this." : "Why? The sponsor and the reviewers read this."}
+                </label>
                 <textarea
+                  id="finalize-reason"
                   className="va-textarea"
                   rows={2}
                   required={review.lane !== "objective"}
-                  aria-label={review.lane === "objective" ? "Note (optional)" : "Resolution rationale"}
-                  placeholder={review.lane === "objective" ? "A note for the participants. It is optional." : "Why this outcome follows from the agreement and the evidence."}
+                  minLength={12}
+                  maxLength={2000}
                   value={finalizeReason}
                   onChange={e => setFinalizeReason(e.target.value)}
                 />
@@ -677,118 +556,8 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
             )}
           </div>
 
-          {/* Open & ruled disputes */}
-          <section className="va-pane va-pane-pad va-stack-sm">
-            <h2 className="va-section-title">Disputes & rulings ({review.disputes.length})</h2>
-            {review.disputes.length === 0 ? (
-              <div className="va-hint">No disputes filed on this agreement.</div>
-            ) : (
-              <div className="va-stack-sm">
-                {review.disputes.map(d => {
-                  const rulingDraft = rulingMap[d.id] ?? { outcome: "dismissed" as const, reason: "", basis: "replay-mismatch" as const };
-                  return (
-                    <div key={d.id} style={{ padding: 14, border: "1px solid var(--va-border)", borderRadius: 6 }} className="va-stack-sm">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-                        <div>
-                          <strong>{d.kind} challenge</strong>{" "}
-                          <span style={{ color: "var(--va-ink-muted)" }}>
-                            {name(d.submissionId)}{d.criterion ? ` · ${d.criterion}` : ""}
-                          </span>
-                        </div>
-                        <StatusIndicator
-                          label={d.outcome ?? (d.lapsed ? "Lapsed without a ruling" : "Open")}
-                          tone={d.outcome === "upheld" ? "pass" : d.outcome === "dismissed" || d.lapsed ? "neutral" : "warn"}
-                        />
-                      </div>
-                      <div style={{ fontSize: 13.5 }}>{d.reason}</div>
-                      {d.counterargument && (
-                        <div className="va-pane-soft" style={{ padding: "8px 12px", fontSize: 13 }}>
-                          <strong>Sponsor counterargument:</strong> {d.counterargument}
-                        </div>
-                      )}
-                      {d.ruling && (
-                        <div className="va-callout" data-tone={d.outcome === "upheld" ? "pass" : "neutral"}>
-                          <div><strong>Reviewer ruling ({d.outcome}):</strong> {d.ruling}</div>
-                        </div>
-                      )}
-
-                      {review.actions.counter && !d.counterargument && !d.outcome && !d.lapsed && (
-                        <form
-                          style={{ display: "flex", gap: 8 }}
-                          onSubmit={e => {
-                            e.preventDefault();
-                            const text = counterMap[d.id]?.trim();
-                            if (!text) return;
-                            void runAction(() => vectorApi.counterChallenge(taskId, { disputeId: d.id, reason: text }), "Counterargument recorded.");
-                          }}
-                        >
-                          <input
-                            className="va-input"
-                            required
-                            placeholder="Submit sponsor counterargument…"
-                            value={counterMap[d.id] ?? ""}
-                            onChange={e => setCounterMap(prev => ({ ...prev, [d.id]: e.target.value }))}
-                          />
-                          <button type="submit" className="va-btn va-btn-sm" disabled={busy}>Counter</button>
-                        </form>
-                      )}
-
-                      {review.actions.rule && !d.outcome && !d.lapsed && (
-                        <form
-                          className="va-stack-sm"
-                          style={{ paddingTop: 8, borderTop: "1px solid var(--va-border)" }}
-                          onSubmit={e => {
-                            e.preventDefault();
-                            void runAction(
-                              () =>
-                                vectorApi.ruleDispute(taskId, {
-                                  disputeId: d.id,
-                                  outcome: rulingDraft.outcome,
-                                  reason: rulingDraft.reason,
-                                  basis: rulingDraft.outcome === "upheld" ? rulingDraft.basis : undefined,
-                                }).then(() => undefined),
-                              "Dispute ruling recorded.",
-                            );
-                          }}
-                        >
-                          <div className="va-grid-2">
-                            <select
-                              className="va-select"
-                              value={rulingDraft.outcome}
-                              onChange={e =>
-                                setRulingMap(prev => ({
-                                  ...prev,
-                                  [d.id]: { ...rulingDraft, outcome: e.target.value as "upheld" | "dismissed" },
-                                }))
-                              }
-                            >
-                              <option value="dismissed">Dismiss challenge</option>
-                              <option value="upheld">Uphold challenge</option>
-                            </select>
-                            <input
-                              className="va-input"
-                              required
-                              placeholder="Ruling rationale…"
-                              value={rulingDraft.reason}
-                              onChange={e =>
-                                setRulingMap(prev => ({
-                                  ...prev,
-                                  [d.id]: { ...rulingDraft, reason: e.target.value },
-                                }))
-                              }
-                            />
-                          </div>
-                          <div>
-                            <button type="submit" className="va-btn va-btn-primary va-btn-sm" disabled={busy}>Record ruling</button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          {review.actions.correct && selectedSubId && <CorrectEvidence taskId={taskId} review={review} busy={busy} act={act} selected={selectedSubId} />}
+          {!review.disputes.length && <Disputes taskId={taskId} review={review} busy={busy} act={act} />}
 
           {/* Decision Audit Trail */}
           {review.audit?.decisions && review.audit.decisions.length > 0 && <DecisionHistory review={review} decisions={review.audit.decisions} />}
@@ -796,7 +565,7 @@ export function TaskWorkbench({ taskId, open, onBack }: { taskId: string; open?:
       )}
 
       {tab === "settlement" && (
-        <PaymentPanel taskId={taskId} review={review} settlement={settlement} busy={busy} name={name} run={(action, done) => void runAction(() => action().then(() => undefined), done)} />
+        <PaymentPanel taskId={taskId} review={review} settlement={settlement} busy={busy} name={name} run={act} onReview={() => setTab("review")} onError={setActionError} />
       )}
     </div>
   );

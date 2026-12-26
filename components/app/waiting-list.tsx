@@ -39,7 +39,7 @@ export function WaitingList({ items, incomplete }: Pick<Inbox, "items" | "incomp
       {expected.length > shown.length && <button type="button" className="va-btn va-btn-sm" onClick={() => setAll(true)}>Show all {expected.length}</button>}
       {possible.length > 0 && (
         <details className="va-details">
-          <summary>You can also do {possible.length === 1 ? "one other thing" : `${possible.length} other things`}</summary>
+          <summary>Also possible: {possible.length === 1 ? possible[0].label : `${possible.length} other things`}</summary>
           <ul className="va-waiting-list">{possible.map(item => <Entry key={key(item)} item={item} />)}</ul>
         </details>
       )}

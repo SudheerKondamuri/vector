@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { formatBytes, materialUrl, workApi } from "@/lib/app-data/work";
 import type { DiscoveryTask, Material } from "@/lib/app-data/types";
 import type { SnapshotSource } from "@/lib/work/records";
-import { FileExplorer, FileText, LoadError, useLoaded } from "./files";
+import { FileExplorer, FileView, LoadError, useLoaded } from "./files";
 
 const isDocument = (item: Material) => item.kind !== "repository";
 
@@ -46,12 +46,15 @@ function Repository({ taskId, item }: { taskId: string; item: Material }) {
       </div>
       {error ? <LoadError message={error} onRetry={retry} /> : !tree ? <div className="va-hint">Loading files…</div> : (
         <FileExplorer files={tree.files} label={`Files in ${item.name}`} selected={selected} onSelect={setChosen}>
-          {file && <FileText url={materialUrl(taskId, item.id, file.path)} path={file.path} sizeBytes={file.sizeBytes} />}
+          {file && <FileView url={materialUrl(taskId, item.id, file.path)} path={file.path} sizeBytes={file.sizeBytes} />}
         </FileExplorer>
       )}
     </div>
   );
 }
+
+/** Neither text nor a picture that can be shown. */
+const PACKED = /\.(tar|gz|tgz|zip|7z|bz2|xz|zst|gif|pdf|parquet|sqlite|docx|xlsx|pptx|woff2?)$/i;
 
 function Document({ taskId, item, accepted }: { taskId: string; item: Material; accepted: boolean }) {
   const [open, setOpen] = useState(false);
@@ -64,11 +67,11 @@ function Document({ taskId, item, accepted }: { taskId: string; item: Material; 
           <div className="va-hint">{formatBytes(item.sizeBytes)}{item.format ? ` · ${item.format}` : ""}{accepted ? " · accepted work from an earlier task of this sponsor" : ""}</div>
         </div>
         <div className="va-actions-row" style={{ flexWrap: "nowrap" }}>
-          <button type="button" className="va-btn va-btn-sm" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Close" : "View"}</button>
+          {!PACKED.test(item.name) && <button type="button" className="va-btn va-btn-sm" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Close" : "View"}</button>}
           <a className="va-btn va-btn-sm" href={url} download={item.name}>Download</a>
         </div>
       </div>
-      {open && <div className="va-pane" style={{ marginTop: 10, maxHeight: 420, overflow: "hidden", display: "flex", flexDirection: "column" }}><FileText url={url} path={item.name} sizeBytes={item.sizeBytes} /></div>}
+      {open && <div className="va-pane va-file-pane" style={{ marginTop: 10 }}><FileView url={url} path={item.name} sizeBytes={item.sizeBytes} /></div>}
     </li>
   );
 }
