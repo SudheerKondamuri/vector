@@ -83,7 +83,7 @@ test("landing leads to real signup, session restoration, navigation and login", 
   await noOverflow(page);
   await nav.getByRole("link", { name: "Workspace" }).click();
   await page.getByRole("tab", { name: "Account & wallet" }).click();
-  await expect(page.getByRole("heading", { name: "Settlement wallet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Wallet", exact: true })).toBeVisible();
 
   await signOut(page);
   await page.getByLabel("Email").fill(email);
