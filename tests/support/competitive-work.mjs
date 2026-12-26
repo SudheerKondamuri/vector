@@ -461,6 +461,25 @@ export async function verifyParticipation({ title = "Explain the March outage to
     const { id, task } = await commitAndFund(compose, title, "35", null);
     assert.deepEqual([task.draft.capacity, task.draft.participation, task.draft.selection.method], [1, { mode: "assigned", reservationMinutes: 180, maxHoldMinutes: 720, maxRevisions: 2 }, "first-valid"]);
 
+    // With one task to a page, all of them can still be reached. A page whose task has closed is passed over.
+    const narrow = await open(b);
+    const openTasks = (await (await narrow.request.get("/api/marketplace/v2/discovery?limit=50")).json()).tasks.map(item => item.id);
+    assert.ok(openTasks.length > 1, "the repository task is still open");
+    await narrow.route(/\/marketplace\/v2\/discovery\?/, route => {
+      const url = new URL(route.request().url());
+      url.searchParams.set("limit", "1");
+      return route.continue({ url: url.href });
+    });
+    await narrow.goto("/explore");
+    const rows = narrow.locator(".va-table tbody tr");
+    for (let shown = 1; ; shown++) {
+      await rows.nth(shown - 1).waitFor();
+      assert.equal(await rows.count(), shown);
+      if (shown === openTasks.length) break;
+      await narrow.getByRole("button", { name: "Load more tasks" }).click();
+    }
+    await narrow.close();
+
     // ── Two people say how they would do it ─────────────────────────────────────────────────────────────────────────
     const propose = async (account, text) => {
       const page = await open(account);

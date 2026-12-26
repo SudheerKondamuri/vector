@@ -140,7 +140,7 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
   const browser = await chromium.launch();
   const contexts = [];
   const errors = [];
-  const [sponsor, primary, backup, a, b] = accounts;
+  const [sponsor, primary, backup, a] = accounts;
   async function createPage(account, viewport = { width: 1440, height: 1000 }, inject = false) {
     const context = await browser.newContext({ viewport, baseURL: origin, acceptDownloads: true, timezoneId: "UTC" });
     contexts.push(context);
@@ -246,24 +246,6 @@ export async function verifyBrowser({ origin, accounts, chain, task, scratch, pa
     await until(participant, `/explore?task=${id}`, () => participant.getByRole("button", { name: "Reserve slot" }).waitFor({ timeout: 2000 }), "the funded task in Explore");
     await noOverflow(participant, "Explore");
     await picture(participant, `${output}/marketplace.png`, false);
-    // With one task to a page, all of them can still be reached. A page whose task has closed is passed over.
-    const narrow = await createPage(b);
-    const openTasks = (await (await narrow.request.get("/api/marketplace/v2/discovery?limit=50")).json()).tasks.map(item => item.id);
-    assert.ok(openTasks.length > 1);
-    await narrow.route(/\/marketplace\/v2\/discovery\?/, route => {
-      const url = new URL(route.request().url());
-      url.searchParams.set("limit", "1");
-      return route.continue({ url: url.href });
-    });
-    await narrow.goto("/explore");
-    const rows = narrow.locator(".va-table tbody tr");
-    for (let shown = 1; ; shown++) {
-      await rows.nth(shown - 1).waitFor();
-      assert.equal(await rows.count(), shown);
-      if (shown === openTasks.length) break;
-      await narrow.getByRole("button", { name: "Load more tasks" }).click();
-    }
-    await narrow.close();
     await participant.getByRole("button", { name: "Reserve slot" }).click();
     await participant.getByText("Slot reserved", { exact: true }).waitFor();
     await participant.getByRole("button", { name: "Submit your work" }).click();
