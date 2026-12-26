@@ -47,11 +47,14 @@ test("manages scoped credentials on Developers and reviewer grants from an admin
   await expect(page.getByRole("row").filter({ hasText: label }).getByText("Revoked", { exact: true })).toBeVisible();
   expect((await request.get("/api/pilot/auth/credential", { headers })).status()).toBe(401);
 
-  await page.goto("/workspace?view=profile");
-  await page.getByLabel("Grant independent reviewer eligibility").fill(email);
-  await page.getByRole("button", { name: "Grant", exact: true }).click();
-  const row = page.getByRole("row").filter({ hasText: email });
-  await expect(row.getByText("Active", { exact: true })).toBeVisible();
-  await row.getByRole("button", { name: `Revoke reviewer eligibility for ${email}` }).click();
-  await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
+  await page.goto("/workspace?view=administration");
+  await page.getByLabel("Email of the account to allow").fill(email);
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  const grant = page.getByRole("listitem").filter({ hasText: email });
+  await grant.getByRole("button", { name: `Remove ${email} as a reviewer` }).click();
+  // It asks first, because tasks that already name this person lose a reviewer.
+  await grant.getByRole("button", { name: "Keep" }).click();
+  await grant.getByRole("button", { name: `Remove ${email} as a reviewer` }).click();
+  await grant.getByRole("button", { name: "Remove this reviewer" }).click();
+  await expect(grant).toHaveCount(0);
 });

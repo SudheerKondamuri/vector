@@ -4,38 +4,13 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { connectWallet } from "./fixture-wallet.mjs";
+import { HIDDEN_INVOICE, HIDDEN_TEST, HIDDEN_TOTALS, LEDGER, SHALLOW, SOLUTIONS, TESTS } from "./demo-content.mjs";
 import { picture, watchPage } from "./page-watch.mjs";
 import { chromium } from "@playwright/test";
 import pg from "pg";
 
 const run = promisify(execFile);
-const project = resolve("tests/support/ledger-project");
 
-/** Two correct but different solutions of the same defect, which spans src/money.js and src/invoice.js. */
-const SOLUTIONS = {
-  first: {
-    "src/money.js": text => text.replace("return Math.floor((cents * basisPoints) / 10_000);", "const exact = (cents * basisPoints) / 10_000;\n  return Math.sign(exact) * Math.round(Math.abs(exact));"),
-    "src/invoice.js": text => text.replace("  let tax = 0;\n", "").replace("    const reduced = line - share(line, discount);\n    net += reduced;\n    tax += share(reduced, rateFor(country));\n", "    net += line - share(line, discount);\n").replace("  return {", "  const tax = share(net, rateFor(country));\n  return {"),
-  },
-  second: {
-    "src/rounding.js": () => "/** Rounds half away from zero. */\nexport const nearest = value => Math.sign(value) * Math.round(Math.abs(value));\n",
-    "src/money.js": text => `import { nearest } from "./rounding.js";\n\n${text.replace("Math.floor(", "nearest(")}`,
-    "src/invoice.js": text => text.replace("  let tax = 0;\n", "").replace("    tax += share(reduced, rateFor(country));\n", "").replace("  return {", "  const tax = share(net, rateFor(country));\n  return {"),
-  },
-};
-const TESTS = `import assert from "node:assert/strict";
-import { test } from "node:test";
-import { total } from "../src/index.js";
-
-test("rounds the tax once for the whole invoice", () => {
-  assert.equal(total({ country: "DE", lines: [{ quantity: 1, price: 3 }, { quantity: 1, price: 3 }, { quantity: 1, price: 3 }] }).tax, 2);
-});
-
-test("a credit note cancels its invoice", () => {
-  const [invoice, credit] = [1, -1].map(quantity => total({ country: "FR", lines: [{ quantity, price: 1998 }] }));
-  assert.equal(invoice.gross + credit.gross, 0);
-});
-`;
 const NOTES = "# Notes\n\n## Cause\n\nTax was calculated for each line and always rounded down, so small lines lost their tax and credit notes did not cancel.\n\n## Solution\n\nAmounts round half away from zero, and tax is calculated once from the net total.\n";
 
 async function solve(directory, solution) {
@@ -56,7 +31,7 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
   const browser = await chromium.launch();
   const contexts = [];
   const errors = [];
-  const [sponsor, primary, backup, a, b] = accounts;
+  const [sponsor, primary, backup, a, b, c] = accounts;
   async function open(account, viewport = { width: 1440, height: 1000 }, wallet = false, options = {}) {
     const context = await browser.newContext({ viewport, baseURL: origin, acceptDownloads: true, timezoneId: "UTC", ...options });
     contexts.push(context);
@@ -74,10 +49,14 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
     return result;
   };
   const shot = (page, name, fullPage = true) => picture(page, `${output}/${name}.png`, fullPage);
-  /** Follows an item of "Waiting for you" from the Workspace, and shows the list at every size first if it has a `name`. */
+  /** Follows an item of the Workspace's list of what to do, and shows the list at every size first if it has a `name`. */
   const follow = async (page, title, label, name) => {
     await page.goto("/workspace");
-    const link = page.getByRole("region", { name: "Waiting for you" }).getByRole("link").filter({ hasText: title }).filter({ hasText: label });
+    const list = page.getByRole("region", { name: /waiting for you$/i });
+    const link = list.getByRole("link").filter({ hasText: title }).filter({ hasText: label });
+    // What nobody waits for, such as contesting a result, is folded away.
+    await link.or(list.getByText(/^Also possible/)).first().waitFor();
+    if (!await link.count()) await list.getByText(/^Also possible/).click();
     await link.waitFor();
     if (name) {
       for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
@@ -87,7 +66,7 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
       await page.setViewportSize({ width: 1440, height: 1000 });
     }
     await link.click();
-    await page.getByRole("region", { name: "Waiting for you" }).waitFor({ state: "detached" });
+    await list.waitFor({ state: "detached" });
   };
   /** Finishes the last two steps of the composer, commits in the browser, and funds from the sponsor's wallet. */
   async function commitAndFund(compose, title, reward, time = "240", reviewed = true) {
@@ -136,18 +115,20 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
     };
   };
   try {
-    for (const account of accounts.slice(0, 5)) {
+    for (const account of accounts.slice(0, 6)) {
       if ((await api(account, "GET", "marketplace/v2/wallet")).address) continue;
       const { message } = await api(account, "POST", "marketplace/v2/wallet/challenge", { address: account.key.address });
       await api(account, "POST", "marketplace/v2/wallet/link", { signature: await account.key.signMessage({ message }) });
     }
-    const result = await body({ output, place, open, api, shot, follow, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b, password });
+    const result = await body({ output, place, open, api, shot, follow, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b, c, password });
     assert.deepEqual(errors, []);
     return result;
   } catch (error) {
     if (errors.length) process.stderr.write(`Page errors: ${errors.join(" | ").slice(0, 1200)}\n`);
     let index = 0;
-    for (const context of contexts) for (const page of context.pages()) await page.screenshot({ path: `${output}/${name}-failure-${++index}.png`, fullPage: true }).catch(() => undefined);
+    for (const context of contexts) for (const page of context.pages()) {
+      await page.screenshot({ path: `${output}/${name}-failure-${++index}.png`, fullPage: true, timeout: 10_000 }).catch(failure => process.stderr.write(`Page ${index} at ${page.url()} could not be pictured: ${failure.message.split("\n")[0]}\n`));
+    }
     throw error;
   } finally {
     for (const context of contexts) await context.close();
@@ -172,7 +153,7 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
     await compose.getByRole("button", { name: /Next: Materials/ }).click();
     await compose.getByRole("button", { name: "Folder on this computer" }).click();
     const upload = join(place, "ledger-tools");
-    await cp(project, upload, { recursive: true });
+    await cp(LEDGER, upload, { recursive: true });
     await compose.getByLabel("Repository folder").setInputFiles(upload);
     await compose.getByRole("button", { name: "Remove ledger-tools" }).waitFor();
     await compose.getByText("What participants will see").click();
@@ -189,6 +170,9 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
     // Visitors see what the worker has recorded about the chain.
     await context.pass();
     const visitor = await open(null);
+    await visitor.goto("/");
+    await visitor.getByRole("heading", { level: 1 }).waitFor();
+    await visitor.screenshot({ path: `${output}/landing.png` });
     await visitor.goto("/explore");
     await visitor.getByRole("link", { name: title }).waitFor();
     await shot(visitor, "visitor-explore");
@@ -284,7 +268,7 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
     const archive = join(place, "changes.tar");
     await changes.saveAs(archive);
     const home = join(place, "sponsor");
-    await cp(project, home, { recursive: true });
+    await cp(LEDGER, home, { recursive: true });
     const git = (...args) => run("git", ["-C", home, "-c", "user.name=Sponsor", "-c", "user.email=sponsor@localhost", "-c", "commit.gpgsign=false", ...args]);
     await git("init", "-q", "-b", "main");
     await git("config", "user.name", "Sponsor");
@@ -307,10 +291,6 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
   });
 }
 
-const HIDDEN_TEST = TESTS.replace("quantity: 1, price: 3 }, { quantity: 1, price: 3 }, { quantity: 1, price: 3 }", "quantity: 1, price: 4 }, { quantity: 2, price: 4 }");
-/** Passes the project's own tests and rounds each amount correctly, but still taxes line by line. */
-const SHALLOW = { "src/money.js": SOLUTIONS.first["src/money.js"] };
-
 /**
  * A task that decides itself: the sponsor sets up commands, protected paths, a hidden test and a compared output in the
  * browser. One participant submits a plausible but wrong fix, one a right fix that was checked locally first.
@@ -326,10 +306,10 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     await compose.getByRole("button", { name: /Next: Materials/ }).click();
     await compose.getByRole("button", { name: "Folder on this computer" }).click();
     const upload = join(place, "ledger-tools");
-    await cp(project, upload, { recursive: true });
+    await cp(LEDGER, upload, { recursive: true });
     await compose.getByLabel("Repository folder").setInputFiles(upload);
     await compose.getByRole("button", { name: "Remove ledger-tools" }).waitFor();
-    for (const [name, content] of [["hidden.test.js", HIDDEN_TEST], ["invoice.json", JSON.stringify({ country: "DE", lines: [{ quantity: 1, price: 3 }, { quantity: 1, price: 3 }, { quantity: 1, price: 3 }] })], ["totals.txt", "Net   0.09\nTax   0.02\nGross 0.11\n"]]) {
+    for (const [name, content] of [["hidden.test.js", HIDDEN_TEST], ["invoice.json", HIDDEN_INVOICE], ["totals.txt", HIDDEN_TOTALS]]) {
       await compose.getByLabel(/Hide the next file from participants/).check();
       await compose.getByLabel("Attach input file").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(content) });
       await compose.getByRole("button", { name: `Remove ${name}` }).waitFor();
@@ -468,7 +448,7 @@ export async function verifyParticipation({ title = "Explain the March outage to
     await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
     await shot(compose, "compose-participation-open");
     await compose.getByRole("radio", { name: /chosen by you/ }).check();
-    assert.equal(await compose.getByLabel("Winner selection method").count(), 0, "one participant at a time leaves nothing to rank");
+    assert.equal(await compose.getByLabel("Who wins").count(), 0, "one participant at a time leaves nothing to rank");
     assert.equal(await compose.getByLabel("Unit of time to submit").inputValue(), "1440");
     await compose.getByLabel("Unit of time to submit").selectOption("hours");
     await compose.getByLabel("Can be extended to", { exact: true }).fill("12");
@@ -497,7 +477,10 @@ export async function verifyParticipation({ title = "Explain the March outage to
     await first.setViewportSize({ width: 1440, height: 1000 });
     await first.getByRole("button", { name: "Send proposal" }).click();
     await first.getByText("Proposal sent", { exact: true }).waitFor();
-    const second = await propose(b, "Short report within the hour, straight from the timeline.");
+    const second = await propose(b, "I would write it tomorrow.");
+    await second.getByRole("button", { name: "Send proposal" }).click();
+    await second.getByRole("button", { name: "Withdraw proposal" }).click();
+    await second.getByLabel("How would you do this work?").fill("Short report within the hour, straight from the timeline.");
     await second.getByRole("button", { name: "Send proposal" }).click();
     await second.getByText("Proposal sent", { exact: true }).waitFor();
     assert.equal(await second.getByText(/public incident reports/).count(), 0, "proposals are private");
@@ -629,6 +612,18 @@ export async function verifyFollowUp({ done, title = "Add discounts to the corre
     await review.goto(`/workspace?view=task&task=${id}`);
     await review.getByText("You accepted and paid for this work").waitFor();
     await shot(review, "accepted-work", false);
+    await review.goto("/workspace");
+    await review.getByRole("tab", { name: "Accepted work" }).click();
+    await review.getByRole("link", { name: "Download the complete repository of" }).first().waitFor();
+    for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
+      await review.setViewportSize({ width, height });
+      await shot(review, `accepted-work-list-${width}`);
+    }
+    await review.setViewportSize({ width: 1440, height: 1000 });
+    await review.getByRole("heading", { name: "Delivered to you" }).waitFor();
+    await review.getByRole("link", { name: done.title ?? "Fix tax rounding on invoices", exact: true }).click();
+    await review.getByRole("tab", { name: "Submissions", exact: false }).first().waitFor();
+    await review.goto(`/workspace?view=task&task=${id}`);
     await review.getByRole("button", { name: "Start a follow-up task" }).click();
     await review.waitForURL(/view=compose&task=/);
     await review.getByLabel("Task title").fill(title);

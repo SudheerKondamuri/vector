@@ -234,6 +234,10 @@ export async function verifyAccounts(context) {
       await page.getByRole("heading", { name: "2. Confirm that it is you" }).waitFor();
     };
     const second = wallet();
+    await screen.goto("/workspace?view=profile");
+    await screen.getByRole("button", { name: "Replace this wallet" }).click();
+    await screen.getByRole("button", { name: "Keep the wallet I have" }).click();
+    await screen.getByRole("button", { name: "Choose the new wallet and sign" }).waitFor({ state: "detached" });
     await choose(worker, [worker.own, second]);
     await everySize(screen, "wallet-replace");
     await screen.getByRole("button", { name: /^Sign with 0x/ }).click();

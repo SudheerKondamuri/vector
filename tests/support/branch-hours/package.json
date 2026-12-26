@@ -1,0 +1,19 @@
+{
+  "name": "branch-hours",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Opening hours of the city library branches",
+  "bin": {
+    "hours": "bin/hours.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "js-yaml": "^4.3.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
