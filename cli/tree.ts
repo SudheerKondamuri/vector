@@ -135,6 +135,10 @@ function gitInput(directory: string, args: string[], input: AsyncIterable<Uint8A
 
 /** Writes a commit whose parent is `commit` with these paths changed or deleted. The working tree, index and branches stay as they are. */
 export async function commitChanges(directory: string, commit: string, index: string, changes: { path: string; mode: FileMode; content: () => AsyncIterable<Uint8Array> }[], deleted: string[], message: string) {
+  for (const name of ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]) await git(directory, ["var", name]).catch(error => {
+    throw (error as CliError).code !== "git_failed" ? error : new CliError("git_identity",
+      'Git does not know whose name to put on the commit. In that repository, run git config user.name "Your Name" and git config user.email you@example.com. Then try again.');
+  });
   await gitInput(directory, ["read-tree", commit], Readable.from([]), index);
   const records = deleted.map(path => `0 ${"0".repeat(40)}\t${path}\0`);
   for (const { path, mode, content } of changes) records.push(`100${mode} ${await gitInput(directory, ["hash-object", "-w", "--stdin"], content())}\t${path}\0`);

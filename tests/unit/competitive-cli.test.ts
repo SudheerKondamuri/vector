@@ -38,18 +38,18 @@ const encode = (name: string, format: string, text: string) => {
 
 /** A receipt-shaped evidence bundle, sealed the way the worker seals it (digest of the canonical receipt body). */
 function sealed(manifest: { criteria: { id: string; method: string; deliverable: string; config?: unknown }[] }, artifacts: ReturnType<typeof encode>[],
-  results: unknown[], inputs: ReturnType<typeof encode>[] = []) {
+  results: unknown[], inputs: ReturnType<typeof encode>[] = [], producer: object = {}) {
   const manifestHash = sha256(canonicalJson(manifest));
   const bundleHash = sha256(canonicalJson(artifacts.map(({ name, format, sha256: hash }) => ({ name, format, sha256: hash }))));
-  const body = { version: 2, status: "evaluated", manifestHash, bundleHash, inputs: inputs.map(({ name, sha256: hash }) => ({ name, sha256: hash })), results };
+  const body = { version: 2, status: "evaluated", manifestHash, bundleHash, inputs: inputs.map(({ name, sha256: hash }) => ({ name, sha256: hash })), results, ...producer };
   const evidenceHash = sha256(canonicalJson(body));
   return { evidenceHash, bundle: { manifestHash, manifest, artifacts, inputs, receipts: [{ ...body, evidenceHash }] } };
 }
 
-function pureBundle() {
+function pureBundle(producer?: object) {
   const manifest = { criteria: [{ id: "rows", method: "json-array-length@1", deliverable: "data.json" }, { id: "review", method: "sponsor-review@1", deliverable: "data.json" }] };
   const artifacts = [encode("data.json", "json", "[1,2,3]")];
-  return sealed(manifest, artifacts, evaluatePure({ criteria: manifest.criteria, artifacts }));
+  return sealed(manifest, artifacts, evaluatePure({ criteria: manifest.criteria, artifacts }), [], producer);
 }
 
 const library = "export const add = (a, b) => a - b;\n";
@@ -397,6 +397,16 @@ describe("competitive API commands", () => {
       expect(data.failure().error.code).toBe("invalid_upload");
       expect(data.failure().error.message).toMatch(/manifestHash must be .*Missing deliverable fix.patch/);
     });
+  });
+
+  it("names another evaluator, and compares with it only when that is allowed", async () => {
+    const data = await setup();
+    const { bundle, evidenceHash } = pureBundle({ evaluator: { id: "vector-evaluators", version: "1.3.0", digest: "e".repeat(64) } });
+    const replay = ["evidence", "replay-competitive", await bundleFile(data.directory, bundle), "--expected-root", evidenceHash];
+    expect(await runCli(replay, data.options)).toBe(7);
+    expect(data.failure().error.message).toMatch(/produced by evaluator 1\.3\.0 .*add --allow-evaluator-difference to compare anyway/);
+    expect(await runCli([...replay, "--allow-evaluator-difference"], data.options)).toBe(0);
+    expect(data.output()).toMatchObject({ reproduced: ["rows", "review"], evaluator: { matches: false } });
   });
 
   it("exits 8 with --require-complete when executing criteria were not replayed", async () => {

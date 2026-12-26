@@ -15,6 +15,7 @@ import { formatDuration } from "../lib/competitive/lifecycle.ts";
 import { isLarge } from "../lib/work/formats.ts";
 import { githubRepository } from "../lib/work/github.ts";
 import type { Material, SnapshotSource, WorkTerms } from "../lib/work/records.ts";
+import { checkSettings } from "../lib/work/settings.ts";
 import { readSnapshot, treeDigest } from "../lib/work/snapshot.ts";
 import { OTHERS_TEXT } from "../lib/agents/notice.ts";
 import { CliError } from "./errors.ts";
@@ -99,7 +100,13 @@ export function brief(manifest: Manifest, reward: string | null, submitBy: strin
   for (const item of manifest.criteria) {
     lines.push(`- **${item.id}** (${item.method === "sponsor-review@1" ? "a person decides" : `automatic, ${item.method}`}), on ${item.deliverable}:`, `  ${quote(item.description).replaceAll("\n", "\n  ")}`);
     const terms = checkTerms(item);
-    if (!terms) continue;
+    if (!terms) {
+      const { lines: asked, schema } = checkSettings(item.method, item.config, manifest.deliverables.find(other => other.name === item.deliverable)?.format);
+      const text = schema === undefined ? "" : JSON.stringify(schema, null, 2);
+      if (asked.length) lines.push("  - What it asks for:", ...asked.map(line => `    ${quote(line)}`));
+      if (text) lines.push(text.length > 4000 ? "  - The schema is in `manifest.json`, in this criterion's `config`." : `    ${quote(text).replaceAll("\n", "\n    ")}`);
+      continue;
+    }
     if (terms.commands.length) lines.push(`  - Runs, in the ${terms.environments[0]} environment without a network, within ${terms.seconds} seconds:`, ...terms.commands.map(command => `    ${quote(command)}`));
     if (terms.scorer) lines.push("  - The output is scored by the sponsor's scorer, in a sandbox of its own.");
     if (terms.protected.length) lines.push(`  - Do not change: ${terms.protected.map(path => `\`${path}\``).join(", ")}. A submission that does fails.`);
@@ -107,7 +114,9 @@ export function brief(manifest: Manifest, reward: string | null, submitBy: strin
   lines.push("", ...selectionLines(manifest.selection), "", "## What you have", "");
   const repository = manifest.materials?.find(item => item.repository);
   if (repository) lines.push(`- \`repo/\`: ${repository.name}, ${repository.repository!.fileCount} files. Its first Git commit is the version you were given.`);
-  for (const item of manifest.materials ?? []) if (!item.repository) lines.push(`- \`materials/${item.name}\` (${item.sizeBytes} bytes)`);
+  const packages = manifest.criteria.flatMap(item => checkTerms(item)?.packages ?? []);
+  for (const item of manifest.materials ?? []) if (!item.repository) lines.push(`- \`materials/${item.name}\` (${item.sizeBytes} bytes)${packages.includes(item.name)
+    ? `. The checks unpack it into the repository first. To do the same: \`tar -xf materials/${item.name} -C repo\`. Do not deliver these files. If \`git status\` lists them, add them to \`repo/.git/info/exclude\`.` : ""}`);
   for (const item of manifest.inputs) if (item.visibility !== "hidden") lines.push(`- \`inputs/${item.name}\``);
   const hidden = manifest.inputs.filter(item => item.visibility === "hidden").length;
   if (hidden) lines.push(`- ${hidden} hidden evaluation ${hidden === 1 ? "file" : "files"}, which participants never receive.`);
@@ -516,7 +525,8 @@ async function fetchWork(context: WorkContext, args: string[]) {
   const { flags, rest: [submissionId] } = options(args, { "--output": true }, [1, 1]);
   if (!/^[0-9a-f-]{36}$/i.test(submissionId)) throw new CliError("invalid_arguments", "Give the submission's ID. vector work accepted lists yours.");
   const directory = resolve(flags.get("--output") ?? `vector-work-${submissionId.slice(0, 8)}`);
-  const { artifacts } = await context.request(`/submissions/${submissionId}`) as { artifacts: { name: string; format: string; sha256: string; sizeBytes: number; change?: { resultTree: string } }[] };
+  const { artifacts, startedFrom } = await context.request(`/submissions/${submissionId}`) as { artifacts: { name: string; format: string; sha256: string; sizeBytes: number; change?: { resultTree: string } }[]; startedFrom?: string };
+  const onto = startedFrom && /^[0-9a-f]{40,64}$/.test(startedFrom) ? ` --commit ${startedFrom}` : "";
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const files: { name: string; format: string; path: string; sha256: string; next?: string }[] = [];
   for (const { name, format, sha256: digest, sizeBytes, change } of artifacts) {
@@ -524,7 +534,7 @@ async function fetchWork(context: WorkContext, args: string[]) {
     const path = join(directory, change ? `${name}.tar` : name);
     if (!await exists(path)) await download(context, `/submissions/${submissionId}/artifacts/${encodeURIComponent(name)}`, path, { sizeBytes, sha256: digest });
     else if ((await measure(path)).sha256 !== digest) throw new CliError("output_exists", `${path} already exists and is a different file. Choose another directory with --output.`);
-    files.push({ name, format, path, sha256: digest, ...(change ? { next: `vector work apply ${path} --repo PATH_TO_YOUR_REPOSITORY --tree ${change.resultTree}` } : {}) });
+    files.push({ name, format, path, sha256: digest, ...(change ? { next: `vector work apply ${path} --repo PATH_TO_YOUR_REPOSITORY${onto} --tree ${change.resultTree}` } : {}) });
   }
   return { submissionId, directory, files };
 }

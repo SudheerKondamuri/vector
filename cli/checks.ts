@@ -27,7 +27,7 @@ export function checkTerms(criterion: CheckManifest["criteria"][number]) {
   if (!needs) return null;
   const config = criterion.config as { timeoutSeconds?: number; commands?: string[]; build?: string; cases?: { command: string }[]; run?: { command: string }; scorer?: { command: string } };
   const commands = [...new Set([...(config.commands ?? []), ...(config.build ? [config.build] : []), ...(config.cases ?? []).map(item => item.command), ...(config.run ? [config.run.command] : [])])];
-  return { commands, scorer: config.scorer?.command ?? null, seconds: config.timeoutSeconds ?? 300, environments: needs.environments, protected: needs.protected };
+  return { commands, scorer: config.scorer?.command ?? null, seconds: config.timeoutSeconds ?? 300, environments: needs.environments, protected: needs.protected, packages: needs.dependencies };
 }
 
 /** Changes to paths the agreement protects. Such a delivery fails its checks, so it is worth knowing before. */

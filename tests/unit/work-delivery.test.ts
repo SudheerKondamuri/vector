@@ -228,6 +228,7 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect((await cli(alice, ["work", "submit", directory])).out.submission.id).toBe(id);
     expect((await cli(alice, ["work", "start", task.id, "--output", join(root, "again")])).error.code).toBe("already_submitted");
     const { body: seen } = await call(sponsor, "GET", `submissions/${id}`);
+    expect(seen.startedFrom).toBe(git(origin, "rev-parse", "HEAD"));
     const change = seen.artifacts.find((item: { name: string }) => item.name === "changes");
     expect(change).toMatchObject({ format: "change-set", change: { added: 2, modified: 2, deleted: ["src/old.ts"], fileCount: Object.keys(source).length + 1 } });
     const { body: changes } = await call(sponsor, "GET", `submissions/${id}/artifacts/changes?view=changes`);
@@ -258,6 +259,11 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     const home = join(root, "home");
     git(root, "clone", "-q", origin, home);
     const first = git(home, "rev-parse", "HEAD");
+    // Git would otherwise use what it finds on this computer.
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    git(home, "config", "user.useConfigOnly", "true");
+    expect((await cli(sponsor, ["work", "apply", archive, "--repo", home])).error).toMatchObject({ code: "git_identity", message: expect.stringContaining("git config user.name") });
+    vi.stubEnv("GIT_CONFIG_GLOBAL", undefined);
     git(home, "config", "user.name", "Sponsor");
     git(home, "config", "user.email", "sponsor@localhost");
     await put(home, { "later.txt": "later" });
@@ -758,10 +764,15 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect(await readFile(join(home, "report.md"), "utf8")).toBe("# Report\n\nRounded half up.\n");
     const mine = join(root, "mine");
     git(root, "clone", "-q", origin, mine);
+    // Their project has moved on, so the command names the commit that the participant got.
+    await put(mine, { "later.txt": "later" });
+    git(mine, "add", "-A");
+    git(mine, "commit", "-qm", "later work");
     const [, , , ...applying] = (fetched.out.files[0].next as string).replace("PATH_TO_YOUR_REPOSITORY", mine).split(" ");
     const applied = await cli(sponsor, ["work", "apply", ...applying], true);
     expect(applied.error).toBeNull();
     expect(git(mine, "show", `${applied.out.branch}:src/money.ts`)).toBe("export const round = Math.round;");
+    expect(git(mine, "merge", "--no-edit", applied.out.branch)).toContain("src/money.ts");
     // What is already there and right stays; a different file is not overwritten.
     expect((await cli(sponsor, ["work", "fetch", submissionId, "--output", home], true)).error).toBeNull();
     await writeFile(join(home, "report.md"), "mine");

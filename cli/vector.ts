@@ -234,7 +234,8 @@ async function competitiveReplay(bundle: Record<string, unknown>, expectedRoot: 
     if (infrastructure.length) throw new CliError("replay_inconclusive", `The sandbox could not execute a criterion: ${infrastructure[0]}`, 8);
     // A mismatch names each criterion with the recorded and replayed result, so it can be cited in a replay-mismatch correction.
     const detail = error instanceof ReplayMismatch ? ` ${JSON.stringify(error.mismatched)}` : "";
-    throw new CliError("evidence_mismatch", `${error instanceof Error ? error.message : "The evidence could not be replayed."}${detail}`, 7);
+    const message = error instanceof Error ? error.message.replace("allow the difference", "add --allow-evaluator-difference") : "The evidence could not be replayed.";
+    throw new CliError("evidence_mismatch", `${message}${detail}`, 7);
   }
   if (infrastructure.length) throw new CliError("replay_inconclusive", `The sandbox could not execute a criterion: ${infrastructure[0]}`, 8);
   const { notReplayed } = result;
@@ -360,13 +361,16 @@ function apiUrl(value: string, external = false): string {
   return url.toString().replace(/\/$/, "");
 }
 
+/** Options without a value. The help text writes them in brackets with nothing after the name. */
+export const SWITCHES = new Set(["--json", "--help", "--development-reference", "--sandbox", "--unread", "--require-complete", "--allow-evaluator-difference", "--open", "--summary"]);
+
 function parsedArgs(args: string[]): { positional: string[]; flags: Map<string, string> } {
   const positional: string[] = []; const flags = new Map<string, string>();
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (!arg.startsWith("--")) { positional.push(arg); continue; }
     if (flags.has(arg)) throw new CliError("invalid_arguments", `Duplicate option ${arg}`);
-    if (["--json", "--help", "--development-reference", "--sandbox", "--unread", "--require-complete", "--open", "--summary"].includes(arg)) flags.set(arg, "true");
+    if (SWITCHES.has(arg)) flags.set(arg, "true");
     else {
       if (!args[index + 1] || args[index + 1].startsWith("--")) throw new CliError("invalid_arguments", `Missing value for ${arg}`);
       flags.set(arg, args[++index]);
