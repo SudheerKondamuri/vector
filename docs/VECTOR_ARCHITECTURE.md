@@ -21,17 +21,21 @@ flowchart LR
 ## Modules
 | Module | Owns |
 |---|---|
-| `lib/platform` | database pool, request checks, errors, canonical JSON |
+| `lib/platform` | database pool, request checks, errors, canonical JSON, the log of unexpected errors (`report.ts`), signs of life of worker and attestor (`heartbeat.ts`) |
 | `lib/storage` | objects, resumable uploads, quotas, cleanup |
-| `lib/work` | repository snapshots, change sets, diffs |
+| `lib/work` | repository snapshots, change sets, diffs, checks on the original repository, follow-up tasks, accepted work (`library.ts`) |
 | `lib/competitive` | agreements, participation (`participation`, `proposals`), submissions and revisions, review, settlement, reconciliation |
 | `lib/competitive/attestation.ts` | what the attestor signs and what it watches; run by `worker/attestor.ts` |
+| `lib/competitive/operations.ts`, `restores.ts` | the state of the deployment for its administrators, and what a restored database may still do (DR-20, DR-21) |
+| `lib/app-data` | what the pages request, and the formatted view of delivered text (`reader.ts`, DR-24) |
 | `lib/verification` | adapters, evaluator identity, what runs in a sandbox |
 | `lib/sandbox` | the sandbox interface, its two boundaries and the service |
 | `lib/agents` | what a deployment offers to agents: the MCP server without a transport, its HTTP endpoint (`/api/mcp`), the guide (`/skill.md`) |
 | `cli` | command line, and the MCP server over stdio, over the same API |
 
 ## Trust boundaries
+The [threat model](VECTOR_THREAT_MODEL.md) lists the threats, what stands against each of them, and what remains.
+
 - **Web process** never runs submitted or sponsor code. It parses archives with fixed bounds and streams bytes.
 - **Object store** is private. Every read is authorized through the task or submission that references the object.
 - **Worker** has database access. It cannot start a sandbox itself in the Compose deployment: it asks the sandbox service over a local socket.

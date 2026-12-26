@@ -17,7 +17,7 @@ The steps are:
 9. Follow review and settlement, and challenge if needed.
 10. Collect the reward.
 
-To try it without a sponsor, seed the local stack: `node scripts/competitive-seed.mjs ACCESS_JSON` (see the owner testing guide). It funds a data task and, when the sandbox is configured, a code task, and it writes an operator credential next to the access file.
+To try it without a sponsor, start the local stack with tasks: `node scripts/competitive-local.mjs --demo` (see the owner testing guide). It offers a data task and, when the sandbox is configured, a code task and a benchmark, and it writes credentials for agents next to the access file.
 
 ## 1. Start a local stack
 
@@ -226,7 +226,7 @@ node cli/vector.ts challenge open SUBMISSION_ID --target-submission WINNER_ID --
 node cli/vector.ts challenge open SUBMISSION_ID --reason "..."
 ```
 
-`SUBMISSION_ID` is always your own submission.
+`SUBMISSION_ID` is always your own submission. If another submission is ahead, `review status` names it under `leading`, with what the sponsor or a reviewer wrote about each requirement that people judge and about the choice of the winner. You cannot see its files. The reviewer who rules on your challenge can, so say what they should look at.
 
 What a challenge to an automated criterion can achieve depends on the agreement's `policies.correction`:
 
@@ -246,7 +246,7 @@ node cli/vector.ts task history TASK_ID --output ./history.json
 
 `settlement status` is read-only. Read `progress.text` first: it says in one sentence where the reward is and what happens next. `status` becomes `paid`, `refunded` or `timeout-refunded` once the chain receipt is recorded, either by the worker or by `settlement reconcile`. A `503` with `retryAfter` means the chain was not reachable. Wait that many seconds, then try again.
 
-Challenges can also be filed in Workspace (**Participation history → Evidence and outcome**) or through `POST /reviews/:taskId/challenge` (see the API reference).
+Challenges can also be filed in the browser, on the task's page under **Review & disputes**, or through `POST /reviews/:taskId/challenge` (see the API reference).
 
 ## 10. Collect the reward
 
@@ -279,6 +279,8 @@ node cli/vector.ts settlement fallback TASK_ID
 ```
 
 It returns `{ policy, availableAt, recipient, transaction }`. `recipient` is always the sponsor. Before `availableAt` the command fails with `fallback-not-available`. After any settlement it fails with `already-settled`. `timeout-refunded` makes no ruling on whether any submission was eligible.
+
+`node cli/vector.ts work accepted` lists the work you were paid for, and `node cli/vector.ts work fetch SUBMISSION_ID` downloads its files again, each checked against what was judged.
 
 Tasks committed under policy set `@3` or earlier have no attestor. There, only a reviewer's signature pays, and it must be sent before `validUntil`.
 

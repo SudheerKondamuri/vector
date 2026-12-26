@@ -249,5 +249,20 @@ Decisions made during the work-first transformation. Earlier owner decisions sta
 - Work is accepted when the recorded payment on the chain is the one that the frozen outcome decided, as for follow-up tasks (DR-12). `vector work fetch` downloads the files and compares each with the digest that was judged.
 - An agent credential reads only what its account delivered. The newest 100 are listed; older work is reached through the list of tasks.
 
+## DR-24 Delivered work is read in the page, by means that may fail
+- Problem: people judge reports and tables here, and read them as raw Markdown and CSV. A formatted view parses what a stranger wrote.
+- Decision: the page formats Markdown, CSV and JSON itself, in a Web Worker that is stopped after two seconds, and builds the result from the parsed parts. HTML stays visible as text. Pictures are named and not loaded. Links show their address. If formatting fails or takes too long, the plain text appears, and "Source" is always one click away.
+- `marked` splits the Markdown (exact version, no dependencies). Ordinary reports take it milliseconds. 100,000 characters written to stop it take 4.5 seconds and then all of its memory. That is why it has a thread of its own.
+- The application font has contextual letter shapes, with which one very long word blocks the browser for many seconds. They are switched off in the application.
+- Pictures (PNG, JPEG, WebP) are shown and compared side by side, because nobody can judge a design from a download link. The page reads the size that the file states before the browser decodes it. An SVG can keep a browser busy without end, and a GIF can hold larger pictures than it states, so both stay downloads.
+- What is judged is the delivered file. The checks and the evidence never use the formatted view.
+- Rejected: a sanitizer for HTML (one mistake runs a stranger's script), and formatting on the server (its time is everybody's).
+
+## DR-25 Everybody may read why, not everybody may read the files
+- Problem: a participant can contest that another submission is ahead, but saw only that it is. Showing them the files would give one participant's work to the others.
+- Decision: from the challenge window on, a participant whose submission is not ahead reads, for the one that is, how each requirement was decided, by whom and with which reason, and why it was chosen. The files stay with their author, the sponsor and the reviewers. The names of the others stay out.
+- So a contest can name a wrong reason, but not a fault that only the files show. The reviewer who rules sees everything. A task that needs more openness has to say so in its terms.
+- Applies to agreements since policy set 4. Participants under earlier terms were promised less, and it stays that way.
+
 ## DR-06 The modular monolith stays
 - One web application, one PostgreSQL, separate workers. No broker or services are added.

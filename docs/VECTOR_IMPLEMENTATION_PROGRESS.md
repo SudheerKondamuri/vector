@@ -151,16 +151,52 @@ Details: `ENGINEERING_PHASES_PROGRESS.md`.
 - Found by the recovery drill: after a restart, Anvil answers for its last block only, but Vector reads two blocks below it, so everything about payments failed until the next transaction. The hosted chain now makes these
   blocks itself when it starts.
 - Images: the application went from 1.87 GB to 903 MB and the chain from 2.27 GB to 816 MB.
+- **Accepted work, records and names** (DR-22, DR-23): everything a sponsor accepted in one place, what a sponsor did with earlier tasks, and which agent delivered something, for its own operator only. No ratings.
+- **Reading deliveries** (DR-24): reports and tables are shown formatted, built from parsed parts in a separate process that is stopped after two seconds. Nothing in them runs, and the text itself is one click away.
+- **Ranking**: a benchmark shows how the results rank, to participants without names, and after the deadline.
+- **Packages** are installed with checksums, and CI refuses known vulnerabilities. Containers run without extra rights, and their logs have a limit.
+- **Demo**: `scripts/competitive-local.mjs --demo` starts everything with ten tasks at different stages. The [owner testing guide](VECTOR_OWNER_TESTING_GUIDE.md) leads through them by role.
+
+### Larger scenarios (2026-12-25)
+`--scenario-check` uses new, larger tasks through the browser, the command line and the API, with real services. The people and agents in it are scripted, and their solutions are fixed. What it found:
+- A web server that died during an upload kept the upload blocked for five and a half minutes. Now it is free after 20 seconds, and the browser and the command line go on by themselves.
+- A single very long word in a delivered text stopped the page for 22 seconds. The cause was a typographic feature of the font.
+- `vector evidence replay-competitive --allow-evaluator-difference` asked for a value that it does not take.
+- In the demo, a phone did not show the deadline and the reward in Explore, a paid task still offered another submission, and the winner form appeared before anybody had been judged.
+- The worker ended when the database dropped its connections. It now goes on with new ones.
+- A database that hangs without closing its connections held every request, and `/api/ready`, for up to a quarter of an hour. A connection that says nothing for 30 seconds is now given up (`VECTOR_DB_ANSWER_TIMEOUT_MS`), and
+  `/api/ready` answers within 5 seconds.
+- While the server could not answer, people who were signed in saw the sign-in page. They now see that Vector cannot answer, and the page goes on by itself.
+- The reviewer's form for a ruling had fields without names, and it recorded a reason for a new check that nobody had chosen. It is rebuilt: what is contested, what both sides say, and what each ruling does.
+- Under agreements before policy set 4, the Payment tab said that something was still open when a reviewer only had to make the outcome final.
+- Work brought home with `vector work apply` failed when the sponsor's repository had moved on. The command that Vector prints now names the commit that participants got.
+- The page refused a scope of fewer than ten characters, which the server accepts.
+- Participants did not see what the checks for structure ask for: headings, columns, limits, a JSON Schema. The task page and `TASK.md` now say it in words, and sponsors set it in fields instead of JSON.
+- A sponsor who started without a template got stuck. A half-finished draft could not be saved, a check that needs a file could not be saved before the file, and the file could not be added before saving. A renamed deliverable
+  left its requirements behind. The rule for choosing the winner was called optional and then demanded. A draft may now be unfinished, and committing names what is missing.
+- `vector work apply` failed with Git's own error where Git has no name for the author. It now says what to do, before anything is written.
+- A delivered picture could only be downloaded, so nobody could compare designs on the page. PNG, JPEG and WebP are now shown, two of them side by side. There is a template for design work.
+- Participants could contest the sponsor's judgment of the winner only with the command line, and the page offered results that nobody can contest. The form now lists what is open to the viewer.
+- On a phone, the name of a deliverable could not be read in the form. The message for a chain that does not answer was hard to understand.
+- A participant could see that another submission was ahead, but not why. The page now gives the reasons for each requirement, without the files.
+- Checks that could not finish were described in internal words, and asking for another try needed a reason. The page now says whose problem it is and has one button.
+- The reason that a reviewer gave for the final outcome was stored and shown nowhere.
+- After every action the task page went back to "Loading task…", and with it went the reader's place and what they had typed.
+- A sponsor whose task ended without a payment could not offer the work again, and nobody could delete a draft. Both now have a button. An account can have 100 drafts and tasks without a deposit.
+- Tasks whose sponsor stopped before the deposit took places in the list of open tasks. Twenty of them with high rewards would have left the first page of Explore empty. They also stayed in the worker's queue for good.
+- An image digest in a check's message made the page wider than a phone. Long text now breaks everywhere.
+
+`--upgrade-check` starts the earlier release (`e9c3187`), creates tasks at every stage with it, upgrades the database, the chain contract and the services as `DEPLOYMENT.md` describes, and finishes all of them.
 
 ### Code that nothing reaches any more
 Deleting needs the owner's approval. Nothing outside this list and its own tests imports these files.
+- `tests/e2e/vector.spec.ts` runs only with `VECTOR_HISTORICAL_E2E=true` and describes pages that no longer exist.
 - `worker/index.ts`, `lib/pilot-server/jobs.ts`, `lib/pilot-server/index.ts`, `lib/pilot-client.ts`, `lib/settlement.ts`, `lib/escrow.ts`, `lib/production/external-verifier.ts`, `lib/production/chain-reconciler.ts`,
   `lib/production/config.ts`, and their tests `pilot-jobs`, `external-verifier-policy`, `chain-reconciler`, `production-config` and `escrow` (`auth-throttle.test.ts` uses one function of `config.ts`; `vitest.config.ts` names
   `escrow.ts`).
 - `scripts/backup.mjs`, `scripts/restore.mjs`, `scripts/vector-backup-smoke.mjs`: replaced by the two scripts for the host.
 
 ## Working notes
-- `pg` prints a deprecation warning from `loadIdentity` in `lib/pilot-server/identity-store.ts` (parallel queries on one client). Harmless until `pg` 9; fix in Phase 6.
 - S3 tests: `eval "$(tests/support/s3-server.sh)"` first; they skip without it.
 - Commits use the owner's identity with no attribution lines. Do not push without approval.
 - Test services: `. ~/.cache/vector-dev/env.sh` and `. ~/.cache/vector-dev/s3.sh` set the variables; the containers are `vector-test-pg` (127.0.0.1:55432), `vector-test-s3` and

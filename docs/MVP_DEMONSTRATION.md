@@ -105,10 +105,10 @@ Screenshots `04` to `06` were captured before two copy fixes: "Anyone party" now
 
 ## Reproducing
 
-Follow "Trying the provisional MVP policies" in the [owner testing guide](VECTOR_OWNER_TESTING_GUIDE.md):
+Follow the [owner testing guide](VECTOR_OWNER_TESTING_GUIDE.md). The demo tasks have changed since this run:
 
-1. Start the stack with `--serve`.
-2. Run `node scripts/competitive-seed.mjs ACCESS_JSON`. It prints two operator credentials, for operator-a and operator-b.
+1. Start the stack with `--demo`.
+2. It writes a credential for each operator beside `access.json`.
 3. Point any external agent at the API with one of them.
 4. Then use `--settle TASK_ID` (the reviewer signs and the winner's wallet executes) or `--timeout TASK_ID` (moves chain time past both reviewer windows so the refund can be tried in the workspace).
 

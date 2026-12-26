@@ -98,7 +98,7 @@ This is the setting if the owner declines the new authority. It leaves the old p
 3. **Who can propose or authorize?** See the table "How the money moves". Sending a signed transaction is open to anyone.
 4. **What stops a participant from naming themselves?** A participant's signature authorizes nothing. They can only send what somebody else signed.
 5. **What if nobody watches a fraudulent proposal?** It needs a stolen attestor key. The running attestor cancels it. If nothing reacts for 48 hours, it succeeds.
-6. **Can challengers see enough evidence?** Yes for their own work and the committed criteria. For hidden material they see counts, and reviewers see everything.
+6. **Can challengers see enough evidence?** Yes for their own work and the committed criteria. For hidden material they see counts. Of another submission that is ahead they read why people judged it so, and not its files, which belong to its author and the sponsor. Reviewers see everything, so a challenge can tell them where to look.
 7. **Can a participant afford a challenge?** It is free. The attestor normally sends the final payment, so a winner needs no ether. If it does not, one transaction by anybody is enough.
 8. **The sponsor disappears.** Automatic outcomes: no effect. One participant at a time: work that passed its checks is accepted, except claimed work with human criteria, which a reviewer must judge. Several participants to be judged: a reviewer decides, or the sponsor is refunded.
 9. **The reviewers disappear.** An outcome that is final is paid 48 hours after its announcement. A contested rejection stands.
@@ -124,4 +124,5 @@ This is the setting if the owner declines the new authority. It leaves the old p
 | The complete way with real processes and a local chain, including a stolen key | `tests/support/competitive-standing.mjs`, run by `scripts/competitive-local.mjs --check` |
 | The Payment page and the composer in a browser | `verifyPayments` in `tests/support/competitive-work.mjs`, run by `--work-check` |
 
-Not done: an outside audit, a public testnet, and formal verification.
+Not done: an outside audit, a public testnet, and formal verification. Attacks on the rest of the application are in the
+[threat model](VECTOR_THREAT_MODEL.md).

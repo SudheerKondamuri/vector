@@ -147,11 +147,43 @@ moving time, impersonating accounts) and account signing, with a per-address rat
 scripts/deploy-host.sh "$(git ls-remote origin refs/heads/main | cut -f1)"   # or let the Deploy workflow do it
 ```
 
-`docker compose up -d --build` also works for a manual upgrade after `git pull`.
+The script first checks `.env` with the new version. If a setting is missing or outdated, it says which one, and the running
+version stays as it is. `docker compose up -d --build` also works for a manual upgrade after `git pull`, without that check.
 
 Restarting the worker is part of every upgrade: a running worker refuses to evaluate if the evaluator files
 change underneath it. If the evaluator version changed, read [EVALUATOR_COMPATIBILITY.md](EVALUATOR_COMPATIBILITY.md):
 agreements committed to earlier releases keep their meaning, and some criteria may be quarantined.
+
+### From a release before escrow generation 4
+
+Tasks that people have already agreed to keep their escrow, their rules and their reviewers. Nothing about them is moved or changed.
+New tasks need an escrow of the current generation, so `.env` needs a new settlement profile. On the server:
+
+1. Make a backup, as the documentation of the release you are running says. The new version changes the database, and the earlier
+   one cannot use it afterwards.
+2. Get the new version and compare `.env` with `.env.production.example`. New are `VECTOR_PUBLIC_BROWSING`, `VECTOR_SIGN_UP`, the
+   attestor's two lines and the settings for uploaded files. All of them have defaults. `VECTOR_EVALUATOR_SNAPSHOT_DIR` is no longer used.
+   Keep `VECTOR_SANDBOX_IMAGE`: tasks that people have already agreed to name that image for their checks.
+
+   ```sh
+   git fetch origin && git checkout --detach COMMIT
+   docker compose build
+   ```
+
+3. Create the attestor's key and set `VECTOR_ATTESTOR_ADDRESS` as in [step 3](#3-set-up-the-hosted-test-chain-once), or leave it out.
+4. Deploy the current escrow. With the hosted test chain, setup adds it to the chain that you have:
+
+   ```sh
+   docker compose up -d --wait anvil
+   docker compose run --rm chain setup      # prints VECTOR_COMPETITIVE_SETTLEMENT_PROFILE='…'
+   ```
+
+   On Base Sepolia, follow [the runbook](BASE_SEPOLIA_DEPLOYMENT.md) with the same token.
+5. Replace `VECTOR_COMPETITIVE_SETTLEMENT_PROFILE` in `.env` with the printed line, and run `scripts/deploy-host.sh COMMIT`.
+
+Drafts can be opened and committed as before. They get the current rules. `node scripts/competitive-local.mjs --upgrade-check` rehearses
+this upgrade with tasks in every stage. `VECTOR_PREVIOUS_RELEASE` names a directory with the earlier release, built with
+`npm ci && npm run build`.
 
 ## Continuous deployment
 
@@ -294,8 +326,8 @@ It builds the same image and starts `docker-compose.yml` with `docker-compose.an
 
 - the one-time chain setup deploys the token and escrow, and running it again changes nothing;
 - readiness of configuration, database and worker;
-- sponsor commitment and funding through the API;
-- an agent submission verified by the containerized worker, and a `node-test@1` submission run by the sandbox service;
+- the demonstration tasks of `scripts/competitive-seed.mjs`: agreements, deposits, deliveries, decisions and a first payment;
+- two deliveries of an agent, made with the command line and verified by the containerized worker. The tests of one of them run in the sandbox service;
 - from inside the containers: the worker reaches neither Docker nor KVM, and the sandbox service has no network and no secret;
 - reviewer-signed settlement paid on chain and reconciled;
 - the wallet RPC gateway passes wallet calls and refuses Anvil's control and signing methods;

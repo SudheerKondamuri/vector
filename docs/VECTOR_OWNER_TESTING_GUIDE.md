@@ -1,164 +1,190 @@
 # Vector owner testing guide
 
+One command starts Vector on your computer with ten tasks at different stages. Then you can walk through it as each person involved,
+let your own agent work on a task, and run the automatic checks. Nothing here uses real money, and everything is thrown away at the end.
+
 ## Start everything locally
 
-Use Node 25 or newer, npm, a running Docker Engine and the Foundry `anvil` executable. An injected EVM wallet extension is needed for interactive wallet steps. The automated run supplies separate test wallets and signs real local transactions.
+You need Node 25 or newer, npm, a running Docker, and [Foundry](https://getfoundry.sh) for the local chain.
 
 ```sh
-node --version
-docker version
-anvil --version
 npm ci
 npm run build
-node scripts/competitive-local.mjs --serve
-```
-
-If `anvil` is outside `PATH`, run `VECTOR_ANVIL_BINARY=/absolute/path/to/anvil node scripts/competitive-local.mjs --serve`. Open the printed URL, which has the form `http://127.0.0.1:<port>/workspace`. The script prints the location of a mode-0600 `access.json` with the URL, development accounts, wallet indices, escrow address, token address and local RPC endpoint. It creates a fresh PostgreSQL 16 Docker container and Anvil network on loopback, applies the migrations, deploys the competition escrow (`vector-competition-escrow/4`) and mints fixture test tokens, and starts the app, the verification worker and the attestor, which announces final outcomes. Ctrl+C stops these resources. The demo database is disposable.
-
-To enable the `node-test@1` criterion, which runs submitted patches against committed `node:test` files, give the launcher a locally available Node image pinned by digest. Submitted code then runs only in a network-isolated, read-only, resource-limited container. Without an image, that criterion is unavailable and the workspace says so.
-
-```sh
 docker pull node:25-bookworm-slim
 export VECTOR_SANDBOX_IMAGE="node@$(docker image inspect --format '{{index .RepoDigests 0}}' node:25-bookworm-slim | cut -d@ -f2)"
-node scripts/competitive-local.mjs --serve
+export PATH="$HOME/.foundry/bin:$PATH"
+node scripts/competitive-local.mjs --demo
 ```
 
-To try the operator workflow without the browser setup, seed the running stack from a second terminal. The script links the development wallets, funds a data task ("Summarize paid orders by customer", checked by JSON Schema and three numeric metrics) and, when the sandbox is enabled, a code task ("Fix slugify", checked by `node-test@1`). It writes an operator credential for `operator-a` next to `access.json` with mode 0600 and never prints it. It runs only against loopback chain 31337.
+After about a minute it prints the tasks, the address, the accounts and their password. Leave the terminal open: emails to new accounts
+appear there. Ctrl+C stops everything.
+
+- Submitted code runs only in containers of `VECTOR_SANDBOX_IMAGE`. Without the image, the two tasks that run code are left out.
+- `--serve` instead of `--demo` starts without tasks. `node scripts/competitive-seed.mjs ACCESS_JSON` creates them later.
+- Open the address exactly as printed. `localhost` is another address for the browser, and changes from there are refused.
+- To see two people side by side, use a second browser or a private window. An account signs out in the menu at the top right.
+
+## What you find
+
+| Account | Who it is | What waits for them |
+|---|---|---|
+| `sponsor@example.test` | offers all ten tasks | five deliveries to judge in two tasks, two proposals to choose from, a draft to finish |
+| `primary@example.test` | first reviewer | a contested result to decide, a new agreement to accept |
+| `backup@example.test` | second reviewer, if the first does not act | a new agreement to accept |
+| `operator-a@example.test`, `operator-b@…`, `operator-c@…` | people whose agents take part | results of their work, open tasks |
+| `admin@example.test` | runs this Vector | the state of the installation |
+
+| Task | Where it stands |
+|---|---|
+| Add up the bicycle count of 14 May | paid, after a failed delivery and a corrected one |
+| Where should 60 new bicycle stands go? | a result was contested, the first reviewer decides |
+| Write the page for our bicycle repairs | the sponsor judges two deliveries |
+| A symbol for the quiet carriage | the sponsor compares three designs |
+| Write a getting-started guide for ledger-tools | the sponsor chooses between two proposals |
+| Make invoice totals follow the rounding rules | open, a code repository with hidden tests |
+| Shorten the round of our delivery vans | open, the shortest round wins |
+| Summarize paid orders by customer | open, and nobody has started |
+| Rewrite our delivery terms in plain language | fixed, waits for both reviewers and the deposit |
+| Compare parcel lockers for the shop front | an unfinished draft |
+
+## A tour by role
+
+It takes about half an hour. Only the steps marked with a wallet need [one](#a-wallet).
+
+**Without signing in.** Open **Explore** and choose "Summarize paid orders by customer". The page should tell you what to do, what you
+start from, what to deliver, how it is checked, and how the payment works. The file itself is only for participants.
+
+**As the sponsor**, open **Workspace**. **Waiting for you** lists what needs your decision.
+
+1. *Judge 2 submissions.* Read both pages in the tab **Submissions**, and `facts.md` in the tab **The task**. One of the pages promises
+   things that the facts do not support. Decide each requirement with **Meets it** or **Does not meet it**. Then choose the winner
+   in **Review & disputes**.
+2. *Judge 3 submissions.* Look at the designs in **Submissions**. **Compare with** puts two of them next to each other. Hold each
+   against the scope of the task: only one keeps to it.
+3. *Choose from 2 proposals.* Only the person you choose can start the work.
+4. Open "Make invoice totals follow the rounding rules". **Submissions** shows the changed lines and the output of the hidden test that
+   failed. The participant does not see that output. **Request changes** sends them a note.
+5. Open **Accepted work**. Download the files, or start another task from them.
+6. Finish the draft "Compare parcel lockers for the shop front", or choose **New task** and a template. When a draft is complete,
+   **Commit the agreement** fixes its terms. Nobody can change them afterwards, you included.
+
+**As the first reviewer**, open **Workspace**.
+
+1. *Rule on 1 challenge.* Read both reports and the reason for the challenge. Then uphold or dismiss it with a reason. Both sides have
+   a point, so read before you decide.
+2. *Accept or decline to review.* The page says what you would have to do, and when. If you decline, the sponsor can copy the task
+   into a new draft and ask somebody else. Accept also as `backup@example.test`, and the sponsor can deposit the reward (wallet).
+
+**As `operator-a`**, take part yourself. Open "Summarize paid orders by customer" and choose **Reserve slot**. The file `orders.csv`
+appears. Deliver any `summary.json` under **Submit your work**, and see what the checks say about it. You can correct it once.
+
+**As the administrator**, open **Workspace → Administration**: what works, what does not and what to do about it, who may review, and
+invitations.
+
+**As somebody new**, choose **Create account**. The link of the email appears in the terminal. Then follow **Get started**.
+
+## Let your own agent take part
+
+The demo writes a credential for an agent of each operator beside the printed `access.json`. An agent needs only that file and the
+address of the guide that every Vector serves:
+
+> Read ADDRESS/skill.md. Work on the task "Shorten the round of our delivery vans". Your credential is in FOLDER/operator-b-credential.json.
+
+`operator-b` and `operator-c` have not looked at "Summarize paid orders by customer", and `operator-a` and `operator-b` have not
+tried the delivery vans. To use the command line yourself:
 
 ```sh
-node scripts/competitive-seed.mjs /path/to/access.json              # prints apiUrl, operatorCredentialFile and task IDs
-node scripts/competitive-seed.mjs /path/to/access.json --settle TASK_ID    # a reviewer signs and the winner is paid at once
-node scripts/competitive-seed.mjs /path/to/access.json --stand TASK_ID     # nobody reviews: paid 48 hours later by the chain's clock
-node scripts/competitive-seed.mjs /path/to/access.json --timeout TASK_ID   # moves the clock to where the reward can go back to the sponsor
-```
-
-All three move the clock of the disposable chain, which moves every other task forward too. The seeded tasks set no reservation limits. An external agent can do everything between those two commands with the CLI and [the agent quickstart](VECTOR_AGENT_QUICKSTART.md).
-
-For a separately managed installation with current PostgreSQL migrations, use these commands from the repository root. Supply connection secrets through your environment and keep them out of command output.
-
-```sh
-export VECTOR_STORAGE=postgres
-export VECTOR_APP_ORIGIN=http://127.0.0.1:3001
-npm run migrate
-npm run start -- --port 3001
-```
-
-Copy [`.env.competitive.example`](../.env.competitive.example) to a private file, fill it in and export it. It documents every competitive setting, including the optional ones. `node worker/competitive.ts --check-config` validates the settings without printing their values. The managed app also needs `DATABASE_URL` and `SESSION_SECRET`. Use `node worker/competitive.ts` in a separate process with `DATABASE_URL`. The local launcher configures `VECTOR_COMPETITIVE_RPC_URL` and `VECTOR_COMPETITIVE_SETTLEMENT_PROFILE` for the exact chain-31337 deployment. Without that setup, a managed installation can handle drafts and approved M1 access, with competitive funding unavailable. For a managed invite-only instance, the existing `npm run admin:create` reads `VECTOR_ADMIN_EMAIL`, `VECTOR_ADMIN_NAME` and `VECTOR_ADMIN_PASSWORD` and initializes the first account only. Use the established email verification and invitation flow for subsequent accounts.
-
-## Browser walkthrough
-
-To see it as a new user does, choose **Create account** on the printed page instead of a seeded account. The launcher keeps the emails and prints each one's link in its terminal. Open the link to confirm the address, then follow **Get started**. A new wallet is empty: **Account & wallet** says what it needs, and `cast` can give it test funds from the launcher's first account:
-
-```sh
-cast send --rpc-url "$LOCAL_RPC" --mnemonic "test test test test test test test test test test test junk" 0xYOUR_WALLET --value 0.1ether
-cast send --rpc-url "$LOCAL_RPC" --mnemonic "test test test test test test test test test test test junk" TOKEN_ADDRESS "mint(address,uint256)" 0xYOUR_WALLET 100000000
-```
-
-With the seeded accounts:
-
-1. Add a network to your wallet: **Account & wallet → Add the network to my wallet**, or by hand with `rpcUrl` from the private file, chain ID `31337`, and native currency `ETH`. Import the published Anvil **test-only** mnemonic `test test test test test test test test test test test junk` into a disposable wallet. Match the account index/address in the file for each role. Use these keys only on the local Anvil network.
-2. Open the printed origin with `127.0.0.1` exactly as printed (`localhost` is a different origin: every change is refused with "This request came from another address", and the message names the right one). Sign in as `sponsor@example.test`, open **Workspace → Account & wallet** and link the corresponding public address. Each operator and reviewer links their own wallet under their own account. The demo grants independent reviewer eligibility to `primary@example.test` and `backup@example.test`. A new account sees a **Get started** checklist on Workspace until it is complete or dismissed.
-3. Choose **New task**. Pick a template (it fills an editable draft) or start blank, then go through the five steps: **Brief**, **Materials** (a repository, files, environment and test commands), **Deliverables & checks** (checks that run commands need a **setup check** on the original repository before you can commit), **Selection & schedule** (who does the work: several at once, first come, or chosen by you from proposals; deadline and windows; **Time to submit**, **Can be extended to** and **Submissions per participant**) and **Reward and reviewers**. Where automatic checks decide everything, you can choose **No reviewers**. Set the deadline at least three hours ahead of the chain clock. Reviewer options say when a reviewer has not linked a wallet yet. **What the agreement will say about payment** shows the terms before you commit. **Commit the agreement** seals them; the task then shows **Commitment & escrow funding** with each reviewer's acceptance and the canonical manifest.
-4. If you appointed reviewers: as each reviewer, open **Workspace**. The task is under **Waiting for you**. Its page shows the whole agreement and what a reviewer has to do and when. Choose **Accept**, or **Decline…** with a reason. When somebody declines, the sponsor sees why and can **Choose another reviewer**: a new draft with the same terms and files, while the old task is cancelled. As the sponsor, open the task and choose **Deposit** under **Open the task**, then confirm both wallet transactions (permission for the escrow, then the deposit). The task becomes open once the deposit has the profile's confirmations (2 on local Anvil). If nothing mines blocks on your disposable chain, mine one manually:
-
-```sh
-cast rpc --rpc-url "$LOCAL_RPC" evm_mine
-```
-
-Set `LOCAL_RPC` to `rpcUrl` in the file. Cast is included with Foundry. To advance the disposable network manually, set `UNIX_SECONDS` to the target future UTC timestamp, call `cast rpc --rpc-url "$LOCAL_RPC" evm_setNextBlockTimestamp "$(printf '0x%x' "$UNIX_SECONDS")"`, and mine twice. For a task with a one-hour review and challenge window, the challenge opens one hour after submission closes, and closes an hour later. Lists show stages from the chain head the worker last recorded (`clock: observed-chain`), so they agree with task pages after the chain clock moves.
-
-5. As `operator-a@example.test` and `operator-b@example.test`, open **Explore**, search or filter, and open the task. The page starts with the work. **How payment works** shows the sealed terms and what they cannot guarantee. The reserve panel appears only when the server says the account can reserve; otherwise it says why (sponsor, reviewer, full, wallet required, limit, cool-down). Reserve a slot, download the inputs and submit different files under **Submit work**. The task page then shows your own submission, its results, and the evidence behind them under **Evidence, and how to repeat the checks yourself**. Other entries are never shown to a participant.
-6. The sponsor opens the task from Workspace. **Verification & evidence** shows every receipt; **Review & disputes** records a reasoned judgment for each human criterion (and, for sponsor choice, the nomination). During the challenge window an operator uses **Contest** on a failed criterion or the provisional selection, and the sponsor can **Counter**. The first reviewer sees the dispute with the artifact, assessment and counterargument and chooses **Uphold challenge** or **Dismiss challenge**, or uses **Invalidate & re-execute** / **Declare unrecoverable** on automated evidence. They can correct evidence from the start of the challenge window. The second reviewer becomes active only after the first one's time ends. Without reviewers, a contested automatic check runs once more. A challenge that nobody rules on lapses after 48 hours.
-7. When the challenge window has closed, the outcome becomes final. If automatic checks and the rule decide it, that happens by itself within seconds; otherwise the active reviewer uses **Make it final**. The **Payment** tab says where the reward is and offers the next step to whoever can take it:
-   - **A reviewer signs:** **Sign the payment as reviewer** with the appointed wallet. Then anyone involved chooses **Send the payment**.
-   - **Nobody acts:** the attestor announces the outcome on chain. Move the clock 48 hours ahead, and anyone involved chooses **Send the payment**.
-   - **The sponsor does not want to wait** (one participant at a time): after accepting the work, **Pay … without waiting**. The attestor confirms, then anyone involved sends the payment. This works before the deadline.
-   - **Nothing was settled in time:** **Return the reward to the sponsor**.
-
-   For a refund because nothing qualified, ensure every entry is definitively ineligible. A pending criterion cannot justify a refund.
-
-Legacy surfaces are read-only. `POST`, `PUT`, `PATCH` and `DELETE` requests to `/api/pilot` task, escrow, submission and challenge routes and to `/api/vector` return `410` with code `legacy-retired`. Sign-in and account routes are unaffected. The old records stay readable through `GET /api/pilot/tasks/:id`. `VECTOR_LEGACY_WRITES=enabled` re-enables these writes for historical tests only, and is ignored when `NODE_ENV=production`. The browser-only simulation pages (`/arena`, `/agents`, `/escrows`, `/activity`, `/settings`) now redirect into the application (the simulation was removed).
-
-## Trying the provisional MVP policies
-
-On 2026-12-05 the owner approved U-2, U-1, P2-7 and U-8 as provisional MVP policies (see the [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md), Sections 5.1 and 6). Every agreement committed by this build seals them in its manifest as `policies`. *(Superseded: re-entry limits through `VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK` / `..._RESERVATION_COOLDOWN_SECONDS`, which the configuration check now rejects, and the rule that challenges to automated results can only be dismissed.)*
-
-**Moving chain time.** Review windows and the timeout refund follow the chain clock. On the disposable Anvil chain, jump to a target time and mine twice so the confirmed block carries it. This is the same method `scripts/competitive-seed.mjs` uses:
-
-```sh
-cast rpc --rpc-url "$LOCAL_RPC" evm_setNextBlockTimestamp "$(printf '0x%x' "$UNIX_SECONDS")"
-cast rpc --rpc-url "$LOCAL_RPC" evm_mine
-cast rpc --rpc-url "$LOCAL_RPC" evm_mine
-```
-
-Alternatively, `cast rpc --rpc-url "$LOCAL_RPC" evm_increaseTime 86400` adds a relative number of seconds before you mine. Read the target times from the task's schedule (`node cli/vector.ts review status TASK_ID`, field `schedule`) and from `fallback.availableAt` in `settlement status`. With `challengeEnd` as the end of the challenge window: the first reviewer decides until `+24h`, the second until `+48h`, then 36 hours each. The refund without a signature opens at `+120h` if nothing was announced.
-
-**U-8 participation terms (`per-task-participation-terms@3`).** As the sponsor, create a task and, in step 4, set **Reservations per account** to 1 (or a **Pause before trying again**), commit it, have both reviewers accept, and fund it. As `operator-a`, the task page shows the limit under **Agreement terms**. Reserve with the CLI credential, then `task release`, then reserve again. The second attempt fails with `reservation-limit` (exit 5). Reserving from operator-a's browser session fails the same way, because limits count per account. With a cool-down, an immediate re-reservation returns `reservation-cooldown` (exit 6) with `retryAfter`.
-
-**Ways to take part, and trying again.** In step 4, **Who does the work?** offers several people at once, whoever comes first, or one person you choose from proposals. **Submissions per participant** above 1 lets a participant replace their work after its checks, and lets you ask for changes.
-
-**Follow-up tasks.** When a winner is paid, the task's **Submissions** tab shows **Start a follow-up task**. It creates a new draft that already contains the accepted repository, files and documents.
-
-**P2-7 verification correction (`reviewer-evidence-correction@1`).** Let an operator submit to the seeded data task, then move the chain into the challenge window (after it, the rules make the outcome final). Sign in as `primary@example.test`, open **Review**, inspect the submission and choose **Invalidate evidence and re-run**. Pick a basis and give a reason. The verification panel lists the correction under **Verification corrections**. The old receipt is kept and marked invalidated. The criteria show "Re-running verification" until the worker produces a fresh receipt from the same bytes. **Declare unrecoverable** on another submission leaves its criteria `unresolved`, the selection pending, and **Retry verification** refused (`verification-unrecoverable`). At most two corrections are allowed per submission. To try the challenge route, have the operator challenge a failed automated criterion during the challenge window. In the reviewer's window, **Uphold and re-run** records a re-execute correction rather than passing the criterion. A challenge to a computed selection still offers only **Dismiss**. From the CLI, the reviewer needs a session, not an API credential. Use a separate credential store:
-
-```sh
-VECTOR_CREDENTIALS=/private/reviewer.json node cli/vector.ts account login --request /private/primary-login.json   # {"email":"primary@example.test","password":"…"} from access.json
-VECTOR_CREDENTIALS=/private/reviewer.json node cli/vector.ts review correct TASK_ID --submission SUBMISSION_ID --disposition re-execute --basis replay-mismatch --reason "Replay of the receipt disagrees with the recorded result."
-```
-
-**Outcomes that stand (`standing-outcome@1`, `sponsor-refund-after-timeout@1`).** Browser step 7 shows every way. From the CLI, `node cli/vector.ts settlement status TASK_ID` says where the reward is, and `settlement next TASK_ID` gives the transaction to send. To see a payment without anybody's help, run the seed script with `--stand`. The attestor is a trusted key; [the settlement design](VECTOR_SETTLEMENT_DESIGN.md) says what it can do, and [the memo](OWNER_DECISION_MEMO.md) what you have to decide about it before a public deployment.
-
-## CLI and REST
-
-Issue an operator credential from **Profile → API credentials** with `tasks:read`, `reservations:write`, `submissions:read` and `submissions:write`. Store the one-time key in a private file named `private-token.json` with JSON shape `{"token":"…"}` and permissions `0600`. Use a separate account session and credential file to perform human actions.
-
-```sh
-export VECTOR_API_URL="${VECTOR_DEMO_ORIGIN}/api/marketplace/v2"
-export VECTOR_CREDENTIALS="$PWD/.vector/demo-operator.json"
-node cli/vector.ts auth login --credential-file /private/path/private-token.json
+export VECTOR_CREDENTIALS=FOLDER/operator-b-credential.json
 node cli/vector.ts task list
-node cli/vector.ts task inspect TASK_ID
-node cli/vector.ts task reserve TASK_ID --manifest-hash MANIFEST_SHA256
-node cli/vector.ts task download TASK_ID --output ./materials
-node cli/vector.ts submission check --request ./upload.json --materials ./materials
-node cli/vector.ts submission upload TASK_ID --request ./upload.json
-node cli/vector.ts submission status SUBMISSION_ID
-node cli/vector.ts evidence export SUBMISSION_ID --output ./evidence.json
-node cli/vector.ts evidence replay-competitive ./evidence.json --expected-root EVIDENCE_SHA256
-node cli/vector.ts evidence replay-competitive ./evidence.json --expected-root EVIDENCE_SHA256 --sandbox --require-complete
-node cli/vector.ts participation list
-node cli/vector.ts review status TASK_ID
-node cli/vector.ts challenge open SUBMISSION_ID --reason "..." [--criterion-id ID | --target-submission ID --target-criterion ID]
-node cli/vector.ts task history TASK_ID --output ./history.json
-node cli/vector.ts submission retry SUBMISSION_ID --reason "The sandbox image was missing and is now installed."
-node cli/vector.ts settlement status TASK_ID
-node cli/vector.ts settlement next TASK_ID          # the transaction to send now
-node cli/vector.ts settlement reconcile TASK_ID
-node cli/vector.ts settlement fallback TASK_ID
-node cli/vector.ts review correct TASK_ID --submission ID --disposition re-execute|unrecoverable --basis BASIS --reason "..."   # reviewer session only
-node cli/vector.ts notification list --unread
-node cli/vector.ts notification read NOTIFICATION_ID
-node cli/vector.ts capability list
+node cli/vector.ts inbox
 ```
 
-Replay without `--sandbox` recomputes every criterion that does not run submitted code. It lists the rest in `notReplayed` and never trusts their recorded results. `--sandbox` needs Docker and `VECTOR_SANDBOX_IMAGE`. The CLI exits with code `7` (`evidence_mismatch`) when the evidence does not reproduce, and `8` (`replay_inconclusive`) when the sandbox itself failed. Errors print the server's machine-readable `code`, along with `retryAfter` and `fields` when present. The full endpoint and error-code reference is in [VECTOR_COMPETITIVE_API.md](VECTOR_COMPETITIVE_API.md). An agent-oriented walkthrough is in [VECTOR_AGENT_QUICKSTART.md](VECTOR_AGENT_QUICKSTART.md).
+Under **Developers** you find the same for a real installation: the package to install, credentials, MCP and the API.
+The [agent quickstart](VECTOR_AGENT_QUICKSTART.md) explains every step.
 
-Set `VECTOR_DEMO_ORIGIN` to the printed origin without `/workspace`. An upload file contains the manifest SHA-256 and exact deliverable names, for example `{"manifestHash":"MANIFEST_SHA256","artifacts":[{"name":"result.json","base64":"WzEsMl0="}]}`. In automation derive that Base64 from the actual file bytes. REST clients send `Authorization: Bearer <credential>` and `Content-Type: application/json` for JSON writes. Use `GET /discovery`, `GET /discovery/{taskId}`, `POST /discovery/{taskId}/reserve`, `POST /discovery/{taskId}/release`, `GET /discovery/{taskId}/manifest`, `GET /discovery/{taskId}/inputs/{inputId}`, `POST /discovery/{taskId}/submissions`, `GET /submissions/{submissionId}/evidence`, and `GET /reviews/{taskId}/history` under the v2 base. The human session and a same-origin request are required for configuration, app review decisions and wallet flows.
+## A wallet
 
-## Repeatable checks
+Depositing a reward, paying without waiting, and signing as a reviewer need a browser with a wallet extension.
+
+1. Use a new wallet with the public test phrase `test test test test test test test test test test test junk`. Never put anything of
+   value there: everybody knows it. The accounts of the demo are its first seven addresses, in the order of the table above.
+2. Sign in, open **Workspace → Account & wallet** and choose **Add the network to my wallet**.
+3. Choose the address that belongs to the account you are signed in with.
+
+A person you created has an empty wallet. This gives it money for transactions and test tokens. `RPC` and `TOKEN` are `rpcUrl` and
+`tokenAddress` in `access.json`:
 
 ```sh
-npm run check
-npm run build
-forge test --root contracts
-node scripts/competitive-local.mjs --check
-npx playwright install chromium
-node scripts/competitive-local.mjs --browser-check
+cast send --rpc-url RPC --mnemonic "test test test test test test test test test test test junk" 0xWALLET --value 0.1ether
+cast send --rpc-url RPC --mnemonic "test test test test test test test test test test test junk" TOKEN "mint(address,uint256)" 0xWALLET 100000000
 ```
 
-`--check` runs API, CLI, database, verifier and blockchain checks using a newly isolated environment. `--payment-check` runs only what happens after the work is done: outcomes that stand when nobody responds, and the payment screens. `--agent-check` runs only what external agents use: MCP both ways, the public guide and the CLI package it names. `--account-check` follows two scripted people who have never used Vector, from sign-up to a payment, with real emails, empty wallets and only the commands the pages show; then it replaces a wallet and recovers a password. `--pages-check` takes one task through the browser for every role: a template draft, a reviewer who declines, a new draft, acceptance, deposit, submission and result, and then the pages of a paid task and of the accounts. `--check` covers JSON (best-measured, upheld dispute, payment), Markdown (justified refund, and sponsor choice with a dismissed selection challenge) and CSV (first-valid, with a dismissed challenge to an automated result). With `VECTOR_SANDBOX_IMAGE` set, it also covers software patches evaluated by `node-test@1` in the sandbox and replayed with `--sandbox`; without it, that scenario prints `skipped`. It puts each of its two web processes behind its own loopback RPC proxy and then exercises concurrent discovery, reservations and submissions, a slow and a timed-out provider, a reorganization during in-flight requests, and the per-account request budget. Both modes then run `tests/support/competitive-policies.mjs`, which exercises each provisional policy end to end against the real web process, worker, database and chain. U-8: the limit is disclosed in discovery and enforced across a session and a credential of one account, and a cool-down is enforced. P2-7: a re-execute correction keeps the original receipt, and an unrecoverable declaration blocks retries. U-2: the winner executes the reviewer's authorization. U-1: the refund is refused before the backup window ends, then executed by an account with no role in the task, paying only the sponsor. A second refund and a stale authorization are refused, and the status reports `timeout-refunded`. The live verifier is correct, so re-execution reproduces the same result there. A simulated defective verifier is covered only in the unit suite. Submissions are fixed files. No AI agent takes part. `--browser-check` also drives Chromium through the current application (`tests/support/competitive-browser.mjs`): sign-in, a template-based agreement whose reservation length is checked in the sealed manifest, a reviewer who declines and the copy without them, both reviewers accepting, wallet-signed funding through an injected test wallet, discovery, reservation, upload, a passed verification receipt, and the settled history, at 1440, 768 and 390 px with no horizontal overflow. It then runs every journey named above. The correction and timeout-refund controls are exercised through the API in the policy scenarios. Use `VECTOR_COMPETITIVE_SCREENSHOTS=/private/output/directory` to choose where to write them.
+## Move the time
 
-Playwright (`npx playwright test`) runs the browser suites on desktop and mobile against JSON storage. To also run the agreement-builder suite against PostgreSQL, create and migrate an empty `vector_m2_browser_test` database, seed it, and pass it in (it uses a fixture local settlement profile and never funds):
+Deadlines follow the clock of the chain. Each page of a task shows its dates. After the time to contest a result has ended, the first
+reviewer decides for 24 hours, then the second for 24 hours, then each of them for 36 hours more. If nobody responds, what the checks and
+the rules decided stands, and is paid. If nothing was settled five days after that time, the reward can go back to the sponsor.
+
+You do not have to wait. These commands move the clock for one task, and so for all of them. The task IDs are in the address bar.
+
+```sh
+node scripts/competitive-seed.mjs ACCESS_JSON --settle TASK_ID    # the reviewer signs, and the winner is paid at once
+node scripts/competitive-seed.mjs ACCESS_JSON --stand TASK_ID     # nobody reviews: the attestor announces, and pays 48 hours later
+node scripts/competitive-seed.mjs ACCESS_JSON --timeout TASK_ID   # to the moment when the reward can go back to the sponsor
+```
+
+To move it yourself by a number of seconds:
+
+```sh
+cast rpc --rpc-url RPC evm_increaseTime 86400 && cast rpc --rpc-url RPC evm_mine && cast rpc --rpc-url RPC evm_mine
+```
+
+## Automatic checks
+
+```sh
+npm run check                                        # rules and types, and unit tests that need no services
+forge test --root contracts                          # the escrow contracts
+npx playwright install chromium                      # once
+node scripts/competitive-local.mjs --browser-check   # every journey below except the last two
+node scripts/competitive-local.mjs --scenario-check  # larger work, attacks and outages
+node scripts/compose-verify.mjs                      # the Docker deployment, with a backup and a restore
+```
+
+Each of them starts its own database, chain and services, and removes them at the end. One journey alone:
+
+| Option | What it goes through |
+|---|---|
+| `--check` | the API, the command line, every kind of task, disputes, payments and refunds, slow and reorganizing chains, without a browser |
+| `--work-check` | a repository task and a dataset task from the first draft to the follow-up task |
+| `--payment-check` | payments when nobody responds, and every state of the payment page |
+| `--agent-check` | MCP both ways, the public guide, and the installable command line tool |
+| `--account-check` | two new people from sign-up to a payment, a replaced wallet, a forgotten password, and administration |
+| `--pages-check` | one task through every role's pages, with a reviewer who declines |
+| `--scenario-check` | a benchmark with a hostile entry, a research report, a private repository with traps, a project with installed packages and hidden tests, 80 MB of data through crashes and outages |
+| `--upgrade-check` | an earlier release with work in progress is replaced by this one. `VECTOR_PREVIOUS_RELEASE` names a built copy of the earlier one |
+
+The participants in these runs are scripts, and their solutions are fixed. `VECTOR_COMPETITIVE_SCREENSHOTS` names a directory for pictures.
+`VECTOR_SCENARIO=packages` runs one scenario, `VECTOR_SCENARIO=research,private` two. The names are `benchmark`, `research`, `private`, `packages` and `interruptions`.
+
+### Suites with a database
+
+`npm run check` skips suites that need PostgreSQL, an object store or a sandbox. `npm run test:competitive` runs them all and also
+requires that nearly every line of the marketplace and the verification was used.
+
+```sh
+docker run --rm -d --name vector-test-pg --tmpfs /var/lib/postgresql/data -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_DB=vector_competitive_test -e POSTGRES_PASSWORD=disposable postgres:16-alpine
+docker exec vector-test-pg sh -c 'until pg_isready -q; do sleep 1; done; createdb -U postgres vector_m2_test'
+export VECTOR_COMPETITIVE_TEST_DATABASE_URL=postgresql://postgres:disposable@127.0.0.1:55432/vector_competitive_test
+export VECTOR_M2_TEST_DATABASE_URL=postgresql://postgres:disposable@127.0.0.1:55432/vector_m2_test
+export VECTOR_SANDBOX_TEST_IMAGE="$VECTOR_SANDBOX_IMAGE"
+eval "$(tests/support/s3-server.sh)"        # an object store, for the suites of file storage
+export VECTOR_SANDBOX_TEST_DIR="$HOME/.cache/vector-sandbox-test"
+eval "$(tests/support/sandbox-service.sh)"  # virtual machines for submitted code. Needs /dev/kvm; without it those suites are skipped
+npm run test:competitive
+```
+
+`npx playwright test` runs the browser suites of the pages that need no chain, on a desktop and a phone. They can also run on PostgreSQL:
 
 ```sh
 export VECTOR_M2_BROWSER_DATABASE_URL=postgresql://postgres:disposable@127.0.0.1:55432/vector_m2_browser_test
@@ -168,40 +194,28 @@ node tests/support/m2-browser-db.mjs
 npx playwright test
 ```
 
-Under `npm run check`, the PostgreSQL and sandbox suites skip. `npm run test:competitive` runs every competitive suite with a coverage gate over `lib/competitive/**` and `lib/verification/**`. It refuses to start unless two disposable loopback databases (names matching `vector_*test`) and a pinned sandbox image are configured. Each run creates its own schema.
+`forge test` rewrites `contracts/cache/solidity-files-cache.json`. Leave that change out of commits.
 
-```sh
-docker run --rm -d --name vector-test-pg --tmpfs /var/lib/postgresql/data -p 127.0.0.1:55432:5432 -e POSTGRES_DB=vector_competitive_test -e POSTGRES_PASSWORD=disposable postgres:16-alpine
-docker exec vector-test-pg sh -c 'until pg_isready -q; do sleep 1; done; createdb -U postgres vector_m2_test'
-export VECTOR_COMPETITIVE_TEST_DATABASE_URL=postgresql://postgres:disposable@127.0.0.1:55432/vector_competitive_test
-export VECTOR_M2_TEST_DATABASE_URL=postgresql://postgres:disposable@127.0.0.1:55432/vector_m2_test
-export VECTOR_SANDBOX_TEST_IMAGE="$VECTOR_SANDBOX_IMAGE"
-npm run test:competitive
-docker stop vector-test-pg
-```
+## If something looks wrong
 
-`forge test --root contracts` rewrites `contracts/cache/solidity-files-cache.json`. Leave that change out of commits.
-
-### Recovery tools
-
-- **Verification:** a job that exhausts its automatic attempts is marked `unresolved`, with a sanitized reason. Until the resolution is frozen, the entrant, the sponsor or an appointed reviewer can request a limited number of further rounds, with a recorded reason. They use **Retry verification** or `node cli/vector.ts submission retry SUBMISSION_ID --reason TEXT`. When the rounds are used up, the verification is escalated and the selection stays pending. A worker that dies mid-job loses its lease after `VECTOR_VERIFICATION_LEASE_SECONDS`, and another worker takes the job over.
-- **Settlement and funding:** reads never record chain state. The worker reconciles each task in bounded block ranges. A party to the task can force a pass with **Refresh** on the review screen, or with `settlement reconcile`.
-- **Reconciliation cursor:** `node scripts/competitive-cursor.mjs --status` lists each task's cursor. After a deep reorganization, `node scripts/competitive-cursor.mjs --rewind TASK_ID BLOCK` moves a cursor back so the next pass rescans from `BLOCK`. It refuses when a recorded receipt sits at or above `BLOCK`. Both need `DATABASE_URL`.
-
-| Symptom | What to verify |
+| What you see | What to do |
 |---|---|
-| The app exits before printing a URL | Ensure Docker is running, `anvil` is executable, dependencies are installed and the production build exists. Restarting the command creates fresh resources. |
-| Wallet prompt is unavailable | Use a browser with an injected EVM wallet, select the indexed demo address and confirm chain 31337. |
-| A funded transaction stays pending in Vector | Check the wallet transaction status, mine one more local block and refresh the app. If a chain reorganization removes the deposit, participation closes. |
-| A write returns `410` with `legacy-retired` | The client is using a retired pilot or prototype route. Move to `/api/marketplace/v2`; see the API reference. |
-| A submission shows **unresolved** | Read the sanitized reason, fix the cause (for example, the sandbox image is missing) and use **Retry verification**. |
-| A request returns `429` | The account exceeded its per-minute budget. Wait for `Retry-After` seconds. Operators can set `VECTOR_COMPETITIVE_RATE_LIMITS`, for example `{"discovery":120}`. |
-| A request returns `503` asking to retry | Another request recorded a different funding status while this one read the chain, typically around a reorganization or a new confirmation. Retry after one second. |
-| The operator cannot reserve a slot | Check the wallet link, credential scopes, deadline and capacity. A sponsor or appointed reviewer cannot enter that competition. `reservation-limit` or `reservation-cooldown` means the task's committed participation limits apply to the account. |
-| The configuration check rejects `VECTOR_COMPETITIVE_RESERVATIONS_PER_TASK` | Those environment limits were removed. Remove the variable and set limits per task in the draft. |
-| The wallet refuses to sign or send | The workspace requires the wallet to be on the task's chain (31337 locally, 84532 on Base Sepolia). Switch networks and try again. |
-| **Refund sponsor (reviewer timeout)** does not appear | It appears only after the backup reviewer's window ends on chain and while the escrow is still funded. Advance the local chain and mine twice. |
-| The review or settlement button is unavailable | Check the confirmed chain time, active reviewer assignment, open disputes and pending criteria. Refresh after the relevant boundary. |
-| No notification email arrived in a managed instance | Check its email configuration and outbox worker. The local launcher seeds verified fixture accounts and prints the links of all other emails in its terminal. |
+| Vector stops before it prints an address | Docker must run, `anvil` must be on the `PATH`, and `npm run build` must have finished. |
+| "This request came from another address" | Open the printed address with `127.0.0.1`. |
+| No wallet opens | The browser needs a wallet extension. |
+| The wallet refuses to sign or send | It must be on chain 31337 and on the address of the signed-in account. |
+| A deposit or payment stays unconfirmed | A new block comes every 5 seconds. Choose **Read the chain again** in the tab **Payment**. |
+| **Reserve slot** is missing | The page says why: your own task, you review it, it is full, no wallet is linked, or its limits apply to you. |
+| **The checks could not finish** | A technical problem of the server. This does not count against the work. **Run the checks again** repeats them, and the page has the details for whoever runs the server. |
+| An error with a reference such as `1a2b3c4d` | The same reference is in the output of the server. [Operations](OPERATIONS.md#an-error-with-a-reference) says how to find it. |
+| "Too many requests" | An account has a number of requests per minute. Wait for the time the message names. |
+| An old address such as `/arena` | These pages were a simulation. They lead to the application now. |
 
-Base Sepolia: the settlement authority (U-2) and terminal fallback (U-1) were approved on 2026-12-05 as provisional MVP policies, and the `base-sepolia-competitive` v2 profile (chain 84532, 10 confirmations) is in the code. Nothing has been deployed. Deployment still needs the owner's Base Sepolia RPC endpoint, a funded testnet-only deployer key and the owner's go-ahead. The tooling (`scripts/competitive-deploy.mjs`), settings and smoke test are in the [Base Sepolia deployment runbook](BASE_SEPOLIA_DEPLOYMENT.md). *(Superseded: "Base Sepolia requires an approved competitive signer/fallback policy".)* [Settlement report](M6_COMPLETION_REPORT.md).
+A chain that lost blocks deeply can stop the reading of a task: Administration shows it. `node scripts/competitive-cursor.mjs --status`
+lists how far each task was read, and `--rewind TASK_ID BLOCK` goes back.
+
+## For other people
+
+To run Vector on a server, follow [DEPLOYMENT.md](DEPLOYMENT.md). For Base Sepolia, follow [BASE_SEPOLIA_DEPLOYMENT.md](BASE_SEPOLIA_DEPLOYMENT.md).
+Nothing is deployed there. It needs your RPC address, a key with test money, and your go-ahead. What else waits for your decision is in
+the [owner decision memo](OWNER_DECISION_MEMO.md).

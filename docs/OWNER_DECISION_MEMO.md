@@ -1,12 +1,22 @@
 # Owner decision memo
 
-Date: 2026-12-05, updated 2026-12-24. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. U-4, U-5, U-7, P2-1 and wallet replacement were confirmed on 2026-12-23 as provisional MVP decisions (below). Policy set @4 and the two account changes below need your decision before any public deployment.**
+Date: 2026-12-05, updated 2026-12-25. Status: **U-1, U-2, P2-7 and U-8 were approved on 2026-12-05 as provisional MVP policies and are implemented. U-4, U-5, U-7, P2-1 and wallet replacement were confirmed on 2026-12-23 as provisional MVP decisions (below). Policy set @4 and the two account changes below need your decision before any public deployment.**
 
 This memo collects the open product and financial decisions that stand between the local competitive MVP and a Base Sepolia pilot. For each one it records what the code does today, the options, a recommendation and what the decision blocks. The recommendations are input to the owner, not decisions. The code keeps every item below unresolved: U-1 and U-2 stay fixture-only, and the U-8 limits stay opt-in and off. *(Superseded 2026-12-05 for U-1, U-2, P2-7 and U-8: see each section's "Decision" and "Implemented" notes. The original analysis is kept below as the record.)*
 
 A provisional MVP policy is a deliberately simple mechanism approved so that Vector can be evaluated as a working system. It is not a final long-term decision. Each policy has a versioned ID in `lib/competitive/policies.ts` and is sealed into every newly committed manifest as the set `vector-mvp-provisional@1`. A later version cannot change an existing agreement. The [specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (Sections 5.1 and 6) separates these policies from the permanent requirements. Implementation notes: [MVP_POLICIES_PROGRESS.md](MVP_POLICIES_PROGRESS.md).
 
 Sources: [approved MVP specification](VECTOR_APPROVED_MVP_SPECIFICATION.md) (U-1 to U-8), [Phase 2 progress](PHASE2_PROGRESS.md) (P2-1 to P2-8), `contracts/src/VectorCompetitionEscrow.sol`, `lib/competitive/policies.ts`.
+
+## What waits for you
+
+| Decision | Why it needs you | Until then |
+|---|---|---|
+| Policy set @4 with the attestor, tasks without reviewers, and the times in the contract ([below](#policy-set-4-2026-12-24-built-and-tested-locally-your-decision-is-needed-before-any-public-deployment)) | It is a new signing authority and changes who is paid when people stay silent | Used on local test chains only |
+| Accounts that can replace their wallet, and open sign-up ([below](#accounts-2026-12-24-built-and-tested-locally-two-decisions-of-2026-12-23-reopened)) | You had decided otherwise on 2026-12-23 | Wallet replacement is on in this branch. Production stays with invitations |
+| Deployment on Base Sepolia | It needs your RPC address, a key with test money, and your go-ahead ([steps](BASE_SEPOLIA_DEPLOYMENT.md)) | Everything runs on a local chain |
+| Deleting code that nothing reaches any more ([list](VECTOR_IMPLEMENTATION_PROGRESS.md#code-that-nothing-reaches-any-more)) | Deleting is not undone by a restart | It stays in the repository and has no effect |
+| A GitHub App, publishing the command line tool to npm, a domain and a server | They are registered or paid for in your name | Private repositories are uploaded with `vector repo pack` or as a folder. Each deployment offers the tool for download |
 
 ## Release stabilization decisions (2026-12-23, owner-approved, provisional)
 
@@ -16,8 +26,8 @@ policy: each can be revisited, and none changes a committed agreement, the settl
 | # | Decision | What it means in the code today |
 |---|---|---|
 | U-5 | **Invite-only registration** | Production is invite-only unless the operator sets `VECTOR_SIGN_UP=open` (since 2026-12-24, see below); admins issue invitations. |
-| U-4 | **PostgreSQL artifact storage, existing limits** | Inputs and artifacts stay in PostgreSQL `bytea`: 1 MiB per input and per artifact, 4 MiB per submission, backed up with the database. |
-| U-7 | **Installable CLI package, not published** | `npm run cli:pack` builds `dist/cli/vector-cli-<version>.tgz` (commands `vector` and `vector-mcp`), installed from the file. Nothing is published to a registry. |
+| U-4 | **PostgreSQL artifact storage, existing limits** | Superseded the same day by the transformation mandate, which asked for practical sizes: files of up to 512 MiB go to an object store (a directory or an S3-compatible service). Small inputs and earlier files stay in PostgreSQL. |
+| U-7 | **Installable CLI package, not published** | `npm run cli:pack` builds `dist/cli/vector-cli-<version>.tgz` (commands `vector` and `vector-mcp`), installed from the file. Nothing is published to a registry. Since 2026-12-24 every deployment also offers this file for download. |
 | Wallets | **Permanent wallet linking** (reopened, see below) | Option A of [WALLET_REPLACEMENT_EVALUATION.md](WALLET_REPLACEMENT_EVALUATION.md): a linked payout wallet cannot be changed (trigger `competitive_wallet_immutable`). A user who loses a wallet uses a new account. Vector never asks for seed phrases or private keys. |
 | P2-1 | **Keep `outcome-impact@1`** | An unresolved entry blocks selection only if it could change the outcome; if every such entry is declared unrecoverable, the reviewers authorize an unresolved-verification refund. Earlier policy sets keep their rules. |
 

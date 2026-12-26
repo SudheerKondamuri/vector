@@ -25,6 +25,10 @@ seconds while the page is open. A part that you have not set up is listed as suc
 `checks.storage` are all true, and `503` otherwise. Let an uptime service outside this server ask it every minute: Vector cannot send you
 an email about a server that is down. `/api/health` only says that the website's process runs.
 
+**When the database stops answering:** requests end with an error after at most 30 seconds, `/api/ready` answers within 5, and pages say
+that Vector cannot answer. The website, the worker and the attestor go on by themselves when the database is back. Nobody has to restart
+them.
+
 An administrator is no party to tasks. The page names tasks by their ID and shows nothing of their content.
 
 ## An error with a reference
@@ -44,6 +48,23 @@ Problems that the worker or the attestor meet by themselves are written in the s
 
 `docker compose exec -T worker node scripts/files-check.mjs` compares every stored file with its recorded SHA-256 at any time. It
 changes nothing, and exits with 1 if a file is missing or damaged.
+
+## What is kept, and for how long
+
+| What | How long |
+|---|---|
+| Agreements, their files, submissions, results, decisions, payments and accounts | as long as this Vector exists |
+| An upload that was not finished, or that no task or submission uses | a day |
+| A draft that its sponsor deleted | its text goes at once, its files after a day; an empty row with its ID stays for the record of actions |
+| Sign-ins | 7 days, or until somebody signs out |
+| Records of sent emails | 30 days |
+| Accounts that never confirmed their address, when anybody can sign up | 2 days |
+| Logs of the services in the shipped Compose files | the last 100 MB of each |
+| Backups | as long as you keep them ([Backups](DEPLOYMENT.md#backups)) |
+
+The database refuses to change or delete what an agreement, a result or a payment rests on, because people have to be able to check it
+later. So Vector cannot delete a submission or an account that took part in something. Tell people before they upload personal data, and
+ask them to leave it out where they can. Vector also cannot take back what a participant has already downloaded.
 
 ## Changing secrets
 
@@ -95,6 +116,7 @@ External credentials are revoked one by one under **Developers**, by the account
 
 Failed sign-ins and registrations are counted in PostgreSQL before any password is hashed. With a trusted proxy: 8 attempts per source
 and account, 40 per account across all sources, and 60 per source across all accounts, each per 15 minutes. Without one, the limit per
-account is 8 per 15 minutes. A backstop (300 sign-ins or 120 registrations per minute for the whole site) bounds the work of hashing. No
-limit that a single source can reach cheaply blocks everyone. One account can still be locked for 15 minutes on purpose (8 failures
-without a proxy, 40 from at least 5 sources behind one). Whoever is blocked gets `429` with `Retry-After`.
+account is 8 per 15 minutes. A backstop (300 sign-ins or 120 registrations per minute for the whole site) bounds the work of hashing, and
+the website computes at most two passwords at a time, so a flood of sign-ins does not take its memory. No limit that a single source can
+reach cheaply blocks everyone. One account can still be locked for 15 minutes on purpose (8 failures without a proxy, 40 from at least 5
+sources behind one). Whoever is blocked gets `429` with `Retry-After`.
