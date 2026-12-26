@@ -122,7 +122,7 @@ describe("agreement compatibility across contract generations", () => {
     const setting = (profile: { id: string; version: number; chainId: number }) => JSON.stringify({ ...profile, contractAddress: OTHER, tokenAddress: TOKEN });
     for (const legacy of LEGACY_SETTLEMENT_PROFILES) {
       expect(deployableProfile(legacy)).toBeNull();
-      expect(() => settlementProfile(setting({ id: legacy.id, version: legacy.version, chainId: legacy.chainId }))).toThrow(/invalid/);
+      expect(() => settlementProfile(setting({ id: legacy.id, version: legacy.version, chainId: legacy.chainId }))).toThrow(/names the escrow of an earlier release/);
     }
     expect(deployableProfile(SETTLEMENT_PROFILES[0])).not.toBeNull();
     expect(settlementProfile(setting({ id: "local-competitive", version: 4, chainId: 31337 }))).toMatchObject({ id: "local-competitive", version: 4, recoveryHours: 72, attestor: null });

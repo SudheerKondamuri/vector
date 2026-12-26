@@ -111,7 +111,8 @@ describe("sign-in throttling", () => {
   it("behind a trusted proxy, stops one source spraying many accounts without affecting other sources", async () => {
     process.env.VECTOR_TRUSTED_PROXY_HOPS = "1";
     await register("owner@example.com");
-    for (let index = 0; index < 60; index++) expect((await login(`absent-${index}@example.com`, "wrong password", "203.0.113.9")).status).toBe(401);
+    const failed = await Promise.all(Array.from({ length: 60 }, (_, index) => login(`absent-${index}@example.com`, "wrong password", "203.0.113.9")));
+    expect(failed.map(response => response.status)).toEqual(Array(60).fill(401));
     expect((await login("someone-new@example.com", "wrong password", "203.0.113.9")).status).toBe(429);
     expect((await login("owner@example.com", "a secure test password", "198.51.100.7")).status).toBe(200);
   }, 60_000);
@@ -119,7 +120,8 @@ describe("sign-in throttling", () => {
   it("caps distributed guessing against one account across many sources", async () => {
     process.env.VECTOR_TRUSTED_PROXY_HOPS = "1";
     await register("owner@example.com");
-    for (let index = 0; index < 40; index++) expect((await login("owner@example.com", "wrong password", `198.51.100.${index}`)).status).toBe(401);
+    const failed = await Promise.all(Array.from({ length: 40 }, (_, index) => login("owner@example.com", "wrong password", `198.51.100.${index}`)));
+    expect(failed.map(response => response.status)).toEqual(Array(40).fill(401));
     expect((await login("owner@example.com", "wrong password", "198.51.100.250")).status).toBe(429);
   }, 60_000);
 

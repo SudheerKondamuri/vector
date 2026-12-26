@@ -308,6 +308,7 @@ const symbol = await offer({ title: title.symbol, ...demo.SYMBOL_TASK,
   deliverables: [{ name: "design.png", format: "file" }, { name: "design.svg", format: "file" }, { name: "explanation.md", format: "markdown" }],
   criteria: [human("purpose", "design.png", "People understand it without an explanation, at the smallest size it is used in."),
     human("constraints", "design.png", "Keeps to the size, the colours and the limits named in the scope."),
+    human("source", "design.svg", "Is the same design as a vector file, so that it can be printed at any size."),
     { id: "explanation", method: "document-structure@1", deliverable: "explanation.md", description: "Explains the design in 40 to 400 words.", config: { minWords: 40, maxWords: 400 } }] },
 { files: { "seat-plan.png": pictures.seatPlan().png } });
 const archive = async (name, texts) => { const { directory, git } = await repository(name, texts); await git("archive", "--format=zip", "-o", `${directory}.zip`, "HEAD"); return readFile(`${directory}.zip`); };
