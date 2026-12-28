@@ -764,6 +764,9 @@ describe.skipIf(!testDatabaseUrl)("workspace and delivery", () => {
     expect(await readFile(join(home, "report.md"), "utf8")).toBe("# Report\n\nRounded half up.\n");
     const mine = join(root, "mine");
     git(root, "clone", "-q", origin, mine);
+    // The command commits in the sponsor's name, which a new machine does not know yet.
+    git(mine, "config", "user.name", "Sponsor");
+    git(mine, "config", "user.email", "sponsor@example.test");
     // Their project has moved on, so the command names the commit that the participant got.
     await put(mine, { "later.txt": "later" });
     git(mine, "add", "-A");
