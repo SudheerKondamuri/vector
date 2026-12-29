@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { vectorApi, VectorApiError } from "@/lib/app-data/client";
 import type { AccessTerms, NotificationItem, PilotUser, TokenDisplayConfig, WalletStatus } from "@/lib/app-data/types";
+import { WalletWaiting } from "./wallet-waiting";
 
 interface ToastEntry {
   id: number;
@@ -208,6 +209,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       {children}
       {/* Always there: screen readers announce what changes in a region, not a region that arrives with its text. */}
       <div className="va-toasts" aria-live="polite">
+        <WalletWaiting />
         {toasts.map(toast => (
           <div key={toast.id} className="va-toast" data-tone={toast.tone}>
             <span>{toast.message}</span>

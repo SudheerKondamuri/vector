@@ -1146,6 +1146,12 @@
   gap: 12px;
 }
 
+.va-toast-wait {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .va-toast[data-tone="fail"] {
   background: #8f1d2c;
 }

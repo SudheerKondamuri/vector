@@ -6,6 +6,7 @@ import { formatRelativeTime, formatShortTimestamp, truncateHash } from "@/lib/ap
 import type { SignedWallet, WalletNetwork } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
 import { CopyTextButton, StatusIndicator } from "./status-primitives";
+import { WalletChoice } from "./wallet-waiting";
 
 const running = (count: number) => `${count} running agreement${count === 1 ? "" : "s"}`;
 
@@ -114,6 +115,8 @@ export function WalletSection() {
       )}
 
       {problem && <div className="va-callout" data-tone="warn" role="alert"><div>{problem}</div></div>}
+
+      <WalletChoice disabled={busy} />
 
       {!wallet?.address && (
         <div className="va-actions-row">

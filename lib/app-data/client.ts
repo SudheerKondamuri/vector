@@ -1,5 +1,6 @@
 "use client";
 
+import { browserWallet, type EthereumProvider } from "./browser-wallet";
 import type {
   AcceptedWork,
   AccessTerms,
@@ -62,17 +63,13 @@ export function isServiceUnavailableError(error: unknown): boolean {
   return error instanceof VectorApiError && (error.status === 503 || error.status === 502 || error.status === 504 || error.status === 0);
 }
 
-interface EthereumProvider {
-  request(args: { method: string; params?: unknown }): Promise<unknown>;
-}
-
 /** What a wallet answered instead of doing it. Wallets reject with plain objects, which would otherwise reach people as "something went wrong". */
 class WalletError extends Error {
   code?: number;
   constructor(cause: unknown) {
-    const { code, message } = (cause ?? {}) as { code?: unknown; message?: unknown };
+    const { code, message, stopped } = (cause ?? {}) as { code?: unknown; message?: unknown; stopped?: unknown };
     super(code === 4001 ? "You declined this in your wallet." : code === -32002 ? "Your wallet still waits for an answer to an earlier request. Open it first."
-      : typeof message === "string" && message ? `Your wallet reported: ${message}` : "Your wallet did not do it, and gave no reason.");
+      : stopped ? String(message) : typeof message === "string" && message ? `Your wallet reported: ${message}` : "Your wallet did not do it, and gave no reason.");
     this.code = typeof code === "number" ? code : undefined;
   }
 }
@@ -81,12 +78,9 @@ function getEthereumProvider(): EthereumProvider {
   if (typeof window === "undefined") {
     throw new VectorApiError(0, "Wallet actions require an interactive browser session.");
   }
-  const ethereum = (window as unknown as { ethereum?: EthereumProvider }).ethereum;
+  const ethereum = browserWallet();
   if (!ethereum) {
-    throw new VectorApiError(
-      0,
-      "No browser wallet detected. Install or unlock an EIP-1193 wallet extension to sign messages or submit on-chain transactions.",
-    );
+    throw new VectorApiError(0, "This browser has no wallet. Install a wallet extension, for example MetaMask, then reload this page. If you have one, check that it is switched on for this site.");
   }
   return { request: async args => {
     try { return await ethereum.request(args); } catch (error) { throw new WalletError(error); }
