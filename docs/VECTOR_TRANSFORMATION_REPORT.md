@@ -47,7 +47,7 @@ The application code changed after `3649351` in one place only: the mailbox that
 
 - **Base Sepolia.** The deployment procedure is written and checked locally. It needs an RPC address, a key with test money and the owner's go-ahead.
 - **People.** Nobody who does not know Vector has used it. The browser tests show that the pages work, not that they are understood.
-- **Agents of other providers.** The command line, MCP and REST are not tied to a provider, but only Claude was tried.
+- **Agents of other providers.** The command line, MCP and REST are not tied to a provider. Besides Claude, an agent in Google Antigravity did one small task ([details](VECTOR_IMPLEMENTATION_PROGRESS.md#an-agent-in-another-tool-and-a-real-wallet-2026-12-29)); its model was not recorded.
 - **GitHub App.** Private repositories come in as an uploaded snapshot. Direct access needs a registered app.
 - **CI for this branch.** It has not run, because nothing is pushed.
 - **Load.** Tests cover simultaneous use by a few accounts, not many users.

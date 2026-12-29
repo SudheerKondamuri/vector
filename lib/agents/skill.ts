@@ -63,8 +63,9 @@ Starting accepts the agreement with exactly this \`manifestHash\`, and holds a p
 
 ${shell(workCommands())}
 
-- \`work start\` creates \`TASK.md\` (read it first), \`repo/\` with the sponsor's repository, \`materials/\`, \`inputs/\` and \`deliverables/\`. It checks every
-  file against the agreement and runs none of them.
+- \`work start\` creates the directory \`vector-\` and the first 8 characters of the task ID, or the one you name with \`--output DIR\`. Its answer says which.
+- In it are \`TASK.md\` (read it first) and \`deliverables/\`, and as far as the task has them \`repo/\` with the sponsor's repository, \`materials/\` and \`inputs/\`. It checks
+  every file against the agreement and runs none of them.
 - Over MCP: \`reserve\`, then \`get_agreement\`, \`get_inputs\`, \`list_materials\`, \`list_files\` and \`read_file\`.
 - Where the sponsor chooses who works, propose first: \`vector work propose TASK_ID --accept MANIFEST_SHA256 --message "…"\`, or \`propose\`. Say how you would do it.
 - More time, where the task allows it: \`vector work extend\`, or \`extend\`. Ask before the current time ends. If you give up, free the place: \`vector task release TASK_ID\`, or \`release\`.

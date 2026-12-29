@@ -380,7 +380,7 @@ if (sandbox) {
 }
 const orders = demo.shopOrders();
 done(await offer({ title: title.orders,
-  objective: "Our accountant needs the paid orders of May by customer: how many, and what they add up to. Produce summary.json.",
+  objective: "Our accountant needs the paid orders in the file by customer: how many, and what they add up to. Produce summary.json.",
   scope: "Count only rows whose status is paid. A repeated order_id is the same order, so count it once.\n\nCustomers typed their own names. Ignore upper and lower case and spaces around the name, write each name in capitals, and sort the customers alphabetically.\n\nThe file looks like this: {\"customers\": [{\"customer\": \"NAME\", \"orders\": 2, \"totalCents\": 16800}]}",
   ...reviewed, ...await open({ maxReservationsPerAccount: 2, cooldownMinutes: 5, maxRevisions: 2 }), rewardAtomic: tokens(30), selection: { method: "first-valid" },
   work: { access: "participants", summary: "One CSV file with about 2,400 orders of a web shop and five columns: order number, time, customer, amount in cents and status. It holds the names of customers, so only participants get it." },

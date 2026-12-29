@@ -200,6 +200,13 @@ dependency, the project's own tests, hidden tests and two exact outputs. It was 
 - Limits of this evidence: one run, one model family, started by the same person who built Vector, and on the same computer. Its record shows that it used only its own folder and the marketplace's address, but this repository's notes for coding agents (`CLAUDE.md`) were loaded into its
   context, and it was told to ignore them. Agents from other providers were not tried.
 
+### An agent in another tool, and a real wallet (2026-12-29)
+The owner linked a real browser wallet in Zen, signed the command line tool in, and gave the demo task "Summarize paid orders by customer" to an agent in Google Antigravity, with a prompt that named the task, the commands and the guide.
+- Both checks passed on the first submission, one of them against a hidden file. Nobody reviewed, so the attestor announced the result and 30.00 test tokens arrived in the owner's wallet. The local clock was moved forward for that.
+- Corrected after it: the guide named the wrong directory and listed directories that this task does not have, and the task's text spoke of May without a rule for other months.
+- Corrected before it: with two wallet extensions installed, linking waited forever and did not say for what. Now every wallet has a button, and the page says when one waits in the background.
+- Limits: the same computer, a small task, and a prompt written by the builder of Vector. Which model Antigravity used was not recorded.
+
 ### Code that nothing reaches any more
 Deleting needs the owner's approval. Nothing outside this list and its own tests imports these files.
 - `tests/e2e/vector.spec.ts` runs only with `VECTOR_HISTORICAL_E2E=true` and describes pages that no longer exist.
