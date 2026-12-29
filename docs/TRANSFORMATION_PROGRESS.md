@@ -1,0 +1,58 @@
+# Interface transformation: mapping, plan and progress
+
+Version 2 of the prototype was approved as the design direction on 2026-12-30. This file says how it becomes the real application, and where the work stands.
+
+- **Status:** repository read, mapping and plan written. **No application file has been changed yet.** Next step: slice 1.
+- **Branch:** `design/product-experience`, local only. Pushing, merging to `main` and deploying need the owner's approval.
+- **Recoverable versions (local tags):** `app-before-redesign` (`1dc9bdb`), `prototype-v1` (`a37ccaf`), `prototype-v2` (`461186b`). The reference is `prototype/`.
+
+## Where every part of the prototype goes
+
+All API paths are under `/api/marketplace/v2/`. The server decides every permission; the interface only shows its `actions` and `eligibility`.
+
+| Prototype | Address | Real source | Who |
+|---|---|---|---|
+| Way in, knot from the address | `/auth/sign-in`, `register`, `recover`, `reset`, `verify` | session, register, forgot, reset, verify; `access.signUp` decides whether an invitation is asked for | everybody |
+| First steps by role | `/onboarding` | wallet, credentials, drafts, appointments | signed in |
+| What waits, board | `/workspace` | `inbox`, `tasks`, `participation`, `appointments`, new lines (gap 2) | signed in |
+| Explore | `/explore` | `discovery` | also visitors, if `access.browsing` |
+| Agreement, six stages | `/agreements/ID/STAGE?entry=` | `discovery/ID`, `reviews/ID`, `settlements/ID`, evidence, proposals | role from the server |
+| Draft, reviewers, deposit | `/agreements/new`, `/agreements/ID` | task drafts (`If-Match`), materials, setup check, commit, funding | sponsor |
+| Money | `/settlements` | `lifecycle.reward`, `settlements/ID`, accepted work | signed in |
+| Developers, keys | `/developers` | capabilities, credentials, `lib/app-data/cli-commands.ts` | also visitors |
+| Account, wallet, sessions, administration | `/settings` | session, wallet, operations, invitations, reviewer grants | signed in, administration for administrators |
+| Notifications tray | frame, `/activity` | notifications | signed in |
+
+## Decisions
+
+1. One route group with one client layout, so that the frame, the strands and the cords stay mounted from page to page. Pages use the Next router. Stages of one agreement use `history.pushState`, which Next supports, so nothing is loaded again.
+2. The data layer in `lib/app-data` stays. A small cache in front of it shows what is already known at once and refreshes it, so that an agreement opens with the line the board already drew.
+3. The landing page reaches the application with `next/link`, in the same document. Its classes all start with `vec-`; the application's do not. Element rules are scoped to the application's root. A test must show that no application rule matches anything on the landing page, plus a picture comparison.
+4. Instrument Sans is loaded by the application's layout only, not on the landing page.
+5. Old addresses keep working by redirects: `/workspace?view=task|compose|profile|notifications|accepted|administration`, `&task=`, `&tab=`, `&step=`, `?create=1`, `?appointment=`, `?invite=`, `?reset=`, `?verify=`, `/explore?task=`, `/arena`, `/agents`, `/escrows`, `/activity`, `/settings`.
+
+## Gaps
+
+1. **Contradictory escrow states.** The prototype derives them from the phase alone. One function must name the money everywhere, from `lifecycle.funded`, `lifecycle.phase` and, where loaded, `SettlementView.progress` or `FundingStatusView`. Test all 18 phases and every progress state.
+2. **Lines on the board.** Lists do not say how each participant did. Add a backward-compatible read beside `inbox`, which already evaluates each running agreement from recorded data without asking the chain.
+3. `courseOf` and `rowOf` know only some phases and use a frozen time.
+4. **Explore** offers "kind of work" and "pays at least", which `discovery` refuses today. Add optional parameters with tests.
+5. **Functions the prototype does not show** and that must keep a place: administration, invitations, reading without an account, email confirmation, templates, GitHub, folder and file materials, hidden inputs, structured check settings, setup check, follow-up, copy, delete and abandon, reviewer replacement, change requests and revisions, retry and correction of checks, independent assessment, finalize, sign, announce, release, withdraw, timeout refund, reconcile, extend and release a place, withdraw a proposal, wallet replacement and several wallets, accepted work, evidence export and replay, decision history, "also possible" items, restored-from-backup notice, incomplete lists, paging.
+6. A credential has no recorded last use, so never say that an agent is connected.
+
+## Order of work
+
+- [ ] 1. Tokens, font, scoped styles, layout, cache, movement, frame, palette, tray
+- [ ] 2. Way in, email confirmation, invitation, landing transition
+- [ ] 3. Onboarding
+- [ ] 4. Workspace and board, with gaps 1, 2 and 3
+- [ ] 5. Explore, with gap 4
+- [ ] 6. Agreement: terms, work, checks, decision, objections, payout
+- [ ] 7. Draft, materials, checks, reviewers, deposit
+- [ ] 8. Money and accepted work
+- [ ] 9. Developers and keys
+- [ ] 10. Account, wallet, notifications, administration
+- [ ] 11. Old addresses, states, phones, accessibility, performance
+- [ ] 12. Journeys and browser tests moved to the new interface with the same assertions; full checks; owner's guide and design notes; owner's review
+
+Each slice is compared with the prototype in a real browser (also Firefox and 390 px), tested and committed before the next one.
