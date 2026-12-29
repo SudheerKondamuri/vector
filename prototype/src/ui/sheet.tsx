@@ -1,6 +1,6 @@
 import { Fragment, useMemo, type ReactNode } from "react";
 import { diffLines } from "diff";
-import type { Block, Inline } from "@/lib/app-data/reader";
+import { readable, type Block, type Inline } from "@/lib/app-data/reader";
 import { document, file } from "../data";
 
 function text(parts: Inline[], mark?: (text: string) => ReactNode): ReactNode {
@@ -23,6 +23,9 @@ function Blocks({ blocks, mark }: { blocks: Block[]; mark?: (text: string) => Re
     return <Table key={index} head={block.head.map(cell => text(cell, mark))} rows={block.rows.map(row => row.map(cell => text(cell, mark)))} />;
   });
 }
+
+/** A text in Markdown as a page. */
+export function Words({ text: source }: { text: string }) { const read = useMemo(() => readable("document", source), [source]); return read.kind === "document" ? <div className="prose"><Blocks blocks={read.blocks} /></div> : null; }
 
 const numeric = (value: ReactNode) => typeof value === "string" ? /^[\d.,\s]+$/.test(value) : Array.isArray(value) && value.length === 1 && numericNode(value[0]);
 function numericNode(value: ReactNode): boolean { const child = (value as { props?: { children?: ReactNode } } | null)?.props?.children; return typeof child === "string" && /^[\d.,\s]+$/.test(child); }
@@ -49,11 +52,11 @@ export function Design({ id, small, alt = "The delivered design" }: { id: string
 }
 
 /** A changed file with the lines that went and the lines that came. Long unchanged parts are folded. */
-export function Change({ id, path }: { id: string; path: string }) {
+export function Change({ id, path, still }: { id: string; path: string; /** Inside a link, where nothing else can take the focus. */ still?: boolean }) {
   const parts = useMemo(() => diffLines(file(`${id}/before/${path}`) ?? "", file(`${id}/after/${path}`) ?? ""), [id, path]);
   let before = 0, after = 0;
   return (
-    <div className="diff" role="table" aria-label={`Changes in ${path}`}>
+    <div className="diff" role="table" aria-label={`Changes in ${path}`} tabIndex={still ? undefined : 0}>
       {parts.map((part, index) => {
         const lines = part.value.replace(/\n$/, "").split("\n"), kind = part.added ? "added" : part.removed ? "removed" : "same";
         const fold = kind === "same" && lines.length > 7;

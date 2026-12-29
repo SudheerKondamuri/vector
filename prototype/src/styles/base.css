@@ -1,0 +1,93 @@
+/* Everything is scoped by its own class names and variables, because the landing page brings its own global styles along. */
+
+@font-face { font-family: "Instrument Sans"; src: url("../fonts/instrument-sans-latin-standard-normal.woff2") format("woff2"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; }
+@font-face { font-family: "Instrument Serif"; src: url("../../../app/fonts/instrument-serif-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Instrument Serif"; src: url("../../../app/fonts/instrument-serif-latin-400-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("../../../app/fonts/inter-latin-wght.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("../../../app/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("../../../app/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+
+:root {
+  /* The application sets these four for the landing page. */
+  --font-vec-serif: "Instrument Serif"; --font-vec-sans: "Inter"; --font-vec-app: "Inter"; --font-vec-mono: "IBM Plex Mono";
+
+  /* The room: one dark ground and two steps of light on it. */
+  --v-ground: #080b13; --v-raise: #0f1423; --v-lift: #19213a; --v-lift-2: #222c4d;
+  --v-line: rgba(178, 194, 245, .13); --v-line-2: rgba(178, 194, 245, .27);
+  --v-text: #f1f4fd; --v-text-2: #b8c1dd; --v-text-3: #8d98bb;
+  /* Five colours, five meanings. Each comes with a shape or a word. */
+  --v-cobalt: #2548e8; --v-blue: #6a8aff; --v-sky: #a8baff;
+  --v-ice: #d5defb; --v-amber: #f4ba5c; --v-coral: #ff8475; --v-mint: #61d9a9;
+  /* Paper: the terms and the delivered work. */
+  --v-paper: #f7f8fc; --v-paper-2: #ebeef7; --v-ink: #141826; --v-ink-2: #434b61; --v-ink-3: #5f6780; --v-rule: #dce1ee;
+
+  --v-sans: "Instrument Sans", "Inter", system-ui, sans-serif; --v-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --v-out: cubic-bezier(.16, 1, .3, 1); --v-move: cubic-bezier(.62, 0, .14, 1);
+  --v-side: clamp(18px, 3.9vw, 64px); --v-bar: 60px;
+}
+html { background: var(--v-ground); scrollbar-color: #333e67 transparent; }
+body { margin: 0; } .in-app, .in-app body { background: var(--v-ground) !important; }
+#root { min-height: 100dvh; }
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.app, .entry, .controls, .tray { font-family: var(--v-sans); font-size: 15px; line-height: 1.5; word-spacing: .06em; color: var(--v-text); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; font-synthesis: none; text-size-adjust: 100%; }
+:is(.app, .entry, .tray, .controls) :is(*, *::before, *::after) { box-sizing: border-box; }
+:is(.app, .entry, .tray, .controls) :where(h1, h2, h3, h4, h5, p, ul, ol, dl, dd, figure, blockquote, fieldset) { margin: 0; padding: 0; border: 0; }
+:is(.app, .entry, .tray, .controls) :where(ul, ol) { list-style: none; }
+:is(.app, .entry, .tray) :where(h1, h2, h3, h4) { font-weight: 560; letter-spacing: -.012em; line-height: 1.25; text-wrap: balance; }
+:is(.app, .entry, .tray) :where(a) { color: inherit; text-decoration: none; }
+:is(.app, .entry, .tray, .controls) :where(input, textarea, select, button) { font: inherit; color: inherit; letter-spacing: inherit; word-spacing: inherit; }
+:is(.app, .entry, .tray, .controls) :where(button) { padding: 0; border: 0; background: none; text-align: inherit; cursor: pointer; }
+:is(.app, .entry, .tray) :where(p) { text-wrap: pretty; }
+:is(.app, .entry, .tray) ::selection { background: #3557ee; color: #fff; }
+:is(.app, .entry, .tray, .controls) :focus-visible { outline: 2px solid var(--v-sky); outline-offset: 3px; border-radius: 6px; }
+:is(.app, .entry) [tabindex="-1"]:focus-visible { outline: none; }
+:is(.app, .entry, .tray) :where(input, textarea) { caret-color: var(--v-blue); }
+.app { min-height: 100dvh; background: var(--v-ground); }
+[hidden] { display: none !important; }
+
+/* ── Small parts ─────────────────────────────────────────────────────────── */
+
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 42px; padding: 0 20px; border-radius: 21px; font-weight: 560; font-size: 15px; line-height: 1.2; white-space: nowrap; transition: background-color .15s, border-color .15s, color .15s, transform .15s var(--v-out); }
+.button:active { transform: scale(.975); }
+.button[aria-busy="true"] { opacity: .78; }
+:is(.app, .entry, .tray) .button-main { background: var(--v-cobalt); color: #fff; } .button-main:hover { background: #3d60f8 !important; }
+:is(.app, .entry, .tray) .button-quiet { border: 1px solid var(--v-line-2); } .button-quiet:hover { border-color: rgba(178, 194, 245, .5) !important; background: rgba(178, 194, 245, .07) !important; }
+:is(.app, .entry, .tray) .button-text { min-height: 32px; padding: 0 2px; color: var(--v-sky); } .button-text:hover { color: #d2dcff !important; }
+.button kbd { font: 500 12.5px/1 var(--v-sans); opacity: .7; }
+.key { display: inline-block; min-width: 21px; padding: 3px 6px; border-radius: 5px; background: var(--v-lift); color: var(--v-text-2); font: 500 12px/15px var(--v-sans); text-align: center; }
+.inline { color: var(--v-sky) !important; text-decoration: underline !important; text-decoration-color: rgba(168, 186, 255, .4) !important; text-decoration-thickness: 1px; text-underline-offset: 3px; } .inline:hover { text-decoration-color: currentColor !important; }
+.money { font-weight: 540; letter-spacing: -.015em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.money small { margin-left: .2em; font-size: .58em; font-weight: 520; letter-spacing: .01em; color: var(--v-text-3); }
+.copy { padding: 4px 9px !important; margin: -4px -5px; border-radius: 7px; color: var(--v-sky) !important; font-size: 13.5px; font-weight: 560; white-space: nowrap; transition: background-color .15s; } .copy:hover { background: rgba(168, 186, 255, .13) !important; }
+.mono { font-family: var(--v-mono); font-size: .9em; word-spacing: 0; }
+
+/* ── Cords ───────────────────────────────────────────────────────────────── */
+
+.seal { display: block; flex: none; overflow: visible; fill: none; stroke: var(--v-ice); stroke-width: .9; stroke-linejoin: round; opacity: .92; }
+.seal[data-small] { stroke-width: 1.15; }
+.seal[data-open] { stroke: #5f6c9c; stroke-dasharray: 2.5 3.5; stroke-width: 1.2; }
+.cords { display: block; overflow: visible; }
+.cords path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.sheath { stroke: rgba(126, 152, 255, .075); }
+.thread { stroke: #b9c6f3; stroke-width: 1; opacity: .82; }
+.lane, .marks { transition: opacity .22s; }
+.lane[data-tone="ahead"] .thread { stroke: #fff; stroke-width: 1.2; opacity: 1; } .lane[data-tone="ahead"] .sheath { stroke: rgba(170, 190, 255, .16); }
+.lane[data-tone="yours"] .thread { stroke: #7d9aff; stroke-width: 1.3; opacity: 1; } .lane[data-tone="yours"] .sheath { stroke: rgba(74, 110, 255, .2); }
+.lane[data-tone="aside"] .thread { opacity: .34; }
+.lane[data-tone="free"] .thread { stroke: #7482b8; stroke-dasharray: 1 5; opacity: .8; }
+.broken { stroke: var(--v-coral); stroke-width: 1.5; }
+.thread[data-dim] { opacity: .16 !important; } .thread[data-lit] { stroke-width: 2; opacity: 1; }
+.guide { stroke: #4a5687; stroke-width: 1.4; stroke-dasharray: .1 6; }
+.again { stroke: var(--v-coral); stroke-width: 1.3; stroke-dasharray: 4 5; }
+[data-dim].lane, [data-dim].marks { opacity: .28; } .mark[data-dim] { opacity: .2; }
+.lane[data-lit] .sheath { stroke: rgba(126, 152, 255, .2); }
+.n-knot { fill: var(--v-ice); } .n-passed { fill: var(--v-ice); }
+.n-waiting { fill: var(--v-ground); stroke: var(--v-ice); stroke-width: 1.5; } .n-free { fill: var(--v-ground); stroke: #7482b8; stroke-width: 1.3; }
+.n-failed { stroke: var(--v-coral); stroke-width: 2; } .n-contested { fill: var(--v-coral) !important; } .n-aside { stroke: #6a77a6; stroke-width: 1.8; }
+.n-paid circle { fill: var(--v-mint); } .n-paid path { stroke: var(--v-ground); stroke-width: 1.7; }
+.marks[data-tone="yours"] :is(.n-knot, .n-passed) { fill: #8ea7ff; } .marks[data-tone="ahead"] :is(.n-knot, .n-passed) { fill: #fff; }
+.mark[data-turn] .n-waiting { stroke: var(--v-amber); stroke-width: 1.8; }
+@media (prefers-reduced-motion: no-preference) {
+  .cords[data-live] :is(.thread, .sheath, .again) { transition: d .62s var(--v-move), opacity .22s, stroke .22s, stroke-width .15s; } .cords[data-live] .mark { transition: transform .62s var(--v-move), opacity .22s; }
+}

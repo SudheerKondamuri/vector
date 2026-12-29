@@ -6,8 +6,8 @@ interface Tie { id: string; x: number; y: number; d: string; endX: number; endY:
  * Two sides that belong together: what was asked for on the left, the work or the brief on the right. A line joins an item with
  * the places on the paper that it talks about, and only with those. `ties` maps an item (`data-from`) to `data-place` names.
  */
-export function Evidence({ left, right, ties, active, layout, className = "", from: least = 1000 }: {
-  left: ReactNode; right: ReactNode; ties: Record<string, string[]>; active: string | null; /** Changes when either side changes. */ layout: string; className?: string; /** The narrowest window that has both sides next to each other. */ from?: number;
+export function Evidence({ left, right, ties, active, layout, className = "", from: least = 1000, cord }: {
+  left: ReactNode; right: ReactNode; ties: Record<string, string[]>; active: string | null; /** Changes when either side changes. */ layout: string; className?: string; /** The narrowest window that has both sides next to each other. */ from?: number; /** The lines leave their item as one cord. */ cord?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null), [lines, setLines] = useState<Tie[]>([]), key = JSON.stringify(ties);
   useLayoutEffect(() => {
@@ -18,11 +18,11 @@ export function Evidence({ left, right, ties, active, layout, className = "", fr
       if (window.innerWidth >= least) for (const [id, places] of Object.entries(JSON.parse(key) as Record<string, string[]>)) {
         const from = host.querySelector(`[data-from="${id}"]`)?.getBoundingClientRect();
         if (!from) continue;
-        for (const place of places) {
-          const to = host.querySelector(`.evidence-right [data-place="${place}"]`)?.getBoundingClientRect();
+        for (const [index, place] of places.entries()) {
+          const spot = host.querySelector<HTMLElement>(`.evidence-right [data-place="${place}"]`), to = spot?.getBoundingClientRect(), exact = spot?.dataset.at;
           if (!to) continue;
           // Straight to the edge of the column first, so that the line never runs through the text below.
-          const x = from.right - area.left + 12, y = from.top - area.top + from.height / 2, turn = Math.max(x, edge), endX = to.left - area.left - 12, endY = to.top - area.top + Math.min(to.height / 2, 18), reach = (endX - turn) * 0.58;
+          const x = from.right - area.left + (cord ? 0 : 12), y = from.top - area.top + from.height / 2 + (cord ? (index - (places.length - 1) / 2) * 3 : 0), turn = Math.max(x, edge), endX = to.left - area.left - (exact ? 0 : 12), endY = to.top - area.top + (exact ? Number(exact) : Math.min(to.height / 2, 18)), reach = (endX - turn) * 0.58;
           found.push({ id, x, y, d: `M${x} ${y}L${turn} ${y}C${turn + reach} ${y} ${endX - reach} ${endY} ${endX} ${endY}`, endX, endY });
         }
       }
@@ -34,13 +34,13 @@ export function Evidence({ left, right, ties, active, layout, className = "", fr
     window.addEventListener("scroll", measure, { passive: true });
     void window.document.fonts?.ready.then(measure);
     return () => { watch.disconnect(); window.removeEventListener("scroll", measure); };
-  }, [key, layout, least]);
+  }, [key, layout, least, cord]);
   return (
     <div ref={box} className={`evidence ${className}`}>
       <div className="evidence-left">{left}</div>
       <div className="evidence-right">{right}</div>
       {lines.length > 0 && <svg className="ties" aria-hidden="true">{lines.map((line, index) => (
-        <g key={index} data-active={active === line.id || undefined}><path d={line.d} style={{ d: `path("${line.d}")` } as CSSProperties} /><circle style={{ transform: `translate(${line.x}px, ${line.y}px)` }} r="3" /><circle style={{ transform: `translate(${line.endX}px, ${line.endY}px)` }} r="3" /></g>
+        <g key={index} data-active={active === line.id || undefined}><path d={line.d} style={{ d: `path("${line.d}")` } as CSSProperties} />{!cord && <><circle style={{ transform: `translate(${line.x}px, ${line.y}px)` }} r="3" /><circle style={{ transform: `translate(${line.endX}px, ${line.endY}px)` }} r="3" /></>}</g>
       ))}</svg>}
     </div>
   );

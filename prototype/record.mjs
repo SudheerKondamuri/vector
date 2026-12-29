@@ -14,7 +14,8 @@ async function signIn(name) {
   const response = await fetch(`${origin}/api/pilot/auth/login`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ email: `${name}@example.test`, password: accounts[0].password }) });
   const cookie = response.headers.getSetCookie().map(item => item.split(";")[0]).join("; ");
   const raw = path => fetch(origin + V + path, { headers: { cookie } });
-  return { raw, get: async path => { const answer = await raw(path); return answer.ok ? answer.json() : null; } };
+  const own = async path => { const answer = await fetch(origin + path, { headers: { cookie } }); return answer.ok ? answer.json() : null; };
+  return { own, raw, get: async path => { const answer = await raw(path); return answer.ok ? answer.json() : null; } };
 }
 
 const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
@@ -57,6 +58,8 @@ for (const [role, name] of Object.entries(PEOPLE)) {
     inbox: inbox.items, participation, appointments: appointments?.appointments ?? [], notifications: notifications.notifications.slice(0, 14), open: open.tasks,
     tasks: role === "sponsor" ? tasks : [], terms: {}, reviews: {}, settlements: {}, submissions: {}, proposals: {}, materials: {},
   };
+  const [wallet, keys] = await Promise.all([person.own(`${V}/wallet`), person.own("/api/pilot/auth/api-tokens")]);
+  me.account = { wallet: { address: wallet.address, agreements: wallet.agreements, network: pick(wallet.network, ["chainId", "name", "funds"]), token: wallet.network.token }, keys: keys.tokens.map(item => pick(item, ["id", "name", "scopes", "createdAt", "expiresAt"])) };
   await Promise.all(tasks.map(async ({ id }) => {
     const [terms, history, money, proposals, materials] = await Promise.all([`/discovery/${id}`, `/reviews/${id}/history`, `/settlements/${id}`, ...(role === "sponsor" ? [`/tasks/${id}/proposals`] : ["/none"]), `/materials/${id}`].map(path => person.get(path)));
     if (terms) me.terms[id] = terms.task;
@@ -71,6 +74,9 @@ for (const [role, name] of Object.entries(PEOPLE)) {
   }));
 }
 
+// The exact bytes of each committed agreement, so that the page can compute their SHA-256 again and compare.
+out.agreements = {};
+for (const { id } of tasks) { const answer = await sponsor.raw(`/discovery/${id}/manifest`); if (answer.ok) out.agreements[id] = { text: await answer.text(), digest: answer.headers.get("x-vector-manifest-sha256") }; }
 for (const [taskId, materials] of Object.entries(out.people.sponsor.materials)) for (const item of materials) if (!item.repository) await file(`${taskId}/${item.name}`, `/materials/${taskId}/${item.id}`);
 for (const [id, { artifacts, submission: { taskId } }] of Object.entries(out.people.sponsor.submissions)) for (const item of artifacts) {
   const path = `/submissions/${id}/artifacts/${encodeURIComponent(item.name)}`;

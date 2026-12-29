@@ -1,39 +1,35 @@
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
+import { fly, keep } from "./lib/flight";
 
-/** How one screen becomes the next: along the stream, into the app, from a row to its agreement, or plainly. */
-export type Move = "pan" | "enter" | "open" | "fade" | "none";
+/** How one page becomes the next: out of the landing page, into the application, with the cords of an agreement, or plainly. */
+export type Move = "enter" | "open" | "fade" | "none";
 
-const listeners = new Set<() => void>(), scrolled = new Map<string, number>();
+const listeners = new Set<() => void>(), scrolled = new Map<string, number>(), before = new Set<(from: string, to: string) => void>();
 const read = () => window.location.pathname + window.location.search;
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const agreement = (path: string) => /^\/agreements\/([^/?]+)/.exec(path)?.[1];
 let here = read();
 window.history.scrollRestoration = "manual";
 
-/** Things that both screens show carry the same `data-grow`, so that they move to their new place instead of fading away and back. */
-function name(id: string) {
-  for (const item of document.querySelectorAll<HTMLElement>(`[data-grow$="@${CSS.escape(id)}"]`)) {
-    const at = item.getBoundingClientRect(), seen = at.width > 0 && at.bottom > 0 && at.top < window.innerHeight;
-    item.style.viewTransitionName = seen ? `grow-${item.dataset.grow!.replace(/[^a-z0-9]/gi, "-")}` : "";
-    item.style.setProperty("view-transition-class", item.dataset.grow!.split("@")[0] === "paper" ? "paper" : "none");
-  }
-}
+/** Told right before a page changes, while the old one still stands. */
+export const beforeChange = (listener: (from: string, to: string) => void) => { before.add(listener); return () => { before.delete(listener); }; };
 
 function change(move: Move, top: number | null) {
-  const from = here, still = window.matchMedia("(prefers-reduced-motion: reduce)").matches, id = move === "open" ? agreement(read()) ?? agreement(from) : undefined;
+  const from = here, still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  scrolled.set(from, window.scrollY); before.forEach(each => each(from, read()));
+  const kept = move === "open" ? keep() : null;
   const update = () => { here = read(); listeners.forEach(each => each()); };
-  scrolled.set(from, window.scrollY);
-  if (move === "none" || still || !document.startViewTransition) { update(); if (top !== null) window.scrollTo({ top, behavior: "instant" }); return; }
+  const arrive = () => { flushSync(update); if (top !== null) window.scrollTo({ top, behavior: "instant" }); if (kept) fly(kept); };
+  // The way in has its own movement: the strands of the landing page go on from page to page.
+  if (move === "enter" && !still) { document.documentElement.dataset.move = move; arrive(); window.setTimeout(() => { delete document.documentElement.dataset.move; }, 1500); return; }
+  if (move === "none" || still || !document.startViewTransition) { arrive(); return; }
   document.documentElement.dataset.move = move;
-  if (id) name(id);
-  void document.startViewTransition(() => { flushSync(update); if (top !== null) window.scrollTo({ top, behavior: "instant" }); if (id) name(id); }).finished.finally(() => {
-    delete document.documentElement.dataset.move;
-    for (const item of document.querySelectorAll<HTMLElement>("[data-grow]")) item.style.viewTransitionName = "";
-  });
+  const done = () => { delete document.documentElement.dataset.move; };
+  document.startViewTransition(arrive).finished.then(done, done);
 }
 
-window.addEventListener("popstate", () => { const [a, b] = [agreement(here), agreement(read())]; change(a && b ? "none" : a || b ? "open" : "fade", scrolled.get(read()) ?? 0); });
+window.addEventListener("popstate", () => { const [a, b] = [agreement(here), agreement(read())]; change(a && a === b ? "none" : a || b ? "open" : "fade", scrolled.get(read()) ?? 0); });
 
 export function go(to: string, move: Move = "fade", replace = false) {
   if (to === read()) return;
