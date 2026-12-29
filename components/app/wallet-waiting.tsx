@@ -3,7 +3,7 @@
 import React, { useSyncExternalStore } from "react";
 import { chooseBrowserWallet, noWalletView, walletView, watchWallet } from "@/lib/app-data/browser-wallet";
 
-const useWalletView = () => useSyncExternalStore(watchWallet, walletView, noWalletView);
+export const useWalletView = () => useSyncExternalStore(watchWallet, walletView, noWalletView);
 
 /** Says where to look when a wallet does not answer. Lies in the region for short messages. */
 export function WalletWaiting() {

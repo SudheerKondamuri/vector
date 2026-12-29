@@ -6,7 +6,8 @@ import { formatRelativeTime, formatShortTimestamp, truncateHash } from "@/lib/ap
 import type { SignedWallet, WalletNetwork } from "@/lib/app-data/types";
 import { useVectorApp } from "./app-provider";
 import { CopyTextButton, StatusIndicator } from "./status-primitives";
-import { WalletChoice } from "./wallet-waiting";
+import { chooseBrowserWallet } from "@/lib/app-data/browser-wallet";
+import { useWalletView, WalletChoice } from "./wallet-waiting";
 
 const running = (count: number) => `${count} running agreement${count === 1 ? "" : "s"}`;
 
@@ -43,6 +44,7 @@ export function WalletSection() {
   const [signed, setSigned] = useState<SignedWallet | null>(null);
   const [lost, setLost] = useState(false);
   const [password, setPassword] = useState("");
+  const { wallets } = useWalletView();
 
   const run = async (work: () => Promise<string | null>) => {
     setBusy(true);
@@ -116,13 +118,20 @@ export function WalletSection() {
 
       {problem && <div className="va-callout" data-tone="warn" role="alert"><div>{problem}</div></div>}
 
-      <WalletChoice disabled={busy} />
+      {wallet?.address && <WalletChoice disabled={busy} />}
 
-      {!wallet?.address && (
+      {!wallet?.address && (wallets.length > 1 && !busy ? (
+        <div className="va-stack-sm">
+          <h3 className="va-subhead">Which wallet do you want to link?</h3>
+          <div className="va-actions-row">
+            {wallets.map(item => <button key={item.id} type="button" className="va-btn" onClick={() => { chooseBrowserWallet(item.id); void link(); }}>Connect {item.name}</button>)}
+          </div>
+        </div>
+      ) : (
         <div className="va-actions-row">
           <button type="button" className="va-btn va-btn-primary" onClick={() => void link()} disabled={busy}>{busy ? "Waiting for your wallet…" : "Connect a wallet and sign"}</button>
         </div>
-      )}
+      ))}
 
       {wallet?.address && !change && !replacing && (
         <div className="va-actions-row"><button type="button" className="va-btn" onClick={() => setReplacing(true)}>Replace this wallet</button></div>
