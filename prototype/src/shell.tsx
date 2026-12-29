@@ -91,7 +91,7 @@ export function Controls() {
         <fieldset><legend>Look as</legend>{(Object.keys(PEOPLE) as Who[]).map(id => <label key={id}><input type="radio" name="who" checked={who === id} onChange={() => { set({ who: id, signedIn: true, view: "ready" }); go("/workspace"); }} />{PEOPLE[id][0]}</label>)}</fieldset>
         <fieldset><legend>Show</legend>{VIEWS.map(([id, label]) => <label key={id}><input type="radio" name="view" checked={view === id} onChange={() => set({ view: id })} />{label}</label>)}</fieldset>
         <button type="button" onClick={() => { restart(); go("/workspace"); }}>Undo everything I did here</button>
-        <p>Recorded from a real local run on 29 December. Nothing you do here is sent anywhere.</p>
+        <p>Recorded from a real local run on 30 December. Nothing you do here is sent anywhere.</p>
       </div>}
     </aside>
   );
