@@ -7,10 +7,12 @@ import { isServiceUnavailableError, VectorApiError } from "./client";
  * What the server said last, kept while the application stays open. A page that was seen before is there at once, and then up to date
  * again. Several parts of a page that need the same thing ask for it once.
  */
-interface Kept { data: unknown; error: unknown; /** When the last answer came. */ at: number; /** Counts the requests, because an answer that was overtaken does not count. */ turn: number; running: Promise<void> | null }
+interface Kept { data: unknown; error: unknown; /** When the last answer came. */ at: number; /** The latest request, because an answer that was overtaken does not count. */ turn: number; running: Promise<void> | null }
 const NOTHING: Kept = { data: undefined, error: null, at: 0, turn: 0, running: null };
 const kept = new Map<string, Kept>(), watchers = new Map<string, Set<() => void>>();
 
+/** Never starts again, not even after `forget`: a slow answer for one account may not be taken for the answer that the next one waits for. */
+let turns = 0;
 let refused: (() => void) | null = null;
 /** Says what happens when the server does not know the session any more, for example after somebody signed out in another window. */
 export function onRefused(call: () => void) { refused = call; return () => { if (refused === call) refused = null; }; }
@@ -24,7 +26,7 @@ function put(key: string, change: Partial<Kept>) {
 export function read<T>(key: string, load: () => Promise<T>, now = false): Promise<void> {
   const from = kept.get(key) ?? NOTHING;
   if (from.running && !now) return from.running;
-  const turn = from.turn + 1, own = () => kept.get(key)?.turn === turn;
+  const turn = ++turns, own = () => kept.get(key)?.turn === turn;
   const running = load().then(
     data => { if (own()) put(key, { data, error: null, at: Date.now(), running: null }); },
     error => { if (own()) put(key, { error, at: Date.now(), running: null }); if (error instanceof VectorApiError && error.status === 401) refused?.(); });

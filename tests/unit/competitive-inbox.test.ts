@@ -15,7 +15,7 @@ import { runCompetitiveJob } from "../../lib/competitive/jobs";
 import { DAY } from "../../lib/competitive/lifecycle";
 import { acceptAppointment, declineAppointment } from "../../lib/competitive/appointments";
 import { extendSlot, reserveSlot } from "../../lib/competitive/marketplace";
-import { sendProposal } from "../../lib/competitive/proposals";
+import { decideProposal, sendProposal } from "../../lib/competitive/proposals";
 import { reconcileChain } from "../../lib/competitive/reconcile";
 import { counterDispute, finalizeResolution, freezeEstablished, independentAssessment, openDispute, reviewView, ruleOnDispute, type ResolutionDocument } from "../../lib/competitive/review";
 import { createDraft } from "../../lib/competitive/service";
@@ -324,7 +324,9 @@ describe.skipIf(!testDatabaseUrl)("the inbox", () => {
     expect(await lineFor(task, early)).toBeUndefined();
     expect(await lineFor(task, primary)).toMatchObject({ taskId: task.id });
     const { reservation } = await reserveSlot(task.id, late.session, task.manifestHash);
-    expect(await lineFor(task, late)).toMatchObject({ availableSlots: 2, place: { until: reservation.expiresAt.toISOString() } });
+    // A place is not a delivery yet, so there is no review to look at, on the page or in the list.
+    expect(await lineFor(task, late)).toMatchObject({ availableSlots: 2, place: { until: reservation.expiresAt.toISOString() }, review: null });
+    await expect(reviewView(task.id, late.session, true)).rejects.toMatchObject({ status: 404 });
     const first = await enter(task, early);
     const { submission: second } = await submitArtifacts(task.id, late.session, { manifestHash: task.manifestHash, artifacts: [{ name: "answer.json", base64: Buffer.from(JSON.stringify(bad)).toString("base64") }] });
     await drain();
@@ -361,10 +363,20 @@ describe.skipIf(!testDatabaseUrl)("the inbox", () => {
   it("draws an offer for the sponsor and for the one who made it, and keeps an agreement that is over", async () => {
     const task = await listed({ participation: { mode: "assigned", reservationMinutes: 60 } });
     await reach(task, task.submissionEnd - DAY);
-    for (const who of [early, late]) await sendProposal(task.id, who.session, { manifestHash: task.manifestHash, message: "I will read the rules, then add a test for each." });
+    const offer = async (who: typeof early) => (await sendProposal(task.id, who.session, { manifestHash: task.manifestHash, message: "I will read the rules, then add a test for each." })).proposal;
+    await offer(early);
+    const chosen = await offer(late);
     expect((await lineFor(task, sponsor))!.proposals).toMatchObject([{ participant: early.id, own: false }, { participant: late.id, own: false }]);
     expect((await lineFor(task, early))!.proposals).toMatchObject([{ participant: early.id, own: true }]);
     expect(await waiting(task, early)).toEqual([]);
+    // The other one is chosen and delivers. Whoever was not answered learns from the list no more than from the review: nothing.
+    await decideProposal(task.id, sponsor.session, { proposalId: chosen.id, decision: "accept" });
+    const { submission: theirs } = await submitArtifacts(task.id, late.session, { manifestHash: task.manifestHash, artifacts: [{ name: "answer.json", base64: Buffer.from(JSON.stringify(good)).toString("base64") }] });
+    await drain();
+    await reach(task, task.reviewEnd + SECOND);
+    expect((await lineFor(task, sponsor))!.review).toMatchObject({ stage: "challenge", current: { winner: theirs.id } });
+    expect(await lineFor(task, early)).toMatchObject({ review: null, proposals: [{ own: true }] });
+    await expect(reviewView(task.id, early.session, true)).rejects.toMatchObject({ status: 404 });
     const over = await listed();
     const work = await enter(over, early);
     await reach(over, over.challengeEnd + SECOND);

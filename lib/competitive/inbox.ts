@@ -44,7 +44,8 @@ type Found = Omit<InboxItem, "taskId" | "title" | "role" | "reward">;
 
 /**
  * What the picture of one agreement needs (lib/app-data/course.ts): its requirements, its places, and how everybody stands. It tells a
- * viewer exactly what the review of the agreement tells them (`disclosure`), and only in short.
+ * viewer exactly what the review of the agreement tells them (`disclosure`), and only in short. Whoever may not read the review, because
+ * they only hold a place or offered to do the work, gets none here either.
  */
 export interface AgreementLine {
   taskId: string;
@@ -231,7 +232,7 @@ async function lineOf(client: PoolClient, task: Row, { actorId, full, sponsor }:
         WHERE p.task_id = $1 AND p.state = 'open' AND ($3 OR p.operator_id = $2)), '[]') AS proposals,
       coalesce((SELECT json_object_agg(id, created_at) FROM vector_competitive_entries WHERE task_id = $1), '{}') AS started`, [task.id, actorId, sponsor]);
   const criteria = task.draft.criteria!.map(({ id, method, description }) => ({ id, method, description }));
-  const shown = review && disclosure(review, stage, { full, own: facts.own, actorId });
+  const shown = review && (full || facts.own) ? disclosure(review, stage, { full, own: facts.own, actorId }) : null;
   const winner = (outcome: { winner: string | null } | null) => outcome && { winner: outcome.winner };
   const { method, direction } = task.draft.selection!, terms = standingTerms(task.policies);
   return { taskId: task.id, rules: { silence: terms?.silenceAccepts ? "accepted" : terms?.reviewed === false ? "open" : "reviewer", lapses: Boolean(terms) }, deliverables: task.draft.deliverables!.map(({ name, format }) => ({ name, format })), selection: { method, ...(direction ? { direction } : {}) }, capacity: task.draft.capacity!, availableSlots: Math.max(0, task.draft.capacity! - facts.used), criteria, place: facts.until && { until: facts.until.toISOString() }, proposals: facts.proposals,
