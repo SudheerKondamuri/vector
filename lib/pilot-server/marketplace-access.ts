@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { EXTERNAL_CREDENTIAL, MARKETPLACE_SCOPES, type MarketplaceScope } from "../marketplace-access.ts";
-import { publicUser, requireUser } from "./auth.ts";
+import { credentialsOf, reviewerLookup } from "./accounts.ts";
+import { publicUser, requireSession, requireUser } from "./auth.ts";
 import { PilotError } from "./errors.ts";
 import { audit, getPilotStore, sha256, type MarketplaceCredential, type PilotState } from "./store.ts";
 import { normalizedEmail, object, onlyKeys } from "./validation.ts";
@@ -66,9 +67,10 @@ export function createApiToken(value: unknown, token?: string) {
 }
 
 export async function listApiTokens(token?: string) {
+  const user = await requireSession(token), own = await credentialsOf(user.id);
+  if (own) return { tokens: own };
   const state = await getPilotStore().read();
-  const user = requireUser(state, token);
-  return { tokens: state.marketplaceCredentials.filter(item => item.userId === user.id).map(metadata) };
+  return { tokens: state.marketplaceCredentials.filter(item => item.userId === user.id).map(item => ({ ...metadata(item), lastUsedAt: null })) };
 }
 
 export function revokeApiToken(id: string, token?: string) {
@@ -88,6 +90,9 @@ export function hasReviewerGrant(state: PilotState, userId: string): boolean {
   const user = state.users.find(item => item.id === userId);
   return Boolean(user?.emailVerifiedAt && user.role !== "admin" && state.reviewerGrants.some(grant => grant.userId === userId && !grant.revokedAt));
 }
+
+/** Whether this account can be asked to review. The server looks again whenever somebody reviews. */
+export const reviews = async (userId: string): Promise<boolean> => await reviewerLookup(userId) ?? hasReviewerGrant(await getPilotStore().read(), userId);
 
 function requireAdministrator(state: PilotState, token?: string) {
   const user = requireUser(state, token);

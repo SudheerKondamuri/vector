@@ -5,12 +5,13 @@
  */
 import type { Pool } from "pg";
 import type { PilotUser } from "../pilot-types.ts";
-import { lookupToken, type Lookup } from "../competitive/identity.ts";
+import { lookupToken, mayReview, type Lookup } from "../competitive/identity.ts";
 import { poolFor, postgresSelected } from "../platform/database.ts";
 import { signUpTerms } from "../platform/request.ts";
 import { accountBy, insertAccountEvent, type AccountKey } from "./identity-store.ts";
 import { audit, getPilotStore, sha256, type OutboxMessage, type PilotState, type StoredSession, type StoredUser } from "./store.ts";
 import { unavailable } from "./errors.ts";
+import type { MarketplaceScope } from "../marketplace-access.ts";
 import { known } from "../platform/report.ts";
 
 export type Bucket = readonly [label: string, limit: number, windowMs: number];
@@ -37,6 +38,21 @@ export async function isInvited(email: string, tokenHash: string): Promise<boole
   const { rowCount } = await answered(pool.query(`SELECT FROM vector_pilot_state CROSS JOIN LATERAL jsonb_array_elements(payload->'invitations') AS e(i)
     WHERE i->>'email' = $1 AND i->>'tokenHash' = $2 AND NOT i ? 'usedAt' AND (i->>'expiresAt')::timestamptz > clock_timestamp()`, [email, tokenHash]));
   return Boolean(rowCount);
+}
+
+/** Whether an administrator gave this account the right to review. Null where the whole state has to be read for it. */
+export function reviewerLookup(userId: string): Promise<boolean> | null {
+  const pool = database();
+  return pool && answered(mayReview(pool, userId));
+}
+
+/** The keys that an account made for its agents, and when each was used last. Null where the whole state has to be read for it. */
+export async function credentialsOf(userId: string) {
+  const pool = database();
+  if (!pool) return null;
+  const { rows } = await answered(pool.query<{ id: string; name: string; prefix: string; scopes: MarketplaceScope[]; created_at: Date; expires_at: Date; revoked_at: Date | null; last_used_at: Date | null }>(`SELECT c.id, c.name, c.prefix, c.scopes, c.created_at, c.expires_at, c.revoked_at, u.last_used_at
+    FROM vector_marketplace_credentials c LEFT JOIN vector_credential_use u ON u.credential_id = c.id WHERE c.user_id = $1 ORDER BY c.created_at, c.id`, [userId]));
+  return rows.map(row => ({ id: row.id, name: row.name, prefix: row.prefix, scopes: row.scopes, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), revokedAt: row.revoked_at?.toISOString(), lastUsedAt: row.last_used_at?.toISOString() ?? null }));
 }
 
 /** Counts an attempt in every bucket, or in none if one of them is full. Returns how many seconds to wait, or 0. */

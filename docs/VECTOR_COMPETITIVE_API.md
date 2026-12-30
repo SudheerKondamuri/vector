@@ -40,7 +40,9 @@ Before any body is read and before any chain call is made, each request is charg
 - Requests are charged to the `discovery` limit per client address, if `VECTOR_TRUSTED_PROXY_HOPS` names a trusted proxy. All visitors together share 20 times that limit, separate from every account's budget.
 - An ended browser session reads like a visitor. An invalid, expired or revoked bearer credential is refused with `401`.
 
-`GET /api/pilot/auth` tells a client what applies: `{ "user": null, "access": { "browsing": true, "signUp": "invitation" } }`.
+`GET /api/pilot/auth` tells a client what applies: `{ "user": null, "access": { "browsing": true, "signUp": "invitation" } }`. With a session, `user` is the account. Its `reviews` says whether an administrator gave it the right to review, so that sponsors can ask it.
+
+`GET /api/pilot/auth/api-tokens` (session only) lists the account's credentials, without the secrets. `lastUsedAt` is when a credential was used last, noted at most twice a minute. It is `null` when no use was noted, which includes uses before migration 034.
 
 ## Requests and the error envelope
 

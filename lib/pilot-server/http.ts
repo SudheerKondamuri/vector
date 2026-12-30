@@ -1,7 +1,7 @@
 import { isLegacyPilotWrite, legacyWritesEnabled, refuseLegacyWrite } from "../platform/legacy.ts";
 import { accessToken, createInvitation, currentUser, e2eMailbox, forgotPassword, login, logout, logoutAll, register, resendVerification, resetPassword, sessionCookie, verifyEmail } from "./auth";
 import { EXTERNAL_CREDENTIAL, type MarketplaceScope } from "../marketplace-access";
-import { requireMarketplace, authorizeExternalRoute, createApiToken, grantReviewer, listApiTokens, listReviewerGrants, revokeApiToken, revokeReviewer } from "./marketplace-access";
+import { requireMarketplace, authorizeExternalRoute, createApiToken, grantReviewer, listApiTokens, listReviewerGrants, reviews, revokeApiToken, revokeReviewer } from "./marketplace-access";
 import { requireSameOrigin } from "./origin";
 import { clientAddress, publicBrowsing, signUpTerms } from "../platform/request.ts";
 import { admitToAccounts } from "../competitive/admission.ts";
@@ -127,7 +127,8 @@ export async function handlePilotRequest(request: Request): Promise<Response> {
     }
     if (path === "auth") {
       supportedMethod(request, ["GET"]);
-      return json({ user: await currentUser(token), access: { browsing: publicBrowsing(), signUp: signUpTerms() } });
+      const user = await currentUser(token);
+      return json({ user: user && { ...user, reviews: await reviews(user.id) }, access: { browsing: publicBrowsing(), signUp: signUpTerms() } });
     }
     if (path === "auth/register" || path === "auth/login") {
       supportedMethod(request, ["POST"]);

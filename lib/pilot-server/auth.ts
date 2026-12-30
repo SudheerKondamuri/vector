@@ -145,6 +145,14 @@ export async function currentUser(token?: string): Promise<PilotUser | null> {
   return lookup.external ? null : lookup.principal?.user ?? null;
 }
 
+/** The same as `requireUser`, without reading everybody's accounts for it. */
+export async function requireSession(token?: string): Promise<PilotUser> {
+  const user = await currentUser(token);
+  if (!user) throw new PilotError(401, "Sign in to continue.");
+  if (process.env.NODE_ENV === "production" && !user.emailVerified) throw new PilotError(403, "Verify your email before using the marketplace.");
+  return user;
+}
+
 export function requireUser(state: PilotState, token?: string): PilotUser {
   const user = sessionUser(state, token);
   if (!user) throw new PilotError(401, "Sign in to continue.");

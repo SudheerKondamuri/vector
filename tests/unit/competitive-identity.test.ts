@@ -88,6 +88,59 @@ describe.skipIf(!testDatabaseUrl)("relational identity in use", () => {
     expect((await pool.query("SELECT payload ? 'users' AS present FROM vector_pilot_state")).rows[0].present).toBe(false);
   });
 
+  it("tells an account whether it can be asked to review", async () => {
+    const { handlePilotRequest } = await import("../../lib/pilot-server/http");
+    const session = async (token?: string) => (await (await handlePilotRequest(new Request("http://localhost:3000/api/pilot/auth", { headers: token ? { cookie: `vector_pilot_session=${token}` } : {} }))).json()).user;
+    expect(await session(alice.session)).toMatchObject({ id: alice.id, reviews: true });
+    expect(await session(bob.session)).toMatchObject({ id: bob.id, reviews: false });
+    expect(await session()).toBe(null);
+    await pool.query("UPDATE vector_reviewer_grants SET revoked_at = now(), revoked_by = 'fixture-admin' WHERE user_id = $1", [alice.id]);
+    expect(await session(alice.session)).toMatchObject({ reviews: false });
+    await pool.query("UPDATE vector_reviewer_grants SET revoked_at = NULL, revoked_by = NULL WHERE user_id = $1", [alice.id]);
+    // An administrator never reviews, whatever else is recorded.
+    await pool.query("UPDATE vector_accounts SET role = 'admin' WHERE id = $1", [alice.id]);
+    expect(await session(alice.session)).toMatchObject({ reviews: false });
+    await pool.query("UPDATE vector_accounts SET role = 'member' WHERE id = $1", [alice.id]);
+  });
+
+  it("tells the owner of a key when it was used last, and nobody else", async () => {
+    const { admit } = await import("../../lib/competitive/admission");
+    const { lookupToken } = await import("../../lib/competitive/identity");
+    const { listApiTokens } = await import("../../lib/pilot-server/marketplace-access");
+    const used = async (session: string) => (await listApiTokens(session)).tokens.map(item => item.lastUsedAt), since = Date.now();
+    expect(await used(bob.session)).toEqual([null]);
+    // A person who looks at the page does not use the key.
+    await admit(bob.session, "read");
+    expect(await used(bob.session)).toEqual([null]);
+    // An operation that still holds the key's row does not keep the next request waiting.
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await lookupToken(holder, bob.credential, true);
+      await admit(bob.credential, "read");
+    } finally { await holder.query("ROLLBACK"); holder.release(); }
+    const [first] = await used(bob.session);
+    expect(Date.parse(first!)).toBeGreaterThan(since - 5_000);
+    expect(await used(alice.session)).toEqual([null]);
+    // Many requests in a row write it once. A later one writes it again.
+    await Promise.all(Array.from({ length: 6 }, () => admit(bob.credential, "read")));
+    expect(await used(bob.session)).toEqual([first]);
+    await pool.query("UPDATE vector_credential_use SET last_used_at = last_used_at - interval '1 hour'");
+    await admit(bob.credential);
+    expect(Date.parse((await used(bob.session))[0]!)).toBeGreaterThanOrEqual(Date.parse(first!));
+    // The list never has the key itself, or what it could be recognised by.
+    const [listed] = (await listApiTokens(bob.session)).tokens;
+    expect(Object.keys(listed).sort()).toEqual(["createdAt", "expiresAt", "id", "lastUsedAt", "name", "prefix", "revokedAt", "scopes"]);
+    // A key that does not count any more is not used either.
+    await pool.query("UPDATE vector_credential_use SET last_used_at = '2026-01-01T00:00:00Z'");
+    await pool.query("UPDATE vector_marketplace_credentials SET revoked_at = now() WHERE user_id = $1", [bob.id]);
+    await admit(bob.credential);
+    expect(await used(bob.session)).toEqual(["2026-01-01T00:00:00.000Z"]);
+    await pool.query("UPDATE vector_marketplace_credentials SET revoked_at = NULL WHERE user_id = $1", [bob.id]);
+    await expect(listApiTokens(bob.credential)).rejects.toThrow("Sign in to continue.");
+    await expect(listApiTokens()).rejects.toThrow("Sign in to continue.");
+  });
+
   it("authenticates with the pilot's semantics against the caller's own rows", async () => {
     const { authorize, lookupToken, reviewerDirectory } = await import("../../lib/competitive/identity");
     expect(authorize(await lookupToken(pool, alice.session)).id).toBe(alice.id);

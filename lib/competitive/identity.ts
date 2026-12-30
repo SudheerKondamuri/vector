@@ -17,7 +17,7 @@ type Queryable = Pool | PoolClient;
 export interface Actor { id: string; name: string; email: string; createdAt: string; emailVerified: boolean; isAdmin?: true; /** The name of the credential in use, for an agent. */ agent?: string }
 interface Principal { user: Actor; scopes: MarketplaceScope[] | null }
 /** The outcome of resolving a token: which kind it was and the principal, if it is currently valid. */
-export interface Lookup { external: boolean; principal: Principal | null }
+export interface Lookup { external: boolean; principal: Principal | null; /** The valid credential that was used. */ credential?: string }
 /** Active reviewer-grant holders (verified, non-administrator accounts), by account id. */
 export type Directory = ReadonlyMap<string, string>;
 
@@ -30,10 +30,10 @@ function actor(row: { id: string; name: string; email: string; created_at: Date;
 export async function lookupToken(db: Queryable, token: string | undefined, lock = false): Promise<Lookup> {
   const share = lock ? " FOR SHARE" : "";
   if (token && EXTERNAL_CREDENTIAL.test(token)) {
-    const { rows: [row] } = await db.query(`SELECT a.id, a.name, a.email, a.created_at, a.role, a.email_verified_at IS NOT NULL AS verified, c.scopes, c.name AS agent
+    const { rows: [row] } = await db.query(`SELECT a.id, a.name, a.email, a.created_at, a.role, a.email_verified_at IS NOT NULL AS verified, c.scopes, c.name AS agent, c.id AS credential
       FROM vector_marketplace_credentials c JOIN vector_accounts a ON a.id = c.user_id
       WHERE c.token_hash = $1 AND c.revoked_at IS NULL AND c.expires_at > clock_timestamp()${share}`, [hash(token)]);
-    return { external: true, principal: row ? { user: { ...actor(row), agent: row.agent as string }, scopes: (row.scopes as string[]).filter((scope): scope is MarketplaceScope => (MARKETPLACE_SCOPES as readonly string[]).includes(scope)) } : null };
+    return { external: true, credential: row?.credential as string | undefined, principal: row ? { user: { ...actor(row), agent: row.agent as string }, scopes: (row.scopes as string[]).filter((scope): scope is MarketplaceScope => (MARKETPLACE_SCOPES as readonly string[]).includes(scope)) } : null };
   }
   if (!token || !SESSION_TOKEN.test(token)) return { external: false, principal: null };
   const { rows: [row] } = await db.query(`SELECT a.id, a.name, a.email, a.created_at, a.role, a.email_verified_at IS NOT NULL AS verified
@@ -64,9 +64,14 @@ export function authorize(lookup: Lookup, scope?: MarketplaceScope): Actor {
   return user;
 }
 
+const REVIEWERS = "FROM vector_reviewer_grants g JOIN vector_accounts a ON a.id = g.user_id WHERE g.revoked_at IS NULL AND a.email_verified_at IS NOT NULL AND a.role <> 'admin'";
+/** The same question for one account. */
+export async function mayReview(db: Queryable, userId: string): Promise<boolean> {
+  return Boolean((await db.query(`SELECT ${REVIEWERS} AND a.id = $1`, [userId])).rowCount);
+}
+
 export async function reviewerDirectory(db: Queryable, lock = false): Promise<Directory> {
-  const { rows } = await db.query<{ id: string; name: string }>(`SELECT a.id, a.name FROM vector_reviewer_grants g JOIN vector_accounts a ON a.id = g.user_id
-    WHERE g.revoked_at IS NULL AND a.email_verified_at IS NOT NULL AND a.role <> 'admin' ORDER BY a.created_at, a.id${lock ? " FOR SHARE OF g, a" : ""}`);
+  const { rows } = await db.query<{ id: string; name: string }>(`SELECT a.id, a.name ${REVIEWERS} ORDER BY a.created_at, a.id${lock ? " FOR SHARE OF g, a" : ""}`);
   return new Map(rows.map(row => [row.id, row.name]));
 }
 

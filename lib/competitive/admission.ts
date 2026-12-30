@@ -58,6 +58,11 @@ async function consume(client: PoolClient, principal: string, rate: RateClass, l
   return row.hits > limit ? row.retry : 0;
 }
 
+/** Remembers that a key was used, at most twice a minute. Its owner sees that. */
+const noteUse = (client: PoolClient, credential: string) => client.query(`INSERT INTO vector_credential_use (credential_id, last_used_at) SELECT $1, clock_timestamp()
+  WHERE NOT EXISTS (SELECT FROM vector_credential_use WHERE credential_id = $1 AND last_used_at > clock_timestamp() - interval '30 seconds')
+  ON CONFLICT (credential_id) DO UPDATE SET last_used_at = EXCLUDED.last_used_at`, [credential]);
+
 /**
  * Reads the account state without locking it, charges the caller's per-minute budget and takes a chain-observation ticket.
  * The budget is committed even when the request is then refused, so repeated refusals cannot be used to probe without cost.
@@ -73,6 +78,7 @@ export async function admit(token: string | undefined, rate?: RateClass): Promis
     await client.query("BEGIN");
     const lookup = await lookupToken(client, token);
     const principal = principalId(lookup);
+    if (lookup.credential) await noteUse(client, lookup.credential);
     if (principal && rate && limits) retry = await consume(client, principal, rate, limits[rate]);
     const ticket = await observationTicket(client);
     await client.query("COMMIT");
