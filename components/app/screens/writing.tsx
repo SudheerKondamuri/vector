@@ -7,7 +7,7 @@ import { stale, useLive } from "@/lib/app-data/live";
 import { fingerprint } from "@/lib/app-data/seal";
 import type { SetupCheck } from "@/lib/app-data/types";
 import { count, lower, shortDate } from "@/lib/app-data/words";
-import { asText, beginningOf, beginningsFor, begun, gapsOf, isUntouched, named, notesFor, placesText, runsCommands, toKeep } from "@/lib/app-data/writing";
+import { asText, beginningOf, beginningsFor, begun, gapsOf, isUntouched, named, notesFor, placesText, runsCommands, toKeep, whoReads } from "@/lib/app-data/writing";
 import { formatAmount } from "@/lib/competitive/lifecycle";
 import { useVectorApp } from "../app-provider";
 import { LISTS } from "../lists";
@@ -138,7 +138,7 @@ export function Writing({ keeper, terms, onDone }: { keeper: Keeper; terms: List
             <section className="ask"><h3>{missing.length ? "Still missing" : "Nothing is missing"}</h3>
               {missing.length ? <ul className="gaps" data-asked={asked || undefined}>{missing.map((item, at) => <li key={`${item.id} ${at}`}><button type="button" onClick={() => goTo(item.id)}>{item.text}</button></li>)}</ul> : <p>From the moment you fix it, nobody can change a word. Not even you.</p>}
               <Button look={missing.length ? "quiet" : "main"} busy={fixing} onClick={() => void fix()}>{fixing ? "Fixing it…" : "Fix the text"}</Button><Problem text={refusal} /></section>
-            <section><h3>Then</h3><p>{draft.primaryReviewerId || !terms.attestor ? "Two reviewers accept the text, you" : "You"} pay {pays} into escrow, and it opens{mode === "open" && draft.capacity ? ` with ${lower(placesText(draft.capacity))}` : ""}. Until then you can still withdraw it.</p><p>{able?.publicBrowsing ? "Anybody on the internet" : "Anybody with an account"} can read this text while it is open. What only the participants may see belongs into the files.</p></section>
+            <section><h3>Then</h3><p>{draft.primaryReviewerId || !terms.attestor ? "Two reviewers accept the text, you" : "You"} pay {pays} into escrow, and it opens{mode === "open" && draft.capacity ? ` with ${lower(placesText(draft.capacity))}` : ""}. Until then you can still withdraw it.</p><p>{whoReads(draft.work?.access, Boolean(task?.materials?.length), able?.publicBrowsing)}</p></section>
             {(task || !isUntouched(draft)) && <p><button type="button" className="inline" onClick={() => { setRefusal(null); setLeaving(true); }}>Delete this draft</button></p>}
           </>}
         </aside>

@@ -102,7 +102,7 @@ function StartFrom({ sheet, keeper, project: { choose, choosing, left } }: Part)
       {left.length > 0 && <p className="aside-note">Not taken along: {list(left)}. They are made again when somebody installs the project.</p>}
       {!still && <p className="more-of"><FromDisk many onFiles={chosen => void addFiles(keeper, chosen)}>{files.length ? "Add more files" : project ? "Add other files" : "Add the files that they start from"}</FromDisk>{(needed || project) && <button type="button" id="w-project" className="inline" onClick={choose}>{project ? "Take another project" : "Choose the project"}</button>}</p>}
       {given && <>
-        <p><Pick label="Who can open the files" value={work.access} options={{ open: "Everybody who finds this can open them", participants: "Only who takes part can open them" }} onChange={access => say({ access })} />.{!open && " The others read this about them:"}</p>
+        <p><Pick label="Who can open the files" value={work.access} options={{ open: "Everybody with an account can open them", participants: "Only who takes part can open them" }} onChange={access => say({ access })} />.{!open && " The others read this about them:"}</p>
         {!open && <Grow id="w-about" label="What the others may know about the files" value={work.summary ?? ""} maxLength={2000} placeholder="What kind of files are they, and how much is it?" onText={summary => say({ summary: summary || undefined })} />}
         <More title={project ? "How to work with the project" : "How to work with the files"}>{about("runtime", "It runs on", "Node.js 24")}{about("setup", "Set it up with", "npm ci", true)}{about("test", "Try it with", "npm test", true)}</More></>}
     </div>

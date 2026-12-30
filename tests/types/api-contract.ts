@@ -7,6 +7,7 @@ import type { vectorApi } from "../../lib/app-data/client";
 import type * as appointments from "../../lib/competitive/appointments";
 import type * as browse from "../../lib/competitive/browse";
 import type * as inbox from "../../lib/competitive/inbox";
+import type * as ledger from "../../lib/competitive/ledger";
 import type * as marketplace from "../../lib/competitive/marketplace";
 import type * as notifications from "../../lib/competitive/notifications";
 import type * as operations from "../../lib/competitive/operations";
@@ -59,6 +60,7 @@ export type Contract = [
   Complete<Check<"sendProposal", typeof proposals.sendProposal>>,
   Complete<Check<"listInbox", typeof inbox.inbox>>,
   Complete<Check<"listAcceptedWork", typeof library.acceptedWork>>,
+  Complete<Check<"listTransactions", typeof ledger.ledger>>,
   Complete<Check<"listNotifications", typeof notifications.listNotifications>>,
   Complete<Check<"operations", typeof operations.operations>>,
   Complete<Check<"listSponsoredTasks", typeof service.listTasks>>,

@@ -17,6 +17,7 @@ const CODE: Partial<Record<Page, () => Promise<{ default: ComponentType }>>> = {
   entry: () => import("./screens/entry"),
   workspace: () => import("./screens/workspace"),
   explore: () => import("./screens/explore"),
+  money: () => import("./screens/money"),
   agreement, draft: agreement,
 };
 const ready = new Map<Page, ComponentType>(), coming = new Map<Page, Promise<void>>(), broken = new Set<Page>(), watchers = new Set<() => void>();

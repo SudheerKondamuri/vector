@@ -8,6 +8,7 @@ import { Delivered } from "../../ui/delivered";
 import { Button, Copy, Money } from "../../ui/kit";
 import { Seal } from "../../ui/seal";
 import { Failed, Loading } from "../../ui/sheet";
+import { Transaction } from "../../ui/transaction";
 import { Mark, Problem, Reason, short, useAct, type StageProps } from "./shared";
 
 const SIGN = { done: "passed", now: "waiting", later: "waiting", missed: "failed" } as const;
@@ -74,7 +75,7 @@ function Ledger({ id, settlement, say }: StageProps & { settlement: NonNullable<
   return (
     <details className="history on-chain" open={wrong || undefined}><summary>On the chain, {count(history.length, "transaction").toLowerCase()}</summary>
       {history.length ? <table><thead><tr><th scope="col">What happened</th><th scope="col">Transaction</th><th scope="col">Block</th><th scope="col">Seen by Vector</th></tr></thead>
-        <tbody>{history.map(item => <tr key={`${item.txHash}-${item.logIndex}`}><th scope="row">{eventText(item.event)}</th><td><Print value={item.txHash} /></td><td data-name="Block">{Number(item.blockNumber).toLocaleString("en-GB")}</td><td data-name="Seen">{full(item.observedAt)}</td></tr>)}</tbody></table>
+        <tbody>{history.map(item => <tr key={`${item.txHash}-${item.logIndex}`}><th scope="row">{eventText(item.event)}</th><td><Transaction hash={item.txHash} chainId={chainId} /></td><td data-name="Block">{Number(item.blockNumber).toLocaleString("en-GB")}</td><td data-name="Seen">{full(item.observedAt)}</td></tr>)}</tbody></table>
         : <p>Vector has not read a transaction of this agreement yet.</p>}
       <dl>{facts.map(([name, value, mono]) => <div key={`${name}${value}`}><dt>{name}</dt><dd>{mono === undefined ? value : <Print value={value} />}</dd></div>)}</dl>
       <div className="choices"><Button busy={busy !== null} onClick={() => void act("read", () => vectorApi.reconcileSettlement(id), "The chain was read again.", true)}>Read the chain again</Button></div><Problem text={error} />

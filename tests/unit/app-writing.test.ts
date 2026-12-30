@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import type { AgreementDraft, SponsoredTaskDetail } from "../../lib/app-data/types";
-import { AGAIN, amountOf, amountText, begun, beginningOf, BEGINNINGS, beginningsFor, BLANK, canGoWithout, canHide, changed, checksFor, continued, decides, fieldsOf, filesOf, fits, gapsOf, isUnwritten, kindOf, lasting, lengths, linked, measures, named, nameOf, newNeed, notesFor, plainNumber, renamed, schemaOf, settingsFor, textOf, toKeep, withMode, type Around } from "../../lib/app-data/writing";
+import { AGAIN, amountOf, amountText, begun, beginningOf, BEGINNINGS, beginningsFor, BLANK, canGoWithout, canHide, changed, checksFor, continued, decides, fieldsOf, filesOf, fits, gapsOf, isUnwritten, kindOf, lasting, lengths, linked, measures, named, nameOf, newNeed, notesFor, plainNumber, renamed, schemaOf, settingsFor, textOf, toKeep, withMode, type Around, whoReads } from "../../lib/app-data/writing";
 import { checkCriterionInputs, completeDraft, draftInput } from "../../lib/competitive/validation";
 import { capabilityList } from "../../lib/verification/adapters";
 
@@ -174,5 +174,18 @@ describe("the parts of the text", () => {
     const follow = task({ title: "Next step" }, { state: "draft", continues: { taskId: "a", title: "First", manifestHash: "", submissionId: "", materials: [] } });
     assert.deepEqual([isUnwritten(follow), continued(follow).title, continued(follow).deliverables?.[0].format, isUnwritten({ ...follow, draft: { deliverables: [] } })], [true, "Next step", "change-set", false]);
     assert.deepEqual(continued({ ...follow, materials: [] }).deliverables, []);
+  });
+});
+
+describe("who can read what", () => {
+  it("never sounds more private than it is", () => {
+    assert.match(whoReads("open", true, true), /^Anybody on the internet can read this text while it is open, and anybody with an account can open the files too\./);
+    assert.match(whoReads("open", true, false), /^Anybody with an account can read this text while it is open, and open the files too\./);
+    assert.match(whoReads("participants", true, true), /The files are only for people who take part\.$/);
+    // Without files, and without an answer from the server, it names the larger circle.
+    for (const access of ["open", "participants", undefined] as const) for (const files of [true, false]) assert.match(whoReads(access, files, undefined), /^Anybody on the internet/);
+    assert.match(whoReads("open", false, false), /does not belong here/);
+    // Nothing was said about who can open the files, so everybody can.
+    assert.equal(whoReads(undefined, true, true), whoReads("open", true, true));
   });
 });

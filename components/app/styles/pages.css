@@ -96,6 +96,14 @@
 .vector .flow-when strong { font-size: 24px; font-weight: 530; letter-spacing: -.02em; line-height: 1.1; }
 .vector .flow-when small { color: var(--v-text-3); font-size: 14px; letter-spacing: 0; }
 .vector .flow-when[data-state="paid"] span { color: var(--v-mint); }
+.vector .flow-when p { margin: 0; }
+.vector .flow-when p span { display: block; }
+.vector .flow-when[data-state="unpaid"] strong { color: var(--v-text-3); }
+.vector .flow-act { display: inline-block; margin-top: 3px; color: var(--v-ice); font-size: 14.5px; font-weight: 560; text-decoration: underline; text-decoration-color: var(--v-line-2); text-underline-offset: 4px; transition: text-decoration-color .15s; }
+.vector .flow-act[data-turn] { color: var(--v-amber); }
+.vector .flow-act:hover { text-decoration-color: currentColor; }
+.vector .flow-bones { display: grid; gap: 30px; margin-top: 64px; }
+.vector .flow-bones i { width: var(--at); height: 26px; margin-left: 11%; }
 .vector .flow-list { display: none; }
 .vector .flow-scale { display: flex; align-items: center; gap: 12px; margin-top: 18px; color: var(--v-text-3); font-size: 14px; }
 .vector .flow-scale path { stroke: #aab9ef; }
@@ -108,8 +116,8 @@
 .vector .ledger td:first-child { color: var(--v-text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .vector .ledger [data-num] { text-align: right; font-variant-numeric: tabular-nums; }
 .vector .ledger td[data-num] { font-size: 16px; font-weight: 560; }
-.vector .ledger td button:not(.copy) { display: flex; align-items: center; gap: 12px; }
-.vector .ledger td button:not(.copy):hover { text-decoration: underline; text-decoration-color: var(--v-line-2); text-underline-offset: 4px; }
+.vector .ledger td:nth-child(3) a { display: flex; align-items: center; gap: 12px; }
+.vector .ledger td:nth-child(3) a:hover { text-decoration: underline; text-decoration-color: var(--v-line-2); text-underline-offset: 4px; }
 .vector .ledger [data-event="paid"] td:nth-child(2) { color: var(--v-mint); }
 .vector .ledger .proof-print { margin: 0; color: var(--v-text-2); }
 .vector .ledger td:last-child, .vector .ledger th:last-child { width: 210px; padding-left: 26px; padding-right: 0; }
@@ -117,6 +125,18 @@
   .vector .flow path[pathLength] { animation: string 1.1s var(--v-out) backwards; }
   .vector .flow-name, .vector .flow-when, .vector .flow rect { animation: appear .4s .35s backwards; }
 }
+.vector .kept { margin-top: 66px; }
+.vector .kept h2 { margin-bottom: 14px; font-size: 22px; font-weight: 560; letter-spacing: -.018em; }
+.vector .kept > ul > li { display: grid; grid-template-columns: 34px minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: 0 18px; padding: 16px 0; border-top: 1px solid var(--v-line); }
+.vector .kept > ul > li:last-child { border-bottom: 1px solid var(--v-line); }
+.vector .kept h3 { font-size: 15.5px; font-weight: 560; line-height: 1.35; }
+.vector .kept h3 a:hover { text-decoration: underline; text-decoration-color: var(--v-line-2); text-underline-offset: 4px; }
+.vector .kept-what p { margin-top: 3px; color: var(--v-text-2); font-size: 14.5px; }
+.vector .kept-files, .vector .kept-files li { display: flex; flex-wrap: wrap; gap: 8px; }
+.vector .kept-files a { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 7px 14px 7px 10px; border: 1px solid var(--v-line-2); border-radius: 18px; font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; transition: border-color .15s, background-color .15s; }
+.vector .kept-files a:hover { border-color: var(--v-sky); background: var(--v-lift); }
+.vector .kept-files svg { flex: none; fill: none; stroke: var(--v-sky); stroke-width: 1.500; stroke-linecap: round; stroke-linejoin: round; }
+.vector .kept-files small { flex: none; color: var(--v-text-3); font-size: 13px; }
 .vector .way { position: relative; max-width: 900px; margin-top: 54px; }
 .vector .way svg { display: block; width: 100%; height: 90px; }
 .vector .way path { fill: none; stroke: #aab9ef; stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -169,13 +189,16 @@
   .vector .flow-list { display: block; }
   .vector .flow-list li { border-top: 1px solid var(--v-line); }
   .vector .flow-list li:last-child { border-bottom: 1px solid var(--v-line); }
-  .vector .flow-list a { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 0 16px; padding: 13px 0; }
+  .vector .flow-list li > a:first-child { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 0 16px; padding: 13px 0; }
   .vector .flow-list path { stroke: #aab9ef; }
   .vector .flow-list [data-state="paid"] path { stroke: var(--v-mint); }
   .vector .flow-list [data-state="unpaid"] path { stroke: #66729f; stroke-dasharray: 1 4; }
   .vector .flow-list strong { display: block; font-weight: 560; }
   .vector .flow-list span span { color: var(--v-text-2); font-size: 14px; }
   .vector .flow-list b { font-size: 18px; font-weight: 540; }
+  .vector .flow-list .flow-act { margin: 0 0 14px 46px; }
+  .vector .kept > ul > li { grid-template-columns: 34px minmax(0, 1fr); row-gap: 12px; }
+  .vector .kept-files { grid-column: 2; }
   .vector .ledger thead { display: none; }
   .vector .ledger tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding: 12px 0; border-bottom: 1px solid var(--v-line); }
   .vector .ledger td:nth-child(n) { height: auto; padding: 0; border: 0; }

@@ -331,3 +331,13 @@ const PLAIN = /\.(txt|m?[jt]sx?|cjs|py|go|rs|java|rb|sh|sql|ya?ml|toml|xml|html|
 export const textOf = (name: string) => { const kind = kindOf(name); return kind !== "file" && !isLarge(kind) ? kind as Exclude<DeliverableFormat, "change-set" | "file"> : PLAIN.test(name) ? "text" as const : null; };
 
 export const placesText = (capacity: number) => count(capacity, "place");
+
+/**
+ * Who can read what while the agreement is open. It never sounds more private than it is: as long as Vector has not said whether visitors
+ * can read, it names the larger circle.
+ */
+export function whoReads(access: "open" | "participants" | undefined, files: boolean, browsing: boolean | undefined): string {
+  const text = `${browsing === false ? "Anybody with an account" : "Anybody on the internet"} can read this text while it is open`;
+  if (!files) return `${text}. What only the participants may see does not belong here: put it into a file, and say there who can open it.`;
+  return access === "participants" ? `${text}. The files are only for people who take part.` : `${text}, and ${browsing === false ? "open the files too" : "anybody with an account can open the files too"}. Where the files stand you can keep them for the participants.`;
+}

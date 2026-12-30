@@ -3,6 +3,7 @@
 import { browserWallet, type EthereumProvider } from "./browser-wallet";
 import type {
   AcceptedWork,
+  MoneyEntry,
   AccessTerms,
   AdapterCapability,
   AgreementDraft,
@@ -417,6 +418,11 @@ export const vectorApi = {
   // ── Capabilities & Notifications ──────────────────────────────────────────
   listCapabilities(): Promise<{ adapters: AdapterCapability[]; environments: string[]; publicBrowsing: boolean; token: TokenDisplayConfig }> {
     return requestJson("/api/marketplace/v2/capabilities");
+  },
+
+  /** Every recorded transaction of the account's agreements, the newest first. */
+  listTransactions({ cursor, limit = 50 }: { cursor?: string | null; limit?: number } = {}): Promise<{ transactions: MoneyEntry[]; nextCursor: string | null }> {
+    return requestJson(`/api/marketplace/v2/settlements?${new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}) })}`);
   },
 
   listAcceptedWork(): Promise<{ work: AcceptedWork[]; incomplete: boolean }> {

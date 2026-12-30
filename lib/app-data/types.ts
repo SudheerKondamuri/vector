@@ -257,6 +257,7 @@ export interface ParticipationEntry extends ReservationRecord {
 export interface AcceptedWork {
   taskId: string;
   title: string;
+  manifestHash: string;
   role: "sponsor" | "participant";
   submissionId: string;
   participant: string | null;
@@ -265,6 +266,20 @@ export interface AcceptedWork {
   reward: RewardDisplay;
   deliverables: { name: string; format: DeliverableFormat; sha256: string; sizeBytes: number; change: { added: number; modified: number; deleted: number; resultTree: string } | null }[];
   followUps: { taskId: string; title: string }[];
+}
+
+/** A transaction that Vector recorded for an agreement of the account. */
+export interface MoneyEntry {
+  taskId: string;
+  title: string;
+  manifestHash: string;
+  role: TaskRole;
+  event: string;
+  transactionHash: string;
+  blockNumber: string;
+  chainId: number;
+  recordedAt: string;
+  reward: RewardDisplay;
 }
 
 export interface SponsoredTaskSummary {
