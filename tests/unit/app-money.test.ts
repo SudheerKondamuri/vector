@@ -118,6 +118,12 @@ describe("the list of transactions", () => {
     const table = tableOf([{ ...entry("a", "paid", "2026-05-14T08:00:00Z", { title: '=HYPERLINK("http://x.test","Click")', reward: { atomic: unit(1250.5), display: "", ...TOKEN } }), what: "Paid to the winner" }, { ...entry("b", "funded", "2026-05-13T08:00:00Z", { title: "Orders, \"March\"" }), what: "Paid into escrow" }]).split("\r\n");
     assert.equal(table.length, 3);
     assert.equal(table[1].split(",")[2].startsWith(`"'=HYPERLINK`), true);
+    // Wherever a spreadsheet splits a line, no part of a title begins like a formula.
+    for (const title of ["x;=1+1;y", "x\t=1+1", "x\r\n=1+1", "  =1+1", "@SUM(1)", "+1", "-1", "\uff1d1+1", "x\u2028=1+1", ";;=1+1", "\t@x"]) {
+      const lines = tableOf([{ ...entry("a", "paid", "2026-05-14T08:00:00Z", { title }), what: "Paid" }]).split("\r\n"), cell = lines[1].split('","')[2];
+      assert.equal(lines.length, 2, title);
+      for (const part of cell.split(/[;\t\r\n\u2028]/)) assert.doesNotMatch(part, /^\s*[=+\-@\uff1d\uff0b\uff0d\uff20]/, title);
+    }
     assert.ok(table[1].includes('"1250.50"'));
     assert.ok(table[2].includes('"Orders, ""March"""'));
     assert.ok(table[2].endsWith(`"0x${"1".repeat(64)}","7","31337"`));

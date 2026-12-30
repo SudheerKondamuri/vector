@@ -127,9 +127,14 @@ export function didWhat({ event, role }: Pick<MoneyEntry, "event" | "role">, won
     : event === "refunded" ? `${back}, nothing met the requirements` : event === "unresolved-refunded" ? `${back}, a check had no result` : `${back}, nobody settled it in time`;
 }
 
-/** The transactions as a file for a spreadsheet. A title that somebody else wrote is never run there as a formula. */
+/**
+ * A text that somebody else wrote, so that no spreadsheet runs it as a formula. Some of them split a line at a semicolon or a tab, whatever
+ * the file says, and then a formula could begin in the middle. So these do not stay in it.
+ */
+const harmless = (text: string) => text.replace(/[;\t\r\n\v\f\u0085\u2028\u2029]+/g, ", ").replace(/^(?=\s*[=+\-@\uff1d\uff0b\uff0d\uff20])/, "'");
+/** The transactions as a file for a spreadsheet. */
 export function tableOf(entries: (MoneyEntry & { what: string })[]): string {
-  const cell = (value: string) => `"${(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
-  return [["Seen by Vector", "What", "Agreement", "Amount", "Currency", "Transaction", "Block", "Chain"], ...entries.map(item => [item.recordedAt, item.what, item.title, plain(BigInt(item.reward.atomic), item.reward).replaceAll(",", ""), item.reward.symbol, item.transactionHash, item.blockNumber, String(item.chainId)])]
+  const cell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  return [["Seen by Vector", "What", "Agreement", "Amount", "Currency", "Transaction", "Block", "Chain"], ...entries.map(item => [item.recordedAt, item.what, harmless(item.title), plain(BigInt(item.reward.atomic), item.reward).replaceAll(",", ""), item.reward.symbol, item.transactionHash, item.blockNumber, String(item.chainId)])]
     .map(line => line.map(cell).join(",")).join("\r\n");
 }
