@@ -99,7 +99,7 @@
 .vector .flow-when p { margin: 0; }
 .vector .flow-when p span { display: block; }
 .vector .flow-when[data-state="unpaid"] strong { color: var(--v-text-3); }
-.vector .flow-act { display: inline-block; margin-top: 3px; color: var(--v-ice); font-size: 14.5px; font-weight: 560; text-decoration: underline; text-decoration-color: var(--v-line-2); text-underline-offset: 4px; transition: text-decoration-color .15s; }
+.vector .flow-act { display: inline-block; padding: 3px 0; color: var(--v-ice); font-size: 14.5px; font-weight: 560; text-decoration: underline; text-decoration-color: var(--v-line-2); text-underline-offset: 4px; transition: text-decoration-color .15s; }
 .vector .flow-act[data-turn] { color: var(--v-amber); }
 .vector .flow-act:hover { text-decoration-color: currentColor; }
 .vector .flow-bones { display: grid; gap: 30px; margin-top: 64px; }
@@ -253,7 +253,7 @@
   .vector .flow-list strong { display: block; font-weight: 560; }
   .vector .flow-list span span { color: var(--v-text-2); font-size: 14px; }
   .vector .flow-list b { font-size: 18px; font-weight: 540; }
-  .vector .flow-list .flow-act { margin: 0 0 14px 46px; }
+  .vector .flow-list .flow-act { margin: 0 0 11px 46px; }
   .vector .kept > ul > li { grid-template-columns: 34px minmax(0, 1fr); row-gap: 12px; }
   .vector .kept-files { grid-column: 2; }
   .vector .ledger thead { display: none; }
