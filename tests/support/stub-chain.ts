@@ -115,7 +115,11 @@ export class StubChain {
       const address = (params[0] as string).toLowerCase();
       return address === stubContract ? (this.code ?? registeredRuntime(this.token, this.generation)) : address === stubContractCurrent ? registeredRuntime(this.token, 4) : "0x";
     }
-    if (method === "eth_getBlockByNumber") return this.block(params[0] === "latest" ? this.head : BigInt(params[0] as string));
+    if (method === "eth_getBlockByNumber") {
+      // Like a real node: there is no block above the head.
+      const number = params[0] === "latest" ? this.head : BigInt(params[0] as string);
+      return number > this.head ? null : this.block(number);
+    }
     if (method === "eth_call") {
       const { data, to } = params[0] as { data: Hex; to?: string };
       const generation = to?.toLowerCase() === stubContractCurrent ? 4 : this.generation;

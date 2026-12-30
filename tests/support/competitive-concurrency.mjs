@@ -203,10 +203,18 @@ export async function verifyConcurrency({ origin, secondary, accounts, chain, da
     // Reads and refused writes record nothing (P2-6). The disappearance is recorded by reconciliation: the worker's
     // periodic pass or, as here, an explicit bounded pass requested by a party to the task.
     assert.ok(["1", "1,0"].includes(String(await history(second.id))), "only the worker's periodic pass may have recorded it yet");
-    const reconciled = await expectStatus(call(`/settlements/${second.id}/reconcile`, sponsor, { body: {} }), 200);
-    assert.equal(reconciled.status, "awaiting-confirmation");
+    // If that periodic pass had already read the block of the deposit, the chain now ends before the last block that was read.
+    // Reading cannot go on then, and the answer says why. What is true now is recorded either way.
+    const { rows: [read] } = await db.query("SELECT next_block::int - 1 AS last FROM vector_competitive_chain_cursors WHERE task_id = $1 AND anchor_hash IS NOT NULL", [second.id]);
+    const behind = Boolean(read) && Number(await chain.getBlockNumber({ cacheTime: 0 })) < read.last;
+    const reconcile = async () => {
+      const answer = await expectStatus(call(`/settlements/${second.id}/reconcile`, sponsor, { body: {} }), behind ? 503 : 200);
+      if (behind) assert.equal(answer.code, "chain-behind", JSON.stringify(answer));
+    };
+    await reconcile();
+    assert.equal((await expectStatus(call(`/settlements/${second.id}`, sponsor), 200)).status, "awaiting-confirmation");
     assert.deepEqual(await history(second.id), [1, 0]);
-    await expectStatus(call(`/settlements/${second.id}/reconcile`, sponsor, { body: {} }), 200);
+    await reconcile();
     assert.deepEqual(await history(second.id), [1, 0], "a repeated reconciliation records no duplicate transition");
     // The sponsor's original signed plan can be mined again on the new branch, which reopens the same task.
     // The approval was mined before the snapshot, so only the deposit needs to be replayed.
@@ -214,7 +222,7 @@ export async function verifyConcurrency({ origin, secondary, accounts, chain, da
     await chain.request({ method: "evm_mine" });
     await expectStatus(call(`/discovery/${second.id}/reserve`, b, { body: reorgAccept, server: secondary }), 200);
     assert.deepEqual(await history(second.id), [1, 0, 1]);
-    process.stdout.write("Reorganization verified: in-flight requests fail closed, no entry after the deposit disappears, transitions recorded once.\n");
+    process.stdout.write(`Reorganization verified: in-flight requests fail closed, no entry after the deposit disappears, transitions recorded once${behind ? ", and a chain that ends before the last block read is named" : ""}.\n`);
 
     // 6. Per-account budgets are shared by both web processes and reported with Retry-After.
     let accepted = 0;

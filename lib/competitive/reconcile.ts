@@ -7,6 +7,8 @@
  * - All RPC reads happen before the short write transaction (see "Chain I/O and concurrency").
  * - A cursor stores the hash of the last scanned block. If that block is no longer canonical, the cursor does not
  *   advance and records `reorg-detected`; nothing is rescanned or deleted automatically.
+ * - If the chain ends below that block, nobody can say yet whether it was replaced or the node has not caught up. The
+ *   cursor waits with `chain-behind` until the block can be read again.
  * - Each pass scans at most `chunks × range` blocks per task and at most `limit` tasks.
  */
 import { performance } from "node:perf_hooks";
@@ -131,12 +133,13 @@ export async function reconcileChain(database: string | Pool, options: { taskIds
     try {
       const view = await chainView(task.profile, notBefore);
       const next = BigInt(cursor.next_block);
+      if (cursor.anchor_hash && view.latest.number < next - BigInt(1)) return { ...base, error: "chain-behind" };
       if (cursor.anchor_hash && (await view.rpc.getBlock({ blockNumber: next - BigInt(1) })).hash !== cursor.anchor_hash) return { ...base, error: "reorg-detected" };
       const limit = next + range * BigInt(chunks) - BigInt(1);
       const to = observation.block < limit ? observation.block : limit;
       if (to < next) return { ...base, error: null };
       return { ...base, to, ...(await scan(task, view, next, to, range)), error: null };
-    } catch { return { ...base, error: "scan-failed" }; }
+    } catch (error) { report("chain scan", error); return { ...base, error: "scan-failed" }; }
   }));
 
   const results: { taskId: string; scannedThrough: string | null; receipts: number; complete: boolean; error: string | null }[] = [];
@@ -170,7 +173,8 @@ export async function reconcileChain(database: string | Pool, options: { taskIds
         results.push({ taskId: item.task.id, scannedThrough: item.to?.toString() ?? null, receipts: item.receipts.length, complete, error: item.error });
       } else results.push({ taskId: item.task.id, scannedThrough: null, receipts: 0, complete: current.complete, error: "concurrent-reconciliation" });
       await client.query("COMMIT");
-    } catch {
+    } catch (error) {
+      report("chain record", error);
       await client?.query("ROLLBACK").catch(() => undefined);
       results.push({ taskId: item.task.id, scannedThrough: null, receipts: 0, complete: false, error: "storage-failed" });
     } finally { client?.release(); }

@@ -487,6 +487,9 @@ export async function reconcileSettlement(taskId: string, token: string, human: 
     await settlementParty(client, task, actor.id, accounts, human);
   }, "submissions:read");
   const [result] = await reconcileChain(database(), { taskIds: [taskId], limit: 1 });
+  if (result?.error === "chain-behind") {
+    throw new PilotError(503, "The chain ends before the last block that Vector has read. The node has not caught up, or blocks were replaced. Retry in a moment.", undefined, 5, "chain-behind");
+  }
   if (result?.error && result.error !== "concurrent-reconciliation") {
     throw new PilotError(503, result.error === "reorg-detected"
       ? "The chain reorganized below this task's reconciliation cursor. An operator must review the cursor before reconciliation continues."

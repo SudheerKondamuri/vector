@@ -124,6 +124,29 @@ describe.skipIf(!testDatabaseUrl)("bounded chain reconciliation and read-only vi
     expect(after).toMatchObject({ next_block: before.next_block, anchor_hash: before.anchor_hash, last_error: "reorg-detected" });
   });
 
+  it("says that the node is behind when the last block it read is gone, and records what is true now", async () => {
+    const { reconcileChain } = await import("../../lib/competitive/reconcile");
+    const { reconcileSettlement } = await import("../../lib/competitive/settlement");
+    const task = await fundedTask();
+    vi.stubEnv("VECTOR_COMPETITIVE_SCAN_RANGE", "2000");
+    expect((await reconcileChain(database, { taskIds: [task.id] }))[0]).toMatchObject({ scannedThrough: "99", error: null });
+    const cursor = async () => (await pool.query("SELECT next_block::text, anchor_hash, last_error FROM vector_competitive_chain_cursors WHERE task_id = $1", [task.id])).rows[0];
+    const before = await cursor();
+    // The chain is shorter than what was read, and the deposit is not in it: a reorganization, or a node that has not caught up.
+    chain.head = BigInt(98);
+    chain.escrows.delete(task.escrow);
+    expect((await reconcileChain(database, { taskIds: [task.id] }))[0].error).toBe("chain-behind");
+    expect(await cursor()).toEqual({ ...before, last_error: "chain-behind" });
+    const { rows } = await pool.query("SELECT status FROM vector_competitive_chain_observations WHERE task_id = $1 ORDER BY id", [task.id]);
+    expect(rows.map(row => row.status)).toEqual([1, 0]);
+    await expect(reconcileSettlement(task.id, sponsor.session, true)).rejects.toMatchObject({ status: 503, code: "chain-behind", retryAfter: 5 });
+    // Once the node has caught up on the same chain, reading goes on and the error is gone.
+    chain.head = BigInt(110);
+    chain.escrows.set(task.escrow, task.record);
+    expect((await reconcileChain(database, { taskIds: [task.id] }))[0]).toMatchObject({ scannedThrough: "109", error: null });
+    expect((await cursor()).last_error).toBeNull();
+  });
+
   it("reaches funded tasks past many without a deposit, and stops asking once a deposit is impossible", async () => {
     const { reconcileChain } = await import("../../lib/competitive/reconcile");
     await pool.query("INSERT INTO vector_competitive_chain_cursors (task_id, next_block, complete) SELECT task_id, 0, true FROM vector_competitive_funding ON CONFLICT (task_id) DO UPDATE SET complete = true");
