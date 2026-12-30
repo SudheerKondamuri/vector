@@ -25,6 +25,7 @@ export const API_ROUTES: Array<{ method: "GET" | "POST" | "PATCH" | "DELETE"; pa
   { method: "POST", path: "/submissions/:submissionId/retry", scope: "submissions:write", purpose: "Run checks again that could not finish." },
   { method: "GET", path: "/reviews/:taskId", scope: "submissions:read", purpose: "Decisions, challenges and the outcome." },
   { method: "POST", path: "/reviews/:taskId/challenge", scope: "submissions:write", purpose: "Challenge a result in the challenge window." },
+  { method: "GET", path: "/settlements", scope: "submissions:read", purpose: "Every recorded transaction of the tasks you delivered to." },
   { method: "GET", path: "/settlements/:taskId", scope: "submissions:read", purpose: "Where the reward is, and what happens next." },
   { method: "GET", path: "/notifications", scope: "submissions:read", purpose: "What happened in your tasks." },
   { method: "GET", path: "/capabilities", scope: "tasks:read", purpose: "The checks and environments that this deployment runs." },

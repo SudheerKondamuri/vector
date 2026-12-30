@@ -13,6 +13,7 @@ import { participationHistory } from "../../lib/competitive/marketplace";
 import { finalizeResolution } from "../../lib/competitive/review";
 import { fallbackPlan, reconcileSettlement, settlementPlan, settlementStatus } from "../../lib/competitive/settlement";
 import { runCompetitiveJob } from "../../lib/competitive/jobs";
+import { ledger, ledgerQuery } from "../../lib/competitive/ledger";
 import { evaluatePure } from "../../lib/verification/engine";
 import { poolFor } from "../../lib/platform/database";
 import { appoint, disposableSchema, person, seedPeople, seedSubmission, seedTask, testDatabaseUrl } from "../support/pg-fixture";
@@ -264,6 +265,52 @@ describe.skipIf(!testDatabaseUrl)("competitive settlement on PostgreSQL", () => 
     expect(await settlementStatus(task.id, sponsor.session, true)).toMatchObject({ status: "paid" });
     const history = await participationHistory(entrant.session);
     expect(history.reservations.find(item => item.taskId === task.id)).toMatchObject({ submissionId: submission.id, outcome: "won", lifecycle: { phase: "paid" } });
+  });
+
+  it("lists the recorded transactions of an agreement to its people, once each, and to nobody else", async () => {
+    const task = await competition();
+    const submission = await enter(task.id);
+    const all = { limit: 100, offset: 0 }, of = async (token: string, human: boolean) => (await ledger(token, human, all)).transactions.filter(item => item.taskId === task.id);
+    // What the chain holds is no entry before the reconciler has recorded it, and reading the list records nothing.
+    const { resolutionHash } = await resolve(task);
+    chain.funded(task.escrow!, task.record!, BigInt(5));
+    task.record!.status = 2;
+    chain.settled(task.escrow!, 2, BigInt(50), { recipient: submission.payoutAddress as Hex, resolutionHash: `0x${resolutionHash}`, artifactHash: `0x${submission.bundleHash}` });
+    expect(await of(sponsor.session, true)).toEqual([]);
+    await reconcileSettlement(task.id, sponsor.session, true);
+
+    for (const [token, human, role] of [[sponsor.session, true, "sponsor"], [primary.session, true, "reviewer"], [backup.session, true, "reviewer"], [entrant.session, true, "participant"], [entrant.credential, false, "participant"]] as const) {
+      const entries = await of(token, human);
+      expect(entries.map(item => [item.event, item.blockNumber, item.role]).sort()).toEqual([["funded", "5", role], ["paid", "50", role]]);
+      expect(entries[0]).toMatchObject({ title: task.draft.title, chainId: 31337, reward: { atomic: "1000000" }, transactionHash: expect.stringMatching(/^0x[0-9a-f]{64}$/), manifestHash: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    }
+    // An agent credential acts for a participant only, so it does not show what its account gave as a sponsor or reviews.
+    for (const [token, human] of [[sponsor.credential, false], [primary.credential, false], [outsider.session, true], [outsider.credential, false]] as const) expect(await of(token, human)).toEqual([]);
+    await expect(ledger(reader.credential, false, all)).rejects.toMatchObject({ status: 403 });
+    await expect(ledger("", true, all)).rejects.toMatchObject({ status: 401 });
+
+    // After a reorganisation the same transaction is recorded again in its new block. It counts once, where it was seen last.
+    await pool.query(`INSERT INTO vector_competitive_settlement_receipts (task_id, tx_hash, block_hash, block_number, event_index, event, content)
+      SELECT task_id, tx_hash, '0x' || repeat('d', 64), 51, event_index, event, content FROM vector_competitive_settlement_receipts WHERE task_id = $1 AND event = 'paid'`, [task.id]);
+    expect((await of(sponsor.session, true)).map(item => [item.event, item.blockNumber]).sort()).toEqual([["funded", "5"], ["paid", "51"]]);
+
+    // A reviewer whose permission was taken away does not see it any more.
+    await pool.query("UPDATE vector_reviewer_grants SET revoked_at = now(), revoked_by = granted_by WHERE user_id = $1", [backup.id]);
+    try { expect(await of(backup.session, true)).toEqual([]); } finally { await pool.query("UPDATE vector_reviewer_grants SET revoked_at = NULL, revoked_by = NULL WHERE user_id = $1", [backup.id]); }
+  });
+
+  it("pages through the recorded transactions, the newest first", async () => {
+    const whole = (await ledger(sponsor.session, true, { limit: 100, offset: 0 })).transactions, read: typeof whole = [];
+    expect(whole.length).toBeGreaterThan(1);
+    for (let cursor: string | null = "o0"; cursor;) {
+      const page: Awaited<ReturnType<typeof ledger>> = await ledger(sponsor.session, true, ledgerQuery(new URLSearchParams({ limit: "1", cursor })));
+      read.push(...page.transactions as typeof whole);
+      cursor = page.nextCursor;
+    }
+    expect(read).toEqual(whole);
+    expect(whole.map(item => item.recordedAt.getTime())).toEqual(whole.map(item => item.recordedAt.getTime()).sort((a, b) => b - a));
+    expect(ledgerQuery(new URLSearchParams())).toEqual({ limit: 50, offset: 0 });
+    for (const wrong of ["limit=0", "limit=101", "limit=x", "cursor=5", "cursor=o-1", "taskId=1"]) expect(() => ledgerQuery(new URLSearchParams(wrong))).toThrow(expect.objectContaining({ status: 400 }));
   });
 
   it("recognizes a refund that matches the frozen no-eligible resolution", async () => {

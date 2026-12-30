@@ -26,6 +26,7 @@ import { appendPart, beginUpload, cancelUpload, completeUpload, readUpload } fro
 import { PART_BYTES } from "../storage/store.ts";
 import { startFollowUp } from "../work/follow-up.ts";
 import { acceptedWork } from "../work/library.ts";
+import { ledger, ledgerQuery } from "./ledger.ts";
 import { attachMaterial, createSnapshot, detachMaterial, readMaterial, repositoryTree, taskMaterials, type MaterialRead } from "../work/materials.ts";
 
 const prefix = "/api/marketplace/v2/";
@@ -238,6 +239,7 @@ async function route(request: Request, token: string, external: boolean, path: s
       if (uuid.test(action) && !inputId) return await stream(request, options => readMaterial(id, action, token, !external, options));
     }
     if (resource === "participation" && !id && method === "GET") return json(await participationHistory(token));
+    if (resource === "settlements" && !id && method === "GET") return json(await ledger(token, !external, ledgerQuery(new URL(request.url).searchParams)));
     if (resource === "settlements" && id && uuid.test(id) && !inputId) {
       if (!action && method === "GET") return json(await settlementStatus(id, token, !external));
       if (action === "reconcile" && method === "POST") return json(await reconcileSettlement(id, token, !external));

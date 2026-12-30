@@ -14,6 +14,8 @@ export const PAID_OUTCOMES = "vector_competitive_resolutions r JOIN vector_compe
 export interface AcceptedWork {
   taskId: string;
   title: string;
+  /** The fingerprint of the agreement's text. */
+  manifestHash: string;
   /** Whether this account paid for the work or delivered it. */
   role: "sponsor" | "participant";
   submissionId: string;
@@ -31,7 +33,7 @@ export interface AcceptedWork {
 export function acceptedWork(token: string, human: boolean) {
   return transaction(token, async (client, actor) => {
     const { rows } = await client.query<Omit<AcceptedWork, "role"> & { sponsored: boolean; rewardAtomic: string }>(`
-      SELECT t.id AS "taskId", t.draft->>'title' AS title, t.owner_id = $1 AS sponsored, t.draft->>'rewardAtomic' AS "rewardAtomic", s.id AS "submissionId",
+      SELECT t.id AS "taskId", t.draft->>'title' AS title, m.digest AS "manifestHash", t.owner_id = $1 AS sponsored, t.draft->>'rewardAtomic' AS "rewardAtomic", s.id AS "submissionId",
         CASE WHEN t.owner_id = $1 THEN a.name END AS participant, paid."recordedAt", paid."transactionHash",
         (SELECT jsonb_agg(jsonb_build_object('name', w.name, 'format', w.format, 'sha256', w.digest, 'sizeBytes', coalesce(w.object_bytes, octet_length(w.content)),
             'change', CASE WHEN w.change IS NOT NULL THEN jsonb_build_object('added', w.change->'added', 'modified', w.change->'modified', 'deleted', jsonb_array_length(w.change->'deleted'), 'resultTree', w.change->'resultTree') END)
@@ -40,6 +42,7 @@ export function acceptedWork(token: string, human: boolean) {
             FROM vector_follow_ups f JOIN vector_competitive_tasks n ON n.id = f.task_id AND n.state <> 'abandoned' WHERE f.submission_id = s.id) END AS "followUps"
       FROM (SELECT id FROM vector_competitive_tasks WHERE $2 AND owner_id = $1 UNION SELECT task_id FROM vector_competitive_reservations WHERE operator_id = $1 AND state = 'consumed') mine
       JOIN vector_competitive_tasks t ON t.id = mine.id
+      JOIN vector_competitive_manifests m ON m.task_id = t.id
       JOIN LATERAL (SELECT (convert_from(r.content, 'UTF8')::jsonb->>'winner')::uuid AS winner, p.observed_at AS "recordedAt", p.tx_hash AS "transactionHash"
         FROM ${PAID_OUTCOMES} WHERE r.task_id = t.id ORDER BY p.block_number DESC LIMIT 1) paid ON true
       JOIN vector_competitive_submissions s ON s.id = paid.winner AND $1 IN (t.owner_id, s.operator_id)
