@@ -93,13 +93,13 @@ If `ready` is false, `checks` names the failing part. `docker compose logs worke
 by setting name, never their values. If `sandbox` stays unhealthy, `docker compose exec sandbox node worker/sandbox.ts --health` says why
 (usually a wrong `DOCKER_GID`).
 
-Later, **Workspace → Administration** shows whether every part works and what to do if not. [OPERATIONS.md](OPERATIONS.md) covers that,
+Later, **Administration** shows whether every part works and what to do if not. [OPERATIONS.md](OPERATIONS.md) covers that,
 errors with a reference, changing secrets, and what to do before you invite people.
 
 ## 5. Create the first administrator
 
 New accounts need an invitation, unless you open sign-up. Create the first admin once, then invite everyone else from the app
-(**Workspace → Administration → Invite somebody**).
+(**Administration → Invite somebody**).
 
 ```sh
 docker compose run --rm -e VECTOR_ADMIN_EMAIL=you@example.com -e VECTOR_ADMIN_NAME="Your Name" \
@@ -121,8 +121,7 @@ line tool it was built with at `/downloads/vector-cli.tgz`, and speaks MCP at `/
 
 ## 6. Connect wallets to the hosted test chain
 
-Funding, payout wallets and reviewer signatures use a browser wallet (MetaMask or similar). The app adds the network to it: **Account & wallet → Add the network to my wallet**, or by itself before the first
-transaction. The address it gives out is `VECTOR_PUBLIC_RPC_URL`, which the Compose file sets to your `/rpc`. By hand, the values are:
+Funding, payout wallets and reviewer signatures use a browser wallet (MetaMask or similar). The app adds the network to it: open **Account** from your initial at the top right, link a wallet under **Wallet**, and choose **Add the network to the wallet** under **Network**, or let the app ask before the first transaction. The address it gives out is `VECTOR_PUBLIC_RPC_URL`, which the Compose file sets to your `/rpc`. By hand, the values are:
 
 | Field | Value |
 |---|---|
