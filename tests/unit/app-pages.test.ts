@@ -4,8 +4,8 @@ import { nextOf, oldAddress, pageOf, placeFor, type Session } from "../../lib/ap
 
 const signedIn: Session = { user: { emailVerified: true }, access: { browsing: true, signUp: "open" }, loading: false, away: false, left: false };
 const visitor: Session = { ...signedIn, user: null };
-const at = (address: string, session: Session = signedIn) => { const url = new URL(address, "http://local"); return placeFor(url.pathname, url.searchParams, session); };
-const old = (address: string) => { const url = new URL(address, "http://local"); return oldAddress(url.pathname, url.searchParams); };
+const at = (address: string, session: Session = signedIn) => { const url = new URL(address, "http://local"); return placeFor(url.pathname, url.searchParams, { ...session, hash: url.hash }); };
+const old = (address: string) => { const url = new URL(address, "http://local"); return oldAddress(url.pathname, url.searchParams, url.hash); };
 
 describe("the addresses of the application", () => {
   it("knows its pages and nothing else", () => {
@@ -52,6 +52,14 @@ describe("the addresses of the application", () => {
     assert.deepEqual(at("/auth/verify", fresh), { page: "entry" });
     // Accounts from before addresses were confirmed say nothing about it.
     assert.deepEqual(at("/workspace", { ...signedIn, user: {} }), { page: "workspace" });
+  });
+
+  it("keeps the part of a page that an address names", () => {
+    // The landing page links to the keys of an account, which were a part of its settings once.
+    assert.equal(old("/workspace?view=settings#credentials"), "/developers#keys");
+    assert.equal(old("/workspace?view=settings"), "/settings");
+    assert.deepEqual(at("/workspace?view=settings#credentials", visitor), { to: "/developers#keys" });
+    assert.deepEqual(at("/developers#keys", { ...visitor, access: { browsing: false, signUp: "invitation" } }), { to: "/auth/sign-in?next=%2Fdevelopers%23keys" });
   });
 
   it("leads every earlier address to its new page", () => {

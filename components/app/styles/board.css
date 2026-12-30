@@ -24,7 +24,7 @@
 .vector .board-order select:hover { color: var(--v-text); }
 .vector .board-order option { background: var(--v-raise); color: var(--v-text); }
 .vector .switch { display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: 3px; border-radius: 18px; background: var(--v-raise); box-shadow: inset 0 0 0 1px var(--v-line); }
-.vector .switch button { display: grid; place-items: center; white-space: nowrap; min-width: 34px; height: 30px; padding: 0 12px; border-radius: 15px; color: var(--v-text-2); font-size: 14px; font-weight: 540; transition: background-color .15s, color .15s; }
+.vector .switch button { flex: none; display: grid; place-items: center; white-space: nowrap; min-width: 34px; height: 30px; padding: 0 12px; border-radius: 15px; color: var(--v-text-2); font-size: 14px; font-weight: 540; transition: background-color .15s, color .15s; }
 .vector .switch button:hover { color: var(--v-text); }
 .vector .switch button[aria-pressed="true"] { background: var(--v-lift-2); color: #fff; }
 .vector .switch svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }

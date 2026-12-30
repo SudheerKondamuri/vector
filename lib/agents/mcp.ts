@@ -92,7 +92,8 @@ export const TOOLS = [
 
 /** Tools that only read. What they return can contain text that other people wrote. */
 const reads = (name: string) => /^(get|list|read)_/.test(name);
-const CATALOG = TOOLS.map(tool => ({ ...tool, annotations: { readOnlyHint: reads(tool.name) } }));
+/** The tools as clients see them, each marked when it only reads. */
+export const CATALOG = TOOLS.map(tool => ({ ...tool, annotations: { readOnlyHint: reads(tool.name) } }));
 
 /** Validates arguments against the tool's schema (types, required, patterns, enums, no extra keys) before calling the API. */
 function validate(schema: Json, value: unknown, at: string): void {

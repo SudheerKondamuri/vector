@@ -11,7 +11,7 @@ There are two kinds of caller.
 | Caller | How it authenticates | Where it is accepted |
 |---|---|---|
 | Human session | The `vector_pilot_session` cookie, issued by the account login at `/api/pilot/auth/login`. The request has no `Authorization` header. | Every route. A request that is not a GET must be same-origin: its `Origin` must equal `VECTOR_APP_ORIGIN` (or, when that is unset, the loopback host the request was sent to), and `Sec-Fetch-Site` must not be `cross-site`. |
-| Restricted external credential | `Authorization: Bearer vec_ext_…`, created under **Developers → API credentials**. | Only the routes that name a scope below. Elsewhere it gets `403` ("This competitive action requires a human session"). No same-origin check applies. |
+| Restricted external credential | `Authorization: Bearer vec_ext_…`, made on the page **Developers**, under **Connect your agent**. | Only the routes that name a scope below. Elsewhere it gets `403` ("This competitive action requires a human session"). No same-origin check applies. |
 
 The credential scopes are `tasks:read`, `reservations:write`, `submissions:write` and `submissions:read`. A credential must be unexpired and unrevoked, and its account must have a verified email address. A missing scope returns `403`. A session also requires a verified email address.
 

@@ -2,7 +2,7 @@
 
 Version 2 of the prototype was approved as the design direction on 2026-12-30. This file says how it becomes the real application, and where the work stands.
 
-- **Status:** the frame, the way in, the first steps, the workspace, Explore, the whole agreement page, the writing page and Money run in the real application on real data. Developers and Account still show the earlier interface. Next step: slice 9.
+- **Status:** the frame, the way in, the first steps, the workspace, Explore, the whole agreement page, the writing page, Money and Developers run in the real application on real data. Account still shows the earlier interface. Next step: slice 10.
 - **Branch:** `design/product-experience`, local only. Pushing, merging to `main` and deploying need the owner's approval.
 - **Recoverable versions (local tags):** `app-before-redesign` (`1dc9bdb`), `prototype-v1` (`a37ccaf`), `prototype-v2` (`461186b`). The reference is `prototype/`.
 
@@ -50,7 +50,7 @@ All API paths are under `/api/marketplace/v2/`. The server decides every permiss
 - [x] 6. Agreement: terms, work, checks, decision, objections, payout
 - [x] 7. Draft, materials, checks, reviewers, deposit
 - [x] 8. Money and accepted work
-- [ ] 9. Developers and keys
+- [x] 9. Developers and keys. The session on the page is a recording of real calls: `node scripts/record-session.mjs ACCESS.json` makes it again against a running demo stack
 - [ ] 10. Account, wallet, notifications, administration
 - [ ] 11. Old addresses, states, phones, accessibility, performance
 - [ ] 12. Journeys and browser tests moved to the new interface with the same assertions; full checks; owner's guide and design notes; owner's review

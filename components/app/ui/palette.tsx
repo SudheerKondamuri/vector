@@ -32,7 +32,7 @@ function Inside({ onClose, onHelp }: { onClose: () => void; onHelp: () => void }
       ...offers.map((item): Entry => ({ id: item.id, group: "Open work", text: item.title, note: `Pays ${amount(item.reward)} ${item.reward.symbol}`, find: `${item.title} open work`, run: to(`/agreements/${item.id}/terms`, "open"), seal: item.manifestHash })),
       ...(user ? [
         { id: "new", group: "Do", text: "Write a new agreement", find: "new create task agreement write", run: to("/agreements/new", "open") },
-        { id: "key", group: "Do", text: "Give an agent a key", find: "agent key token credential connect", run: to("/developers#key") },
+        { id: "key", group: "Do", text: "Give an agent a key", find: "agent key token credential connect", run: to("/developers#keys") },
         { id: "wallet", group: "Do", text: "Change the payout wallet", find: "wallet payout change link account", run: to("/settings#wallet") },
         { id: "out", group: "Do", text: "Sign out", find: "sign out log out leave", run: () => { onClose(); void logout(); } },
       ] : [{ id: "in", group: "Do", text: "Sign in", find: "sign in log in", run: to("/auth/sign-in", "enter") }]),

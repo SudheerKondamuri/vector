@@ -19,6 +19,7 @@ const CODE: Partial<Record<Page, () => Promise<{ default: ComponentType }>>> = {
   workspace: () => import("./screens/workspace"),
   explore: () => import("./screens/explore"),
   money: () => import("./screens/money"),
+  developers: () => import("./screens/developers"),
   agreement, draft: agreement,
 };
 const ready = new Map<Page, ComponentType>(), coming = new Map<Page, Promise<void>>(), broken = new Set<Page>(), watchers = new Set<() => void>();
@@ -53,8 +54,8 @@ function Screen({ page }: { page: Page }) {
 function Application({ font }: { font: string }) {
   useHistory();
   const { at, path, parts, query } = useRoute(), { user, access, authLoading, unreachable, left, refreshSession } = useVectorApp();
-  const known = Boolean(at) && path !== "/", old = known ? oldAddress(path, query) : null, earlier = old !== null && !isBuilt(old);
-  const place = !known ? { state: "waiting" as const } : placeFor(earlier ? "/workspace" : path, earlier ? new URLSearchParams() : query, { user, access, loading: authLoading, away: Boolean(unreachable), left });
+  const known = Boolean(at) && path !== "/", hash = known ? window.location.hash : "", old = known ? oldAddress(path, query, hash) : null, earlier = old !== null && !isBuilt(old);
+  const place = !known ? { state: "waiting" as const } : placeFor(earlier ? "/workspace" : path, earlier ? new URLSearchParams() : query, { user, access, loading: authLoading, away: Boolean(unreachable), left, hash });
   const page = "page" in place ? place.page : null, to = "to" in place ? place.to : page && !earlier && !isBuilt(path) ? earlierAddress(path) : null, before = earlier || (page !== null && to === null && !isBuilt(path));
   const way = page === "entry" || page === "onboarding", paper = page === "agreement" || page === "draft", spot = !page ? null : paper ? `agreement/${pageKey(parts[1])}` : way ? path : page, last = useRef<string | null>(null), came = useRef(false);
   useEffect(() => { if (to) go(to, "none", true); }, [to]);

@@ -48,7 +48,7 @@ describe("writing an agreement", () => {
     assert.doesNotThrow(() => draftInput(toKeep(sentence)));
     for (const beginning of BEGINNINGS) assert.equal(begun(sentence, beginning, []).title, sentence.title);
     for (const draft of [BLANK, sentence, begun(sentence, BEGINNINGS[0], [])]) assert.equal(canBegin(draft), true);
-    for (const part of [{ objective: "Because" }, { scope: "Not the door" }, { deliverables: [{ name: "report.md", format: "markdown" as const }] }, { criteria: [{ id: "a", method: "sponsor-review@1", deliverable: "report.md", description: "It is short." }] }]) assert.equal(canBegin({ ...sentence, ...part }), false, Object.keys(part)[0]);
+    for (const part of [{ objective: "Because" }, { scope: "Not the door" }, { deliverables: [{ name: "report.md", format: "markdown" as const }] }, { criteria: [{ id: "a", method: "sponsor-review@1" as const, deliverable: "report.md", description: "It is short." }] }]) assert.equal(canBegin({ ...sentence, ...part }), false, Object.keys(part)[0]);
   });
 
   const good = filled(begun(BLANK, BEGINNINGS.find(item => item.id === "text")!, []));

@@ -4,7 +4,9 @@
 .vector .sheet .copy { color: #2141d1; }
 .vector .sheet .copy:hover { background: rgba(33, 65, 209, .1); }
 .vector .sheet :focus-visible { outline-color: var(--v-cobalt); }
-.vector .sheet-note { color: var(--v-ink-3); }
+/* These three also stand outside of the paper, on the dark ground. */
+.vector .sheet-note { color: var(--v-text-2); }
+.vector .sheet .sheet-note { color: var(--v-ink-3); }
 .vector .prose > * + * { margin-top: .8em; }
 .vector .prose h3, .vector .prose h4, .vector .prose h5 { margin-top: 1.4em; font-size: 1.12em; line-height: 1.3; }
 .vector .prose > :is(h3, h4, h5) + * { margin-top: .45em; }
@@ -29,6 +31,8 @@
 .vector .sheet th:last-child, .vector .sheet td:last-child { padding-right: 0; }
 .vector .sheet-code { overflow: auto; margin: 0; font: 13px/1.6 var(--v-mono); word-spacing: 0; }
 .vector .diff { font: 13px/1.62 var(--v-mono); word-spacing: 0; overflow-x: auto; }
+/* A sheet that is a link only shows the beginning. Nothing in it moves. */
+.vector a.sheet .diff { overflow: hidden; }
 .vector .diff-line { display: grid; grid-template-columns: 46px 18px minmax(max-content, 1fr); }
 .vector .diff-line span { padding-right: 12px; color: #6c758f; text-align: right; user-select: none; }
 .vector .diff-line i { font-style: normal; user-select: none; }
@@ -42,10 +46,13 @@
 .vector .design { display: block; width: 100%; height: auto; background: #fff; }
 /* While a file is on its way, and when it does not come. */
 .vector .sheet-loading { display: grid; gap: 12px; padding: 4px 0; }
-.vector .sheet-loading i { height: 12px; border-radius: 6px; background: linear-gradient(100deg, #e6eaf4 30%, #f3f5fb 50%, #e6eaf4 70%) 0 0 / 300% 100%; }
-.vector .sheet-failed { display: grid; justify-items: start; gap: 12px; color: #a92c1c; }
-.vector .sheet-failed .button { border-color: #aab4cf; color: var(--v-ink); }
-.vector .sheet-failed .button:hover { border-color: var(--v-ink-3); background: var(--v-paper-2); }
+.vector .sheet-loading i { height: 12px; border-radius: 6px; background: linear-gradient(100deg, rgba(150, 172, 255, .07) 30%, rgba(150, 172, 255, .13) 50%, rgba(150, 172, 255, .07) 70%) 0 0 / 300% 100%; }
+.vector .sheet .sheet-loading i { background-image: linear-gradient(100deg, #e6eaf4 30%, #f3f5fb 50%, #e6eaf4 70%); }
+.vector .sheet-failed { display: grid; justify-items: start; gap: 12px; color: #ffb0a5; }
+.vector .sheet-failed .button { color: var(--v-text); }
+.vector .sheet .sheet-failed { color: #a92c1c; }
+.vector .sheet .sheet-failed .button { border-color: #aab4cf; color: var(--v-ink); }
+.vector .sheet .sheet-failed .button:hover { border-color: var(--v-ink-3); background: var(--v-paper-2); }
 .vector .design[data-loading] { aspect-ratio: 1; background: linear-gradient(100deg, #e9ecf5 30%, #f7f8fc 50%, #e9ecf5 70%) 0 0 / 300% 100%; }
 .vector .sheet-which { margin-bottom: 14px; font-size: 14px; text-align: right; }
 @media (prefers-reduced-motion: no-preference) { .vector .sheet-loading i, .vector .design[data-loading] { animation: bone 1.8s linear infinite; } }
