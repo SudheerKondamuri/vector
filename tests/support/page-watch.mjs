@@ -18,7 +18,7 @@ export function watchPage(page, errors) {
   });
 }
 
-export const privateFields = page => [page.locator(".secret-line, input[type=password], input[name=invite], input#invite, input#entry-invite")];
+export const privateFields = page => [page.locator(".secret-line, input[type=password], input[name=invite]")];
 
 let checker;
 /**
@@ -27,11 +27,15 @@ let checker;
  */
 export async function picture(page, path, fullPage = true) {
   const name = path.slice(path.lastIndexOf("/") + 1, -".png".length);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${name} overflows`);
+  // A viewport resize is followed by ResizeObserver and a render of the agreement map.
+  // Measure the same layout the screenshot will show, after both have had a frame.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   checker ??= await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
   if (!await page.evaluate(() => "axe" in window)) await page.evaluate(checker);
   // As the page is when nothing moves any more, and from its top, so that no fixed bar covers what is measured.
   await page.evaluate(full => { for (const animation of document.getAnimations()) try { animation.finish(); } catch { /* It has no end. */ } if (full) scrollTo({ top: 0, left: 0, behavior: "instant" }); }, fullPage);
+  const width = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+  assert.ok(width.page <= width.viewport, `${name} overflows (${width.page}px in ${width.viewport}px)`);
   const barriers = await page.evaluate(async () => (await window.axe.run({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } }))
     .violations.flatMap(rule => rule.nodes.map(node => `${rule.id} at ${node.target.join(" ")}: ${node.failureSummary}`)));
   // Invitation links and one-time keys must never become part of the evidence pack.
