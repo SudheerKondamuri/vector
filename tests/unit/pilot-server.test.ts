@@ -99,7 +99,7 @@ describe("persistent pilot authentication", () => {
     expect((await stat(join(directory, "state.json"))).mode & 0o777).toBe(0o600);
     expect((await stat(directory)).mode & 0o777).toBe(0o700);
     expect((await createPilotStore(directory).read()).users).toHaveLength(1);
-    expect(await (await request("/auth", "GET", undefined, cookie)).json()).toEqual({ user, access: { browsing: false, signUp: "open" } });
+    expect(await (await request("/auth", "GET", undefined, cookie)).json()).toEqual({ user: { ...user, reviews: false }, access: { browsing: false, signUp: "open" } });
     expect((await request("/auth/logout", "POST", {}, cookie)).status).toBe(200);
     expect(await (await request("/auth", "GET", undefined, cookie)).json()).toEqual({ user: null, access: { browsing: false, signUp: "open" } });
     const login = await request("/auth/login", "POST", { email: "owner@example.com", password: "a secure test password" });

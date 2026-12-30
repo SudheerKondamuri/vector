@@ -28,9 +28,9 @@ export async function verifyAdministration(context) {
     // ── What is not running, and what to do ─────────────────────────────────────────────────────────────────────────
     const desk = await open(admin);
     await desk.goto("/workspace");
-    await desk.getByRole("tab", { name: /^Administration \d+ need attention$/ }).click();
-    await desk.getByRole("heading", { name: /needs? attention$/ }).waitFor();
-    const problems = desk.locator(".va-problems > li");
+    await desk.getByRole("link", { name: "Administration" }).click();
+    await desk.getByRole("heading", { name: /needs? attention\.$/ }).waitFor();
+    const problems = desk.locator(".harness > ul > li[data-state=attention]");
     const stopped = problems.filter({ hasText: attestor.address.toLowerCase() });
     await stopped.getByText(/has (stopped|never run)/).waitFor();
     await stopped.getByText("docker compose up -d attestor").waitFor();
@@ -44,40 +44,40 @@ export async function verifyAdministration(context) {
     await everySize(desk, "administration");
 
     // ── Who may be a reviewer ───────────────────────────────────────────────────────────────────────────────────────
-    const reviewers = desk.locator("section").filter({ has: desk.getByRole("heading", { name: "Independent reviewers" }) }).last();
-    await reviewers.getByLabel("Email of the account to allow").fill("nobody@example.test");
-    await reviewers.getByRole("button", { name: "Allow" }).click();
+    const reviewers = desk.locator("section").filter({ has: desk.getByRole("heading", { name: "Who may review" }) }).last();
+    await reviewers.getByLabel("The address of their account").fill("nobody@example.test");
+    await reviewers.getByRole("button", { name: "Allow them" }).click();
     await reviewers.getByRole("alert").waitFor();
-    await reviewers.getByLabel("Email of the account to allow").fill(candidate.email);
-    await reviewers.getByRole("button", { name: "Allow" }).click();
-    await reviewers.getByRole("button", { name: `Remove ${candidate.email} as a reviewer` }).click();
+    await reviewers.getByLabel("The address of their account").fill(candidate.email);
+    await reviewers.getByRole("button", { name: "Allow them" }).click();
+    await reviewers.getByRole("button", { name: `Remove ${candidate.email}` }).click();
     await reviewers.getByText(/They can no longer decide anything/).waitFor();
     await everySize(desk, "administration-reviewer");
-    await reviewers.getByRole("button", { name: "Remove this reviewer" }).click();
+    await reviewers.getByRole("button", { name: "Take it away" }).click();
     await reviewers.getByText(candidate.email).waitFor({ state: "detached" });
 
     // ── An invitation ───────────────────────────────────────────────────────────────────────────────────────────────
     const invited = { name: "Robin Achterberg", email: "robin@example.test", password: "Robin has a long password 7!" };
     await desk.getByLabel("Email address").fill(invited.email);
-    await desk.getByRole("button", { name: "Invite", exact: true }).click();
-    await desk.getByText(`${invited.email} is invited`, { exact: true }).waitFor();
+    await desk.getByRole("button", { name: "Invite them", exact: true }).click();
+    await desk.getByText(`${invited.email} is invited`).waitFor();
     await everySize(desk, "administration-invited");
     const guest = await open(null, undefined, false, { extraHTTPHeaders: { "x-forwarded-for": "192.0.2.77" } });
     await guest.goto(linkIn(await mailbox.next(invited.email, /Vector invitation/)));
-    await guest.getByRole("heading", { name: "Create account" }).waitFor();
-    await guest.getByLabel("Full name").fill(invited.name);
+    await guest.getByRole("heading", { name: "Create your account." }).waitFor();
+    await guest.getByLabel("Your name").fill(invited.name);
     await guest.getByLabel("Email").fill(invited.email);
     await guest.getByLabel("Password", { exact: true }).fill(invited.password);
     await guest.getByRole("button", { name: "Create account", exact: true }).click();
-    await guest.getByRole("heading", { name: "Confirm your email address" }).waitFor();
+    await guest.getByRole("heading", { name: "Check your inbox." }).waitFor();
     await guest.goto(linkIn(await mailbox.next(invited.email, /Verify your Vector email/)));
-    await guest.getByRole("heading", { name: "Workspace", exact: true, level: 1 }).waitFor();
+    await guest.getByRole("heading", { name: "What brings you here?", exact: true, level: 1 }).waitFor();
 
     // ── Nobody else ─────────────────────────────────────────────────────────────────────────────────────────────────
     const other = await open(sponsor);
     await other.goto("/workspace?view=administration");
-    await other.getByRole("tab", { name: "Account & wallet" }).waitFor();
-    assert.equal(await other.getByRole("tab", { name: /Administration/ }).count(), 0, "only an administrator has this tab");
+    await other.getByRole("heading", { name: /There is no page here/ }).waitFor();
+    assert.equal(await other.getByRole("link", { name: /Administration/ }).count(), 0, "only an administrator has this link");
     assert.equal((await other.request.get(`${origin}/api/marketplace/v2/operations`)).status(), 403);
     process.stdout.write(`Administration verified: a stopped process with what to do, the page without it, reviewers, and an invitation. Screenshots ${output}\n`);
   });

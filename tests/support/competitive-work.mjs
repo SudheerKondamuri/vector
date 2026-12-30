@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { connectWallet } from "./fixture-wallet.mjs";
 import { HIDDEN_INVOICE, HIDDEN_TEST, HIDDEN_TOTALS, LEDGER, SHALLOW, SOLUTIONS, TESTS } from "./demo-content.mjs";
-import { picture, watchPage } from "./page-watch.mjs";
+import { picture, privateFields, watchPage } from "./page-watch.mjs";
 import { chromium } from "@playwright/test";
 import pg from "pg";
 
@@ -127,7 +127,7 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
     if (errors.length) process.stderr.write(`Page errors: ${errors.join(" | ").slice(0, 1200)}\n`);
     let index = 0;
     for (const context of contexts) for (const page of context.pages()) {
-      await page.screenshot({ path: `${output}/${name}-failure-${++index}.png`, fullPage: true, timeout: 10_000 }).catch(failure => process.stderr.write(`Page ${index} at ${page.url()} could not be pictured: ${failure.message.split("\n")[0]}\n`));
+      await page.screenshot({ path: `${output}/${name}-failure-${++index}.png`, fullPage: true, mask: privateFields(page), timeout: 10_000 }).catch(failure => process.stderr.write(`Page ${index} at ${new URL(page.url()).pathname} could not be pictured: ${failure.message.split("\n")[0]}\n`));
     }
     throw error;
   } finally {

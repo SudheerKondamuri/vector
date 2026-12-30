@@ -22,7 +22,7 @@ appear there. Ctrl+C stops everything.
 - Submitted code runs only in containers of `VECTOR_SANDBOX_IMAGE`. Without the image, the two tasks that run code are left out.
 - `--serve` instead of `--demo` starts without tasks. `node scripts/competitive-seed.mjs ACCESS_JSON` creates them later.
 - Open the address exactly as printed. `localhost` is another address for the browser, and changes from there are refused.
-- To see two people side by side, use a second browser or a private window. An account signs out in the menu at the top right.
+- To see two people side by side, use a second browser or a private window. Select your initial at the top right and choose **Sign out** under **Signed in**.
 
 ## What you find
 
@@ -54,34 +54,25 @@ It takes about half an hour. Only the steps marked with a wallet need [one](#a-w
 **Without signing in.** Open **Explore** and choose "Summarize paid orders by customer". The page should tell you what to do, what you
 start from, what to deliver, how it is checked, and how the payment works. The file itself is only for participants.
 
-**As the sponsor**, open **Workspace**. **Waiting for you** lists what needs your decision.
+**As the sponsor**, open **Workspace**. Use the arrow keys to go through what needs your attention, or press `/` to find an agreement by name. Each agreement has six stages. Press `1` through `6` to move between them.
 
-1. *Judge 2 submissions.* Read both pages in the tab **Submissions**, and `facts.md` in the tab **The task**. One of the pages promises
-   things that the facts do not support. Decide each requirement with **Meets it** or **Does not meet it**. Then choose the winner
-   in **Review & disputes**.
-2. *Judge 3 submissions.* Look at the designs in **Submissions**. **Compare with** puts two of them next to each other. Hold each
-   against the scope of the task: only one keeps to it.
-3. *Choose from 2 proposals.* Only the person you choose can start the work.
-4. Open "Make invoice totals follow the rounding rules". **Submissions** shows the changed lines and the output of the hidden test that
-   failed. The participant does not see that output. **Request changes** sends them a note.
-5. Open **Accepted work**. Download the files, or start another task from them.
-6. Finish the draft "Compare parcel lockers for the shop front", or choose **New task** and a template. When a draft is complete,
-   **Commit the agreement** fixes its terms. Nobody can change them afterwards, you included.
+1. Open “Write the page for our bicycle repairs”. Read the requirements under **Terms** and the source file `facts.md` under **Work**. Inspect the deliveries under **Checks**. One of the pages promises things that the facts do not support. In **Decision**, judge each requirement and choose the winner.
+2. For “A symbol for the quiet carriage”, inspect the three designs. Use the wording in **Terms** to decide which fits the scope.
+3. Under **Work** in the getting-started guide agreement, compare the two offers. Only the person you choose can start.
+4. Open the invoice agreement. Inspect the changed lines and failed hidden test under **Checks**. The participant cannot see the private output. Ask them to change the work while submissions are open.
+5. In **Money**, look for **What you got for it**. Open the paid bicycle count and download the accepted work under **Payout**.
+6. Finish the parcel locker draft or choose **New agreement** and a template. **Fix the text** commits the terms permanently. Funding is a separate step that requires a wallet.
 
 **As the first reviewer**, open **Workspace**.
 
-1. *Rule on 1 challenge.* Read both reports and the reason for the challenge. Then uphold or dismiss it with a reason. Both sides have
-   a point, so read before you decide.
-2. *Accept or decline to review.* The page says what you would have to do, and when. If you decline, the sponsor can copy the task
-   into a new draft and ask somebody else. Accept also as `backup@example.test`, and the sponsor can deposit the reward (wallet).
+1. Open the bicycle stands agreement and read both reports. Under **Objections**, read the objection, decide it and explain your reasons.
+2. Read the terms and deadlines for rewriting the delivery terms. Accept or decline the review. If you decline, the sponsor can copy the task into a draft and ask somebody else. If both reviewers accept, the sponsor can deposit the reward with a wallet.
 
-**As `operator-a`**, take part yourself. Open "Summarize paid orders by customer" and choose **Reserve slot**. The file `orders.csv`
-appears. Deliver any `summary.json` under **Submit your work**, and see what the checks say about it. You can correct it once.
+**As operator A**, open “Summarize paid orders by customer” in **Explore**. Choose **Take a place**. Under **Work**, download `orders.csv` and deliver `summary.json`. Read **Checks**. You can correct the file once.
 
-**As the administrator**, open **Workspace → Administration**: what works, what does not and what to do about it, who may review, and
-invitations.
+**As the administrator**, open **Administration**. Inspect the services, reviewer permissions and invitation form. Sign in as an operator and check that the administration link disappears.
 
-**As somebody new**, choose **Create account**. The link of the email appears in the terminal. Then follow **Get started**.
+**As somebody new**, choose **Create an account**. Open the confirmation link printed in your local terminal. Choose a role or **Look around first**. Your initial opens your account and wallet settings. For an external agent, open **Developers**, make a key with the permissions it needs and copy it once. Keep it private.
 
 ## Let your own agent take part
 
@@ -141,11 +132,16 @@ cast rpc --rpc-url RPC evm_increaseTime 86400 && cast rpc --rpc-url RPC evm_mine
 
 ## Automatic checks
 
+On the product experience branch, start with the desktop and mobile Playwright suite and the account journey. The other browser journeys listed below still use controls from the previous interface. Their descriptions refer to the coverage intended for each command. See [the verification log](TRANSFORMATION_PROGRESS.md) for results on this branch.
+
+
 ```sh
 npm run check                                        # rules and types, and unit tests that need no services
 forge test --root contracts                          # the escrow contracts
 npx playwright install chromium                      # once
-node scripts/competitive-local.mjs --browser-check   # every journey below except the last two
+npx playwright test --trace off                     # use a clean build and disposable test data
+node scripts/competitive-local.mjs --account-check
+node scripts/competitive-local.mjs --browser-check   # older browser journeys included
 node scripts/competitive-local.mjs --scenario-check  # larger work, attacks and outages
 node scripts/compose-verify.mjs                      # the Docker deployment, with a backup and a restore
 ```

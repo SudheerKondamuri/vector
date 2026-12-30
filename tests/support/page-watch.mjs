@@ -14,9 +14,11 @@ export function watchPage(page, errors) {
     const now = performance.now();
     const recent = [...(asked.get(what) ?? []).filter(at => now - at < 10_000), now];
     asked.set(what, recent);
-    if (recent.length === 25) errors.push(`${new URL(page.url()).pathname}${new URL(page.url()).search} sent ${what} 25 times within 10 seconds`);
+    if (recent.length === 25) errors.push(`${new URL(page.url()).pathname} sent ${request.method()} ${pathname} 25 times within 10 seconds`);
   });
 }
+
+export const privateFields = page => [page.locator(".secret-line, input[type=password], input[name=invite], input#invite, input#entry-invite")];
 
 let checker;
 /**
@@ -32,6 +34,7 @@ export async function picture(page, path, fullPage = true) {
   await page.evaluate(full => { for (const animation of document.getAnimations()) try { animation.finish(); } catch { /* It has no end. */ } if (full) scrollTo({ top: 0, left: 0, behavior: "instant" }); }, fullPage);
   const barriers = await page.evaluate(async () => (await window.axe.run({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } }))
     .violations.flatMap(rule => rule.nodes.map(node => `${rule.id} at ${node.target.join(" ")}: ${node.failureSummary}`)));
-  await page.screenshot({ path, fullPage, animations: "disabled" });
+  // Invitation links and one-time keys must never become part of the evidence pack.
+  await page.screenshot({ path, fullPage, animations: "disabled", mask: privateFields(page) });
   assert.deepEqual(barriers, [], `${name} has barriers`);
 }
