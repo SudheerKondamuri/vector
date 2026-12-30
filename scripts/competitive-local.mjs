@@ -222,13 +222,18 @@ try {
       }
     }
     if (mode === "--work-check" || mode === "--browser-check") {
-      const done = await verifyWork(context);
-      await verifyParticipation(context);
-      if (environment.VECTOR_VERIFICATION_SANDBOX === "docker") await verifyChecks(context);
+      // VECTOR_JOURNEY names some of the journeys, with commas, for whoever works on one of them. "follow-up" goes on from "work".
+      const chosen = process.env.VECTOR_JOURNEY?.split(",").filter(Boolean) ?? [], names = ["work", "participation", "checks", "follow-up", "payments"], unknown = chosen.filter(name => !names.includes(name));
+      if (unknown.length) throw new Error(`There is no journey ${unknown.join(", ")}. Choose from ${names.join(", ")}.`);
+      const wanted = name => !chosen.length || chosen.includes(name);
+      const done = (wanted("work") || wanted("follow-up")) && await verifyWork(context);
+      if (wanted("participation")) await verifyParticipation(context);
+      if (!wanted("checks")) process.stdout.write("Automatic repository checks left out by VECTOR_JOURNEY.\n");
+      else if (environment.VECTOR_VERIFICATION_SANDBOX === "docker") await verifyChecks(context);
       else process.stdout.write("Automatic repository checks skipped: set VECTOR_SANDBOX_IMAGE to an image pinned by digest.\n");
       // Last: these move the chain's clock past the deadlines of the tasks before them.
-      await verifyFollowUp({ ...context, done });
-      await verifyPayments(context);
+      if (wanted("follow-up")) await verifyFollowUp({ ...context, done });
+      if (wanted("payments")) await verifyPayments(context);
       if (mode === "--browser-check") {
         const { verifyAccounts } = await import("../tests/support/competitive-accounts.mjs");
         const { verifyAdministration } = await import("../tests/support/competitive-administration.mjs");

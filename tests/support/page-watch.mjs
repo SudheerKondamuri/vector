@@ -35,7 +35,10 @@ export async function picture(page, path, fullPage = true) {
   // As the page is when nothing moves any more, and from its top, so that no fixed bar covers what is measured.
   await page.evaluate(full => { for (const animation of document.getAnimations()) try { animation.finish(); } catch { /* It has no end. */ } if (full) scrollTo({ top: 0, left: 0, behavior: "instant" }); }, fullPage);
   const width = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
-  assert.ok(width.page <= width.viewport, `${name} overflows (${width.page}px in ${width.viewport}px)`);
+  // The innermost elements that reach over the edge, so that a failure names its cause.
+  const wide = width.page <= width.viewport ? [] : await page.evaluate(() => [...document.querySelectorAll("body *")].filter(item => item.getBoundingClientRect().right > innerWidth + 1 && ![...item.children].some(child => child.getBoundingClientRect().right > innerWidth + 1)).slice(0, 6)
+    .map(item => `${item.tagName.toLowerCase()}.${item.getAttribute("class")} in .${item.parentElement.getAttribute("class")} to ${Math.round(item.getBoundingClientRect().right)}px`));
+  assert.ok(width.page <= width.viewport, `${name} overflows (${width.page}px in ${width.viewport}px): ${wide.join(", ")}`);
   const barriers = await page.evaluate(async () => (await window.axe.run({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } }))
     .violations.flatMap(rule => rule.nodes.map(node => `${rule.id} at ${node.target.join(" ")}: ${node.failureSummary}`)));
   // Invitation links and one-time keys must never become part of the evidence pack.

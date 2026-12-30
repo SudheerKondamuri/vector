@@ -257,8 +257,10 @@ export async function verifyUpgrade({ released, ...context }) {
     await shot(login, "upgrade-workspace");
     const names = Object.entries(tasks).filter(([name]) => name !== "draft");
     for (const [name, { task }] of names) for (const tab of ["task", "settlement"]) {
+      // The addresses of then lead to the same agreement.
       await login.goto(`/workspace?view=task&task=${task.id}&tab=${tab}`);
-      await login.getByRole("heading", { name: task.draft.title }).waitFor();
+      await login.waitForURL(new RegExp(`/agreements/${task.id}`));
+      await login.getByRole("heading", { name: task.draft.title, level: 1 }).waitFor();
       await shot(login, `upgrade-${name}-${tab}`);
     }
 
@@ -270,7 +272,8 @@ export async function verifyUpgrade({ released, ...context }) {
     await late.getByLabel("Email").fill(newcomer.email);
     await late.getByLabel("Password", { exact: true }).fill(newcomer.password);
     await late.getByRole("button", { name: "Sign in", exact: true }).click();
-    await late.getByRole("heading", { name: "Workspace", exact: true, level: 1 }).waitFor();
+    await late.waitForURL(/\/(workspace|onboarding)/);
+    await late.locator("main h1").waitFor();
     await shot(late, "upgrade-newcomer");
 
     // ── Work that was going on ──────────────────────────────────────────────────────────────────────────────────────
@@ -310,10 +313,10 @@ export async function verifyUpgrade({ released, ...context }) {
     // ── The draft becomes an agreement of today ─────────────────────────────────────────────────────────────────────
     const compose = await page(sponsor, undefined, true);
     await compose.goto(`/workspace?view=compose&task=${draft.task.id}`);
-    await compose.getByRole("button", { name: "Reward and reviewers" }).click();
+    await compose.getByRole("button", { name: "Fix the text" }).waitFor();
     await shot(compose, "upgrade-draft");
-    await compose.getByRole("button", { name: "Commit the agreement" }).click();
-    await compose.getByRole("heading", { name: "Open the task" }).waitFor();
+    await compose.getByRole("button", { name: "Fix the text" }).click();
+    await compose.locator(".opening").waitFor();
     const agreed = (await request(`/tasks/${draft.task.id}`, sponsor)).task;
     assert.equal(JSON.parse(await agreement(context.origin, agreed, sponsor)).policies.set, "vector-mvp-provisional@4");
     for (const reviewer of agreed.draft.primaryReviewerId ? [primary, context.accounts[2]] : []) await request(`/appointments/${agreed.id}`, reviewer, { manifestHash: agreed.manifestHash });
@@ -332,31 +335,30 @@ export async function verifyUpgrade({ released, ...context }) {
     }
     await request(`/reviews/${review.task.id}/nominate`, sponsor, { submissionId: review.entry.id, reason: "The only one that names the cause." });
     const winner = await page(b, undefined, true);
-    await winner.goto(`/workspace?view=task&task=${signed.task.id}&tab=settlement`);
+    await winner.goto(`/agreements/${signed.task.id}/payout`);
     let before = await balance(b.key.address);
     await winner.getByRole("button", { name: "Send the payment" }).click();
-    await winner.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
+    await winner.getByRole("heading", { name: "Paid to you", exact: true }).waitFor({ timeout: 60_000 });
     assert.equal(await balance(b.key.address) - before, 1_000_000n);
     await shot(winner, "upgrade-signed-paid");
     const reviewer = await page(primary, undefined, true);
-    await reviewer.goto(`/workspace?view=task&task=${disputed.task.id}&tab=review`);
+    await reviewer.goto(`/agreements/${disputed.task.id}/objections`);
     await reviewer.getByText("One value was all that could be measured that day.").first().waitFor();
     await shot(reviewer, "upgrade-dispute");
-    await reviewer.getByRole("button", { name: "Dismiss the challenge" }).click();
-    await reviewer.getByLabel("Why? Both sides read this.").fill("The agreement asks for at least two values.");
-    await reviewer.getByRole("button", { name: "Record ruling" }).click();
-    await reviewer.getByText("Dismissed", { exact: true }).first().waitFor();
+    await reviewer.getByRole("radio", { name: /^The result stands/ }).click();
+    await reviewer.getByLabel("Why?").fill("The agreement asks for at least two values.");
+    await reviewer.getByRole("button", { name: "Rule on it" }).click();
+    await reviewer.locator(".ruled").getByRole("heading", { name: "The result stands." }).waitFor();
     // Under the earlier rules nothing is final before a reviewer says so.
-    await reviewer.getByRole("tab", { name: "Payment" }).click();
-    await reviewer.getByText("a reviewer makes it final").waitFor();
+    await reviewer.goto(`/agreements/${disputed.task.id}/payout`);
+    await reviewer.getByRole("heading", { name: "Make the outcome final" }).waitFor();
     await shot(reviewer, "upgrade-dispute-ruled");
-    await reviewer.getByRole("button", { name: "Go on with the review" }).click();
+    await reviewer.getByLabel(/^(Why\?|Do you want to add something\?)/).fill("The objection is decided, and nobody else objected.");
     await reviewer.getByRole("button", { name: "Make it final" }).click();
-    await reviewer.getByRole("tab", { name: "Payment" }).click();
     before = await balance(b.key.address);
-    await reviewer.getByRole("button", { name: "Sign the payment as reviewer" }).click();
+    await reviewer.getByRole("button", { name: "Sign with your wallet" }).click();
     await reviewer.getByRole("button", { name: "Send the payment" }).click();
-    await reviewer.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
+    await reviewer.getByRole("heading", { name: "Paid to the winner", exact: true }).waitFor({ timeout: 60_000 });
     assert.equal(await balance(b.key.address) - before, 1_000_000n);
 
     // ── Later: the other old agreements end by their own rules ──────────────────────────────────────────────────────
@@ -397,14 +399,14 @@ export async function verifyUpgrade({ released, ...context }) {
     assert.equal((await request(`${quiet}/reconcile`, c, {})).status, "timeout-refunded");
     assert.equal(await balance(sponsor.key.address) - before, 1_000_000n);
     for (const [name, { task }] of names) {
-      await login.goto(`/workspace?view=task&task=${task.id}&tab=settlement`);
-      await login.getByRole("heading", { name: name === "silent" ? "Returned to the sponsor" : "Paid", exact: true }).waitFor();
+      await login.goto(`/agreements/${task.id}/payout`);
+      await login.getByRole("heading", { name: name === "silent" ? "Returned to the sponsor" : "Paid to the winner", exact: true }).waitFor();
     }
     const { work } = await api(sponsor, "GET", "marketplace/v2/accepted-work");
     // Everything but the one that nobody decided, and with the one that started as a draft.
     assert.deepEqual(work.map(item => item.taskId).sort(), Object.entries(tasks).filter(([name]) => name !== "silent").map(([, { task }]) => task.id).sort());
     await login.goto("/workspace?view=accepted");
-    await login.getByRole("heading", { name: "Delivered to you" }).waitFor();
+    for (const { title } of work) await login.locator(".kept").getByText(title, { exact: true }).first().waitFor();
     await shot(login, "upgrade-accepted-work");
     process.stdout.write(`Upgrade verified: ${names.length} agreements of the earlier release finished by their own rules on their own escrow, a draft became an agreement of today, the earlier command line and credential still work, evidence from before replays with both. Screenshots ${output}\n`);
   });

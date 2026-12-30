@@ -49,42 +49,107 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
     return result;
   };
   const shot = (page, name, fullPage = true) => picture(page, `${output}/${name}.png`, fullPage);
-  /** Follows an item of the Workspace's list of what to do, and shows the list at every size first if it has a `name`. */
-  const follow = async (page, title, label, name) => {
-    await page.goto("/workspace");
-    const list = page.getByRole("region", { name: /waiting for you$/i });
-    const link = list.getByRole("link").filter({ hasText: title }).filter({ hasText: label });
-    // What nobody waits for, such as contesting a result, is folded away.
-    await link.or(list.getByText(/^Also possible/)).first().waitFor();
-    if (!await link.count()) await list.getByText(/^Also possible/).click();
-    await link.waitFor();
-    if (name) {
-      for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
-        await page.setViewportSize({ width, height });
-        await shot(page, `${name}-${width}`);
-      }
-      await page.setViewportSize({ width: 1440, height: 1000 });
+  const SIZES = [[1440, 1000], [820, 1180], [390, 844]];
+  /** One page at every size, and wide again afterwards. */
+  const everySize = async (page, name, full = true) => {
+    for (const [width, height] of SIZES) {
+      await page.setViewportSize({ width, height });
+      await shot(page, `${name}-${width}`, full);
     }
-    await link.click();
-    await list.waitFor({ state: "detached" });
+    await page.setViewportSize({ width: 1440, height: 1000 });
   };
-  /** Finishes the last two steps of the composer, commits in the browser, and funds from the sponsor's wallet. */
-  async function commitAndFund(compose, title, reward, time = "240", reviewed = true) {
-    await compose.getByLabel("Submission deadline").fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 16));
-    if (time) await compose.getByLabel("Time to submit", { exact: true }).fill(time);
-    await compose.getByRole("button", { name: /Next: Reward and reviewers/ }).click();
-    await compose.getByLabel(/Reward amount/).fill(reward);
-    if (reviewed) {
-      // Where automatic checks decide everything, reviewers are a choice; otherwise the fields are simply there.
-      const choice = compose.getByLabel("Two reviewers");
-      if (await choice.count()) await choice.check();
-      await compose.getByLabel("First reviewer").selectOption(primary.id);
-      await compose.getByLabel("Second reviewer, if the first does not act").selectOption(backup.id);
+  /**
+   * Does what the Workspace says is next for one agreement. What waits stands at the top, one at a time, and what is only possible stands
+   * in the list below it. `name` pictures it at every size first.
+   */
+  const follow = async (page, title, verb, name) => {
+    await page.goto("/workspace");
+    await page.locator("main h1").waitFor();
+    const lead = page.getByRole("region", { name: "What waits for you" }), act = lead.getByRole("button", { name: verb, exact: true });
+    // A shortcut for the mouse: whoever uses a keyboard or a screen reader opens the agreement by its title.
+    const row = page.locator(".board li").filter({ hasText: title }).locator(".board-act").getByText(verb, { exact: true });
+    await row.waitFor();
+    for (let step = 0; step < 12 && await lead.count() && !await lead.locator(".lead-name").getByText(title, { exact: true }).count(); step++) {
+      const next = lead.getByRole("button", { name: "Next" });
+      if (!await next.count()) break;
+      await next.click();
     }
-    await compose.getByRole("button", { name: "Commit the agreement" }).click();
-    await compose.getByRole("heading", { name: "Open the task" }).waitFor();
-    const { id } = (await api(sponsor, "GET", "marketplace/v2/tasks")).tasks.find(item => item.title === title);
+    const first = await lead.count() > 0 && await lead.locator(".lead-name").getByText(title, { exact: true }).count() > 0;
+    if (name) await everySize(page, name);
+    // The shortcut comes out when the mouse is on its row.
+    if (!first) await page.locator(".board li").filter({ hasText: title }).first().hover();
+    await (first ? act : row).click();
+    await page.waitForURL(/\/agreements\//);
+  };
+  /** An empty text with one of the beginnings. */
+  const write = async (page, beginning, title) => {
+    await page.goto("/agreements/new");
+    await page.getByRole("button", { name: beginning, exact: true }).click();
+    await page.getByLabel("Title", { exact: true }).fill(title);
+  };
+  /** Copies a project from this computer into the text. */
+  const attach = async (page, folder) => {
+    await page.getByRole("button", { name: "Choose the project" }).click();
+    const tray = page.getByRole("dialog", { name: "Which project should they change?" });
+    await tray.getByRole("button", { name: "A folder" }).click();
+    await tray.getByLabel("Choose the folder").setInputFiles(folder);
+    await tray.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: /^Remove the project/ }).waitFor();
+  };
+  /** Adds files that the work starts from. `hidden`: only the checks get them. */
+  const addFiles = async (page, files, hidden = false) => {
+    for (const file of [files].flat()) {
+      const name = file.name ?? file.split("/").at(-1);
+      await page.getByLabel(/^Add (the files that they start from|other files|more files)$/).setInputFiles(file);
+      await page.getByRole("button", { name: `Remove ${name}`, exact: true }).waitFor({ timeout: 90_000 });
+      if (hidden) await page.getByLabel(`Who gets ${name}`).selectOption("checks");
+    }
+  };
+  /** Answers one requirement about one delivery in the table of the decision, with a reason of its own. */
+  const decide = async (page, name, requirement, meets, reason, picture) => {
+    const answer = page.getByRole("group", { name: `${name}: ${requirement}` }), why = page.getByLabel(`Why, for ${name}`);
+    await answer.getByRole("button", { name: meets ? "Yes" : "No", exact: true }).click();
+    await why.fill(reason);
+    if (picture) await everySize(page, picture);
+    await page.locator("form").filter({ has: why }).getByRole("button", { name: "Save", exact: true }).click();
+    await answer.waitFor({ state: "detached" });
+  };
+  /** Chooses the winner in the table, as the sponsor or in the sponsor's place. */
+  const choose = async (page, name, reason, picture) => {
+    const column = await page.locator("table.judging thead th").evaluateAll((heads, wanted) => heads.findIndex(head => head.textContent.startsWith(wanted) || head.querySelector(".judging-name")?.textContent.startsWith(wanted)), name);
+    assert.ok(column >= 0, `${name} stands in the table`);
+    await page.locator("tr.judging-choose td").nth(column).getByRole("button", { name: "Choose this one" }).click();
+    const tray = page.getByRole("dialog", { name: new RegExp(`^${name} gets `) });
+    await tray.getByLabel(/^Why this/).fill(reason);
+    if (picture) await everySize(page, picture, false);
+    await tray.getByRole("button", { name: `Choose ${name}`, exact: true }).click();
+    await tray.waitFor({ state: "hidden" });
+  };
+  /** The name of whoever delivered something, as text. */
+  const nameOf = async (viewer, task, submission) => `Participant ${(await participant(viewer, task, submission)).source.match(/\d+/)[0]}`;
+  const lastDay = async page => {
+    const at = new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString();
+    await page.getByLabel("The last day", { exact: true }).fill(at.slice(0, 10));
+    await page.getByLabel("The time of the last day").fill(at.slice(11, 16));
+  };
+  /** Writes what is still missing, fixes the text in the browser, and funds it from the sponsor's wallet. */
+  async function commitAndFund(page, title, reward, time = "240", reviewed = true) {
+    await lastDay(page);
+    if (time) await page.getByLabel("How long one has for it").selectOption(time);
+    await page.getByLabel(/^The reward in /).fill(reward);
+    if (reviewed) {
+      // Where automatic checks decide everything, reviewers are a choice. Otherwise the text simply names them.
+      const choice = page.getByLabel("Reviewers", { exact: true });
+      if (await choice.count()) await choice.selectOption("two");
+      await page.getByLabel("First reviewer").selectOption(primary.id);
+      await page.getByLabel("Second reviewer").selectOption(backup.id);
+    }
+    await page.getByRole("heading", { name: "Nothing is missing" }).waitFor();
+    await page.getByRole("button", { name: "Fix the text" }).click();
+    await page.locator(".opening").waitFor();
+    const id = new URL(page.url()).pathname.split("/")[2];
     const { task } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}`);
+    assert.equal(task.draft.title, title);
     if (reviewed) for (const reviewer of [primary, backup]) await api(reviewer, "POST", `marketplace/v2/appointments/${id}`, { manifestHash: task.manifestHash });
     const plan = await api(sponsor, "POST", `marketplace/v2/tasks/${id}/funding`, {});
     for (const step of [plan.approval, plan.funding].filter(Boolean)) await chain.waitForTransactionReceipt({ hash: await sponsor.client.sendTransaction({ to: step.to, data: step.data }) });
@@ -96,7 +161,18 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
     }
     return { id, task };
   }
-  /** How the workbench names the participant behind a submission: numbered by their first submission. */
+  /** From the terms to a place that is held, by accepting exactly this text. */
+  const take = async page => {
+    await page.getByRole("button", { name: "Take a place", exact: true }).click();
+    await page.getByRole("dialog", { name: "You accept exactly this text" }).getByRole("button", { name: "Accept and take a place" }).click();
+    await page.getByRole("heading", { name: "Your place is held. Start here." }).waitFor();
+  };
+  /** Opens one stage of an agreement, and one delivery there. */
+  const at = async (page, id, stage, entry) => {
+    await page.goto(`/agreements/${id}/${stage}${entry ? `?entry=${entry}` : ""}`);
+    await page.locator("#stage-panel h2, #stage-panel h3").first().waitFor();
+  };
+  /** How the pages name the participant behind a submission: numbered by their first submission. */
   const participant = async (viewer, id, submission) => {
     const { candidates, revisions } = await api(viewer, "GET", `marketplace/v2/reviews/${id}`);
     const started = item => Date.parse(revisions[item.id]?.[0]?.createdAt ?? item.at);
@@ -120,7 +196,7 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
       const { message } = await api(account, "POST", "marketplace/v2/wallet/challenge", { address: account.key.address });
       await api(account, "POST", "marketplace/v2/wallet/link", { signature: await account.key.signMessage({ message }) });
     }
-    const result = await body({ output, place, open, api, shot, follow, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b, c, password });
+    const result = await body({ output, place, open, api, shot, everySize, follow, write, attach, addFiles, decide, choose, nameOf, take, at, participant, commitAndFund, cliFor, sponsor, primary, backup, a, b, c, password });
     assert.deepEqual(errors, []);
     return result;
   } catch (error) {
@@ -142,31 +218,24 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
  * The participants are scripted; their solutions are real and run against the project's tests.
  */
 export async function verifyWork({ title = "Fix tax rounding on invoices", ...context }) {
-  return stage(context, "work-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, a, b, password }) => {
+  return stage(context, "work-demonstration", async ({ output, place, open, api, shot, everySize, write, attach, take, at, participant, commitAndFund, cliFor, sponsor, a, b, password }) => {
     // ── The sponsor describes the work and attaches the project ──────────────────────────────────────────────────────
     const compose = await open(sponsor);
-    await compose.goto("/workspace?view=compose");
-    await compose.getByRole("button", { name: /Change to a code repository/ }).click();
-    await compose.getByLabel("Task title").fill(title);
-    await compose.getByLabel("Objective").fill("Invoices with several small lines show too little tax, and credit notes do not cancel their invoice exactly.\n\nExample: three lines of 0.03 in Germany give 0.00 tax. The correct tax is 0.02.");
-    await compose.getByLabel(/Scope/).fill("Change src/ and add tests. Follow docs/rounding.md. Keep the exported functions and their arguments. Do not add dependencies.");
-    await compose.getByRole("button", { name: /Next: Materials/ }).click();
-    await compose.getByRole("button", { name: "Folder on this computer" }).click();
+    await write(compose, "a change to a project", title);
+    await compose.getByLabel("Why you need it").fill("Invoices with several small lines show too little tax, and credit notes do not cancel their invoice exactly.\n\nExample: three lines of 0.03 in Germany give 0.00 tax. The correct tax is 0.02.");
+    await compose.getByLabel("Limits", { exact: true }).fill("Change src/ and add tests. Follow docs/rounding.md. Keep the exported functions and their arguments. Do not add dependencies.");
     const upload = join(place, "ledger-tools");
     await cp(LEDGER, upload, { recursive: true });
-    await compose.getByLabel("Repository folder").setInputFiles(upload);
-    await compose.getByRole("button", { name: "Remove ledger-tools" }).waitFor();
-    await compose.getByText("What participants will see").click();
-    await compose.getByRole("button", { name: /README\.md/ }).waitFor();
-    await compose.getByLabel("Environment").fill("Node.js 22 or later");
-    await compose.getByLabel("Test commands").fill("npm test");
-    await shot(compose, "compose-materials");
-    await compose.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
-    await shot(compose, "compose-deliverables");
-    await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
+    await attach(compose, upload);
+    await compose.getByText("How to work with the project").click();
+    await compose.getByLabel("It runs on").fill("Node.js 22 or later");
+    await compose.getByLabel("Try it with").fill("npm test");
+    await everySize(compose, "write-project");
     const { id, task } = await commitAndFund(compose, title, "40");
+    await at(compose, id, "work");
+    await compose.getByRole("navigation", { name: "ledger-tools" }).getByRole("button", { name: /README\.md/ }).waitFor();
 
-    // ── Somebody without an account reads the task and signs in from it ─────────────────────────────────────────────
+    // ── Somebody without an account reads the agreement and signs in from it ────────────────────────────────────────
     // Visitors see what the worker has recorded about the chain.
     await context.pass();
     const visitor = await open(null);
@@ -177,67 +246,55 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
     await visitor.getByRole("link", { name: title }).waitFor();
     await shot(visitor, "visitor-explore");
     await visitor.getByRole("link", { name: title }).click();
-    await visitor.getByText("Sign in to open the files.").waitFor();
-    for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
-      await visitor.setViewportSize({ width, height });
-      await shot(visitor, `visitor-task-${width}`);
-    }
-    await visitor.setViewportSize({ width: 1440, height: 1000 });
-    await visitor.getByRole("link", { name: "Developers", exact: true }).first().click();
-    await visitor.getByRole("heading", { name: "Developers", exact: true }).waitFor();
-    for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
-      await visitor.setViewportSize({ width, height });
-      await shot(visitor, `visitor-developers-${width}`);
-    }
-    await visitor.setViewportSize({ width: 1440, height: 1000 });
-    await visitor.getByRole("button", { name: "Codex", exact: true }).click();
+    await visitor.getByText("You can open them when you are signed in.").waitFor();
+    await everySize(visitor, "visitor-task");
+    const terms = visitor.url();
+    await visitor.goto("/developers");
+    await visitor.getByRole("heading", { name: "What your agent reads" }).waitFor();
+    await everySize(visitor, "visitor-developers");
+    await visitor.getByRole("group", { name: "Your agent" }).getByRole("button", { name: "Codex", exact: true }).click();
     await visitor.getByText("codex mcp add vector", { exact: false }).waitFor();
-    await visitor.getByRole("button", { name: "REST API", exact: true }).click();
-    await visitor.getByRole("cell", { name: "GET /inbox" }).waitFor();
+    await visitor.getByRole("group", { name: "The way to Vector" }).getByRole("button", { name: "REST", exact: true }).click();
+    await visitor.getByText("GET /inbox", { exact: true }).waitFor();
+    await visitor.getByRole("heading", { name: "Check a result yourself" }).waitFor();
     await shot(visitor, "visitor-developers-api");
-    await visitor.getByRole("button", { name: "Repeat the checks" }).click();
-    await shot(visitor, "visitor-developers-replay");
-    await visitor.goBack();
+    await visitor.goto(terms);
     await visitor.getByRole("button", { name: "Sign in to take part" }).click();
-    await visitor.getByRole("button", { name: "Keep reading without an account" }).waitFor();
+    await visitor.getByText(/without an account/).waitFor();
     await shot(visitor, "visitor-sign-in");
     await visitor.getByLabel("Email").fill(a.email);
     await visitor.getByLabel("Password", { exact: true }).fill(password);
     await visitor.getByRole("button", { name: "Sign in", exact: true }).click();
-    await visitor.getByRole("heading", { name: title }).waitFor();
-    await visitor.getByRole("button", { name: "Reserve slot" }).waitFor();
+    await visitor.getByRole("heading", { name: title, level: 1 }).waitFor();
+    await visitor.getByRole("button", { name: "Take a place", exact: true }).waitFor();
 
-    // ── A participant understands the task and works in the browser ──────────────────────────────────────────────────
+    // ── A participant understands the work and does it in the browser ───────────────────────────────────────────────
     const work = await open(a);
     await work.goto("/explore");
     await work.getByRole("link", { name: title }).waitFor();
     await shot(work, "explore");
     await work.getByRole("link", { name: title }).click();
-    await work.getByRole("heading", { name: "What you start from" }).waitFor();
-    await work.getByRole("region", { name: "File content" }).getByText("Invoice arithmetic for the billing service").waitFor();
-    await shot(work, "task");
-    for (const [width, height] of [[820, 1180], [390, 844]]) {
-      await work.setViewportSize({ width, height });
-      await shot(work, `task-page-${width}`);
-    }
-    await work.setViewportSize({ width: 1440, height: 1000 });
-    await work.getByRole("button", { name: /^money\.js/ }).click();
+    await work.getByRole("link", { name: "Look at the files" }).click();
+    await work.getByRole("heading", { name: "What the work starts from" }).waitFor();
+    await work.getByText("Invoice arithmetic for the billing service").first().waitFor();
+    await everySize(work, "task-files");
+    await work.getByRole("navigation", { name: "ledger-tools" }).getByRole("button", { name: /^money\.js/ }).click();
     await work.getByText("return Math.floor").waitFor();
-    await work.getByRole("button", { name: "Reserve slot" }).click();
-    await work.getByText("Slot reserved", { exact: true }).waitFor();
-    const [download] = await Promise.all([work.waitForEvent("download"), work.getByRole("link", { name: "Download repository" }).click()]);
+    await at(work, id, "terms");
+    await take(work);
+    const [download] = await Promise.all([work.waitForEvent("download"), work.getByRole("link", { name: "Download all of it" }).click()]);
     const mine = join(place, "browser", "ledger-tools");
     await mkdir(mine, { recursive: true });
     await run("tar", ["-xf", await download.path(), "-C", mine]);
     await solve(mine, "first");
     await tests(mine);
-    await work.getByRole("button", { name: "Submit your work" }).click();
-    await work.getByLabel("changes", { exact: true }).setInputFiles(mine);
-    await work.getByText("3 files changed:").waitFor();
-    await work.getByLabel("notes.md content").fill(NOTES);
-    await shot(work, "deliver", false);
-    await work.getByRole("button", { name: "Submit work", exact: true }).click();
-    await work.waitForURL(/view=task/);
+    await work.getByLabel("The project with your changes").setInputFiles(mine);
+    await work.getByText(/(3|three) files are different/i).waitFor();
+    await work.getByRole("button", { name: /^Paste it as text instead/ }).click();
+    await work.getByRole("textbox", { name: "notes.md" }).fill(NOTES);
+    await everySize(work, "deliver");
+    await work.getByRole("button", { name: "Deliver", exact: true }).click();
+    await work.waitForURL(/\/checks/);
 
     // ── Another participant uses the CLI ─────────────────────────────────────────────────────────────────────────────
     const cli = await cliFor(b);
@@ -251,20 +308,27 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
 
     // ── The sponsor reads, compares and takes the work home ──────────────────────────────────────────────────────────
     const review = await open(sponsor);
-    await review.goto(`/workspace?view=task&task=${id}`);
-    await review.getByRole("heading", { name: "Delivered work" }).waitFor();
-    await review.getByRole("region", { name: /Changes to/ }).waitFor();
-    await shot(review, "delivered");
     const { submissions } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}/submissions`);
     const first = submissions.find(item => item.id !== other).id;
-    await review.getByRole("button", { name: await participant(sponsor, id, first) }).click();
-    await review.getByLabel("Compare with").selectOption(other);
-    await review.getByRole("navigation", { name: "Files that differ" }).getByRole("button", { name: /rounding\.js/ }).click();
+    await at(review, id, "work");
+    await review.getByRole("heading", { name: /(2|two) .+ are in/i }).waitFor();
+    await shot(review, "arrived");
+    await at(review, id, "checks");
+    await review.getByRole("group", { name: "Whose delivery" }).getByRole("button", { name: await participant(sponsor, id, first) }).click();
+    await review.waitForURL(new RegExp(`entry=${first}`));
+    const files = review.locator(".pick-file summary").or(review.getByRole("group", { name: "Delivered files" })).first();
+    await files.waitFor();
+    await everySize(review, "delivered");
+    await review.getByLabel("Compare it with").selectOption(other);
+    const list = review.getByRole("group", { name: "Delivered files" }).getByRole("button", { name: /rounding\.js/ });
+    // The notes were open. They are compared too, and not only the files of the project.
+    await review.getByText("The text is the same.").waitFor();
+    if (!await list.count()) await review.locator(".pick-file summary").click();
+    await list.or(review.getByRole("navigation", { name: "Delivered files" }).getByRole("button", { name: /^rounding\.js/ })).first().click();
     await review.getByText("Rounds half away from zero.").waitFor();
     await shot(review, "compare", false);
-    await review.getByLabel("Compare with").selectOption("");
-    await review.getByRole("navigation", { name: "Changed files" }).waitFor();
-    const [changes] = await Promise.all([review.waitForEvent("download"), review.getByRole("link", { name: "Download changes" }).click()]);
+    await review.getByLabel("Compare it with").selectOption("");
+    const [changes] = await Promise.all([review.waitForEvent("download"), review.getByRole("link", { name: "Download only the changes" }).click()]);
     const archive = join(place, "changes.tar");
     await changes.saveAs(archive);
     const home = join(place, "sponsor");
@@ -277,17 +341,19 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
     await git("commit", "-qm", "Original");
     const { artifacts } = await api(sponsor, "GET", `marketplace/v2/submissions/${first}`);
     const { resultTree } = artifacts.find(item => item.name === "changes").change;
+    // The page shows the command with this very fingerprint.
+    await review.getByRole("button", { name: "Bring it into your project" }).click();
+    const steps = review.getByRole("dialog", { name: "Bring it into your project" });
+    await steps.getByText(`--tree ${resultTree}`).waitFor();
+    await shot(review, "bring-it-in", false);
+    await review.keyboard.press("Escape");
     const applied = await cli("work", "apply", archive, "--repo", home, "--tree", resultTree);
     await git("merge", "-q", "--ff-only", applied.branch);
     await tests(home);
     assert.match((await git("ls-files", "--stage", "bin/invoice.js")).stdout, /^100755 /, "the sponsor's executable flag stays");
     assert.equal(await readFile(join(home, "src/money.js"), "utf8"), await readFile(join(mine, "src/money.js"), "utf8"));
-    for (const [width, height] of [[820, 1180], [390, 844]]) {
-      await review.setViewportSize({ width, height });
-      await shot(review, `delivered-${width}`);
-    }
     process.stdout.write(`Repository work verified: folder upload, file browsing, browser and CLI delivery of ${applied.files} and more changed files, comparison, and integration into the sponsor's repository with passing tests. Screenshots ${output}.\n`);
-    return { id, first, other };
+    return { id, first, other, title };
   });
 }
 
@@ -296,66 +362,56 @@ export async function verifyWork({ title = "Fix tax rounding on invoices", ...co
  * browser. One participant submits a plausible but wrong fix, one a right fix that was checked locally first.
  */
 export async function verifyChecks({ title = "Make invoice totals follow the rounding rules", ...context }) {
-  return stage(context, "checks-demonstration", async ({ output, place, open, api, shot, follow, participant, commitAndFund, cliFor, sponsor, a, b }) => {
+  return stage(context, "checks-demonstration", async ({ output, place, open, api, shot, everySize, follow, write, attach, at, participant, commitAndFund, cliFor, sponsor, a, b }) => {
     const compose = await open(sponsor);
-    await compose.goto("/workspace?view=compose");
-    await compose.getByRole("button", { name: /Code change checked by your tests/ }).click();
-    await compose.getByLabel("Task title").fill(title);
-    await compose.getByLabel("Objective").fill("Invoices with several small lines show too little tax, and credit notes do not cancel their invoice exactly. docs/rounding.md has the rules.");
-    await compose.getByLabel(/Scope/).fill("Change src/ only. Keep the exported functions and their arguments.");
-    await compose.getByRole("button", { name: /Next: Materials/ }).click();
-    await compose.getByRole("button", { name: "Folder on this computer" }).click();
+    await write(compose, "a fix that your tests prove", title);
+    await compose.getByLabel("Why you need it").fill("Invoices with several small lines show too little tax, and credit notes do not cancel their invoice exactly. docs/rounding.md has the rules.");
+    await compose.getByLabel("Limits", { exact: true }).fill("Change src/ only. Keep the exported functions and their arguments.");
     const upload = join(place, "ledger-tools");
     await cp(LEDGER, upload, { recursive: true });
-    await compose.getByLabel("Repository folder").setInputFiles(upload);
-    await compose.getByRole("button", { name: "Remove ledger-tools" }).waitFor();
-    for (const [name, content] of [["hidden.test.js", HIDDEN_TEST], ["invoice.json", HIDDEN_INVOICE], ["totals.txt", HIDDEN_TOTALS]]) {
-      await compose.getByLabel(/Hide the next file from participants/).check();
-      await compose.getByLabel("Attach input file").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(content) });
+    await attach(compose, upload);
+    /** Gives a file to a check. It is there only for the check, and nobody has to say so. */
+    const give = async (label, name, content) => {
+      const spot = compose.locator(".give").filter({ has: compose.getByLabel(label, { exact: true }) }).or(compose.locator(".columns li").filter({ has: compose.getByLabel(`Where ${label.charAt(0).toLowerCase()}${label.slice(1)} belongs`) }).locator(".give"));
+      await spot.first().locator("input[type=file]").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(content) });
       await compose.getByRole("button", { name: `Remove ${name}` }).waitFor();
-    }
-    await compose.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
+      assert.equal(await compose.getByLabel(label, { exact: true }).inputValue(), name);
+      assert.equal(await compose.getByLabel(`Who gets ${name}`).inputValue(), "checks", "only the checks read what is given to a check");
+    };
+    await compose.getByText("More about the tests").click();
     await compose.getByRole("button", { name: "Add a test file" }).click();
-    await compose.getByLabel("File", { exact: true }).selectOption("hidden.test.js");
-    await compose.getByLabel("Path in the repository").fill("test/hidden.test.js");
-    await compose.getByRole("button", { name: "Add criterion" }).click();
-    await compose.getByLabel("Criterion ID").nth(1).fill("invoice");
-    await compose.getByLabel("Description", { exact: true }).nth(1).fill("The command line tool prints the right totals for an invoice you have not seen.");
-    await compose.getByLabel("Verification method").nth(1).selectOption("program-output@1");
-    await compose.getByLabel("Command", { exact: true }).fill("node bin/invoice.js");
-    await compose.getByLabel("Standard input").selectOption("invoice.json");
-    await compose.getByLabel("Expected output").selectOption("totals.txt");
-    await compose.getByLabel("Compare as").selectOption("text");
-    // Commitment waits for the setup check. A wrong program name is found here, not by the participants.
-    const commands = compose.getByLabel("Commands", { exact: true });
+    await give("Test file 1", "hidden.test.js", HIDDEN_TEST);
+    await compose.getByLabel("Where test file 1 belongs").fill("test/hidden.test.js");
+    await compose.getByRole("button", { name: "Add another one" }).click();
+    await compose.getByLabel("Requirement 2", { exact: true }).fill("The command line tool prints the right totals for an invoice you have not seen.");
+    await compose.getByLabel("Who checks requirement 2").selectOption("program-output@1");
+    await compose.getByLabel("Command of case 1").fill("node bin/invoice.js");
+    await give("Input of case 1", "invoice.json", HIDDEN_INVOICE);
+    await give("Right output of case 1", "totals.txt", HIDDEN_TOTALS);
+    await compose.getByLabel("Compared as").selectOption("text");
+    // The text waits for the trial. A wrong program name is found here, not by the participants.
+    const commands = compose.getByLabel("Commands, one on each line");
     const intended = await commands.inputValue();
     await commands.fill("jest --ci");
-    await compose.getByRole("button", { name: "Run setup check" }).click();
-    await compose.getByText("no program called jest").waitFor({ timeout: 90_000 });
-    await shot(compose, "compose-setup-problem");
+    await compose.getByRole("button", { name: "Try the checks" }).click();
+    await compose.getByText("no program called jest").first().waitFor({ timeout: 90_000 });
+    await shot(compose, "write-trial-problem");
     await commands.fill(intended);
-    await compose.getByRole("button", { name: "Run again" }).or(compose.getByRole("button", { name: "Run setup check" })).click();
-    await compose.getByText("no program called jest").waitFor({ state: "detached" });
-    await compose.getByText(/^The checks work/).waitFor({ timeout: 90_000 });
-    assert.equal(await compose.getByText(/^Fails on the original repository/).count(), 2);
-    await shot(compose, "compose-checks");
-    for (const [width, height] of [[820, 1180], [390, 844]]) {
-      await compose.setViewportSize({ width, height });
-      await shot(compose, `compose-checks-${width}`);
-    }
-    await compose.setViewportSize({ width: 1440, height: 1000 });
-    await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
-    await compose.getByLabel("Submissions per participant").fill("2");
+    await compose.getByRole("button", { name: /^Try (them again|the checks)$/ }).click();
+    await compose.getByText("no program called jest").first().waitFor({ state: "detached" });
+    await compose.getByRole("heading", { name: "The checks work" }).waitFor({ timeout: 90_000 });
+    assert.equal(await compose.getByText(/fails on the project as it is, and the work has to change that/).count(), 2);
+    await everySize(compose, "write-checks");
+    await compose.getByLabel("Replacing a delivery").selectOption("2");
     const { id, task } = await commitAndFund(compose, title, "55");
+    const [suite, invoice] = task.draft.criteria.map(item => item.id);
 
     const reader = await open(a);
-    await reader.goto(`/explore?task=${id}`);
-    await reader.getByRole("heading", { name: "How it is checked" }).waitFor();
-    await reader.getByText("Do not change").waitFor();
-    assert.equal(await reader.getByText("The original repository fails this.").count(), 2);
-    await shot(reader, "task-checks");
-    await reader.setViewportSize({ width: 390, height: 844 });
-    await shot(reader, "task-checks-390");
+    await at(reader, id, "terms");
+    for (const more of await reader.getByText("Exactly how").all()) await more.click();
+    await reader.getByText(/^Do not change/).first().waitFor();
+    assert.equal(await reader.getByText("The original project fails this.").count(), 2);
+    await everySize(reader, "terms-checks");
 
     const edit = async (directory, solution) => { for (const [path, change] of Object.entries(solution)) await writeFile(join(directory, path), change(await readFile(join(directory, path), "utf8").catch(() => ""))); };
     const [guess, careful] = [await cliFor(a), await cliFor(b)];
@@ -367,7 +423,7 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
     await edit(join(right, "repo"), SOLUTIONS.second);
     // Both criteria use hidden files here, so a local run says which parts it cannot check.
     const local = await careful("work", "check", right, "--run");
-    assert.deepEqual([local.ready, local.ran.notChecked.map(item => item.criterion)], [true, ["tests", "invoice"]]);
+    assert.deepEqual([local.ready, local.ran.notChecked.map(item => item.criterion)], [true, [suite, invoice]]);
     const late = (await careful("work", "submit", right)).submission.id;
     const settled = async submission => {
       for (let attempt = 0; attempt < 90; attempt++) {
@@ -379,53 +435,48 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
       throw new Error("The checks did not finish.");
     };
     const outcomes = async submission => (await settled(submission)).receipts[0].results.map(item => [item.criterion, item.status]);
-    assert.deepEqual(await outcomes(early), [["tests", "failed"], ["invoice", "failed"]]);
-    assert.deepEqual(await outcomes(late), [["tests", "passed"], ["invoice", "passed"]]);
+    assert.deepEqual(await outcomes(early), [[suite, "failed"], [invoice, "failed"]]);
+    assert.deepEqual(await outcomes(late), [[suite, "passed"], [invoice, "passed"]]);
     const seen = JSON.stringify(await api(a, "GET", `marketplace/v2/submissions/${early}/evidence`));
     assert.ok(!/hidden\.test\.js:|price: 4|0\.11/.test(seen), "the participant learns the result, not the hidden material");
 
     const review = await open(sponsor);
-    await review.goto(`/workspace?view=task&task=${id}`);
-    await review.getByRole("button", { name: await participant(sponsor, id, early) }).click();
-    await review.getByText(/hidden from the participant/).first().waitFor();
-    await shot(review, "check-results");
-    await review.setViewportSize({ width: 390, height: 844 });
-    await shot(review, "check-results-390");
-    await review.setViewportSize({ width: 1440, height: 1000 });
+    await at(review, id, "checks");
+    await review.getByRole("group", { name: "Whose delivery" }).getByRole("button", { name: await participant(sponsor, id, early) }).click();
+    await review.getByText("because it comes from hidden files", { exact: false }).first().waitFor({ state: "attached" });
+    await everySize(review, "check-results");
 
     // ── The sponsor explains, and the participant tries again ──────────────────────────────────────────────────────
-    await review.getByRole("button", { name: "Request changes" }).click();
-    await review.getByLabel("What should this participant change?").fill("The tax is still rounded line by line. docs/rounding.md asks for one rounding per rate.");
-    await review.getByRole("checkbox", { name: /right totals for an invoice/ }).check();
+    await review.getByRole("button", { name: "Say what to change" }).click();
+    const request = review.getByRole("dialog", { name: "What should they change?" });
+    await request.getByLabel("Your request").fill("The tax is still rounded line by line. docs/rounding.md asks for one rounding per rate.");
+    await request.getByRole("checkbox", { name: /right totals for an invoice/ }).check();
     await shot(review, "request-changes", false);
-    await review.getByRole("button", { name: "Send request" }).click();
-    await review.getByText("Changes requested", { exact: true }).waitFor();
+    await request.getByRole("button", { name: "Send it" }).click();
+    await review.getByText(/^You asked for this/).waitFor();
+    // One request for each version.
+    await review.getByRole("button", { name: "Say what to change" }).waitFor({ state: "detached" });
 
-    await reader.setViewportSize({ width: 1440, height: 1000 });
-    await follow(reader, title, "Make the requested changes");
-    await reader.getByText("The sponsor asked you for changes").waitFor();
+    await follow(reader, title, "See what to change", "asked-to-change");
+    await reader.getByText(/^The sponsor asked you for this/).waitFor();
     await reader.getByText("one rounding per rate").waitFor();
-    await shot(reader, "changes-requested", false);
-    await reader.getByRole("link", { name: "Submit again" }).click();
-    await reader.getByText("Submission 1 of up to 2 sent").waitFor();
-    await reader.getByRole("button", { name: "Submit again" }).click();
+    await everySize(reader, "changes-requested");
+    await reader.getByRole("link", { name: "Send it by hand" }).click();
+    await reader.getByRole("heading", { name: "Send another version" }).waitFor();
     await edit(join(wrong, "repo"), SOLUTIONS.second);
-    await reader.getByLabel("changes", { exact: true }).setInputFiles(join(wrong, "repo"));
-    await reader.getByText(/files? changed:/).waitFor();
-    await shot(reader, "submit-again", false);
-    await reader.getByRole("button", { name: "Replace submission 1" }).click();
-    await reader.waitForURL(/view=task/);
+    await reader.getByLabel("The project with your changes").setInputFiles(join(wrong, "repo"));
+    await reader.getByText(/files? (is|are) different/).waitFor();
+    await everySize(reader, "deliver-again");
+    await reader.getByRole("button", { name: "Send this version" }).click();
+    await reader.waitForURL(/\/checks/);
     const { submissions } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}/submissions`);
     const again = submissions.find(item => item.revision === 2).id;
     assert.deepEqual(submissions.map(item => item.id), [late, again], "the replaced submission is no longer an entry, and the new one comes later");
-    assert.deepEqual(await outcomes(again), [["tests", "passed"], ["invoice", "passed"]]);
-    await review.reload();
-    await review.getByRole("button", { name: await participant(sponsor, id, again) }).click();
-    await review.getByRole("button", { name: "Submission 1", exact: true }).click();
-    await review.getByText("This submission was replaced.").waitFor();
-    await shot(review, "revisions", false);
-    await review.setViewportSize({ width: 390, height: 844 });
-    await shot(review, "revisions-390", false);
+    assert.deepEqual(await outcomes(again), [[suite, "passed"], [invoice, "passed"]]);
+    await at(review, id, "checks", again);
+    await review.getByRole("group", { name: "Which version" }).getByRole("button", { name: "Version 1", exact: true }).click();
+    await review.getByText(/A newer version replaced it/).waitFor();
+    await everySize(review, "versions");
     process.stdout.write(`Automatic repository checks verified: set up in the browser, a plausible wrong fix refused by a hidden test and a compared output, a right fix accepted, and the wrong one replaced after the sponsor's request. Screenshots ${output}.\n`);
     return { id, early, late, again };
   });
@@ -436,100 +487,99 @@ export async function verifyChecks({ title = "Make invoice totals follow the rou
  * can be extended, and a report as the result.
  */
 export async function verifyParticipation({ title = "Explain the March outage to our customers", ...context }) {
-  return stage(context, "participation-demonstration", async ({ output, open, api, shot, follow, commitAndFund, sponsor, a, b }) => {
+  return stage(context, "participation-demonstration", async ({ output, open, api, shot, everySize, follow, write, at, commitAndFund, sponsor, a, b }) => {
     const compose = await open(sponsor);
-    await compose.goto("/workspace?view=compose");
-    await compose.getByRole("button", { name: /Written report with your review/ }).click();
-    await compose.getByLabel("Task title").fill(title);
-    await compose.getByRole("button", { name: /Next: Materials/ }).click();
-    await compose.getByLabel("Attach input file").setInputFiles({ name: "timeline.md", mimeType: "text/markdown", buffer: Buffer.from("# Timeline\n\n- 09:02 A certificate expires.\n- 09:10 Checkout fails for 12 % of requests.\n- 09:41 The certificate is replaced.\n") });
+    await write(compose, "a text", title);
+    await compose.getByLabel("Why you need it").fill("Many customers could not pay on 3 March. They ask what happened and whether it can happen again.");
+    await compose.getByLabel("Limits", { exact: true }).fill("No names of people. Say nothing that the timeline does not say.");
+    await compose.getByLabel("Name of file 1").fill("summary.md");
+    await compose.getByLabel("Add the files that they start from").setInputFiles({ name: "timeline.md", mimeType: "text/markdown", buffer: Buffer.from("# Timeline\n\n- 09:02 A certificate expires.\n- 09:10 Checkout fails for 12 % of requests.\n- 09:41 The certificate is replaced.\n") });
     await compose.getByRole("button", { name: "Remove timeline.md" }).waitFor();
-    await compose.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
-    await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
-    await shot(compose, "compose-participation-open");
-    await compose.getByRole("radio", { name: /chosen by you/ }).check();
-    assert.equal(await compose.getByLabel("Who wins").count(), 0, "one participant at a time leaves nothing to rank");
-    assert.equal(await compose.getByLabel("Unit of time to submit").inputValue(), "1440");
-    await compose.getByLabel("Unit of time to submit").selectOption("hours");
-    await compose.getByLabel("Can be extended to", { exact: true }).fill("12");
-    await compose.getByLabel("Time to submit", { exact: true }).fill("3");
-    await compose.getByLabel("Submissions per participant").fill("2");
-    await shot(compose, "compose-participation");
-    await compose.setViewportSize({ width: 390, height: 844 });
-    await shot(compose, "compose-participation-390");
-    await compose.setViewportSize({ width: 1440, height: 1000 });
+    await compose.getByLabel("The fewest words").fill("20");
+    await compose.getByLabel("Headings that it needs, one on each line").fill("Summary\nCause\nFollow-up");
+    await shot(compose, "write-open");
+    await compose.getByLabel("Who can do it").selectOption("assigned");
+    assert.equal(await compose.getByLabel("Who wins", { exact: true }).count(), 0, "one participant at a time leaves nothing to rank");
+    assert.equal(await compose.getByLabel("How long one has for it").inputValue(), "4320", "one person alone gets three days unless the sponsor says otherwise");
+    await compose.getByLabel("How long one has for it").selectOption("240");
+    await compose.getByText("More about time and places").click();
+    await compose.getByLabel("More time", { exact: true }).selectOption("1440");
+    await compose.getByLabel("Replacing a delivery").selectOption("2");
+    await everySize(compose, "write-offers");
     const { id, task } = await commitAndFund(compose, title, "35", null);
-    assert.deepEqual([task.draft.capacity, task.draft.participation, task.draft.selection.method], [1, { mode: "assigned", reservationMinutes: 180, maxHoldMinutes: 720, maxRevisions: 2 }, "first-valid"]);
+    assert.deepEqual([task.draft.capacity, task.draft.participation, task.draft.selection.method], [1, { mode: "assigned", reservationMinutes: 240, maxHoldMinutes: 1440, maxRevisions: 2 }, "first-valid"]);
 
     // With one task to a page, all of them can still be reached. A page whose task has closed is passed over.
     const narrow = await open(b);
     const openTasks = (await (await narrow.request.get("/api/marketplace/v2/discovery?limit=50")).json()).tasks.map(item => item.id);
-    assert.ok(openTasks.length > 1, "the repository task is still open");
+    if (!process.env.VECTOR_JOURNEY) assert.ok(openTasks.length > 1, "the repository task is still open");
     await narrow.route(/\/marketplace\/v2\/discovery\?/, route => {
       const url = new URL(route.request().url());
       url.searchParams.set("limit", "1");
       return route.continue({ url: url.href });
     });
     await narrow.goto("/explore");
-    const rows = narrow.locator(".va-table tbody tr");
+    const rows = narrow.locator(".offers > li");
     for (let shown = 1; ; shown++) {
       await rows.nth(shown - 1).waitFor();
       assert.equal(await rows.count(), shown);
       if (shown === openTasks.length) break;
-      await narrow.getByRole("button", { name: "Load more tasks" }).click();
+      await narrow.getByRole("button", { name: /^(Show more|Look further)$/ }).click();
     }
     await narrow.close();
 
     // ── Two people say how they would do it ─────────────────────────────────────────────────────────────────────────
-    const propose = async (account, text) => {
+    const offer = async (page, text, picture) => {
+      await page.getByRole("button", { name: "Write an offer" }).click();
+      const tray = page.getByRole("dialog", { name: "Your offer for exactly this text" });
+      await tray.getByLabel("How would you do it?").fill(text);
+      if (picture) await everySize(page, picture, false);
+      await tray.getByRole("button", { name: "Send the offer" }).click();
+      await page.getByRole("heading", { name: "Your offer is with the sponsor" }).waitFor();
+    };
+    const propose = async (account, text, picture) => {
       const page = await open(account);
       await page.goto("/explore");
-      await page.getByLabel("Way to take part").selectOption("assigned");
+      await page.getByRole("button", { name: "More exactly" }).click();
+      await page.getByLabel("How I take part").selectOption("assigned");
       await page.getByRole("link", { name: title }).click();
-      await page.getByLabel("How would you do this work?").fill(text);
+      await offer(page, text, picture);
       return page;
     };
-    const first = await propose(a, "I have written public incident reports for a payment company.\n\nI would start with what customers saw, then explain the certificate in two sentences.");
-    await shot(first, "propose");
-    await first.setViewportSize({ width: 390, height: 844 });
-    await shot(first, "propose-390");
-    await first.setViewportSize({ width: 1440, height: 1000 });
-    await first.getByRole("button", { name: "Send proposal" }).click();
-    await first.getByText("Proposal sent", { exact: true }).waitFor();
+    const first = await propose(a, "I have written public incident reports for a payment company.\n\nI would start with what customers saw, then explain the certificate in two sentences.", "offer");
+    await everySize(first, "offer-sent");
     const second = await propose(b, "I would write it tomorrow.");
-    await second.getByRole("button", { name: "Send proposal" }).click();
-    await second.getByRole("button", { name: "Withdraw proposal" }).click();
-    await second.getByLabel("How would you do this work?").fill("Short report within the hour, straight from the timeline.");
-    await second.getByRole("button", { name: "Send proposal" }).click();
-    await second.getByText("Proposal sent", { exact: true }).waitFor();
+    await second.getByRole("button", { name: "Take it back" }).click();
+    await second.getByRole("heading", { name: "You took your offer back" }).waitFor();
+    await second.getByRole("button", { name: "Write another one" }).click();
+    await offer(second, "Short report within the hour, straight from the timeline.");
     assert.equal(await second.getByText(/public incident reports/).count(), 0, "proposals are private");
 
     // ── The sponsor chooses one ─────────────────────────────────────────────────────────────────────────────────────
     const manage = await open(sponsor);
-    await follow(manage, title, "Choose from 2 proposals", "waiting-sponsor");
-    await manage.getByRole("listitem").filter({ hasText: "public incident reports" }).waitFor();
-    await shot(manage, "proposals");
-    await manage.setViewportSize({ width: 390, height: 844 });
-    await shot(manage, "proposals-390");
-    await manage.setViewportSize({ width: 1440, height: 1000 });
-    await manage.getByRole("listitem").filter({ hasText: "public incident reports" }).getByRole("button", { name: /^Choose/ }).click();
-    await manage.getByText(/^Working until/).waitFor();
-    const other = manage.getByRole("listitem").filter({ hasText: "within the hour" });
+    await follow(manage, title, "Read the offers", "waiting-sponsor");
+    const chosen = manage.getByRole("article").filter({ hasText: "public incident reports" }), other = manage.getByRole("article").filter({ hasText: "within the hour" });
+    await chosen.waitFor();
+    await everySize(manage, "offers");
+    await chosen.getByRole("button", { name: /^Choose/ }).click();
+    await manage.getByRole("dialog").getByRole("button", { name: "Give them the work" }).click();
+    await manage.getByText(/^They hold the work until/).waitFor();
     assert.equal(await other.getByRole("button", { name: /^Choose/ }).count(), 0, "the task is taken");
-    await other.getByRole("button", { name: "Decline", exact: true }).click();
-    await other.getByLabel("Reason (optional)").fill("We want more explanation than the timeline gives.");
-    await other.getByRole("button", { name: "Decline proposal" }).click();
-    await other.getByText("Declined", { exact: true }).waitFor();
-    await shot(manage, "proposals-answered");
+    await other.getByRole("button", { name: "Say no", exact: true }).click();
+    const no = manage.getByRole("dialog", { name: /^Say no to/ });
+    await no.getByLabel(/^Why not\?/).fill("We want more explanation than the timeline gives.");
+    await no.getByRole("button", { name: "Say no", exact: true }).click();
+    await other.getByText("You said no", { exact: true }).waitFor();
+    await everySize(manage, "offers-answered");
     await second.reload();
     await second.getByText("We want more explanation").waitFor();
 
-    // ── The chosen participant takes more time and submits ──────────────────────────────────────────────────────────
-    await first.reload();
-    await first.getByText("You have this task", { exact: true }).waitFor();
-    await shot(first, "assigned");
-    // Extending adds nothing in the first minute, so the page only says that it is possible.
-    await first.getByText("you can take more time here later, up to 12 hours in total").waitFor();
+    // ── The chosen participant takes more time and delivers ─────────────────────────────────────────────────────────
+    await at(first, id, "work");
+    await first.getByRole("heading", { name: "Your place is held. Start here." }).waitFor();
+    await everySize(first, "assigned");
+    // More time adds nothing in the first minute, so the page only says that it is possible.
+    await first.getByText(/you can take more time here later, up to (24 hours|1 day|one day) in total/).waitFor();
     const start = (await api(a, "GET", `marketplace/v2/discovery/${id}`)).reservation;
     // Reservations follow the server's clock, so an hour of work is simulated in the disposable database.
     const database = new pg.Client({ connectionString: context.database });
@@ -543,17 +593,18 @@ export async function verifyParticipation({ title = "Explain the March outage to
     await first.getByRole("button", { name: /^Take more time/ }).waitFor();
     await shot(first, "take-more-time", false);
     await first.getByRole("button", { name: /^Take more time/ }).click();
-    await first.getByText("You have more time now.").waitFor();
+    await first.getByText("You have more time now.").first().waitFor();
     assert.ok(Date.parse((await api(a, "GET", `marketplace/v2/discovery/${id}`)).reservation.expiresAt) >= Date.parse(start.expiresAt), "the time counts from now again");
-    await first.getByRole("button", { name: "Submit your work" }).click();
-    await first.getByLabel("summary.md content").fill("# March outage\n\n## Summary\n\nFor 39 minutes, about one in eight checkouts failed.\n\n## Cause\n\nA certificate expired at 09:02 and nothing warned us beforehand.\n\n## Follow-up\n\nCertificates now renew automatically, and a warning comes 30 days before one ends.\n");
-    await first.getByRole("button", { name: "Submit work", exact: true }).click();
-    await first.waitForURL(/view=task/);
-    // The address names the tab that the list opened, so a reload stays there.
+    await first.getByRole("button", { name: /^Paste it as text instead/ }).click();
+    await first.getByRole("textbox", { name: "summary.md" }).fill("# March outage\n\n## Summary\n\nFor 39 minutes, about one in eight checkouts failed.\n\n## Cause\n\nA certificate expired at 09:02 and nothing warned us beforehand.\n\n## Follow-up\n\nCertificates now renew automatically, and a warning comes 30 days before one ends.\n");
+    await first.getByRole("button", { name: "Deliver", exact: true }).click();
+    await first.waitForURL(/\/checks/);
+    // The address names the stage that the Workspace opened, so a reload stays there.
     await manage.reload();
-    await manage.getByText("Submitted", { exact: true }).waitFor();
-    await manage.getByRole("tab", { name: /^Submissions/ }).click();
-    await manage.getByRole("heading", { name: "Delivered work" }).waitFor();
+    await manage.getByText("The work is in.").waitFor();
+    await manage.getByRole("tab", { name: /^Checks/ }).click();
+    await manage.getByText("For 39 minutes, about one in eight checkouts failed.").waitFor();
+    await everySize(manage, "text-delivered");
     process.stdout.write(`One participant at a time verified: a task offered for proposals in the browser, two private proposals, one chosen and one declined with a reason, more time taken, and the report submitted. Screenshots ${output}.\n`);
     return { id };
   });
@@ -566,98 +617,69 @@ export async function verifyParticipation({ title = "Explain the March outage to
  */
 export async function verifyFollowUp({ done, title = "Add discounts to the corrected invoices", ...context }) {
   const { chain, pass } = context;
-  return stage(context, "follow-up-demonstration", async ({ output, place, open, api, shot, participant, commitAndFund, cliFor, sponsor, primary, b }) => {
+  return stage(context, "follow-up-demonstration", async ({ output, place, open, api, everySize, at, decide, choose, nameOf, commitAndFund, cliFor, sponsor, primary, b }) => {
     const { id, first, other } = done;
     const view = account => api(account, "GET", `marketplace/v2/reviews/${id}`);
-    const advance = async at => {
-      await chain.request({ method: "evm_setNextBlockTimestamp", params: [`0x${BigInt(Math.floor(Date.parse(at) / 1000) + 1).toString(16)}`] });
+    const advance = async moment => {
+      await chain.request({ method: "evm_setNextBlockTimestamp", params: [`0x${BigInt(Math.floor(Date.parse(moment) / 1000) + 1).toString(16)}`] });
       for (let block = 0; block < 3; block++) await chain.request({ method: "evm_mine" });
     };
     const ends = async stage => (await view(sponsor)).schedule.find(item => item.stage === stage).endsAt;
 
     // ── Each requirement is decided next to the work ───────────────────────────────────────────────────────────────
     const review = await open(sponsor);
-    await review.goto(`/workspace?view=task&task=${id}`);
-    const decide = async (submission, requirement, meets, reason) => {
-      const who = await participant(sponsor, id, submission);
-      await review.getByRole("button", { name: who }).click();
-      const form = review.locator("form").filter({ has: review.locator(`#reason-${requirement}`) });
-      await form.getByRole("button", { name: meets ? "Meets it" : "Does not meet it", exact: true }).click();
-      await form.getByLabel(/^Why\?/).fill(reason);
-      if (submission === first && requirement === "behaviour") await shot(review, "decide-requirement", false);
-      await form.getByRole("button", { name: "Record decision" }).click();
-      await form.waitFor({ state: "detached" });
-    };
-    await decide(first, "behaviour", true, "Every example in docs/rounding.md gives the expected amount.");
-    await decide(first, "scope", true, "Only src and test changed, and all tests pass.");
-    await decide(other, "behaviour", true, "The amounts are right, and the new tests cover credit notes.");
-    await decide(other, "scope", false, "It adds a new file for one function that money.js could hold.");
-    await review.getByRole("tab", { name: "Review & disputes" }).click();
-    const table = review.getByRole("region", { name: "Submissions by requirement" });
-    await table.getByText("Meets every requirement").waitFor();
-    await table.getByText("Fails a requirement").waitFor();
-    await table.getByText("0 added", { exact: false }).or(table.getByText("1 added", { exact: false })).first().waitFor();
-    await shot(review, "compare-submissions");
-    for (const [width, height] of [[820, 1180], [390, 844]]) {
-      await review.setViewportSize({ width, height });
-      await shot(review, `compare-submissions-${width}`);
-    }
-    await review.setViewportSize({ width: 1440, height: 1000 });
+    const { draft: { criteria } } = (await api(sponsor, "GET", `marketplace/v2/tasks/${id}`)).task;
+    await at(review, id, "decision");
+    const answer = async (submission, requirement, ...said) => decide(review, await nameOf(sponsor, id, submission), criteria.find(item => item.id === requirement).description, ...said);
+    await answer(first, "behaviour", true, "Every example in docs/rounding.md gives the expected amount.", "decide");
+    await answer(first, "scope", true, "Only src and test changed, and all tests pass.");
+    await answer(other, "behaviour", true, "The amounts are right, and the new tests cover credit notes.");
+    await answer(other, "scope", false, "It adds a new file for one function that money.js could hold.");
+    const table = review.locator("table.judging");
+    await table.getByText("It cannot win.").waitFor();
+    assert.deepEqual([await table.getByText("Meets it", { exact: true }).count(), await table.getByText("Does not", { exact: true }).count()], [5, 1]);
+    await table.getByRole("table", { name: /^Changes in/ }).first().waitFor();
+    await everySize(review, "compare-submissions");
 
     // ── The sponsor chooses, a reviewer confirms, and the winner is paid ────────────────────────────────────────────
     await advance(await ends("submission"));
     await review.reload();
-    await review.getByRole("tab", { name: "Review & disputes" }).click();
-    await review.getByLabel("Winner", { exact: true }).selectOption(first);
-    await review.getByLabel("Why this submission").fill("It meets every requirement and is the smallest change.");
-    await shot(review, "choose-winner");
-    await review.getByRole("button", { name: "Record your choice" }).click();
-    await review.getByRole("button", { name: "Record your choice" }).waitFor({ state: "detached" });
+    assert.equal(await review.getByRole("button", { name: "Choose this one" }).count(), 1, "only what meets every requirement");
+    await choose(review, await nameOf(sponsor, id, first), "It meets every requirement and is the smallest change.", "choose-winner");
+    await review.getByRole("button", { name: "What happens now" }).waitFor();
+    assert.equal(await review.getByRole("button", { name: "Choose this one" }).count(), 0, "the sponsor chooses once");
+    await everySize(review, "winner-chosen");
     await advance(await ends("challenge"));
     await pass();
     assert.equal((await fetch(`${context.origin}/api/marketplace/v2/tasks/${id}/follow-up`, { method: "POST", body: "{}", headers: { cookie: `vector_pilot_session=${sponsor.session}`, origin: context.origin, "content-type": "application/json" } })).status, 409, "work that is not paid starts nothing");
     const confirm = await open(primary, undefined, true);
-    await confirm.goto(`/workspace?view=task&task=${id}`);
-    await confirm.getByText(/The outcome is final/).waitFor();
-    await confirm.getByText(/^Participant \d/).first().waitFor();
-    await shot(confirm, "payment-reviewer-signs");
-    await confirm.getByRole("button", { name: "Sign the payment as reviewer" }).click();
+    await at(confirm, id, "payout");
+    await confirm.getByText("Outcome final").waitFor();
+    await confirm.getByText(/^Participant \d wins\./).waitFor();
+    await everySize(confirm, "payment-reviewer-signs");
+    await confirm.getByRole("button", { name: "Sign with your wallet" }).click();
     await confirm.getByRole("button", { name: "Send the payment" }).click();
-    await confirm.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
-    await shot(confirm, "payment-paid");
+    await confirm.getByRole("heading", { name: "Paid to the winner", exact: true }).waitFor({ timeout: 60_000 });
+    await everySize(confirm, "payment-paid");
     assert.equal((await api(sponsor, "GET", `marketplace/v2/settlements/${id}`)).status, "paid");
 
-    // ── The accepted repository starts the next task ────────────────────────────────────────────────────────────────
-    await review.goto(`/workspace?view=task&task=${id}`);
-    await review.getByText("You accepted and paid for this work").waitFor();
-    await shot(review, "accepted-work", false);
-    await review.goto("/workspace");
-    await review.getByRole("tab", { name: "Accepted work" }).click();
-    await review.getByRole("link", { name: "Download the complete repository of" }).first().waitFor();
-    for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
-      await review.setViewportSize({ width, height });
-      await shot(review, `accepted-work-list-${width}`);
-    }
-    await review.setViewportSize({ width: 1440, height: 1000 });
-    await review.getByRole("heading", { name: "Delivered to you" }).waitFor();
-    await review.getByRole("link", { name: done.title ?? "Fix tax rounding on invoices", exact: true }).click();
-    await review.getByRole("tab", { name: "Submissions", exact: false }).first().waitFor();
-    await review.goto(`/workspace?view=task&task=${id}`);
-    await review.getByRole("button", { name: "Start a follow-up task" }).click();
-    await review.waitForURL(/view=compose&task=/);
-    await review.getByLabel("Task title").fill(title);
-    await review.getByLabel("Objective").fill("Customers with a contract pay less. Read the discount from the contract and take it off each line before tax.");
-    await review.getByLabel(/Scope/).fill("Change src/ and add tests. Keep the rounding as it is now.");
-    await review.getByRole("button", { name: /Next: Materials/ }).click();
-    await review.getByText("It starts from the work you accepted there.").waitFor();
-    await review.getByText("What participants will see").click();
-    await review.getByText("Accepted work from an earlier task of this sponsor", { exact: false }).first().waitFor();
-    await shot(review, "follow-up-materials");
-    await review.setViewportSize({ width: 390, height: 844 });
-    await shot(review, "follow-up-materials-390");
-    await review.setViewportSize({ width: 1440, height: 1000 });
-    await review.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
-    await review.getByRole("button", { name: /Next: Selection & schedule/ }).click();
+    // ── The accepted repository starts the next agreement ───────────────────────────────────────────────────────────
+    await at(review, id, "payout");
+    await review.getByRole("heading", { name: "What you got" }).waitFor();
+    await everySize(review, "accepted-work");
+    await review.goto("/settlements");
+    await review.getByRole("link", { name: `Download the whole project of ${done.title}` }).waitFor();
+    await everySize(review, "accepted-work-list");
+    await review.locator(".kept").getByRole("link", { name: done.title, exact: true }).click();
+    await review.getByRole("heading", { name: "Is there more to do?" }).waitFor();
+    await review.getByRole("button", { name: "Continue from this work" }).click();
+    await review.getByRole("heading", { name: "Write it as the others will read it." }).waitFor();
+    assert.ok(!review.url().includes(id), "it is an agreement of its own");
+    await review.getByText("The work that you accepted there is among the files.").waitFor();
+    await review.getByLabel("Title", { exact: true }).fill(title);
+    await review.getByLabel("Why you need it").fill("Customers with a contract pay less. Read the discount from the contract and take it off each line before tax.");
+    await review.getByLabel("Limits", { exact: true }).fill("Change src/ and add tests. Keep the rounding as it is now.");
+    await everySize(review, "follow-up");
     const next = await commitAndFund(review, title, "20");
     const { continues } = await api(sponsor, "GET", `marketplace/v2/tasks/${next.id}/manifest`);
     assert.deepEqual([continues.taskId, continues.submissionId], [id, first]);
@@ -666,9 +688,9 @@ export async function verifyFollowUp({ done, title = "Add discounts to the corre
 
     // ── Somebody else continues from it ─────────────────────────────────────────────────────────────────────────────
     const reader = await open(b);
-    await reader.goto(`/explore?task=${next.id}`);
-    await reader.getByText("Accepted work from an earlier task of this sponsor", { exact: false }).first().waitFor();
-    await shot(reader, "follow-up-task");
+    await at(reader, next.id, "work");
+    await reader.getByText(/accepted work/i).first().waitFor();
+    await everySize(reader, "follow-up-files");
     const theirs = join(place, "next");
     const cli = await cliFor(b);
     await cli("work", "start", next.id, "--accept", next.task.manifestHash, "--output", theirs);
@@ -685,39 +707,25 @@ export async function verifyFollowUp({ done, title = "Add discounts to the corre
  */
 export async function verifyPayments(context) {
   const { attest, chain, pass } = context;
-  return stage(context, "payment-demonstration", async ({ output, open, api, shot, follow, commitAndFund, sponsor, a }) => {
-    const sizes = [[820, 1180], [390, 844]];
-    const everySize = async (page, name) => {
-      await shot(page, name);
-      for (const [width, height] of sizes) {
-        await page.setViewportSize({ width, height });
-        await shot(page, `${name}-${width}`);
-      }
-      await page.setViewportSize({ width: 1440, height: 1000 });
-    };
-    const advance = async at => {
-      await chain.request({ method: "evm_setNextBlockTimestamp", params: [`0x${BigInt(Math.floor(Date.parse(at) / 1000) + 1).toString(16)}`] });
+  return stage(context, "payment-demonstration", async ({ output, open, api, shot, everySize, follow, write, at, commitAndFund, sponsor, a }) => {
+    const advance = async moment => {
+      await chain.request({ method: "evm_setNextBlockTimestamp", params: [`0x${BigInt(Math.floor(Date.parse(moment) / 1000) + 1).toString(16)}`] });
       for (let block = 0; block < 3; block++) await chain.request({ method: "evm_mine" });
     };
     const compose = await open(sponsor);
-    /** From a template to a funded task, in the composer. */
-    async function published(template, title, mode, picture) {
-      await compose.goto("/workspace?view=compose");
-      await compose.getByRole("button", { name: template }).click();
-      await compose.getByLabel("Task title").fill(title);
-      await compose.getByRole("button", { name: /Next: Materials/ }).click();
-      await compose.getByRole("button", { name: /Next: Deliverables & checks/ }).click();
-      await compose.getByRole("button", { name: /Next: Selection & schedule/ }).click();
-      if (mode) await compose.getByLabel(mode).check();
+    /** From a beginning to a funded agreement, on the paper. `more` says what is special about it. */
+    async function published(beginning, title, more, picture) {
+      await write(compose, beginning, title);
+      await compose.getByLabel("Why you need it").fill("The museum plans its opening hours with it.");
+      await compose.getByLabel("Limits", { exact: true }).fill("Count every visitor once.");
+      await more();
       if (!picture) return commitAndFund(compose, title, "12.50", null);
-      await compose.getByLabel("Submission deadline").fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 16));
-      await compose.getByRole("button", { name: /Next: Reward and reviewers/ }).click();
-      await compose.getByLabel(/Reward amount/).fill("12.50");
-      await compose.getByText("What the agreement will say about payment").click();
+      await compose.getByLabel("The last day", { exact: true }).fill(new Date(Number((await chain.getBlock()).timestamp) * 1000 + 86_400_000).toISOString().slice(0, 10));
+      await compose.getByLabel(/^The reward in /).fill("12.50");
+      await compose.getByText("What the sealed text will say about the money").click();
       await compose.getByText(/The escrow cannot check that a signed outcome is right/).waitFor();
-      assert.equal(await compose.getByLabel("No reviewers").isChecked(), true, "reviewers are optional where automatic checks decide");
+      assert.equal(await compose.getByLabel("Reviewers", { exact: true }).inputValue(), "none", "reviewers are optional where automatic checks decide");
       await everySize(compose, picture);
-      await compose.getByRole("button", { name: "← Back" }).click();
       return commitAndFund(compose, title, "12.50", "60", false);
     }
     async function submit(task, name, content) {
@@ -734,55 +742,62 @@ export async function verifyPayments(context) {
     };
 
     // ── Nobody has to act ───────────────────────────────────────────────────────────────────────────────────────────
-    const { task } = await published(/Cleaned dataset/, "Clean the visitor counts", null, "compose-no-reviewers");
-    const entry = await submit(task, "cleaned.csv", "id,score\n1,4\n2,7\n");
+    const { task } = await published("a clean table", "Clean the visitor counts", async () => {
+      await compose.getByRole("button", { name: "Another column" }).click();
+      await compose.getByLabel("Name of column 2").fill("score");
+      await compose.getByLabel("Kind of column 2").selectOption("number");
+    }, "write-no-reviewers");
+    const entry = await submit(task, "clean.csv", "id,score\n1,4\n2,7\n");
     await checked(entry);
     const schedule = (await api(sponsor, "GET", `marketplace/v2/reviews/${task.id}`)).schedule;
     const winner = await open(a, undefined, true);
     const payment = async (page, state) => {
-      await page.goto(`/workspace?view=task&task=${task.id}`);
-      await page.getByRole("tab", { name: "Payment" }).click();
-      await page.getByText(state).waitFor();
+      await at(page, task.id, "payout");
+      await page.getByText(state).first().waitFor();
     };
-    await payment(winner, /The reward is held in escrow/);
-    await shot(winner, "payment-held");
+    await payment(winner, /^Waits in escrow$/);
+    await everySize(winner, "payment-held");
     await advance(schedule.find(item => item.stage === "challenge").endsAt);
     await pass();
-    await payment(winner, /The attestor checks it and signs/);
+    await payment(winner, "Signed by the attestor");
+    await winner.locator(".receipt li[data-status=now]").getByText("Signed by the attestor").waitFor();
     await attest();
     await chain.request({ method: "evm_mine" });
-    await payment(winner, /^The payment is announced on chain/);
+    await payment(winner, /^It can be sent from/);
+    await winner.locator(".receipt li[data-status=done]").getByText("Announced on the chain").waitFor();
     await everySize(winner, "payment-announced");
     const { standing } = await api(a, "GET", `marketplace/v2/settlements/${task.id}`);
     await advance(standing.announced.readyAt);
     await pass();
     await follow(winner, task.draft.title, "Send the payment", "waiting-participant");
-    await winner.getByText(/has waited long enough/).waitFor();
+    await winner.getByRole("heading", { name: "The payment can be sent" }).waitFor();
     await winner.getByRole("button", { name: "Send the payment" }).click();
-    await winner.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
+    await winner.getByRole("heading", { name: "Paid to you", exact: true }).waitFor({ timeout: 60_000 });
     await everySize(winner, "payment-paid-standing");
 
     // ── The sponsor does not want to wait ───────────────────────────────────────────────────────────────────────────
-    const { task: early } = await published(/Written report/, "Report on the visitor counts", /One at a time, first come/);
+    const { task: early } = await published("a text", "Report on the visitor counts", async () => {
+      await compose.getByLabel("Who can do it").selectOption("claim");
+      await compose.getByLabel("Headings that it needs, one on each line").fill("Summary\nCause\nFollow-up");
+    });
     const report = await submit(early, early.draft.deliverables[0].name, `# Summary\n${"The counts rose in spring and fell in winter. ".repeat(40)}\n\n# Cause\nThe museum closed two rooms.\n\n# Follow-up\nCount again in spring.\n`);
     await checked(report);
-    assert.equal((await api(a, "GET", `marketplace/v2/submissions/${report.id}`)).receipts[0].results.find(item => item.criterion === "structure").status, "passed", "the report has the structure the template asks for");
+    assert.equal((await api(a, "GET", `marketplace/v2/submissions/${report.id}`)).receipts[0].results.find(item => item.criterion === early.draft.criteria.find(each => each.method === "document-structure@1").id).status, "passed", "the report has the structure the text asks for");
     for (const item of early.draft.criteria.filter(item => item.method === "sponsor-review@1")) {
       await api(sponsor, "POST", `marketplace/v2/tasks/${early.id}/assessments`, { submissionId: report.id, criterion: item.id, outcome: "passed", reason: "It answers the question with the numbers we gave." });
     }
     const payer = await open(sponsor, undefined, true);
-    await payer.goto(`/workspace?view=task&task=${early.id}`);
-    await payer.getByRole("button", { name: /^Pay Participant 1 without waiting/ }).waitFor();
+    await at(payer, early.id, "payout");
+    await payer.getByRole("heading", { name: "Pay Participant 1 without waiting" }).waitFor();
     await everySize(payer, "payment-at-once");
-    await payer.getByRole("button", { name: /^Pay Participant 1 without waiting/ }).click();
-    await payer.getByText(/The sponsor signed to pay at once/).waitFor();
+    await payer.getByRole("button", { name: "Pay now", exact: true }).click();
+    await payer.locator(".receipt li[data-status=done]").getByText("Signed by the sponsor").waitFor();
     // The attestor agrees and sends the payment itself.
     await attest();
     await chain.request({ method: "evm_mine" });
     await pass();
-    await payer.reload();
-    await payer.getByRole("tab", { name: "Payment" }).click();
-    await payer.getByRole("heading", { name: "Paid", exact: true }).waitFor({ timeout: 60_000 });
+    await at(payer, early.id, "payout");
+    await payer.getByRole("heading", { name: "Paid to the winner", exact: true }).waitFor({ timeout: 60_000 });
     process.stdout.write(`Payments verified in the browser: a task without reviewers paid by its winner after the wait, and accepted work paid at once by the sponsor. Screenshots ${output}\n`);
   });
 }
