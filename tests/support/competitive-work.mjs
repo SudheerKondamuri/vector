@@ -644,6 +644,7 @@ export async function verifyFollowUp({ done, title = "Add discounts to the corre
     // ── The sponsor chooses, a reviewer confirms, and the winner is paid ────────────────────────────────────────────
     await advance(await ends("submission"));
     await review.reload();
+    await review.getByRole("button", { name: "Choose this one" }).first().waitFor();
     assert.equal(await review.getByRole("button", { name: "Choose this one" }).count(), 1, "only what meets every requirement");
     await choose(review, await nameOf(sponsor, id, first), "It meets every requirement and is the smallest change.", "choose-winner");
     await review.getByRole("button", { name: "What happens now" }).waitFor();

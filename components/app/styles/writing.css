@@ -27,7 +27,7 @@
 .vector .word:focus { box-shadow: 0 2px 0 var(--v-cobalt); }
 .vector .word[data-mono] { min-height: 24px; font: 14.5px var(--v-mono); word-spacing: 0; }
 .vector .writing code { font: 14.5px var(--v-mono); word-spacing: 0; }
-.vector .day input { position: absolute; left: 0; top: -.1em; width: 100%; min-width: 9.4em; height: 1.7em; border: 0; background: var(--v-paper); color: #2141d1; font: inherit; opacity: 0; cursor: pointer; outline: none; }
+.vector .day input { position: absolute; left: 0; top: -.1em; width: 100%; min-width: 0; height: 1.7em; border: 0; background: var(--v-paper); color: #2141d1; font: inherit; opacity: 0; cursor: pointer; outline: none; }
 .vector .day:focus-within { min-width: 9.4em; outline: none; background-size: 100% 2px; }
 .vector .day input:focus { opacity: 1; }
 .vector .day:focus-within > span { visibility: hidden; }
