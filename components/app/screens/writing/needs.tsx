@@ -24,7 +24,7 @@ export function TheNeeds({ part, trial, trying, problem, onTry }: { part: Part; 
   const kind = (name: string) => deliverables.find(item => item.name === name)?.format;
   return (
     <section data-stage="checks" id="w-needs" tabIndex={-1}><h3>What good work is</h3><div>
-      <ol className="contract-needs">{criteria.map((item, at) => { const format = kind(item.deliverable); return <li key={item.id} data-person={item.method === PERSON || undefined}>
+      <ol className="contract-needs">{criteria.map((item, at) => { const format = kind(item.deliverable); return /* By its place: its name changes when the checks are tried, and what somebody opened has to stay open then. */ <li key={at} data-person={item.method === PERSON || undefined}>
         <Grow id={`w-need-${item.id}`} label={`Requirement ${at + 1}`} value={item.description} maxLength={2000} placeholder="Something that a stranger could check" onText={text => set(item.id, { description: text.replace(/\n/g, " ") })} onKeyDown={event => keys(event, item, at)} />
         <div className="by">{deliverables.length > 1 && <>About <Pick label={`What requirement ${at + 1} is about`} value={item.deliverable} options={Object.fromEntries(deliverables.map(each => [each.name, each.format === "change-set" ? "the changed files" : each.name]))} onChange={name => set(item.id, { deliverable: name })} />: </>}
           <Pick id={`w-need-${item.id}-by`} label={`Who checks requirement ${at + 1}`} value={item.method as string} options={still ? checksFor(undefined, checks, item.method) : checksFor(format, checks, item.method)} onChange={method => set(item.id, { method: method as Need["method"], config: settingsFor(method, environments, format === "change-set") })} />

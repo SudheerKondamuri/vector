@@ -17,11 +17,12 @@ export function notesOf({ task, phase, course, review, until, nextDeadline, unkn
   const over = phase === "paid" || RETURNED.includes(phase), before = isClosedBefore(phase), delivered = review?.candidates.length ?? 0, lanes = course.lanes.filter(lane => review?.candidates.some(item => item.id === lane.id));
   const word = (name: string, iso: string | null | undefined) => iso ? `${name} ${shortDate(iso)}` : null, contested = review?.disputes.filter(item => !item.outcome && !item.lapsed) ?? [];
   const passed = lanes.filter(lane => lane.signs[2] === "passed").length, busy = lanes.filter(lane => lane.signs[2] === "waiting").length, automatic = task.criteria.some(item => item.method !== PERSON), people = task.selection.method === "sponsor-choice" || task.criteria.some(item => item.method === PERSON);
+  const halted = review?.candidates.filter(item => item.outcomes.some(each => each.status === "execution-error" || each.status === "unresolved")).length ?? 0;
   const pays = moments(task).find(item => item.label === "The winner is paid")?.at ?? endOf(task, "challenge");
   const said = [
     phase === "abandoned" ? "withdrawn" : phase === "funding-lapsed" ? "never opened" : before ? "not open yet" : "cannot change",
     course.now > 1 ? delivered ? `${delivered} delivered` : review || over ? "nothing came" : "over" : before && phase !== "awaiting-funding" && phase !== "funding-unconfirmed" ? null : word("until", until ?? endOf(task, "submission")),
-    !automatic ? "nothing automatic" : busy ? "checking now" : delivered ? `${passed} of ${delivered} pass` : "automatic",
+    !automatic ? "nothing automatic" : busy > halted ? "checking now" : halted ? "not finished" : delivered ? `${passed} of ${delivered} pass` : "automatic",
     !people ? "by the checks" : course.now > 3 || over ? !delivered ? "nothing to decide" : review?.choosing && !over ? "not made yet" : "made" : review?.nomination && !review.nomination.superseded ? "made" : word("by", endOf(task, "sponsor-review")),
     over ? review?.disputes.length ? "ruled" : "over" : contested.length ? word("ruling by", review!.schedule.find(item => item.stage === (review!.stage === "challenge" || review!.stage === "sponsor-review" || review!.stage === "submission" ? "primary" : review!.stage))?.endsAt) : review?.disputes.length ? "ruled" : course.now > 4 ? "none" : word("until", endOf(task, "challenge")),
     phase === "paid" ? "paid" : RETURNED.includes(phase) ? "returned" : phase === "announced" && nextDeadline ? word("from", nextDeadline) : phase === "resolution-overdue" ? "can go back" : phase === "resolved" ? "ready" : contested.length ? "after the ruling" : before && phase !== "awaiting-funding" && phase !== "funding-unconfirmed" ? null : word("from", pays),

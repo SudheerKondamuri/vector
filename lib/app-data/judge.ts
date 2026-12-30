@@ -216,12 +216,14 @@ export function judgedOf({ criteria, disputes }: Pick<ReviewView, "criteria" | "
 }
 
 export interface Standing { kind: "stopped" | "running" | "failed" | "refused" | "waiting" | "met"; title: string; text: string }
+/** The checks run once more, for whatever reason. */
+export const standingAgain = (subject: string): Standing => ({ kind: "running", title: `${subject} is being checked again`, text: "The new result counts. It comes within minutes, by the same rules for everybody." });
 /** How one delivery stands, for whoever looks at it. `subject`: "Your page", or "The page of Participant 1". */
 export function standingOf(judged: Judged[], subject: string, viewer: "sponsor" | "reviewer" | "participant"): Standing {
   const real = judged.map(item => ({ ...item, now: item.outcome?.status ?? "not-evaluated" })), of = (...status: string[]) => real.filter(item => status.includes(item.now)), broken = of("failed"), open = of("pending-human-review", "inconclusive"), objections = judged.filter(item => item.status === "contested").length;
   const more = objections ? ` There is an objection to ${objections === 1 ? "one result" : `${lower(count(objections, "result"))}`}.` : "";
   if (of("execution-error", "unresolved").length) return { kind: "stopped", title: `${subject} has no result yet`, text: "A technical problem on this server stopped the checks. That is not a fault of the work, and it does not count against it." };
-  if (of("re-executing").length) return { kind: "running", title: `${subject} is being checked again`, text: "The new result counts. It comes within minutes, by the same rules for everybody." };
+  if (of("re-executing").length) return standingAgain(subject);
   if (of("not-evaluated").length) return { kind: "running", title: `${subject} is being checked`, text: "The result comes within minutes, by the same rules for everybody." };
   if (broken.length && broken.every(item => item.criterion.method === PERSON)) {
     const who = broken.some(item => item.said.some(each => each.by === "reviewer" && each.outcome === "failed")) ? "A reviewer rejects" : viewer === "sponsor" ? "You reject" : "The sponsor rejects";

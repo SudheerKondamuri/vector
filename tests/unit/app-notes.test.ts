@@ -19,6 +19,7 @@ describe("what stands under each stage", () => {
     assert.deepEqual(notes("open", review("submission")).slice(0, 4), ["cannot change", "until 4 Jan", "1 of 1 pass", "by 6 Jan"]);
     assert.deepEqual(notes("sponsor-review", review("sponsor-review")).slice(0, 4), ["cannot change", "1 delivered", "1 of 1 pass", "by 6 Jan"]);
     assert.equal(notes("sponsor-review", review("sponsor-review", "not-evaluated"))[2], "checking now");
+    assert.equal(notes("sponsor-review", review("sponsor-review", "execution-error"))[2], "not finished", "a check that stopped is not running");
     assert.equal(notes("sponsor-review", review("sponsor-review", "passed", "passed", { nomination: { id: A, superseded: false } }))[3], "made");
     assert.deepEqual(notes("paid", review("backup", "passed", "passed")).slice(3), ["made", "over", "paid"]);
     assert.equal(notes("refunded", { ...review("backup"), candidates: [] })[3], "nothing to decide");

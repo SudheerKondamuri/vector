@@ -27,6 +27,16 @@ const row = (given: Parameters<typeof lists>[0]) => rowsOf(lists(given), now)[0]
 const PHASES: Phase[] = ["draft", "awaiting-funding", "funding-unconfirmed", "funding-lapsed", "abandoned", "open", "sponsor-review", "challenge", "primary-review", "backup-review", "recovery-review", "resolution-overdue", "resolved", "announced", "paid", "refunded", "unresolved-refunded", "timeout-refunded"];
 const HELD: Phase[] = ["open", "sponsor-review", "challenge", "primary-review", "backup-review", "recovery-review", "resolution-overdue", "resolved", "announced"];
 
+describe("what a reviewer reads", () => {
+  const seat = (role: "primary" | "backup", phase: Phase) => row({ appointments: [{ id: "a", title: "A symbol", role, accepted: at(-8), declined: null, manifestHash: "ab".repeat(32), lifecycle: life(phase) }] as unknown as Lists["appointments"], line: line() }).says;
+  it("tells only somebody whose turn is still to come when it starts", () => {
+    assert.match(seat("primary", "challenge"), /^Participants can object.*Your turn starts/);
+    assert.match(seat("backup", "primary-review"), /^The first reviewer's turn\. Your turn starts/);
+    // The clock of this computer may be behind the chain. The stage decides.
+    assert.equal(seat("primary", "primary-review"), "Nothing waits for you here.");
+  });
+});
+
 describe("where the money is", () => {
   it("says it once for every phase, and never two things at the same time", () => {
     for (const phase of PHASES) {

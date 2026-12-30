@@ -135,7 +135,9 @@ function says(entry: Known, line: AgreementLine | null, items: InboxItem[], now:
   if (phase === "resolved") return "The outcome is final. The payment has not been sent yet.";
   if (phase === "announced") return `The outcome is announced. The money can move from ${next ? day(next, now) : "then on"}.`;
   if (phase === "resolution-overdue") return "Nobody settled it in time. The reward can go back to the sponsor.";
-  if (turn && Date.parse(turn) > now) return `${phase === "open" ? "Open." : phase === "sponsor-review" ? `The sponsor decides${by(decides)}.` : phase === "challenge" ? `Participants can object${until(objects)}.` : "The first reviewer's turn."} Your turn starts ${day(turn, now)}, if you are needed.`;
+  // The stage counts, and not the clock of this computer: from the end of the objections on it is the first reviewer's own turn.
+  const early = seat?.role === "backup" || ["open", "sponsor-review", "challenge"].includes(phase);
+  if (early && turn && Date.parse(turn) > now) return `${phase === "open" ? "Open." : phase === "sponsor-review" ? `The sponsor decides${by(decides)}.` : phase === "challenge" ? `Participants can object${until(objects)}.` : "The first reviewer's turn."} Your turn starts ${day(turn, now)}, if you are needed.`;
   return "Nothing waits for you here.";
 }
 

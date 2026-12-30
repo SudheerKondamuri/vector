@@ -33,7 +33,7 @@ function AsData({ id, label, value, note, onValue }: { id?: string; label: strin
   const now = typeof value === "string" ? value : JSON.stringify(value ?? {}, null, 2), [text, setText] = useState(now), typing = useRef(false);
   useEffect(() => { if (!typing.current) setText(now); }, [now]);
   const wrong = (() => { try { JSON.parse(text); return false; } catch { return true; } })();
-  return <div className="as-data"><textarea id={id} aria-label={label} aria-invalid={wrong || undefined} value={text} rows={Math.min(22, Math.max(6, text.split("\n").length + 1))} spellCheck={false} autoCapitalize="off" onFocus={() => { typing.current = true; }} onBlur={() => { typing.current = false; setText(now); }}
+  return <div className="as-data"><textarea id={id} aria-label={label} aria-invalid={wrong || undefined} value={text} rows={Math.min(22, Math.max(6, text.split("\n").length + 1))} spellCheck={false} autoCapitalize="off" onFocus={() => { typing.current = true; }} onBlur={() => { typing.current = false; /* The text stays as it was typed. If it changed its height now, the button that somebody is just pressing would move away. */ }}
     onChange={event => { setText(event.target.value); try { onValue(JSON.parse(event.target.value)); } catch { onValue(event.target.value); } }} />{(wrong || note) && <p>{wrong ? "This is not valid JSON yet." : note}</p>}</div>;
 }
 
@@ -66,7 +66,7 @@ export function CheckSettings({ part, need, format }: { part: Part; need: Need; 
   if (method === "json-schema@1") {
     const fields = fieldsOf(config.schema), whole = <AsData id={fields ? undefined : id} label="The JSON Schema" value={config.schema} note="Types, required fields, lengths, ranges and allowed values work. References and patterns do not." onValue={schema => set({ schema })} />;
     return fields ? <>. It is <Pick label="How many records" value={fields.many ? "many" : "one"} options={{ one: "one record", many: "a list of records" }} onChange={next => set({ schema: schemaOf({ ...fields, many: next === "many" }) })} />, and {fields.many ? "each of them needs" : "it needs"} the fields <Several id={id} mono wide={20} label="The fields that it needs" value={fields.names} placeholder="customer, orders, total" onList={next => set({ schema: schemaOf({ ...fields, names: next }) })} />.
-      <More title="Say more about the form">{whole}</More></> : <>, by this JSON Schema:{still ? <pre>{JSON.stringify(config.schema, null, 2)}</pre> : <>{whole}<button type="button" className="inline" onClick={() => set({ schema: schemaOf({ many: false, names: textsOf(recordOf(config.schema).required) }) })}>Only name the fields</button></>}</>;
+      <More title="Say more about the form">{whole}</More></> : <>, by this JSON Schema:{still ? <pre tabIndex={0} aria-label="The JSON Schema">{JSON.stringify(config.schema, null, 2)}</pre> : <>{whole}<button type="button" className="inline" onClick={() => set({ schema: schemaOf({ many: false, names: textsOf(recordOf(config.schema).required) }) })}>Only name the fields</button></>}</>;
   }
 
   if (method === "csv-schema@1") {

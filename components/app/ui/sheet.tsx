@@ -26,7 +26,7 @@ function Blocks({ blocks, mark, still }: { blocks: Block[]; mark?: Mark; still?:
     // Below the headings of the page around it.
     if (block.kind === "heading") { const Tag = `h${Math.min(block.level + 2, 6)}` as "h3"; return <Tag key={index} data-level={block.level} data-place={placeName(wordsOf(block.children))}>{text(block.children, mark, still)}</Tag>; }
     if (block.kind === "paragraph") return <p key={index}>{text(block.children, mark, still)}</p>;
-    if (block.kind === "code") return <pre key={index}>{block.text}</pre>;
+    if (block.kind === "code") return <pre key={index} tabIndex={still ? undefined : 0} aria-label={still ? undefined : "Code"}>{block.text}</pre>;
     if (block.kind === "quote") return <blockquote key={index}><Blocks blocks={block.blocks} mark={mark} still={still} /></blockquote>;
     if (block.kind === "rule") return <hr key={index} />;
     if (block.kind === "list") { const List = block.start === null ? "ul" : "ol"; return <List key={index} start={block.start ?? undefined}>{block.items.map((item, at) => <li key={at} data-checked={item.checked ?? undefined}>{item.checked !== null && <span role="img" aria-label={item.checked ? "Done" : "Open"}>{item.checked ? "☑ " : "☐ "}</span>}<Blocks blocks={item.blocks} mark={mark} still={still} /></li>)}</List>; }

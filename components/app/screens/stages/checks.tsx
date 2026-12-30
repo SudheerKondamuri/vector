@@ -1,12 +1,12 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { vectorApi } from "@/lib/app-data/client";
 import { replayCommands } from "@/lib/app-data/cli-commands";
 import { PERSON } from "@/lib/app-data/course";
-import { BASES, correctionText, finding, how, judgedOf, mayAskAgain, mayJudge, outputOf, proofOf, receiptOf, signOf, standingOf, unfinished, type Judged, type Said } from "@/lib/app-data/judge";
+import { BASES, correctionText, finding, how, judgedOf, mayAskAgain, mayJudge, outputOf, proofOf, receiptOf, signOf, standingAgain, standingOf, unfinished, type Judged, type Said } from "@/lib/app-data/judge";
 import { participantName } from "@/lib/app-data/participants";
 import type { CorrectionBasis, SubmissionEvidenceView } from "@/lib/app-data/types";
 import { count, day, lower, noun } from "@/lib/app-data/words";
-import { useDelivery } from "../../facts";
+import { changed, useDelivery } from "../../facts";
 import { go, Link } from "../../route";
 import { Code } from "../../ui/code";
 import { Delivered } from "../../ui/delivered";
@@ -31,9 +31,14 @@ export function Checks(props: StageProps) {
   const versions = shown ? review!.revisions[shown.id] ?? [] : [], at = versions.find(item => item.id === version) ?? versions.at(-1), which = at?.id ?? shown?.id ?? null, latest = which === shown?.id;
   const [active, setActive] = useState<string | null>(null), [quick, setQuick] = useState(false), { data, error, again } = useDelivery(which, { every: quick ? 4000 : undefined }), delivery = data?.submission.id === which ? data : null;
   const judged = shown ? judgedOf(review!, shown, delivery, latest) : [], own = shown?.id === review?.ownSubmission && Boolean(shown), [one] = noun(task.deliverables), name = shown ? participantName(review!, shown.id) : "", subject = own ? `Your ${one}` : `The ${one} of ${name}`;
-  const stands = standingOf(judged, subject, review?.role ?? "participant"), running = latest && stands.kind === "running";
+  const recorded = standingOf(judged, subject, review?.role ?? "participant"), checking = delivery?.verification?.status, stopped = latest && recorded.kind === "stopped";
+  // What was recorded before the checks started again says nothing about how it stands now.
+  const stands = stopped && (checking === "queued" || checking === "running") ? standingAgain(subject) : recorded, running = latest && stands.kind === "running";
   // While a check runs, the page looks again every few seconds.
   useEffect(() => { setQuick(running); }, [running]);
+  // A new result changes the whole agreement, and not only this delivery.
+  const before = useRef(checking);
+  useEffect(() => { if (before.current && checking && before.current !== checking) changed(id); before.current = checking; }, [checking, id]);
   const light = (item: string | null) => { setActive(item); onThread(item); };
   if (!review || !shown) return <Before {...props} />;
   const receipt = delivery && receiptOf(delivery), best = review.selection.method === "best-measured" ? review.selection : null, found = Object.fromEntries(judged.map(item => [item.criterion.id, finding(item.criterion, receipt?.results.find(each => each.criterion === item.criterion.id), item.outcome?.status ?? "not-evaluated", best?.metric === item.criterion.id ? best.direction : undefined)]));
@@ -47,7 +52,7 @@ export function Checks(props: StageProps) {
         {entries.length > 1 && <Choose label="Whose delivery" value={shown.id} options={entries.map(item => [item.id, item.id === review.ownSubmission ? "You" : participantName(review, item.id)] as const)} onChange={goTo} />}</div>}>
         {latest ? `${stands.text} ${sent}` : `${sent} A newer version replaced it. It stays on record, but only the last one counts.`}</Head>
       {asked && <blockquote className="wrote"><p className="typed">{asked.message}</p><cite>{own ? "The sponsor asked you for this" : review.role === "sponsor" ? "You asked for this" : "The sponsor asked for this"}, {day(asked.createdAt)}{asked.criteria.length ? `, about ${asked.criteria.map(item => `“${task.criteria.find(each => each.id === item)?.description ?? item}”`).join(" and ")}` : ""}</cite></blockquote>}
-      {delivery && (latest ? stands.kind === "stopped" : delivery.verification?.status === "unresolved") && <Stopped {...props} delivery={delivery} />}
+      {delivery && (latest ? stopped : delivery.verification?.status === "unresolved") && <Stopped {...props} delivery={delivery} />}
       {error && !delivery ? <div className="sheet"><Failed error={error} again={again} /></div> : <Evidence active={active} ties={Object.fromEntries(judged.map(item => [item.criterion.id, found[item.criterion.id].places]))} layout={`${which}${delivery ? "" : "…"}`}
         left={<>
           <ol className="needs">{judged.map(item => <Need key={item.criterion.id} item={item} found={found[item.criterion.id]} lit={active === item.criterion.id} light={light} delivery={delivery} file={several ? item.criterion.deliverable : null} decide={latest && mayJudge(review, item.outcome) ? `/agreements/${id}/decision?entry=${shown.id}` : null} role={review.role} />)}</ol>

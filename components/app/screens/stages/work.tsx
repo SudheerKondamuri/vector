@@ -6,7 +6,7 @@ import { participantName } from "@/lib/app-data/participants";
 import type { ReceivedProposal } from "@/lib/app-data/types";
 import { count, day, full, left, list, lower, noun, size, span } from "@/lib/app-data/words";
 import { useVectorApp } from "../../app-provider";
-import { useOffers } from "../../facts";
+import { changed, useOffers } from "../../facts";
 import { Link } from "../../route";
 import { useStart } from "../../start";
 import { Code } from "../../ui/code";
@@ -57,7 +57,7 @@ function Start({ id, task, detail, row, now, say, open }: StageProps) {
   // More time counts from now, so right after the last time it adds nothing.
   const until = actions.extend?.allowed ? actions.extend.until : undefined, more = place && until && Date.parse(until) - Date.parse(place.expiresAt) >= 60_000 ? until : null, rest = place && left(place.expiresAt, now), agent = row?.place?.agent;
   const byAgent = <div key="agent"><h3>With your agent</h3><p>{again ? "It has the folder already." : "It makes a folder with the terms and the files, and checks them against the seal."}</p><Code title="In your terminal" value={commands} /></div>;
-  const byHand = <Deliver key="self" task={task} entry={entry} onSent={created => { say(created ? "Your work is in. Vector checks it now." : "This work was in already."); open("checks"); }} />;
+  const byHand = <Deliver key="self" task={task} entry={entry} onSent={created => { changed(id); say(created ? "Your work is in. Vector checks it now." : "This work was in already."); open("checks"); }} />;
   return (
     <section className="start">
       <Head title={again ? "Send another version" : agent ? `Your agent ${agent} holds the place` : "Your place is held. Start here."}

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "vitest";
 import { changedFiles, differences, originalOf, sideOf } from "../../lib/app-data/differences";
-import { correctionText, judgedOf, mayAskAgain, mayJudge, proofOf, standingOf, unfinished } from "../../lib/app-data/judge";
+import { correctionText, judgedOf, mayAskAgain, mayJudge, proofOf, standingAgain, standingOf, unfinished } from "../../lib/app-data/judge";
 import type { CandidateView, DisputeRecord, ReviewView, SubmissionEvidenceView } from "../../lib/app-data/types";
 import type { ChangeView } from "../../lib/app-data/work";
 
@@ -116,4 +116,10 @@ describe("two results of the same project", () => {
     assert.equal(sideOf("task", "sub", "changes", theirs, "b.js", fact("b0")), null);
     assert.equal(originalOf("task", mine, "new.js", null), null);
   });
+});
+
+it("a check that runs once more says so, whether a reviewer or the participant started it", () => {
+  const again = standingAgain("Your page");
+  assert.deepEqual([again.kind, again.title], ["running", "Your page is being checked again"]);
+  assert.deepEqual(standingOf(judgedOf({ criteria, disputes: [] }, candidate("passed", "re-executing"), delivery()), "Your page", "participant"), again);
 });
