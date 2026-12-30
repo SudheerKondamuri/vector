@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { isServiceUnavailableError, vectorApi } from "@/lib/app-data/client";
 import { stale, useLive } from "@/lib/app-data/live";
 import type { OperationPart, ReviewerGrantRecord } from "@/lib/app-data/types";
-import { count, date, day, time } from "@/lib/app-data/words";
+import { count, date, moment, time } from "@/lib/app-data/words";
 import { useVectorApp } from "../app-provider";
 import { Link, useTitle } from "../route";
 import { Block } from "../ui/agent";
@@ -45,7 +45,7 @@ function Harness({ parts, now }: { parts: OperationPart[]; now: number }) {
       <svg width={OUT + 10} height={(spots.at(-1) ?? 0) + 12} aria-hidden="true">{spots.length === parts.length && parts.map((part, index) => { const x = 4 + (parts.length - 1 - index) * STEP, y = spots[index], end = OUT - 4; return <g key={part.name} data-state={part.state}><path d={`M${x} 0V${y - 12}Q${x} ${y} ${x + 12} ${y}H${end - (part.state === "attention" ? 9 : 4)}`} /><g transform={`translate(${end} ${y})`}><Mark sign={part.state === "ok" ? "passed" : part.state === "off" ? "free" : "failed"} k={1.15} /></g></g>; })}</svg>
       <ul ref={list}>{parts.map(part => (
         <li key={part.name} data-state={part.state}>
-          <p><strong>{part.name}</strong><span className="sr">{part.state === "ok" ? " works." : part.state === "off" ? " is not set up, or not known." : " needs attention."} </span>{part.at && <time dateTime={part.at}>{part.state === "attention" ? `since ${day(part.at, now)}, ${time(part.at)}` : `at ${time(part.at)}`}</time>}</p>
+          <p><strong>{part.name}</strong><span className="sr">{part.state === "ok" ? " works." : part.state === "off" ? " is not set up, or not known." : " needs attention."} </span>{part.at && <time dateTime={part.at}>{part.state === "attention" ? `since ${moment(part.at, now)}` : `at ${time(part.at)}`}</time>}</p>
           <p>{part.text}</p>
           {part.tasks && <ul>{part.tasks.map(({ id, note }) => <li key={id}><code>{id}</code>{note && <span>{note}</span>}</li>)}</ul>}
           {part.todo && <p className="harness-todo">{part.todo}</p>}

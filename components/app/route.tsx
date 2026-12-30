@@ -82,6 +82,23 @@ export const toTop = () => window.requestAnimationFrame(() => {
   window.scrollTo({ top: 0, behavior: still() ? "instant" : "smooth" });
 });
 
+/** On a new page the keyboard's place is at its heading. While the page still loads there is none, so this waits for it, unless somebody has gone on to something else by then. */
+export function land() {
+  let watch: MutationObserver | undefined;
+  const frame = window.requestAnimationFrame(() => {
+    const before = document.activeElement;
+    const arrived = () => {
+      const heading = document.querySelector<HTMLElement>("main [data-first]") ?? document.querySelector<HTMLElement>("main h1"), now = document.activeElement;
+      if (heading && (now === before || now === document.body)) heading.focus({ preventScroll: true });
+      return Boolean(heading);
+    };
+    if (arrived()) return;
+    watch = new MutationObserver(() => { if (arrived()) watch?.disconnect(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+  });
+  return () => { window.cancelAnimationFrame(frame); watch?.disconnect(); };
+}
+
 function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 export function useRoute() {
   const at = useSyncExternalStore(subscribe, () => here, () => "");

@@ -16,7 +16,7 @@ import { Button, Copy, Pick, Switch, Tray } from "../ui/kit";
 import { Failed, Words } from "../ui/sheet";
 
 const FOREVER = 86_400_000;
-async function text(address: string, what: string) { const answer = await fetch(address); if (!answer.ok) throw new Error(`${what} could not be loaded.`); return answer.text(); }
+async function text(address: string, what: string) { const answer = await fetch(address).catch(() => null); if (!answer?.ok) throw new Error(`${what} could not be loaded.`); return answer.text(); }
 const recorded = async () => JSON.parse(await text("/recorded/session.json", "The example")) as Recording;
 const seconds = (ms: number) => ms >= 995 ? `${(ms / 1000).toFixed(1)} seconds` : `${ms} ms`;
 

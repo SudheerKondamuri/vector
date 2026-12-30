@@ -7,7 +7,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { CHANGE_FILE, changeDocument, compareTrees, FILES_PREFIX, type ChangedFile, type TreeEntry } from "../work/changes";
 import { entryHeader, orderedTree, padding, pathProblem, TRAILER, type FileMode } from "../work/tar";
 import type { Material, SnapshotSource } from "../work/records";
-import { requestJson, VectorApiError } from "./client";
+import { AWAY, requestJson, unexplained, VectorApiError } from "./client";
 import { readPicture } from "./pictures";
 
 const API = "/api/marketplace/v2";
@@ -138,14 +138,15 @@ export const workApi = {
 };
 
 /** The bytes of a file, or why it is not shown. */
+const away = (): never => { throw new VectorApiError(0, AWAY); };
 async function readBytes(url: string, sizeBytes: number, limit: number): Promise<Uint8Array<ArrayBuffer> | { reason: string }> {
   if (sizeBytes > limit) return { reason: `This file is ${formatBytes(sizeBytes)}, too large to show here. Download it instead.` };
-  const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+  const response = await fetch(url, { credentials: "same-origin", cache: "no-store" }).catch(away);
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: string } | null;
-    throw new VectorApiError(response.status, payload?.error ?? `The file could not be read (${response.status}).`);
+    throw new VectorApiError(response.status, payload?.error ?? unexplained(response.status));
   }
-  return new Uint8Array(await response.arrayBuffer());
+  return new Uint8Array(await response.arrayBuffer().catch(away));
 }
 
 /** A picture to show, or why it is not shown. */

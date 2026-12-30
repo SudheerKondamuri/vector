@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { askedOf } from "@/lib/app-data/asked";
 import { hrefOf, type Row } from "@/lib/app-data/board";
 import type { Hold } from "@/lib/app-data/course";
-import { byParticipant, participantName } from "@/lib/app-data/selectors";
+import { byParticipant, participantName } from "@/lib/app-data/participants";
 import type { InboxItem } from "@/lib/app-data/types";
 import { count, noun } from "@/lib/app-data/words";
 import { useOffers, useOwn, useReview, useSeat, useTerms } from "../facts";

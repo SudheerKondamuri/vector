@@ -1,5 +1,5 @@
 import type { CandidateView, DiscoveryTask, ReviewView, SettlementView } from "@/lib/app-data/types";
-import { byParticipant, participantName } from "@/lib/app-data/selectors";
+import { byParticipant, participantName } from "@/lib/app-data/participants";
 import { PERSON } from "./judge";
 
 /**

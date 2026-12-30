@@ -95,7 +95,7 @@
 }
 @media (max-width: 900px) {
   .vector .board { --name: minmax(0, 1fr); --line: minmax(0, 1fr); --pays: auto; }
-  .vector .board-head { grid-template-columns: 1fr; height: 30px; }
+  .vector .board-head { grid-template-columns: minmax(0, 1fr); height: 30px; }
   .vector .board-head > span { display: none; }
   .vector .board-list > li:not(.board-today) { grid-template-columns: minmax(0, 1fr) auto; gap: 0 18px; padding: 15px 0 7px; }
   .vector .board-name { grid-column: 1; }
@@ -103,7 +103,7 @@
   .vector .board-line { grid-column: 1 / -1; }
   .vector .board-list > li { overflow-clip-margin: 12px; }
   .vector .board-name p { white-space: normal; }
-  .vector .board-today { grid-template-columns: 1fr; }
+  .vector .board-today { grid-template-columns: minmax(0, 1fr); }
   .vector .board-today i { grid-column: 1; }
   .vector .board[data-tight] .board-list > li:not(.board-today) { padding: 8px 0 0; }
   .vector .board[data-tight] .board-name p { display: none; }
@@ -117,6 +117,5 @@
   .vector .board-find { flex: 1; }
   .vector .board-find input { width: 100%; }
   .vector .board-find .key, .vector .board-order, .vector .board-tools > .switch:last-child { display: none; }
-  .vector .board-ruler span { font-size: 12px; }
 }
 .vector .board-more { display: flex; align-items: center; gap: 16px; padding-top: 22px; color: var(--v-text-3); font-size: 14px; font-variant-numeric: tabular-nums; }

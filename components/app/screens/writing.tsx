@@ -49,7 +49,7 @@ function Kept({ keeper, sheet: { keeping, problem, task } }: { keeper: Keeper; s
 /** The sponsor writes on the paper that everybody signs up to later. The drawing above grows with every decision. */
 export function Writing({ keeper, terms, onDone }: { keeper: Keeper; terms: Lists["terms"]; /** It is an agreement now. */ onDone: () => void }) {
   const sheet = useSyncExternalStore(keeper.watch, keeper.get, keeper.get), { task, draft, keeping, fixed } = sheet, { user, notify } = useVectorApp(), { query } = useRoute(), step = query.get("step");
-  const able = useLive("capabilities", vectorApi.listCapabilities, { fresh: 600_000 }).data, checks = useMemo(() => able?.adapters ?? [], [able]), environments = useMemo(() => able?.environments ?? [], [able]);
+  const possible = useLive("capabilities", vectorApi.listCapabilities, { fresh: 600_000 }), able = possible.data, checks = useMemo(() => able?.adapters ?? [], [able]), environments = useMemo(() => able?.environments ?? [], [able]);
   const { trial, again } = useTrial(sheet), [trying, setTrying] = useState(false), [untried, setUntried] = useState<string | null>(null);
   const [stage, setStage] = useState<StageKey>("terms"), [live, setLive] = useState<string | null>(null), [fixing, setFixing] = useState(false), [tying, setTying] = useState(false), [asked, setAsked] = useState(false), [refusal, setRefusal] = useState<string | null>(null), [says, setSays] = useState(""), [leaving, setLeaving] = useState(false), [removing, setRemoving] = useState(false), [choosingProject, setChoosingProject] = useState(false), [left, setLeft] = useState<string[]>([]), map = useRef<HTMLDivElement>(null), wasFixed = useRef(fixed);
 
@@ -107,7 +107,7 @@ export function Writing({ keeper, terms, onDone }: { keeper: Keeper; terms: List
     gone.current = true; stale(LISTS); go("/workspace", "open"); notify("The draft is deleted.");
   }
 
-  const part: Part = { sheet, keeper, checks, environments, project: { choosing: choosingProject, left, choose: () => { keeper.forgive(); setLeft([]); setChoosingProject(true); } } }, stored = keeping === "saved" && Boolean(task);
+  const part: Part = { sheet, keeper, checks, environments, lost: possible.error && !able ? { error: possible.error, again: possible.again } : undefined, project: { choosing: choosingProject, left, choose: () => { keeper.forgive(); setLeft([]); setChoosingProject(true); } } }, stored = keeping === "saved" && Boolean(task);
   return (
     <main id="main" className="agreement">
       <header className="agreement-head"><Link className="back" to="/workspace" move="open" aria-label="Back to the workspace"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.500 4.500L7 10L12.500 15.500" /></svg></Link>

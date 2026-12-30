@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { participantName } from "@/lib/app-data/selectors";
+import { participantName } from "@/lib/app-data/participants";
 import { document, file, set, useStore } from "../../data";
 import { numbers } from "../../lib/judge";
 import { count, date, day } from "../../lib/say";

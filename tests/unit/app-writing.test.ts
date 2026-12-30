@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import type { AgreementDraft, SponsoredTaskDetail } from "../../lib/app-data/types";
-import { AGAIN, amountOf, amountText, begun, beginningOf, BEGINNINGS, beginningsFor, BLANK, canBegin, canGoWithout, canHide, changed, checksFor, continued, decides, fieldsOf, filesOf, fits, gapsOf, isUnwritten, kindOf, lasting, lengths, linked, measures, named, nameOf, newNeed, notesFor, plainNumber, renamed, schemaOf, settingsFor, textOf, toKeep, withMode, type Around, whoReads } from "../../lib/app-data/writing";
+import { AGAIN, amountOf, amountText, begun, beginningOf, BEGINNINGS, beginningsFor, BLANK, canBegin, canGoWithout, canHide, changed, checksFor, continued, decides, fieldsOf, filesOf, fits, gapsOf, HOLDS, isUnwritten, kindOf, lasting, lengths, linked, measures, MORE_TIME, named, nameOf, newNeed, notesFor, PAUSES, plainNumber, renamed, schemaOf, settingsFor, textOf, toKeep, TRIES, whoReads, WINDOWS, withMode, type Around } from "../../lib/app-data/writing";
+import { TERM_LIMITS } from "../../lib/competitive/policies";
 import { checkCriterionInputs, completeDraft, draftInput } from "../../lib/competitive/validation";
 import { capabilityList } from "../../lib/verification/adapters";
 
@@ -88,6 +89,27 @@ describe("writing an agreement", () => {
   it("has nothing to add to a complete text, as the server", () => {
     for (const change of [{}, { selection: { method: "best-measured", metric: "length" } }, withMode(good, "claim"), withMode(good, "assigned"), withMode(withMode(good, "claim"), "open"), { selection: { method: "first-valid" }, criteria: [clear] }] as Partial<AgreementDraft>[]) assert.deepEqual([texts({ ...good, ...change }), server({ ...good, ...change })], [[], null]);
   });
+  /** The complete text with one number changed. The longest time for more time keeps its own rule out of the way. */
+  const LIMITS = Object.entries(TERM_LIMITS) as [keyof typeof TERM_LIMITS, readonly [number, number]][];
+  const numbered = (key: keyof typeof TERM_LIMITS, value: number): AgreementDraft => ["capacity", "reviewHours", "challengeHours"].includes(key) ? { ...good, [key]: value } : { ...good, participation: { ...good.participation, maxHoldMinutes: TERM_LIMITS.maxHoldMinutes[1], [key]: value } };
+  it("refuses the same numbers as the server, before somebody fixes the text", () => {
+    const FIELD = { capacity: "w-places", reviewHours: "w-decide", challengeHours: "w-object", maxReservationsPerAccount: "w-tries", cooldownMinutes: "w-pause", reservationMinutes: "w-hold", maxHoldMinutes: "w-more-time", maxRevisions: "w-again" };
+    for (const [key, [least, most]] of LIMITS) for (const value of [least - 1, least, most, most + 1, least + 0.5]) {
+      const draft = numbered(key, value), fields = gapsOf(draft, around()).map(item => item.id);
+      assert.deepEqual(fields, server(draft) === null ? [] : [FIELD[key]], `${key} = ${value}: ${server(draft)}`);
+      if (value < least || value > most || !Number.isInteger(value)) assert.notEqual(server(draft), null, `${key} = ${value}`);
+    }
+  });
+  it("offers only what the server takes", () => {
+    const hours = WINDOWS.map(minutes => minutes / 60), of = (choices: Record<number, string>) => Object.keys(choices).map(Number).filter(Boolean);
+    for (const [key, choices] of [["reservationMinutes", HOLDS], ["maxHoldMinutes", MORE_TIME], ["cooldownMinutes", PAUSES], ["reviewHours", hours], ["challengeHours", hours], ["maxRevisions", of(AGAIN)], ["maxReservationsPerAccount", of(TRIES)]] as [keyof typeof TERM_LIMITS, number[]][])
+      for (const value of choices) assert.equal(server(numbered(key, value)), null, `${key} = ${value}`);
+  });
+  it("leaves nothing behind that the server would refuse when somebody changes who wins", () => {
+    const selection = { rules: "The clearest one.", metric: "length", direction: undefined };
+    assert.deepEqual((["first-valid", "sponsor-choice", "best-measured"] as const).map(method => draftInput(toKeep({ ...good, selection: { ...selection, method } })).selection),
+      [{ method: "first-valid" }, { method: "sponsor-choice", rules: "The clearest one." }, { method: "best-measured", metric: "length", direction: "min" }]);
+  });
   it("waits for the project, and for the checks that were tried on it", () => {
     const draft = filled(begun(BLANK, BEGINNINGS.find(item => item.id === "tests")!, ["node"])), first = (part: Partial<Around>) => gapsOf(draft, around(part)).map(item => item.id);
     assert.deepEqual([first({ task: task({}, { materials: [] }) }), first({ trial: null }), first({ trial: { state: "needed", problems: [] } }), first({ trial: { state: "running", problems: [] } }), first({ trial: { state: "done", problems: ["It passes already."] } }), first({})], [["w-project"], ["w-try"], ["w-try"], ["w-try"], ["w-try"], []]);
@@ -109,6 +131,9 @@ describe("writing an agreement", () => {
     // What was chosen before stays visible, with the reason why it does not work.
     assert.match(checksFor("markdown", some, "json-schema@1")["json-schema@1"], /not possible for this file/);
     assert.match(checksFor("json", some, "score@1")["score@1"], /not possible here/);
+    // While nobody knows what this Vector can do, nothing is called impossible, and nothing is asked for because of it.
+    assert.deepEqual(Object.entries(checksFor("json", [], "score@1")).filter(([, text]) => /not possible/.test(text)), []);
+    assert.deepEqual(Object.keys(checksFor("json", [], "score@1")).sort(), ["score@1", "sponsor-review@1"]);
     assert.deepEqual([fits(checks, "sponsor-review@1", "file"), fits(checks, "json-schema@1", "csv")], [true, false]);
     assert.deepEqual(beginningsFor(some).filter(item => item.id === "score"), []);
     assert.deepEqual([measures(checks, "document-structure@1"), measures(checks, "sponsor-review@1")], ["the number of words", null]);

@@ -3,7 +3,7 @@ import { describe, it } from "vitest";
 import { NOTIFICATION_KINDS } from "../../lib/competitive/notifications";
 import { newsOf } from "../../lib/app-data/news";
 import type { NotificationItem } from "../../lib/app-data/types";
-import { amount, article, count, day, left, list, lower, noun, size, span } from "../../lib/app-data/words";
+import { amount, article, count, day, left, list, lower, networkOf, noun, shortAddress, size, span, upper } from "../../lib/app-data/words";
 
 const now = new Date(2026, 11, 30, 14, 0).getTime(), at = (days: number, hours = 14, minutes = 0) => new Date(2026, 11, 30 + days, hours, minutes).toISOString();
 
@@ -13,6 +13,12 @@ describe("how the application writes things", () => {
     assert.equal(count(1, "person wants", "people want"), "One person wants");
     assert.equal(lower("Two places"), "two places");
     assert.deepEqual([[], ["a"], ["a", "b"], ["a", "b", "c"]].map(list), ["", "a", "a and b", "a, b and c"]);
+  });
+
+  it("shortens an address to how it begins and ends, and names the network that holds the money", () => {
+    assert.equal(shortAddress("0x1234567890abcdef1234567890abcdef12345678"), "0x1234…5678");
+    assert.equal(networkOf(84532), "the test network Base Sepolia");
+    assert.equal(upper(networkOf(31337)), "A local test network");
   });
 
   it("says days as people do, by the calendar and not by 24 hours", () => {

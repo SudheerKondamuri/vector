@@ -47,6 +47,8 @@
 .vector :where(h1, h2, h3, h4) { font-weight: 560; letter-spacing: -.012em; line-height: 1.25; text-wrap: balance; }
 .vector :where(a) { color: inherit; text-decoration: none; }
 .vector :where(input, textarea, select, button) { font: inherit; color: inherit; letter-spacing: inherit; word-spacing: inherit; }
+/* Firefox makes a list of choices as wide as its text without this space, and cuts the last letter. */
+.vector :where(select) { word-spacing: 0; }
 .vector :where(button) { padding: 0; border: 0; background: none; text-align: inherit; cursor: pointer; }
 .vector :where(p) { text-wrap: pretty; }
 .vector ::selection { background: #3557ee; color: #fff; }
@@ -58,15 +60,15 @@
 /* ── Small parts ─────────────────────────────────────────────────────────── */
 .vector .button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 42px; padding: 0 20px; border-radius: 21px; font-weight: 560; font-size: 15px; line-height: 1.2; white-space: nowrap; transition: background-color .15s, border-color .15s, color .15s, transform .15s var(--v-out); }
 .vector .button:active { transform: scale(.975); }
-.vector .button[aria-busy="true"] { opacity: .78; }
+.vector .button[aria-busy="true"] { opacity: .78; cursor: default; }
 .vector .button-main { background: var(--v-cobalt); color: #fff; }
 .vector .button-main:hover { background: #3d60f8; }
 .vector .button-quiet { border: 1px solid var(--v-line-2); }
 .vector .button-quiet:hover { border-color: rgba(178, 194, 245, .5); background: rgba(178, 194, 245, .07); }
 .vector .button-text { min-height: 32px; padding: 0 2px; color: var(--v-sky); }
 .vector .button-text:hover { color: #d2dcff; }
-.vector .button kbd { font: 500 12.5px/1 var(--v-sans); opacity: .7; }
-.vector .key { display: inline-block; min-width: 21px; padding: 3px 6px; border-radius: 5px; background: var(--v-lift); color: var(--v-text-2); font: 500 12px/15px var(--v-sans); text-align: center; }
+.vector .button kbd { font: 500 13px/1 var(--v-sans); opacity: .7; }
+.vector .key { display: inline-block; min-width: 21px; padding: 3px 6px; border-radius: 5px; background: var(--v-lift); color: var(--v-text-2); font: 500 13px/15px var(--v-sans); text-align: center; }
 .vector .inline { color: var(--v-sky); text-decoration: underline; text-decoration-color: rgba(168, 186, 255, .4); text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .vector .inline:hover { text-decoration-color: currentColor; }
 .vector .money { font-weight: 540; letter-spacing: -.015em; font-variant-numeric: tabular-nums; white-space: nowrap; }

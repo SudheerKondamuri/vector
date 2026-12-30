@@ -1,5 +1,5 @@
 import type { Phase } from "../competitive/lifecycle.ts";
-import { byParticipant, participantName } from "./selectors.ts";
+import { byParticipant, participantName } from "./participants.ts";
 import type { AgreementLine } from "./types";
 
 /** The method of a requirement that a person judges. */

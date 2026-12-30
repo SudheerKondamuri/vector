@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent, type UIEvent } from "react";
-import { byParticipant, participantName } from "@/lib/app-data/selectors";
+import { byParticipant, participantName } from "@/lib/app-data/participants";
 import type { CandidateView } from "@/lib/app-data/types";
 import { document, file, set, useStore } from "../../data";
 import { how, PERSON, state, wins } from "../../lib/judge";

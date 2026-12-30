@@ -774,30 +774,3 @@ export interface ReviewerGrantRecord {
   revokedBy?: string;
   revokedAt?: string;
 }
-
-export interface UnifiedWorkspaceTask {
-  taskId: string;
-  title: string;
-  roles: ("sponsor" | "participant" | "reviewer")[];
-  phase: Phase;
-  phaseLabel: string;
-  terminal: boolean;
-  rewardDisplay: string;
-  nextDeadline: string | null;
-  submissionsCount: number | null;
-  href: string;
-  state?: "draft" | "committed" | "abandoned";
-  outcome?: "won" | "not-selected" | null;
-  /** Which of the account's agents takes part. */
-  agent?: string | null;
-  verificationStatus?: string | null;
-  appointmentAccepted?: boolean;
-  reviewerRole?: "primary" | "backup";
-}
-
-export interface ServiceIssue {
-  status: number;
-  message: string;
-  retryAfter?: number;
-  fields?: Record<string, string>;
-}

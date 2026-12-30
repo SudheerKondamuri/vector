@@ -12,7 +12,7 @@ import { Drop, Figure, FileName, FromDisk, goTo, Grow, More, Moment, Setting, Wo
 
 /** What every section of the paper gets. */
 export interface Part {
-  sheet: Sheet; keeper: Keeper; checks: Able[]; environments: string[];
+  sheet: Sheet; keeper: Keeper; checks: Able[]; environments: string[]; /** Why nobody knows which checks are possible. */ lost?: { error: unknown; again: () => Promise<void> };
   /** Opens the choice of a project, and what was not taken along from the one that is there. */ project: { choose: () => void; choosing: boolean; left: string[] };
 }
 type Terms = NonNullable<AgreementDraft["participation"]>;

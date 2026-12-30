@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { workCommands } from "@/lib/app-data/cli-commands";
-import { participantName } from "@/lib/app-data/selectors";
+import { participantName } from "@/lib/app-data/participants";
 import type { Material } from "@/lib/app-data/types";
 import { document, file, now, set, useStore, type Sent, type Terms } from "../../data";
 import { count, day, holds, lower, noun } from "../../lib/say";

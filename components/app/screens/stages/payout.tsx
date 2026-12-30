@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { vectorApi } from "@/lib/app-data/client";
 import { eventText, moneyRules, movesOf, standsOf, wayOf, type Move } from "@/lib/app-data/payout";
-import { count, day, full, networkOf, noun } from "@/lib/app-data/words";
+import { count, day, full, networkOf, noun, upper } from "@/lib/app-data/words";
 import { useDelivery } from "../../facts";
 import { go, Link } from "../../route";
 import { Delivered } from "../../ui/delivered";
@@ -70,7 +70,7 @@ function Got({ id, submission, title }: { id: string; submission: string; title:
 /** Every transaction and signature, for whoever wants to compare it with the chain. */
 function Ledger({ id, settlement, say }: StageProps & { settlement: NonNullable<StageProps["settlement"]> }) {
   const { history, authorizations, standing, resolutionHash, chainId, confirmations } = settlement, { busy, error, act } = useAct(id, say), wrong = settlement.status === "unrecognized-chain-record" || settlement.progress.state === "contradicted";
-  const facts: [string, string, string?][] = [["Chain", `${networkOf(chainId)}, number ${chainId}. A transaction counts after ${count(confirmations, "confirmation").toLowerCase()}.`], ...(resolutionHash ? [["Fingerprint of the outcome", resolutionHash, ""] as [string, string, string]] : []),
+  const facts: [string, string, string?][] = [["Chain", `${upper(networkOf(chainId))}, number ${chainId}. A transaction counts after ${count(confirmations, "confirmation").toLowerCase()}.`], ...(resolutionHash ? [["Fingerprint of the outcome", resolutionHash, ""] as [string, string, string]] : []),
     ...authorizations.map((item): [string, string, string] => [`Signed by the ${item.stage === "primary" ? "first" : "second"} reviewer, ${day(item.recordedAt)}`, item.signer, ""]), ...(standing?.attestor ? [[`Attestor${standing.attestorWithdrawn ? ", withdrew" : ""}`, standing.attestor, ""] as [string, string, string]] : [])];
   return (
     <details className="history on-chain" open={wrong || undefined}><summary>On the chain, {count(history.length, "transaction").toLowerCase()}</summary>

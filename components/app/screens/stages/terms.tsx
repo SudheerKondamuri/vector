@@ -25,8 +25,8 @@ const useSealed = (id: string | null) => useLive(id && `sealed:${id}`, () => vec
 /** The fingerprint in groups, with the characters that differ from the sealed one. */
 export const Digits = ({ value, than }: { value: string; than?: string }) => <code className="digits" aria-label={value}>{value.match(/.{8}/g)!.map((group, at) => <span key={at}>{than ? [...group].map((digit, index) => <i key={index} data-other={than[at * 8 + index] !== digit || undefined}>{digit}</i>) : group}</span>)}</code>;
 
-/** Anybody can check that the text is the sealed one: this computes the fingerprint here, in the reader's own browser. */
-function SealCheck({ id, task, visitor, onPrint }: { id: string; task: DiscoveryTask; visitor: boolean; onPrint: (print: string, title: string | null) => void }) {
+/** Whoever belongs to the agreement can check that the text is the sealed one: this computes the fingerprint here, in the reader's own browser. */
+function SealCheck({ id, task, inside, onPrint }: { id: string; task: DiscoveryTask; inside: boolean; onPrint: (print: string, title: string | null) => void }) {
   const [wanted, setWanted] = useState(false), { data, error, again } = useSealed(wanted ? id : null), text = data?.canonical;
   const [asked, setAsked] = useState(false), [found, setFound] = useState<string | null>(null), [title, setTitle] = useState(task.title), [other, setOther] = useState<string | null>(null), field = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -42,7 +42,7 @@ function SealCheck({ id, task, visitor, onPrint }: { id: string; task: Discovery
       <h3>This text is sealed</h3>
       <p>The knot is drawn from the fingerprint of the text, and the fingerprint is part of the escrow contract. One other letter gives another knot.</p>
       <Digits value={other ?? task.manifestHash} than={other ? task.manifestHash : undefined} />
-      {visitor ? <div className="seal-act"><Copy value={task.manifestHash} /></div> : <>
+      {!inside ? <div className="seal-act"><p>Whoever takes part gets the text itself and can compute this again.</p><Copy value={task.manifestHash} /></div> : <>
         <div className="seal-act">{other ? <p role="status" data-state="wrong">Another fingerprint. The contract would refuse this text. <button type="button" className="inline" onClick={() => { setTitle(task.title); field.current?.focus(); }}>Put the title back</button></p>
           : error && !text ? <p role="alert">The text could not be loaded. <button type="button" className="inline" onClick={() => void again()}>Try again</button></p>
           : state === "idle" ? <Button busy={asked} onClick={() => { setWanted(true); setAsked(true); }}>{asked ? "Computing…" : "Compute it again here"}</Button>
@@ -54,12 +54,12 @@ function SealCheck({ id, task, visitor, onPrint }: { id: string; task: Discovery
 }
 
 /** The agreement as data, for programs and for whoever wants to keep it. */
-function Record({ id, task }: { id: string; task: DiscoveryTask }) {
-  const [open, setOpen] = useState(false), { data, error, again } = useSealed(open ? id : null);
+function Record({ id, task, inside }: { id: string; task: DiscoveryTask; inside: boolean }) {
+  const [open, setOpen] = useState(false), { data, error, again } = useSealed(open && inside ? id : null);
   return (
     <details onToggle={event => { if ((event.target as HTMLElement) === event.currentTarget) setOpen(event.currentTarget.open); }}><summary>The same as data</summary>
       <dl className="contract-dates"><div><dt>Agreement</dt><dd><code>{task.id}</code></dd></div><div><dt>Chain</dt><dd>{networkOf(task.chainId)}, number {task.chainId}</dd></div><div><dt>Token contract</dt><dd><code>{task.tokenAddress}</code></dd></div>{task.policies && <div><dt>Rules</dt><dd><code>{task.policies.set}</code></dd></div>}</dl>
-      {data ? <Code title="The sealed text" value={JSON.stringify(data.manifest, null, 2)} /> : error ? <Failed error={error} again={again} /> : open && <Loading />}
+      {!inside ? <p>The sealed text itself opens for whoever takes part.</p> : data ? <Code title="The sealed text" value={JSON.stringify(data.manifest, null, 2)} /> : error ? <Failed error={error} again={again} /> : open && <Loading />}
     </details>
   );
 }
@@ -145,12 +145,14 @@ const CLOSED: Phase[] = ["awaiting-funding", "funding-unconfirmed", "funding-lap
 export function Terms(props: StageProps) {
   const { id, task, detail, role, visitor, funds, open, say } = props, [shown, setShown] = useState<{ print: string; title: string | null }>({ print: task.manifestHash, title: null }), onPrint = useCallback((print: string, title: string | null) => setShown({ print, title }), []);
   const record = task.sponsorRecord, begins = Boolean(task.materials?.length || task.feasibility?.count), unread = task.materials === null || visitor;
+  /** The server gives the sealed text itself only to the people of the agreement. */
+  const inside = role === "sponsor" || role === "reviewer" || detail.reservation !== null;
   return (
     <div className="terms">
-      <Contract task={task} funds={funds} role={role} network={networkOf(task.chainId)} title={shown.title ?? undefined} print={shown.print} work={begins && !unread ? <Link className="inline" to={`/agreements/${id}/work`} move="none">Look at the files</Link> : begins ? visitor && task.materials !== null ? "You can open them when you are signed in." : (task.materials?.length ?? task.feasibility?.count) === 1 ? "It opens for whoever takes part." : "They open for whoever takes part." : undefined} record={visitor ? undefined : <Record id={id} task={task} />} />
+      <Contract task={task} funds={funds} role={role} network={networkOf(task.chainId)} title={shown.title ?? undefined} print={shown.print} work={begins && !unread ? <Link className="inline" to={`/agreements/${id}/work`} move="none">Look at the files</Link> : begins ? visitor && task.materials !== null ? "You can open them when you are signed in." : (task.materials?.length ?? task.feasibility?.count) === 1 ? "It opens for whoever takes part." : "They open for whoever takes part." : undefined} record={visitor ? undefined : <Record id={id} task={task} inside={inside} />} />
       <aside className="terms-side">
         {role === "sponsor" ? CLOSED.includes(props.phase) && <Opening id={id} task={task} phase={props.phase} say={say} /> : role === "reviewer" ? <Request id={id} task={task} say={say} /> : <Part id={id} task={task} detail={detail} visitor={visitor} say={say} open={open} />}
-        <SealCheck id={id} task={task} visitor={visitor} onPrint={onPrint} />
+        <SealCheck id={id} task={task} inside={inside} onPrint={onPrint} />
         {record && role !== "sponsor" && <section><h3>This sponsor</h3><p>{sponsorText(record)}</p></section>}
       </aside>
     </div>

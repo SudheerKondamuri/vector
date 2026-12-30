@@ -23,6 +23,11 @@ describe("what stands under each stage", () => {
     assert.deepEqual(notes("paid", review("backup", "passed", "passed")).slice(3), ["made", "over", "paid"]);
     assert.equal(notes("refunded", { ...review("backup"), candidates: [] })[3], "nothing to decide");
   });
+  it("claims nothing about deliveries that could not be loaded", () => {
+    for (const phase of ["open", "sponsor-review", "challenge", "primary-review"] as Phase[]) assert.deepEqual(notes(phase, null, { unknown: true }), ["cannot change", null, null, null, null, null], phase);
+    // What happened to the money is known without them.
+    assert.deepEqual((["paid", "refunded", "resolved"] as Phase[]).map(phase => notes(phase, null, { unknown: true })[5]), ["paid", "returned", "ready"]);
+  });
   it("counts the viewer's own time where they hold a place", () => { assert.equal(notes("open", null, { until: at(2) })[1], "until 2 Jan"); });
   it("puts an open objection before the payout", () => {
     const contested = notes("challenge", review("challenge", "passed", "failed", { disputes: [{ id: "d", outcome: null, lapsed: false }] }));

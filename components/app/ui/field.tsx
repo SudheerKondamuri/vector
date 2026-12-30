@@ -76,4 +76,3 @@ export function settle() {
 /** For a page: from when on it is drawn, so that whoever comes in arrives on it. */
 export function useSettled(drawn: boolean) { useEffect(() => { if (drawn) settle(); }, [drawn]); }
 /** Whether the strands are on their way into a page. */
-export const isArriving = () => waiting > 0;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { InboxItem } from "@/lib/app-data/types";
-import { byParticipant, participantName } from "@/lib/app-data/selectors";
+import { byParticipant, participantName } from "@/lib/app-data/participants";
 import { now, set, usePerson, useStore, type Person, type State, type Terms } from "../data";
 import type { Hold } from "../lib/course";
 import { count, date, day, heldUntil, holds, lower, noun, rowsOf, type Row } from "../lib/say";

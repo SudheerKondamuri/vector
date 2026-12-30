@@ -3,11 +3,11 @@ import { formerText, usedBy, walletDoes } from "@/lib/app-data/account";
 import { chooseBrowserWallet } from "@/lib/app-data/browser-wallet";
 import { vectorApi } from "@/lib/app-data/client";
 import type { SignedWallet, TaskRole, WalletNetwork, WalletStatus } from "@/lib/app-data/types";
-import { count, full } from "@/lib/app-data/words";
+import { count, full, shortAddress } from "@/lib/app-data/words";
 import { useVectorApp } from "../../app-provider";
 import { Button, Copy, Pick, Tray } from "../../ui/kit";
 import { Failed } from "../../ui/sheet";
-import { Address, Asked, shortAddress, useAsk, WalletForm, Wallets } from "../../ui/wallet";
+import { Address, Asked, useAsk, WalletForm, Wallets } from "../../ui/wallet";
 import { useWalletView } from "../../wallet-waiting";
 
 /** The wallet of the account: which one it is, what hangs on it, and how another one takes its place. */
@@ -40,10 +40,10 @@ export function Wallet({ roles }: { roles: TaskRole[] }) {
 
 /** Changing the wallet is the most dangerous thing in an account, so it says every step before the first one. */
 function Replace({ wallet, onDone }: { wallet: WalletStatus & { address: string }; onDone: (said?: string) => Promise<void> }) {
-  const { chosen } = useWalletView(), before = useRef(chosen), after = useRef<string | null>(null), { asked, error, ask, clear } = useAsk(), [signed, setSigned] = useState<SignedWallet | null>(null), [lost, setLost] = useState(false), [password, setPassword] = useState(""), [sending, setSending] = useState(false), [refused, setRefused] = useState<string | null>(null), now = useRef<HTMLLIElement>(null);
+  const { chosen } = useWalletView(), [before] = useState(chosen), after = useRef<string | null>(null), { asked, error, ask, clear } = useAsk(), [signed, setSigned] = useState<SignedWallet | null>(null), [lost, setLost] = useState(false), [password, setPassword] = useState(""), [sending, setSending] = useState(false), [refused, setRefused] = useState<string | null>(null), now = useRef<HTMLLIElement>(null);
   useEffect(() => { if (signed && !asked) now.current?.focus(); }, [signed, asked, lost]);
   const confirm = async (proof: { password: string } | { currentWallet: string }) => {
-    const change = await vectorApi.replaceWallet(signed!, proof), next = change.waits ? before.current : after.current;
+    const change = await vectorApi.replaceWallet(signed!, proof), next = change.waits ? before : after.current;
     // Vector goes on asking the wallet that counts now.
     if (next) chooseBrowserWallet(next);
     await onDone(change.waits ? `${shortAddress(change.address)} counts from ${full(change.effectiveAt)}.` : `${shortAddress(change.address)} is your wallet now.`);
@@ -65,7 +65,7 @@ function Replace({ wallet, onDone }: { wallet: WalletStatus & { address: string 
         ? <div className="tray-actions"><Wallets verb="Sign with" alone="Sign with the new wallet" onAsk={(id, name) => void ask(id, name, async () => { const next = await vectorApi.signNewWallet(wallet.address); after.current = id; setSigned(next); })} /><Button onClick={() => void onDone()}>Keep the old one</Button></div>
         : lost ? <form className="line-form" onSubmit={event => void send(event)}><label htmlFor="wallet-password">The password of your account</label><input id="wallet-password" type="password" autoComplete="current-password" disabled={sending} required value={password} onChange={event => setPassword(event.target.value)} />
           <div className="tray-actions"><Button look="main" type="submit" busy={sending}>{sending ? "One moment" : "Replace it in two days"}</Button><Button disabled={sending} onClick={() => { setLost(false); setRefused(null); }}>Sign with the old wallet instead</Button></div></form>
-        : <><div className="tray-actions"><Wallets verb={`Sign as ${shortAddress(wallet.address)} with`} alone={`Sign with ${shortAddress(wallet.address)}`} onAsk={(id, name) => void ask(id, name, () => confirm({ currentWallet: wallet.address }))} /><Button onClick={() => void onDone()}>Keep the old one</Button></div>
+        : <><div className="tray-actions"><Wallets verb={`Sign as ${shortAddress(wallet.address)} with`} alone={`Sign with ${shortAddress(wallet.address)}`} first={before} onAsk={(id, name) => void ask(id, name, () => confirm({ currentWallet: wallet.address }))} /><Button onClick={() => void onDone()}>Keep the old one</Button></div>
           <p className="replace-lost"><button type="button" className="inline" onClick={() => { clear(); setLost(true); }}>I cannot use the old wallet any more</button></p></>}
       {(refused ?? error) && !asked && <p className="problem" role="alert">{refused ?? error}</p>}
     </div>

@@ -6,6 +6,7 @@ import { lower } from "@/lib/app-data/words";
 import { checksFor, newNeed, runsCommands, settingsFor, type Need } from "@/lib/app-data/writing";
 import { Code } from "../../ui/code";
 import { Button, Frozen, Pick } from "../../ui/kit";
+import { Failed } from "../../ui/sheet";
 import { Mark, Problem } from "../stages/shared";
 import { Drop, Grow } from "./fields";
 import { CheckSettings } from "./settings";
@@ -30,6 +31,7 @@ export function TheNeeds({ part, trial, trying, problem, onTry }: { part: Part; 
           <CheckSettings key={item.method} part={part} need={item} format={format} /></div>
         <Drop label={`Remove requirement ${at + 1}`} onClick={() => drop(item.id)} />
       </li>; })}</ol>
+      {!still && part.lost && <div className="w-lost"><p>Which checks Vector can do by itself could not be loaded. Until then, only you can judge.</p><Failed {...part.lost} /></div>}
       {!still && criteria.length < 20 && <button type="button" id="w-need-new" className="add" onClick={() => add()}>{criteria.length ? "Add another one" : "Add the first requirement"}</button>}
       {!still && criteria.some(item => runsCommands(item.method)) && <Try part={part} trial={trial} trying={trying} problem={problem} onTry={onTry} />}
     </div></section>

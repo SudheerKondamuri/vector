@@ -41,7 +41,7 @@
 .vector .page-needs h4 { margin-bottom: 6px; font-weight: 580; }
 .vector .page-needs li { position: relative; padding: 3px 0 3px 18px; color: var(--v-ink-2); }
 .vector .page-needs li::before { content: ""; position: absolute; left: 0; top: 14px; width: 10px; height: 1px; background: #7f8db8; }
-.vector .sheet-missing { display: grid; gap: 8px; margin-top: 18px; color: var(--v-ink-3); font-size: 14.5px; }
+.vector .sheet-missing { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 18px; color: var(--v-ink-3); font-size: 14.5px; }
 .vector .sheet-missing li { padding: 9px 12px; border: 1px dashed #b5bdd3; border-radius: 6px; }
 .vector .calm { padding: clamp(40px, 7vh, 84px) var(--v-side) 46px; }
 .vector .calm h1 { max-width: 20ch; }

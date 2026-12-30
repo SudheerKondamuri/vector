@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { participantName } from "@/lib/app-data/selectors";
+import { participantName } from "@/lib/app-data/participants";
 import { useStore, type Receipt } from "../../data";
 import { finding, how, PERSON, state, verdict } from "../../lib/judge";
 import { count, day, lower, noun } from "../../lib/say";

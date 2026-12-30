@@ -3,6 +3,9 @@
 .vector .sheet .inline { color: #2141d1; text-decoration-color: rgba(33, 65, 209, .4); }
 .vector .sheet .copy { color: #2141d1; }
 .vector .sheet .copy:hover { background: rgba(33, 65, 209, .1); }
+/* A box of code is dark on paper too. */
+.vector .sheet .code .copy { color: var(--v-sky); }
+.vector .sheet .code .copy:hover { background: rgba(168, 186, 255, .13); }
 .vector .sheet :focus-visible { outline-color: var(--v-cobalt); }
 /* These three also stand outside of the paper, on the dark ground. */
 .vector .sheet-note { color: var(--v-text-2); }
@@ -34,7 +37,7 @@
 /* A sheet that is a link only shows the beginning. Nothing in it moves. */
 .vector a.sheet .diff { overflow: hidden; }
 .vector .diff-line { display: grid; grid-template-columns: 46px 18px minmax(max-content, 1fr); }
-.vector .diff-line span { padding-right: 12px; color: #6c758f; text-align: right; user-select: none; }
+.vector .diff-line span { padding-right: 12px; color: #5c657d; text-align: right; user-select: none; }
 .vector .diff-line i { font-style: normal; user-select: none; }
 .vector .diff code { padding-right: 20px; font: inherit; white-space: pre; }
 .vector .diff-line[data-kind="added"] { background: #ddf5e8; }
@@ -50,6 +53,7 @@
 .vector .sheet .sheet-loading i { background-image: linear-gradient(100deg, #e6eaf4 30%, #f3f5fb 50%, #e6eaf4 70%); }
 .vector .sheet-failed { display: grid; justify-items: start; gap: 12px; color: #ffb0a5; }
 .vector .sheet-failed .button { color: var(--v-text); }
+.vector p + .sheet-failed { margin-top: 14px; }
 .vector .sheet .sheet-failed { color: #a92c1c; }
 .vector .sheet .sheet-failed .button { border-color: #aab4cf; color: var(--v-ink); }
 .vector .sheet .sheet-failed .button:hover { border-color: var(--v-ink-3); background: var(--v-paper-2); }

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { vectorApi } from "@/lib/app-data/client";
 import { workCommands } from "@/lib/app-data/cli-commands";
 import { fileTitle, oneAtATime, recordText } from "@/lib/app-data/judge";
-import { participantName } from "@/lib/app-data/selectors";
+import { participantName } from "@/lib/app-data/participants";
 import type { ReceivedProposal } from "@/lib/app-data/types";
 import { count, day, full, left, list, lower, noun, size, span } from "@/lib/app-data/words";
 import { useVectorApp } from "../../app-provider";

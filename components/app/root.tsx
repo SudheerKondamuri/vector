@@ -5,7 +5,7 @@ import { pageOf, placeFor, type Page } from "@/lib/app-data/pages";
 import { useVectorApp, VectorAppProvider } from "./app-provider";
 import { Brand, Frame } from "./frame";
 import { Messages } from "./messages";
-import { Follow, go, onPrepare, pageKey, useHistory, useRoute } from "./route";
+import { Follow, go, land, onPrepare, pageKey, useHistory, useRoute } from "./route";
 import { Missing, Notice, Offline, Waiting } from "./screens/states";
 import { comeIn, Field, settle } from "./ui/field";
 import { Button } from "./ui/kit";
@@ -67,8 +67,7 @@ function Application({ font }: { font: string }) {
     if (!spot || last.current === spot) return;
     const first = last.current === null; last.current = spot;
     if (first) return;
-    const frame = window.requestAnimationFrame(() => (document.querySelector<HTMLElement>("main [data-first]") ?? document.querySelector<HTMLElement>("main h1"))?.focus({ preventScroll: true }));
-    return () => window.cancelAnimationFrame(frame);
+    return land();
   }, [spot]);
   // Whoever works here opens the other pages too, so their code comes while nothing else happens.
   useEffect(() => { if (!user) return; const timer = window.setTimeout(() => { for (const each of Object.keys(CODE) as Page[]) if (each !== "entry" && (each !== "administration" || user.isAdmin)) void fetchPage(each); }, 2500); return () => window.clearTimeout(timer); }, [user]);

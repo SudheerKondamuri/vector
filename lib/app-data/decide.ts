@@ -4,7 +4,8 @@
  */
 import { PERSON } from "./course.ts";
 import { BASES, correctionText, endOf, verdict, wins } from "./judge.ts";
-import { participantName } from "./selectors.ts";
+import { participantName } from "./participants.ts";
+import type { ReadableKind } from "./reader";
 import type { CandidateView, DisputeRecord, ReviewView, VerificationCorrection } from "./types";
 import { count, day, lower, noun } from "./words.ts";
 
@@ -86,6 +87,23 @@ export function headlineOf(review: Deciding, { deliverables, policies }: { deliv
 
 const NUMBER = /\d+(?:[.,]\d+)?/g;
 export interface Trace { number: string; /** How often it stands in each text. */ in: number[]; /** How it follows from one line of a table, if it does. */ from: string | null }
+/**
+ * The text with every value on its own. In a table with commas, and between the values of JSON, "40,66" are two numbers, while in a sentence
+ * it is one. What stands in quotation marks stays as it is.
+ */
+function apart(text: string, kind: Compared["kind"]): string {
+  if (kind === "json") return text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"|,/g, part => part === "," ? " " : part);
+  if (kind !== "table") return text;
+  const first = text.slice(0, text.search(/\r?\n|$/)), separator = [",", ";", "\t"].reduce((most, mark) => first.split(mark).length > first.split(most).length ? mark : most);
+  return text.replace(new RegExp(`(^|${separator})("[^"]*(?:""[^"]*)*")?`, "gm"), (_, before: string, quoted = "") => `${before && " "}${quoted}`);
+}
+export interface Compared { name: string; text: string; kind: ReadableKind | null; rows: string[][]; /** It belongs to what the work started from. */ given: boolean }
+/** Where the numbers of both sides stand. A file that cannot be read gets no column: an empty one would say that the numbers are not in it. */
+export function whereabouts(sides: [string, string], files: (Compared | null)[], terms: string): { names: string[]; traces: Trace[] } {
+  const read = files.filter(file => file !== null);
+  return { names: read.map(file => file.name), traces: tracesOf([...sides, ...read.map(file => apart(file.text, file.kind)), terms], read.filter(file => file.given).map(file => file.rows)) };
+}
+
 /**
  * The numbers that two statements name, and in which texts each of them stands. The first two texts are the statements. `tables` are rows
  * of the files that the work started from: a number that stands nowhere can still follow from one row by plain arithmetic.

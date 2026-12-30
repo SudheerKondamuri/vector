@@ -4,7 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { keepAll } from "@/lib/app-data/keeper";
 import { vectorApi, VectorApiError } from "@/lib/app-data/client";
 import { forget, onRefused } from "@/lib/app-data/live";
-import type { AccessTerms, NotificationItem, PilotUser, TokenDisplayConfig, WalletStatus } from "@/lib/app-data/types";
+import type { AccessTerms, PilotUser, WalletStatus } from "@/lib/app-data/types";
 
 /** A short message that goes again by itself. */
 interface Message {
@@ -19,25 +19,15 @@ interface VectorAppContextValue {
   access: AccessTerms | null;
   /** Whether this person just signed out themselves. */
   left: boolean;
-  /** Set while a visitor signs in or creates an account from a page they were reading. */
-  entering: "login" | "register" | null;
-  enter: (mode: "login" | "register" | null) => void;
   authLoading: boolean;
   wallet: WalletStatus | null;
-  walletAddress: string | null;
   walletError: string | null;
-  notifications: NotificationItem[];
-  unreadCount: number;
   observedChainId: number | null;
-  tokenConfig: TokenDisplayConfig | null;
   reportChainId: (chainId: number | null | undefined) => void;
-  reportTokenConfig: (token: TokenDisplayConfig | null | undefined) => void;
   refreshSession: () => Promise<PilotUser | null>;
   /** Set while the server cannot say who is signed in. */
   unreachable: { reason: string } | null;
-  refreshNotifications: () => Promise<void>;
   refreshWallet: () => Promise<void>;
-  markNotificationsRead: (ids: string[]) => Promise<void>;
   messages: Message[];
   notify: (message: string, tone?: "default" | "fail") => void;
   logout: () => Promise<void>;
@@ -50,15 +40,11 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<PilotUser | null>(null);
   const [access, setAccess] = useState<AccessTerms | null>(null);
   const [left, setLeft] = useState(false);
-  const [entering, enter] = useState<"login" | "register" | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [unreachable, setUnreachable] = useState<{ reason: string } | null>(null);
   const [wallet, setWallet] = useState<WalletStatus | null>(null);
-  const walletAddress = wallet?.address ?? null;
   const [walletError, setWalletError] = useState<string | null>(null);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [observedChainId, setObservedChainId] = useState<number | null>(null);
-  const [tokenConfig, setTokenConfig] = useState<TokenDisplayConfig | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
 
   const notify = useCallback((message: string, tone: "default" | "fail" = "default") => {
@@ -73,12 +59,6 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const reportChainId = useCallback((chainId: number | null | undefined) => {
     if (chainId && Number.isFinite(chainId)) {
       setObservedChainId(chainId);
-    }
-  }, []);
-
-  const reportTokenConfig = useCallback((token: TokenDisplayConfig | null | undefined) => {
-    if (token && token.symbol) {
-      setTokenConfig(token);
     }
   }, []);
 
@@ -98,15 +78,6 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshNotifications = useCallback(async () => {
-    try {
-      const res = await vectorApi.listNotifications(false);
-      setNotifications(res.notifications);
-    } catch {
-      // Competitive storage may be offline; notifications remain empty until available.
-    }
-  }, []);
-
   // Nothing that was read for one account may be there for the next one.
   const account = useRef<string | null>(null);
   const become = useCallback((next: PilotUser | null) => {
@@ -114,7 +85,6 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       walletTurn.current++;
       setWallet(null);
       setWalletError(null);
-      setNotifications([]);
       setMessages([]);
       forget();
     }
@@ -130,12 +100,11 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       setUnreachable(null);
       become(res.user);
       setAccess(res.access);
-      if (res.user) { enter(null); setLeft(false); }
+      if (res.user) setLeft(false);
       if (res.user && res.user.emailVerified !== false) {
         void refreshWallet();
       } else {
         setWallet(null);
-        setNotifications([]);
       }
       return res.user;
     } catch (err) {
@@ -161,13 +130,6 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(again);
   }, [refreshSession, unreachable, user]);
 
-  const markNotificationsRead = useCallback(async (ids: string[]) => {
-    if (!ids.length) return;
-    await vectorApi.markNotificationsRead(ids);
-    const now = new Date().toISOString();
-    setNotifications(prev => prev.map(item => (ids.includes(item.id) ? { ...item, readAt: item.readAt ?? now } : item)));
-  }, []);
-
   const logout = useCallback(async () => {
     // What somebody has just written is stored first, because it goes away with the account.
     await keepAll();
@@ -187,30 +149,19 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     notify("Signed out of all active sessions.");
   }, [become, notify]);
 
-  const unreadCount = useMemo(() => notifications.filter(item => !item.readAt).length, [notifications]);
-
   const value = useMemo<VectorAppContextValue>(
     () => ({
       user,
       access,
       left,
-      entering,
-      enter,
       authLoading,
       wallet,
-      walletAddress,
       walletError,
-      notifications,
-      unreadCount,
       observedChainId,
-      tokenConfig,
       reportChainId,
-      reportTokenConfig,
       refreshSession,
       unreachable,
-      refreshNotifications,
       refreshWallet,
-      markNotificationsRead,
       messages,
       notify,
       logout,
@@ -220,22 +171,14 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       user,
       access,
       left,
-      entering,
       authLoading,
       wallet,
-      walletAddress,
       walletError,
-      notifications,
-      unreadCount,
       observedChainId,
-      tokenConfig,
       reportChainId,
-      reportTokenConfig,
       refreshSession,
       unreachable,
-      refreshNotifications,
       refreshWallet,
-      markNotificationsRead,
       messages,
       notify,
       logout,

@@ -2,20 +2,20 @@ import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { readAside, readableKind } from "@/lib/app-data/aside";
 import { vectorApi } from "@/lib/app-data/client";
 import { PERSON } from "@/lib/app-data/course";
-import { contestedOf, tracesOf, whom, writtenOf } from "@/lib/app-data/decide";
+import { contestedOf, whereabouts, whom, writtenOf } from "@/lib/app-data/decide";
 import { BASES, endOf, finding, receiptOf } from "@/lib/app-data/judge";
 import { useLive } from "@/lib/app-data/live";
 import { isPicture } from "@/lib/app-data/pictures";
-import { contestable, type Contestable } from "@/lib/app-data/selectors";
+import { contestable, type Contestable } from "@/lib/app-data/participants";
 import type { CorrectionBasis, DisputeRecord, ReviewView } from "@/lib/app-data/types";
 import { artifactUrl, materialUrl, readText } from "@/lib/app-data/work";
-import { count, day, noun } from "@/lib/app-data/words";
+import { count, day, list, noun } from "@/lib/app-data/words";
 import { useDelivery } from "../../facts";
 import { Link } from "../../route";
 import { isPacked } from "../../ui/files";
 import { Button, Choose, Pick, Tray } from "../../ui/kit";
 import { Delivered } from "../../ui/delivered";
-import { FileSheet, type FileAt } from "../../ui/sheet";
+import { Failed, FileSheet, Loading, type FileAt } from "../../ui/sheet";
 import { Head, Mark, Problem, Reason, short, useAct, type StageProps } from "./shared";
 
 const isOpen = (item: DisputeRecord) => !item.outcome && !item.lapsed;
@@ -57,7 +57,7 @@ function Quiet(props: StageProps) {
 function Case(props: StageProps & { review: ReviewView; dispute: DisputeRecord }) {
   const { id, task, review, dispute, say } = props, about = contestedOf(review, dispute), criterion = task.criteria.find(item => item.id === about.criterion), viewer = review.role, own = dispute.submissionId === review.ownSubmission, [one] = noun(task.deliverables), [traced, setTraced] = useState<string | null>(null);
   // A participant sees only their own files, and of the others what people wrote.
-  const target = about.submissionId && (viewer !== "participant" || about.submissionId === review.ownSubmission) ? about.submissionId : null, { data: delivery } = useDelivery(target), open = isOpen(dispute), until = rulingBy(review);
+  const target = about.submissionId && (viewer !== "participant" || about.submissionId === review.ownSubmission) ? about.submissionId : null, { data: delivery, error: lost, again } = useDelivery(target), open = isOpen(dispute), until = rulingBy(review);
   const words = about.submissionId ? writtenOf(review, about.submissionId).find(item => item.criterion === about.criterion && item.by === "sponsor")?.text : undefined, lead = review.leading?.submissionId === about.submissionId ? review.leading : null;
   const found = about.automatic && criterion && delivery ? finding(criterion, delivery.receipts.length ? delivery.receipts.at(-1)!.results.find(item => item.criterion === about.criterion) : undefined, "failed") : null;
   const sponsor = about.result === "chosen" ? review.nomination?.reason ?? lead?.chosen?.reason ?? "" : about.automatic ? found?.text || "The check failed." : words ?? lead?.decisions.find(item => item.criterion === about.criterion)?.reason ?? "The sponsor did not decide in time. By the agreement that counts as met.";
@@ -65,9 +65,11 @@ function Case(props: StageProps & { review: ReviewView; dispute: DisputeRecord }
   // Texts that the two sides can be compared with.
   const file = criterion && task.deliverables.find(item => item.name === criterion.deliverable), text = target && file && file.format !== "change-set" && !isPicture(file.name) && !isPacked(file.name) ? { url: artifactUrl(target, file.name), name: file.name, format: file.format, sizeBytes: delivery?.artifacts.find(item => item.name === file.name)?.sizeBytes ?? 0 } : null;
   const inputs = useMemo(() => (task.materials ?? []).filter(item => !item.repository && Boolean(readableKind(item.name, item.format)) && item.sizeBytes <= 512 * 1024).slice(0, 2).map((item): FileAt => ({ url: materialUrl(id, item.id), name: item.name, format: item.format, sizeBytes: item.sizeBytes })), [task.materials, id]);
-  const read = [...(text && delivery ? [text] : []), ...inputs], texts = useLive(read.length ? `texts:${read.map(item => item.url).join(" ")}` : null, () => Promise.all(read.map(async each => { const got = await readText(each.url, each.sizeBytes), kind = readableKind(each.name, each.format); return "reason" in got ? { text: "", rows: [] } : { text: got.text, rows: kind === "table" ? ((table => table?.kind === "table" ? table.rows : [])(await readAside("table", got.text))) : [] }; })), { fresh: Infinity }).data;
-  const answer = dispute.counterargument, places = [side.startsWith("The check") ? "Check" : "Sponsor", own ? "You" : whom(review, dispute.submissionId), ...read.map(item => item.name), "Terms"];
-  const traces = useMemo(() => texts || !read.length ? tracesOf([`${sponsor} ${answer ?? ""}`, dispute.reason, ...(texts ?? []).map(item => item.text), `${task.objective} ${task.scope}`], (texts ?? []).slice(read.length - inputs.length).map(item => item.rows)) : [], [texts, read.length, inputs.length, sponsor, answer, dispute.reason, task.objective, task.scope]), named = useMemo(() => new Set(traces.map(item => item.number)), [traces]);
+  const read = [...(text && delivery ? [text] : []), ...inputs], { data: files } = useLive(read.length ? `texts:${read.map(item => item.url).join(" ")}` : null, () => Promise.all(read.map(async each => { const got = await readText(each.url, each.sizeBytes), kind = readableKind(each.name, each.format); return "reason" in got ? null : { name: each.name, given: each !== text, text: got.text, kind, rows: kind === "table" ? ((table => table?.kind === "table" ? table.rows : [])(await readAside("table", got.text))) : [] }; })), { fresh: Infinity });
+  const answer = dispute.counterargument;
+  // Without the work that they talk about, it would look as if no number stood there.
+  const whole = (!target || delivery) && (files || !read.length);
+  const { names, traces } = useMemo(() => whole ? whereabouts([`${sponsor} ${answer ?? ""}`, dispute.reason], files ?? [], `${task.objective} ${task.scope}`) : { names: [], traces: [] }, [whole, files, sponsor, answer, dispute.reason, task.objective, task.scope]), places = [side.startsWith("The check") ? "Check" : "Sponsor", own ? "You" : whom(review, dispute.submissionId), ...names, "Terms"], named = useMemo(() => new Set(traces.map(item => item.number)), [traces]);
   const mark = (words: string): ReactNode => words.split(/(\d+(?:[.,]\d+)?)/).map((part, index) => index % 2 && named.has(part) ? <mark key={index} data-on={traced === part || undefined} onMouseEnter={() => setTraced(part)} onMouseLeave={() => setTraced(null)}>{part}</mark> : part);
   const upheld = dispute.outcome === "upheld", now = review.candidates.find(item => item.id === about.submissionId)?.outcomes.find(item => item.criterion === about.criterion)?.status, sign = open ? "contested" : about.automatic ? now === "passed" || now === "failed" ? now : "waiting" : about.result === "failed" ? upheld ? "passed" : "failed" : upheld ? "failed" : "passed";
   const [input, setInput] = useState(0), start = inputs[input];
@@ -81,14 +83,14 @@ function Case(props: StageProps & { review: ReviewView; dispute: DisputeRecord }
       </div>
       {!open && <Ruled {...props} dispute={dispute} automatic={about.automatic} result={about.result} status={now} one={one} />}
       <div className="case">
-        <div className="case-file">{target && delivery ? <><h3>{about.who === "You" ? `Your ${one}` : `The ${one} they talk about`}</h3><Delivered taskId={id} delivery={delivery} start={file?.name} mark={mark} take={false} /></>
-          : <p className="case-wait">{target ? "The files are being loaded." : `This is about the ${one} of somebody else. Participants do not see each other’s files, so here stands only what people wrote about it.`}</p>}</div>
+        <div className="case-file">{target ? <><h3>{about.who === "You" ? `Your ${one}` : `The ${one} they talk about`}</h3>{delivery ? <Delivered taskId={id} delivery={delivery} start={file?.name} mark={mark} take={false} /> : <div className="sheet">{lost ? <Failed error={lost} again={again} /> : <Loading lines={8} />}</div>}</>
+          : <p className="case-wait">This is about the {one} of somebody else. Participants do not see each other’s files, so here stands only what people wrote about it.</p>}</div>
         <div className="case-side">
           {open && review.actions.rule && <Ruling {...props} dispute={dispute} about={about} one={one} until={until} />}
           {open && !review.actions.rule && review.actions.counter && !answer && <Answer id={id} say={say} dispute={dispute} until={endOf(review, "challenge")} />}
           {open && !review.actions.rule && !(review.actions.counter && !answer) && <p className="case-wait">{viewer === "sponsor" ? "Both sides are written down. Now a reviewer who is not involved decides." : viewer === "reviewer" ? review.stage === "challenge" ? `You can rule on it from ${day(endOf(review, "challenge")!)}, when nobody can object any more.` : "It is the turn of the other reviewer." : "A reviewer who is not involved decides."}{until && viewer !== "reviewer" && ` They have until ${day(until)}.`}</p>}
-          {traces.length > 0 && <div className="traces"><h3>Where their numbers stand</h3><table><thead><tr><td />{places.map(place => <th key={place} scope="col">{place}</th>)}</tr></thead>
-            <tbody>{traces.map(item => <tr key={item.number} data-on={traced === item.number || undefined} onMouseEnter={() => setTraced(item.number)} onMouseLeave={() => setTraced(null)}><th scope="row">{item.number}{item.from && <small>{item.from}</small>}</th>{item.in.map((times, at) => <td key={at} data-in={times ? places[at] : undefined}>{times ? <><i aria-hidden="true" data-many={times > 1 || undefined} /><span className="sr">{count(times, "time")}</span></> : <span className="sr">no</span>}</td>)}</tr>)}</tbody></table></div>}
+          {traces.length > 0 && <div className="traces"><h3>Where their numbers stand</h3><table><thead><tr><td />{places.map((place, at) => <th key={at} scope="col">{place}</th>)}</tr></thead>
+            <tbody>{traces.map(item => <tr key={item.number} data-on={traced === item.number || undefined} onMouseEnter={() => setTraced(item.number)} onMouseLeave={() => setTraced(null)}><th scope="row">{item.number}{item.from && <small>{item.from}</small>}</th>{item.in.map((times, at) => <td key={at} data-in={times ? places[at] : undefined}>{times ? <><i aria-hidden="true" data-many={times > 1 || undefined} /><span className="sr">{count(times, "time")}</span></> : <span className="sr">no</span>}</td>)}</tr>)}</tbody></table><p className="small">Searched: {list(["what both sides wrote", ...names, "the terms"])}.</p></div>}
           {start && <div><h3>What the work started from</h3>{inputs.length > 1 && <p className="small">Shown: <Pick label="Which file" value={input} options={Object.fromEntries(inputs.map((item, index) => [index, item.name])) as Record<number, string>} onChange={setInput} /></p>}<div className="sheet sheet-small" tabIndex={0} role="region" aria-label={start.name}><FileSheet key={start.url} file={start} mark={mark} /></div></div>}
         </div>
       </div>

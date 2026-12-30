@@ -4,7 +4,7 @@ import { useLive } from "@/lib/app-data/live";
 import { didWhat, drawingOf, inEscrow, piecesOf, plain, says, shown, sideOf, STEP, sumOf, tableOf, TIGHT, type Piece } from "@/lib/app-data/money";
 import type { AcceptedWork, MoneyEntry, RewardDisplay } from "@/lib/app-data/types";
 import { artifactUrl } from "@/lib/app-data/work";
-import { count, day, lower, shortDate, size, time } from "@/lib/app-data/words";
+import { count, day, lower, shortAddress, shortDate, size, time } from "@/lib/app-data/words";
 import { useVectorApp } from "../app-provider";
 import { useLists } from "../lists";
 import { go, Link, useTitle } from "../route";
@@ -13,7 +13,6 @@ import { Button } from "../ui/kit";
 import { Seal } from "../ui/seal";
 import { Failed } from "../ui/sheet";
 import { Transaction } from "../ui/transaction";
-import { shortAddress } from "../ui/wallet";
 import { Offline } from "./states";
 
 type Token = Pick<RewardDisplay, "symbol" | "decimals">;

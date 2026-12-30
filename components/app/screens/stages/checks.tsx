@@ -3,7 +3,7 @@ import { vectorApi } from "@/lib/app-data/client";
 import { replayCommands } from "@/lib/app-data/cli-commands";
 import { PERSON } from "@/lib/app-data/course";
 import { BASES, correctionText, finding, how, judgedOf, mayAskAgain, mayJudge, outputOf, proofOf, receiptOf, signOf, standingOf, unfinished, type Judged, type Said } from "@/lib/app-data/judge";
-import { participantName } from "@/lib/app-data/selectors";
+import { participantName } from "@/lib/app-data/participants";
 import type { CorrectionBasis, SubmissionEvidenceView } from "@/lib/app-data/types";
 import { count, day, lower, noun } from "@/lib/app-data/words";
 import { useDelivery } from "../../facts";

@@ -6,6 +6,7 @@ const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eig
 /** "Three designs", or "14 designs" from ten on. */
 export const count = (value: number, one: string, more = `${one}s`) => `${WORDS[value] ?? value.toLocaleString("en-GB")} ${value === 1 ? one : more}`;
 export const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+export const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** "a, b and c" */
 export const list = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
@@ -21,6 +22,8 @@ export function day(iso: string, now = Date.now()) {
   if (away === -1) return `yesterday at ${time(iso)}`;
   return away > 0 && away < 8 ? weekday(iso) : Math.abs(away) > 300 ? withYear(iso) : date(iso);
 }
+/** The same, always with the time of the day. */
+export const moment = (iso: string, now = Date.now()) => { const said = day(iso, now); return said.includes(" at ") ? said : `${said}, ${time(iso)}`; };
 export const full = (iso: string) => `${weekday(iso)}, ${time(iso)}`;
 
 /** A length of time: "30 minutes", "24 hours", "3 days". */
@@ -52,6 +55,8 @@ export function noun(deliverables: { name: string; format: string }[] | undefine
   const stem = stemOf(first.name);
   return NOUNS.has(stem) ? [stem, stem === "summary" ? "summaries" : `${stem}s`] : ["delivery", "deliveries"];
 }
+/** An address as people compare it: how it begins and how it ends. */
+export const shortAddress = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 /** Which chain holds the money. */
 export const networkOf = (chainId: number) => chainId === 31337 ? "a local test network" : chainId === 84532 ? "the test network Base Sepolia" : `chain ${chainId}`;
 /** "a design", "an answer" */

@@ -2,8 +2,9 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type But
 import type { RewardDisplay } from "@/lib/app-data/types";
 import { amount } from "@/lib/app-data/words";
 
-export function Button({ look = "quiet", busy, children, className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { look?: "main" | "quiet" | "text"; busy?: boolean }) {
-  return <button type="button" className={`button button-${look} ${className}`} aria-busy={busy || undefined} {...rest} disabled={busy || rest.disabled}>{children}</button>;
+/** A busy button takes no second press. It is not `disabled` then, because that would take away the place of whoever uses a keyboard. */
+export function Button({ look = "quiet", busy, children, className = "", onClick, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { look?: "main" | "quiet" | "text"; busy?: boolean }) {
+  return <button type="button" className={`button button-${look} ${className}`} aria-busy={busy || undefined} aria-disabled={busy || undefined} {...rest} onClick={event => { if (busy) event.preventDefault(); else onClick?.(event); }}>{children}</button>;
 }
 
 export const Money = ({ reward }: { reward: RewardDisplay }) => <span className="money">{amount(reward)}<small>{reward.symbol}</small></span>;

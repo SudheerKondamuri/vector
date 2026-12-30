@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "vitest";
-import { contestedOf, headlineOf, historyOf, leaderOf, tracesOf, whoIs, whom, writtenOf } from "../../lib/app-data/decide";
+import { contestedOf, headlineOf, historyOf, leaderOf, tracesOf, whereabouts, whoIs, whom, writtenOf } from "../../lib/app-data/decide";
 import { mayJudge } from "../../lib/app-data/judge";
 import type { CandidateView, DisputeRecord, ReviewView } from "../../lib/app-data/types";
 
@@ -105,5 +105,25 @@ describe("where the numbers of an argument stand", () => {
   it("claims nothing where nothing follows, and stays small for long texts", () => {
     assert.deepEqual(tracesOf(["about 7 people", "none"], [[["Station", "120", "", "x"]]]), [{ number: "7", in: [1, 0], from: null }]);
     assert.equal(tracesOf([Array.from({ length: 300 }, (_, index) => index).join(" "), ""]).length, 40);
+  });
+
+  it("gives a file that cannot be read no column, because an empty one would say that the number is not in it", () => {
+    const report = { name: "report.md", text: "We recommend 45 stands.", kind: "document" as const, rows: [], given: false }, counts = { name: "counts.csv", text: "place,stands,bicycles\nStation,120,171\n", kind: "table" as const, rows: [["Station", "120", "171"]], given: true };
+    const whole = whereabouts(["45 is wrong", "51 are missing"], [report, counts], "Name a source for every number.");
+    assert.deepEqual([whole.names, whole.traces], [["report.md", "counts.csv"], [{ number: "45", in: [1, 0, 1, 0, 0], from: null }, { number: "51", in: [0, 1, 0, 0, 0], from: "171 − 120, Station" }]]);
+    const part = whereabouts(["45 is wrong", "51 are missing"], [null, counts], "Name a source for every number.");
+    assert.deepEqual([part.names, part.traces.map(item => item.in)], [["counts.csv"], [[1, 0, 0, 0], [0, 1, 0, 0]]]);
+  });
+
+  it("finds every number of a table and of JSON, where a comma stands between two values and not in a number", () => {
+    const seen = (kind: "table" | "json" | "document" | null, text: string, numbers: string) => whereabouts([numbers, ""], [{ name: "file", text, kind, rows: [], given: true }], "").traces.map(item => item.in[2]);
+    assert.deepEqual(seen("table", "place,stands,bicycles\nLibrary,40,66\nHall,60,58\n", "40 66 60 58 4066"), [1, 1, 1, 1, 0]);
+    // With semicolons a comma belongs to the number, and so it does in quotation marks.
+    assert.deepEqual(seen("table", "place;share\r\nLibrary;40,5\r\n", "40,5 40"), [1, 0]);
+    assert.deepEqual(seen("table", "place,people,note\nLibrary,\"1,234\",\"5 \"\"new\"\", 6\"\n7,8,\n", "1,234 5 6 7 8"), [1, 1, 1, 1, 1]);
+    assert.deepEqual(seen("table", "place\tstands\nLibrary\t40\n", "40"), [1]);
+    assert.deepEqual(seen("json", '{"stands":[40,66,7.5],"note":"1,234 of \\"them\\", 9"}', "40 66 7.5 1,234 9"), [1, 1, 1, 1, 1]);
+    assert.deepEqual(seen("document", "It costs 40,66 in all.", "40,66 40"), [1, 0]);
+    assert.deepEqual(seen(null, "40,66", "40,66"), [1]);
   });
 });

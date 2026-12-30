@@ -62,10 +62,13 @@ export interface Able { id: string; available: boolean; capabilities: { formats:
 const able = (checks: Able[], method: string) => checks.find(item => item.id === method);
 /** Whether a check can read this kind of file. People can judge every kind. */
 export const fits = (checks: Able[], method: string, format: string | undefined) => method === PERSON || !format || (able(checks, method)?.capabilities.formats.includes(format) ?? !checks.length);
-/** The checks for one kind of file that this Vector can do. One that was chosen before stays in the list, so that nobody wonders where it went. */
+/**
+ * The checks for one kind of file that this Vector can do. One that was chosen before stays in the list, so that nobody wonders where it went.
+ * As long as nobody knows what this Vector can do, nothing is called impossible.
+ */
 export const checksFor = (format: string | undefined, checks: Able[], now?: string): Record<string, string> => Object.fromEntries(Object.entries(CHECKS)
   .filter(([method]) => method === now || method === PERSON || (able(checks, method)?.available && fits(checks, method, format)))
-  .map(([method, text]) => [method, method === PERSON || (able(checks, method)?.available && fits(checks, method, format)) ? text : `${text} (not possible ${able(checks, method)?.available ? "for this file" : "here"})`]));
+  .map(([method, text]) => [method, method === PERSON || !checks.length || (able(checks, method)?.available && fits(checks, method, format)) ? text : `${text} (not possible ${able(checks, method)?.available ? "for this file" : "here"})`]));
 /** These run commands of the agreement, so they are tried on the project before anybody relies on them. */
 export const COMMANDS = ["repository-tests@1", "program-output@1", "score@1"];
 export const runsCommands = (method: string) => COMMANDS.includes(method);
@@ -250,7 +253,7 @@ export function gapsOf(draft: AgreementDraft, { task, checks, attested, trial, n
   }
   const decides = criteria.find(item => item.id === selection?.metric);
   gap(!selection?.method, "w-wins", "Who wins"); gap(selection?.method === "sponsor-choice" && blank(selection.rules), "w-rule", "How you choose between good works");
-  gap(selection?.method === "best-measured" && !(decides && measures(checks, decides.method)), "w-measure", criteria.some(item => measures(checks, item.method)) ? "Which result decides" : "A requirement that Vector measures");
+  gap(selection?.method === "best-measured" && checks.length && !(decides && measures(checks, decides.method)), "w-measure", criteria.some(item => measures(checks, item.method)) ? "Which result decides" : "A requirement that Vector measures");
   gap(!draft.reviewHours || outside("reviewHours", draft.reviewHours), "w-decide", "How long you take to decide"); gap(!draft.challengeHours || outside("challengeHours", draft.challengeHours), "w-object", "How long others can object");
   const { primaryReviewerId: first, backupReviewerId: second } = draft, without = canGoWithout(draft, attested);
   if (!first && !second) gap(!without, "w-reviewer-1", "Two reviewers"); else if (!first || !second) gap(true, first ? "w-reviewer-2" : "w-reviewer-1", "The other reviewer"); else gap(first === second, "w-reviewer-2", "Two different reviewers");

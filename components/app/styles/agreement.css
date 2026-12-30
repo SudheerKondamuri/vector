@@ -83,3 +83,4 @@
   .vector .strip { height: 52px; }
   .vector .strip .button { display: none; }
 }
+@media (max-width: 900px) and (max-height: 520px) { .vector .strip { display: none; } }

@@ -64,6 +64,12 @@ describe("the line of an agreement", () => {
     const [first, second] = courseOf({ terms: line(), review: both, phase: "sponsor-review" }).lanes;
     assert.deepEqual([first.threads.map(each => each.hold), second.threads.map(each => each.hold), second.name], [["passed", "waiting"], ["failed", "none"], "Participant 2"]);
   });
+  it("draws no promise as broken because a machine failed or because nobody has looked yet", () => {
+    for (const status of ["execution-error", "unresolved", "not-evaluated", "re-executing", "pending-human-review"]) {
+      const [lane] = courseOf({ terms: line(), review: review([entry("s1", status, "pending-human-review")]), phase: "sponsor-review" }).lanes;
+      assert.deepEqual([lane.threads[0].hold, Object.values(lane.signs).includes("failed")], ["waiting", false], status);
+    }
+  });
   it("puts the winner ahead, sets the others aside, and shows an objection until somebody rules", () => {
     const candidates = [entry("s1", "passed", "passed"), entry("s2", "passed", "passed")], dispute = { submissionId: "s2", criterion: "taste", outcome: null, lapsed: false };
     const chosen = { stage: "challenge" as const, nomination: { id: "s1", superseded: false }, current: { winner: "s1" } };
@@ -105,6 +111,12 @@ describe("the agreements of an account", () => {
     const again = rowsOf(lists({ reservations: [mine({ state: "expired", submissionId: null }), mine({ state: "active", submissionId: null })] }), now);
     assert.deepEqual(again.map(each => [each.group, each.says]), [["running", "Your place is held. Deliver by tomorrow at 12:00."]]);
     assert.equal(row({ reservations: [mine({ state: "released", submissionId: null })] }).group, "over");
+  });
+  it("lists an offer until the sponsor answers it", () => {
+    const sent = (state: SentProposal["state"], phase: Phase = "open") => rowsOf(lists({ proposals: [{ taskId: "a", title: "A symbol", manifestHash: "ab", state, reply: null, createdAt: at(-1), lifecycle: life(phase) }] }), now).map(each => [each.group, each.says]);
+    const refused = [["over", "The sponsor did not choose your offer."]];
+    // After an acceptance the place stands in the list instead.
+    assert.deepEqual([sent("open"), sent("declined"), sent("accepted"), sent("open", "sponsor-review")], [[["running", "You offered to do it. The sponsor chooses by tomorrow at 12:00."]], refused, [], refused]);
   });
   it("puts what waits for the viewer first, and only what is expected counts as waiting", () => {
     const task = (id: string, phase: Phase) => ({ ...own(phase), id }), rows = rowsOf(lists({ tasks: [task("over", "paid"), task("draft", "draft"), task("runs", "open"), task("asks", "sponsor-review"), task("could", "open")],

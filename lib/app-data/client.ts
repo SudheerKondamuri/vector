@@ -43,6 +43,14 @@ import type {
   WorkRecord,
 } from "./types";
 
+export const AWAY = "Vector cannot be reached. Check your connection, then try again.";
+/** What can be said when an answer gives no reason, for example because it came from a proxy in front of Vector. */
+export const unexplained = (status: number) =>
+  status >= 500 ? "Vector cannot answer right now. Try again in a moment."
+    : status === 429 ? "These were too many requests at once. Wait a minute, then try again."
+      : status === 413 ? "This is too large to be sent."
+        : `Vector refused this and gave no reason (status ${status}).`;
+
 export class VectorApiError extends Error {
   status: number;
   fields?: Record<string, string>;
@@ -188,7 +196,7 @@ export async function requestJson<T>(url: string, init: RequestInit = {}): Promi
       cache: "no-store",
     });
   } catch {
-    throw new VectorApiError(0, "Unable to reach the Vector server. Check your network connection and server status.");
+    throw new VectorApiError(0, AWAY);
   }
 
   const retryAfterHeader = response.headers.get("retry-after");
@@ -200,9 +208,7 @@ export async function requestJson<T>(url: string, init: RequestInit = {}): Promi
   if (!response.ok) {
     const message =
       (payload && typeof payload.error === "string" && payload.error) ||
-      (response.status === 503
-        ? "Service is temporarily unavailable."
-        : `Request failed with status ${response.status}.`);
+      unexplained(response.status);
     const fields =
       payload && payload.fields && typeof payload.fields === "object"
         ? (payload.fields as Record<string, string>)
@@ -223,12 +229,12 @@ async function requestManifest(url: string): Promise<{ manifest: Record<string, 
   try {
     response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
   } catch {
-    throw new VectorApiError(0, "Unable to reach the Vector server. Check your network connection and server status.");
+    throw new VectorApiError(0, AWAY);
   }
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
     const retryAfter = Number.parseInt(response.headers.get("retry-after") ?? "", 10);
-    throw new VectorApiError(response.status, payload?.error || `Request failed with status ${response.status}.`, undefined,
+    throw new VectorApiError(response.status, payload?.error || unexplained(response.status), undefined,
       Number.isFinite(retryAfter) ? retryAfter : undefined);
   }
   const canonical = await response.text();
@@ -240,25 +246,13 @@ async function readBinary(url: string): Promise<Blob> {
   try {
     response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
   } catch {
-    throw new VectorApiError(0, "Unable to reach the Vector server to download this file.");
+    throw new VectorApiError(0, AWAY);
   }
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new VectorApiError(response.status, payload?.error || `Download failed (${response.status}).`);
+    throw new VectorApiError(response.status, payload?.error || unexplained(response.status));
   }
   return response.blob();
-}
-
-async function downloadBinary(url: string, fallbackFilename: string): Promise<void> {
-  const blob = await readBinary(url);
-  const objectUrl = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = objectUrl;
-  anchor.download = fallbackFilename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(objectUrl);
 }
 
 /** Asks for what to sign, has the wallet sign it, and hands the signature in. The server names the wallet that must sign. */
@@ -501,13 +495,6 @@ export const vectorApi = {
     return requestManifest(`/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/manifest`);
   },
 
-  downloadDiscoveryInput(taskId: string, inputId: string, filename: string): Promise<void> {
-    return downloadBinary(
-      `/api/marketplace/v2/discovery/${encodeURIComponent(taskId)}/inputs/${encodeURIComponent(inputId)}`,
-      filename,
-    );
-  },
-
   submitArtifacts(
     taskId: string,
     input: { manifestHash: string; artifacts: ({ name: string; base64: string } | { name: string; uploadId: string })[];
@@ -598,13 +585,6 @@ export const vectorApi = {
     );
   },
 
-  downloadTaskInput(taskId: string, inputId: string, filename: string): Promise<void> {
-    return downloadBinary(
-      `/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/inputs/${encodeURIComponent(inputId)}`,
-      filename,
-    );
-  },
-
   /** The bytes of a file of the caller's own draft. */
   async readTaskInput(taskId: string, inputId: string): Promise<Uint8Array> {
     return new Uint8Array(await (await readBinary(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/inputs/${encodeURIComponent(inputId)}`)).arrayBuffer());
@@ -646,10 +626,6 @@ export const vectorApi = {
       method: "POST",
       body: "{}",
     });
-  },
-
-  getTaskManifest(taskId: string): Promise<{ manifest: Record<string, unknown>; manifestHash: string; canonical: string }> {
-    return requestManifest(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/manifest`);
   },
 
   getFundingStatus(taskId: string): Promise<FundingStatusView> {
@@ -719,10 +695,6 @@ export const vectorApi = {
   },
 
   // ── Submissions, Evidence, Review, Disputes, Corrections & Settlement ─────
-  listTaskSubmissions(taskId: string): Promise<{ submissions: Array<Record<string, unknown>> }> {
-    return requestJson(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/submissions`);
-  },
-
   getReviewHistory(taskId: string): Promise<{ review: ReviewView; settlement: SettlementView }> {
     return requestJson(`/api/marketplace/v2/reviews/${encodeURIComponent(taskId)}/history`);
   },
@@ -733,13 +705,6 @@ export const vectorApi = {
 
   exportEvidenceBundle(submissionId: string): Promise<Record<string, unknown>> {
     return requestJson(`/api/marketplace/v2/submissions/${encodeURIComponent(submissionId)}/evidence`);
-  },
-
-  downloadSubmissionArtifact(submissionId: string, artifactName: string): Promise<void> {
-    return downloadBinary(
-      `/api/marketplace/v2/submissions/${encodeURIComponent(submissionId)}/artifacts/${encodeURIComponent(artifactName)}`,
-      artifactName,
-    );
   },
 
   retryVerification(

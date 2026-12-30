@@ -1,11 +1,11 @@
 import { useRef, useState } from "react";
 import { chooseBrowserWallet } from "@/lib/app-data/browser-wallet";
 import { vectorApi } from "@/lib/app-data/client";
+import { shortAddress } from "@/lib/app-data/words";
 import { useVectorApp } from "../app-provider";
 import { useWalletView } from "../wallet-waiting";
 import { Button } from "./kit";
 
-export const shortAddress = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 /** An address, short enough to read and whole for whoever compares it. */
 export const Address = ({ value }: { value: string }) => <code className="short-address" title={value}>{shortAddress(value)}</code>;
 
@@ -38,9 +38,9 @@ export function Asked({ name, says = "confirm the message. Signing costs nothing
   );
 }
 
-/** Every wallet in the browser gets its own button. `alone`: what the only button says when there are not several to choose from. */
-export function Wallets({ verb, alone, onAsk }: { verb: string; alone?: string; onAsk: (id: string | null, name: string) => void }) {
-  const { wallets } = useWalletView();
+/** Every wallet in the browser gets its own button. `alone`: what the only button says when there are not several to choose from. `first`: the likely one. */
+export function Wallets({ verb, alone, first, onAsk }: { verb: string; alone?: string; first?: string | null; onAsk: (id: string | null, name: string) => void }) {
+  const known = useWalletView().wallets, wallets = first ? [...known].sort((a, b) => Number(b.id === first) - Number(a.id === first)) : known;
   if (!wallets.length || (alone && wallets.length === 1)) return <Button look="main" onClick={() => onAsk(wallets[0]?.id ?? null, wallets[0]?.name ?? "Your wallet")}>{alone ?? `${verb} the wallet of this browser`}</Button>;
   return <>{wallets.map((item, index) => <Button key={item.id} look={index ? "quiet" : "main"} onClick={() => onAsk(item.id, item.name)}>{verb} {item.name}</Button>)}</>;
 }

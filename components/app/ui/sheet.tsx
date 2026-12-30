@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { structuredPatch } from "diff";
 import { readableKind, readAside } from "@/lib/app-data/aside";
 import { placeName } from "@/lib/app-data/judge";
@@ -30,7 +30,7 @@ function Blocks({ blocks, mark, still }: { blocks: Block[]; mark?: Mark; still?:
     if (block.kind === "quote") return <blockquote key={index}><Blocks blocks={block.blocks} mark={mark} still={still} /></blockquote>;
     if (block.kind === "rule") return <hr key={index} />;
     if (block.kind === "list") { const List = block.start === null ? "ul" : "ol"; return <List key={index} start={block.start ?? undefined}>{block.items.map((item, at) => <li key={at} data-checked={item.checked ?? undefined}>{item.checked !== null && <span role="img" aria-label={item.checked ? "Done" : "Open"}>{item.checked ? "☑ " : "☐ "}</span>}<Blocks blocks={item.blocks} mark={mark} still={still} /></li>)}</List>; }
-    return <Table key={index} head={block.head.map(cell => text(cell, mark, still))} rows={block.rows.map(row => row.map(cell => text(cell, mark, still)))} />;
+    return <Table key={index} still={still} head={block.head.map(cell => text(cell, mark, still))} rows={block.rows.map(row => row.map(cell => text(cell, mark, still)))} />;
   });
 }
 
@@ -42,8 +42,11 @@ export function Words({ text: source }: { text: string }) {
 
 const numeric = (value: ReactNode) => typeof value === "string" ? /^[\d.,\s]+$/.test(value) : Array.isArray(value) && value.length === 1 && numericNode(value[0]);
 function numericNode(value: ReactNode): boolean { const child = (value as { props?: { children?: ReactNode } } | null)?.props?.children; return typeof child === "string" && /^[\d.,\s]+$/.test(child); }
-function Table({ head, rows }: { head: ReactNode[]; rows: ReactNode[][] }) {
-  return <div className="sheet-table"><table><thead><tr>{head.map((cell, at) => <th key={at} scope="col" data-num={numeric(rows[0]?.[at]) || undefined} data-place={typeof cell === "string" ? placeName(cell) : undefined}>{cell}</th>)}</tr></thead>
+/** A table that is wider than the paper scrolls in its own frame, also with the keyboard. */
+function Table({ head, rows, still }: { head: ReactNode[]; rows: ReactNode[][]; still?: boolean }) {
+  const frame = useRef<HTMLDivElement>(null), [wide, setWide] = useState(false);
+  useEffect(() => { const node = frame.current!, watch = new ResizeObserver(() => setWide(node.scrollWidth > node.clientWidth + 1)); watch.observe(node); watch.observe(node.firstElementChild!); return () => watch.disconnect(); }, []);
+  return <div ref={frame} className="sheet-table" {...(wide && !still ? { tabIndex: 0, role: "group", "aria-label": "A wide table" } : undefined)}><table><thead><tr>{head.map((cell, at) => <th key={at} scope="col" data-num={numeric(rows[0]?.[at]) || undefined} data-place={typeof cell === "string" ? placeName(cell) : undefined}>{cell}</th>)}</tr></thead>
     <tbody>{rows.map((row, line) => <tr key={line}>{row.map((cell, at) => <td key={at} data-num={numeric(cell) || undefined}>{cell}</td>)}</tr>)}</tbody></table></div>;
 }
 
@@ -73,7 +76,7 @@ function TextFile({ file, mark, still }: { file: FileAt; mark?: Mark; still?: bo
   if (!read || read.kind === "json" || source) return <>{source && read && <Which source={source} onChange={setSource} />}{plain}</>;
   return <>
     {!still && !mark && read.kind === "document" && <Which source={source} onChange={setSource} />}
-    {read.kind === "table" ? <Table head={read.head} rows={mark ? read.rows.slice(0, 500).map(row => row.map(mark)) : read.rows.slice(0, limit)} /> : <div className="prose"><Blocks blocks={read.blocks} mark={mark} still={still} /></div>}
+    {read.kind === "table" ? <Table still={still} head={read.head} rows={mark ? read.rows.slice(0, 500).map(row => row.map(mark)) : read.rows.slice(0, limit)} /> : <div className="prose"><Blocks blocks={read.blocks} mark={mark} still={still} /></div>}
     {read.cut && !still && <p className="sheet-note"><strong>This is not the whole file.</strong> Download it to read the rest.</p>}
   </>;
 }
