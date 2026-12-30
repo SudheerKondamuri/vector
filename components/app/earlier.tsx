@@ -16,7 +16,9 @@ import { WorkspaceView } from "./workspace-view";
  * The interface from before, for the pages whose new form is not built yet. This file goes away with the last of them, and with it every
  * file that only it uses.
  */
-const BUILT: Page[] = ["entry", "workspace"];
+const BUILT: Page[] = ["entry", "workspace", "agreement"];
+/** Where an agreement is written and paid in for now. */
+export const draftAddress = (id: string) => `/workspace?view=compose&task=${encodeURIComponent(id)}`;
 export const isBuilt = (address: string) => { const page = pageOf(address.split(/[?#]/)[0]); return page === null || BUILT.includes(page); };
 
 const TABS: Record<string, string> = { terms: "task", work: "proposals", checks: "evidence", decision: "review", objections: "review", payout: "settlement" };

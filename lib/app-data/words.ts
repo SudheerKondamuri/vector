@@ -52,5 +52,7 @@ export function noun(deliverables: { name: string; format: string }[] | undefine
   const stem = stemOf(first.name);
   return NOUNS.has(stem) ? [stem, stem === "summary" ? "summaries" : `${stem}s`] : ["delivery", "deliveries"];
 }
+/** Which chain holds the money. */
+export const networkOf = (chainId: number) => chainId === 31337 ? "a local test network" : chainId === 84532 ? "the test network Base Sepolia" : `chain ${chainId}`;
 /** "a design", "an answer" */
 export const article = (word: string) => `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;

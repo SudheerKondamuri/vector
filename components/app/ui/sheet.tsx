@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { structuredPatch } from "diff";
 import { readableKind, readAside } from "@/lib/app-data/aside";
+import { placeName } from "@/lib/app-data/judge";
 import { useLive } from "@/lib/app-data/live";
 import { isPicture } from "@/lib/app-data/pictures";
 import type { Block, Inline } from "@/lib/app-data/reader";
 import { loadPicture, readText } from "@/lib/app-data/work";
 import { Button } from "./kit";
 
-type Mark = (text: string) => ReactNode;
+export type Mark = (text: string) => ReactNode;
 /** What was delivered never changes, so it is only asked for once. */
 const FOREVER = { fresh: Infinity };
 
@@ -19,12 +20,11 @@ function text(parts: Inline[], mark?: Mark, still?: boolean): ReactNode {
         : part.kind === "strong" ? <strong key={index}>{text(part.children, mark, still)}</strong> : part.kind === "em" ? <em key={index}>{text(part.children, mark, still)}</em> : <del key={index}>{text(part.children, mark, still)}</del>);
 }
 export const wordsOf = (parts: Inline[]): string => parts.map(part => part.kind === "text" || part.kind === "code" ? part.text : part.kind === "break" ? " " : wordsOf(part.children)).join("");
-export const slug = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
 function Blocks({ blocks, mark, still }: { blocks: Block[]; mark?: Mark; still?: boolean }) {
   return blocks.map((block, index) => {
     // Below the headings of the page around it.
-    if (block.kind === "heading") { const Tag = `h${Math.min(block.level + 2, 6)}` as "h3"; return <Tag key={index} data-level={block.level} data-place={slug(wordsOf(block.children))}>{text(block.children, mark, still)}</Tag>; }
+    if (block.kind === "heading") { const Tag = `h${Math.min(block.level + 2, 6)}` as "h3"; return <Tag key={index} data-level={block.level} data-place={placeName(wordsOf(block.children))}>{text(block.children, mark, still)}</Tag>; }
     if (block.kind === "paragraph") return <p key={index}>{text(block.children, mark, still)}</p>;
     if (block.kind === "code") return <pre key={index}>{block.text}</pre>;
     if (block.kind === "quote") return <blockquote key={index}><Blocks blocks={block.blocks} mark={mark} still={still} /></blockquote>;
@@ -43,7 +43,7 @@ export function Words({ text: source }: { text: string }) {
 const numeric = (value: ReactNode) => typeof value === "string" ? /^[\d.,\s]+$/.test(value) : Array.isArray(value) && value.length === 1 && numericNode(value[0]);
 function numericNode(value: ReactNode): boolean { const child = (value as { props?: { children?: ReactNode } } | null)?.props?.children; return typeof child === "string" && /^[\d.,\s]+$/.test(child); }
 function Table({ head, rows }: { head: ReactNode[]; rows: ReactNode[][] }) {
-  return <div className="sheet-table"><table><thead><tr>{head.map((cell, at) => <th key={at} scope="col" data-num={numeric(rows[0]?.[at]) || undefined} data-place={typeof cell === "string" ? slug(cell) : undefined}>{cell}</th>)}</tr></thead>
+  return <div className="sheet-table"><table><thead><tr>{head.map((cell, at) => <th key={at} scope="col" data-num={numeric(rows[0]?.[at]) || undefined} data-place={typeof cell === "string" ? placeName(cell) : undefined}>{cell}</th>)}</tr></thead>
     <tbody>{rows.map((row, line) => <tr key={line}>{row.map((cell, at) => <td key={at} data-num={numeric(cell) || undefined}>{cell}</td>)}</tr>)}</tbody></table></div>;
 }
 
@@ -73,11 +73,11 @@ function TextFile({ file, mark, still }: { file: FileAt; mark?: Mark; still?: bo
   if (!read || read.kind === "json" || source) return <>{source && read && <Which source={source} onChange={setSource} />}{plain}</>;
   return <>
     {!still && !mark && read.kind === "document" && <Which source={source} onChange={setSource} />}
-    {read.kind === "table" ? <Table head={read.head} rows={read.rows.slice(0, limit)} /> : <div className="prose"><Blocks blocks={read.blocks} mark={mark} still={still} /></div>}
+    {read.kind === "table" ? <Table head={read.head} rows={mark ? read.rows.slice(0, 500).map(row => row.map(mark)) : read.rows.slice(0, limit)} /> : <div className="prose"><Blocks blocks={read.blocks} mark={mark} still={still} /></div>}
     {read.cut && !still && <p className="sheet-note"><strong>This is not the whole file.</strong> Download it to read the rest.</p>}
   </>;
 }
-const Which = ({ source, onChange }: { source: boolean; onChange: (source: boolean) => void }) => <p className="sheet-which"><button type="button" className="inline" onClick={() => onChange(!source)}>{source ? "Show it formatted" : "Show the text as it was delivered"}</button></p>;
+const Which = ({ source, onChange }: { source: boolean; onChange: (source: boolean) => void }) => <p className="sheet-which"><button type="button" className="inline" onClick={() => onChange(!source)}>{source ? "Show it formatted" : "Show the plain text"}</button></p>;
 
 /** The browser draws a picture from the bytes that were read, so nothing else is loaded. Its size is checked before anything decodes it. */
 export function usePicture(file: FileAt | null) {
@@ -95,8 +95,14 @@ export function Picture({ file, alt, small, still }: { file: FileAt; alt: string
 
 export type Side = { url: string; sizeBytes: number; mode?: string } | null;
 const FOLD = 7, MOST = 4000;
-/** A changed file with the lines that went and the lines that came. Long unchanged parts are folded. */
-export function Change({ path, before, after, still }: { path: string; before: Side; after: Side; /** Inside a link, where nothing else can take the focus. */ still?: boolean }) {
+/** A changed file: two pictures next to each other, or the lines that went and the lines that came. `names`: what the two sides are called. */
+export function Change({ path, before, after, still, names = ["Before", "After"] }: { path: string; before: Side; after: Side; /** Inside a link, where nothing else can take the focus. */ still?: boolean; names?: [string, string] }) {
+  if (!isPicture(path)) return <Lines path={path} before={before} after={after} still={still} />;
+  if (still) return after ? <Picture file={{ ...after, name: path }} alt="" still /> : <p className="sheet-note">This picture was deleted.</p>;
+  return <div className="both">{[before, after].map((side, index) => <figure key={index}><figcaption>{names[index]}</figcaption>{side ? <Picture file={{ ...side, name: path }} alt={`${path}, ${names[index].toLowerCase()}`} /> : <p className="sheet-note">{index ? "It is deleted." : "There was none."}</p>}</figure>)}</div>;
+}
+/** Long unchanged parts are folded. */
+function Lines({ path, before, after, still }: { path: string; before: Side; after: Side; still?: boolean }) {
   const { data, error, again } = useLive(`change:${before?.url} ${after?.url}`, async () => {
     const [old, next] = await Promise.all([before, after].map(side => side ? readText(side.url, side.sizeBytes) : { text: "" }));
     if ("reason" in next) return next;

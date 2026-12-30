@@ -31,7 +31,8 @@ export interface Course {
 
 /** What a line needs to know about an agreement and about who takes part. The lists send exactly this, so a line looks the same everywhere. */
 export type LineTerms = Pick<AgreementLine, "capacity" | "availableSlots" | "criteria">;
-export type LineReview = NonNullable<AgreementLine["review"]>;
+type Judged = NonNullable<AgreementLine["review"]>;
+export type LineReview = Omit<Judged, "disputes"> & { disputes: (Omit<Judged["disputes"][number], "lapsed"> & { lapsed?: boolean })[] };
 type Candidate = LineReview["candidates"][number];
 
 /** The stage that each phase belongs to. */

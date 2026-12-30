@@ -37,6 +37,12 @@ export function Switch<Value extends string>({ label, value, options, onChange }
   return <div className="switch" role="group" aria-label={label}>{options.map(([id, text, title]) => <button key={id} type="button" aria-pressed={value === id} aria-label={title} title={title} onClick={() => onChange(id)}>{text}</button>)}</div>;
 }
 
+/** The same, for choices that can be many: they are a switch while they fit on a line, and a list from then on. */
+export function Choose<Value extends string>({ label, value, options, onChange, most = 4 }: { label: string; value: Value; options: readonly (readonly [Value, string])[]; onChange: (value: Value) => void; most?: number }) {
+  if (options.length <= most) return <Switch label={label} value={value} options={options} onChange={onChange} />;
+  return <span className="choose"><select aria-label={label} value={value} onChange={event => onChange(event.target.value as Value)}>{options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></span>;
+}
+
 /** Inside it, every field is plain text, because nobody can change it any more. */
 export const Frozen = createContext(false);
 /** A word of a sentence that can be another one. The native list lies over it, so it works with every keyboard and on every phone. */

@@ -48,12 +48,15 @@ const PHASES: Record<Phase, (deadline: string | null) => Funds> = {
   "timeout-refunded": () => TIMED_OUT,
 };
 
+/** The server writes for agents too and uses the names of the API. The pages say "objection" where it says "challenge". */
+const ours = (text: string) => text.replace("The reward is held in escrow. The outcome becomes final after the challenge window.", "The whole reward is in escrow. The outcome becomes final when nobody can object any more.").replace(/, because a challenge, a decision or a check is still open/, ": an objection, a decision or a check is still open").replace("When no challenge, decision", "When no objection, decision");
+
 export function fundsOf({ phase, nextDeadline }: { phase: Phase; nextDeadline?: string | null }, settlement?: Pick<SettlementView, "status" | "progress"> | null): Funds {
   const settled = settlement && ({ paid: PAID, refunded: REFUNDED, "unresolved-refunded": UNRESOLVED, "timeout-refunded": TIMED_OUT } as Partial<Record<SettlementView["status"], Funds>>)[settlement.status];
   if (settled) return settled;
   // Before a deposit was seen there is nothing that a settlement could add.
   if (!settlement || ["draft", "awaiting-funding", "funding-lapsed", "abandoned"].includes(phase)) return PHASES[phase](nextDeadline ?? null);
-  const { state, text } = settlement.progress;
+  const { state } = settlement.progress, text = ours(settlement.progress.text);
   if (state === "unconfirmed") return UNSEEN;
   if (state === "unread") return { held: false, kind: "unknown", short: "not read now", text };
   if (state === "refundable") return { ...RETURNABLE, text };

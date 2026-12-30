@@ -515,14 +515,18 @@ export interface VerificationAttempt {
   invalidated?: boolean;
 }
 
+/** One run of the automatic checks, as its fingerprint covers it. The oldest ones do not name the evaluator. */
 export interface EvidenceReceipt {
   status: string;
   attempt: number;
+  round?: number;
   evidenceHash: string;
-  generatedAt?: string;
-  environment?: string;
-  sandboxImage?: string | null;
-  replayCommand?: string;
+  bundleHash?: string;
+  manifestHash?: string;
+  evaluator?: { id: string; version: string; digest: string };
+  /** `isolation` is missing when no submitted program ran. */
+  environment?: { runtime?: string; boundary?: string; isolation?: "container" | "microvm" };
+  hiddenMaterials?: { name: string }[];
   limitations?: string[];
   logs?: string[];
   results: {

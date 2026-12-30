@@ -15,6 +15,7 @@ import { Button } from "./ui/kit";
 const CODE: Partial<Record<Page, () => Promise<{ default: ComponentType }>>> = {
   entry: () => import("./screens/entry"),
   workspace: () => import("./screens/workspace"),
+  agreement: () => import("./screens/agreement"),
 };
 const ready = new Map<Page, ComponentType>(), coming = new Map<Page, Promise<void>>(), broken = new Set<Page>(), watchers = new Set<() => void>();
 const watch = (listener: () => void) => { watchers.add(listener); return () => { watchers.delete(listener); }; };
@@ -48,7 +49,7 @@ function Screen({ page }: { page: Page }) {
 function Application({ font }: { font: string }) {
   useHistory();
   const { at, path, parts, query } = useRoute(), { user, access, authLoading, unreachable, left, refreshSession } = useVectorApp();
-  const known = Boolean(at) && path !== "/", old = known ? oldAddress(path, query) : null, earlier = old !== null && !isBuilt(old);
+  const known = Boolean(at) && path !== "/", old = known ? oldAddress(path, query) : null, earlier = old !== null && (!isBuilt(old) || (query.get("view") === "compose" && !isBuilt("/agreements/new")));
   const place = !known ? { state: "waiting" as const } : placeFor(earlier ? "/workspace" : path, earlier ? new URLSearchParams() : query, { user, access, loading: authLoading, away: Boolean(unreachable), left });
   const page = "page" in place ? place.page : null, to = "to" in place ? place.to : page && !earlier && !isBuilt(path) ? earlierAddress(path) : null, before = earlier || (page !== null && to === null && !isBuilt(path));
   const way = page === "entry" || page === "onboarding", spot = !page ? null : page === "agreement" ? `agreement/${parts[1]}` : way ? path : page, last = useRef<string | null>(null), came = useRef(false);
