@@ -55,6 +55,14 @@ export function go(to: string, move: Move = "fade", replace = false) {
 /** Writes another address for what the page already shows. */
 export const rename = (to: string) => { window.history.replaceState(null, "", to); here = read(); listeners.forEach(each => each()); };
 
+/** A new agreement gets its number while somebody writes it. It stays the same page then, with everything that is on it. */
+const born = new Map<string, string>(); let written = 0;
+export const pageKey = (id = "new") => id === "new" ? `new-${written}` : born.get(id) ?? id;
+export function settleAs(id: string) {
+  if (here.split("?")[0] !== "/agreements/new") return;
+  born.set(id, `new-${written}`); written++; rename(`/agreements/${id}`);
+}
+
 /** After a decision the answer stands at the top of the page, so go there, also with the keyboard's place. */
 export const toTop = () => window.requestAnimationFrame(() => {
   document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });

@@ -18,7 +18,7 @@ export function notesOf({ task, phase, course, review, until, nextDeadline }: {
   const passed = lanes.filter(lane => lane.signs[2] === "passed").length, busy = lanes.filter(lane => lane.signs[2] === "waiting").length, automatic = task.criteria.some(item => item.method !== PERSON), people = task.selection.method === "sponsor-choice" || task.criteria.some(item => item.method === PERSON);
   const pays = moments(task).find(item => item.label === "The winner is paid")?.at ?? endOf(task, "challenge");
   return [
-    phase === "abandoned" ? "cancelled" : phase === "funding-lapsed" ? "never opened" : before ? "not open yet" : "cannot change",
+    phase === "abandoned" ? "withdrawn" : phase === "funding-lapsed" ? "never opened" : before ? "not open yet" : "cannot change",
     course.now > 1 ? delivered ? `${delivered} delivered` : review || over ? "nothing came" : "over" : before && phase !== "awaiting-funding" && phase !== "funding-unconfirmed" ? null : word("until", until ?? endOf(task, "submission")),
     !automatic ? "nothing automatic" : busy ? "checking now" : delivered ? `${passed} of ${delivered} pass` : "automatic",
     !people ? "by the checks" : course.now > 3 || over ? !delivered ? "nothing to decide" : review?.choosing && !over ? "not made yet" : "made" : review?.nomination && !review.nomination.superseded ? "made" : word("by", endOf(task, "sponsor-review")),

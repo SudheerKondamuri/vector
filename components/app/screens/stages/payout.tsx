@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { vectorApi } from "@/lib/app-data/client";
 import { eventText, moneyRules, movesOf, standsOf, wayOf, type Move } from "@/lib/app-data/payout";
 import { count, day, full, networkOf, noun } from "@/lib/app-data/words";
-import { draftAddress } from "../../earlier";
 import { useDelivery } from "../../facts";
 import { go, Link } from "../../route";
 import { Delivered } from "../../ui/delivered";
@@ -26,7 +25,7 @@ export function Payout(props: StageProps) {
     const next = settlement!.next?.action;
     void act(item.kind, () => item.kind === "sign" ? vectorApi.signSettlementAuthorization(id) : item.kind === "sign-payment" ? vectorApi.signAnnouncement(id) : item.kind === "pay-now" ? vectorApi.releasePayment(id) : vectorApi.sendSettlement(id, next!), item.done, true);
   }
-  const again = (name: string, make: () => Promise<{ task: { id: string } }>) => { setPressed(name); void act(name, async () => { const { task: draft } = await make(); go(draftAddress(draft.id)); }, "The new draft is ready."); };
+  const again = (name: string, make: () => Promise<{ task: { id: string } }>) => { setPressed(name); void act(name, async () => { const { task: draft } = await make(); go(`/agreements/${draft.id}`, "open"); }, "The new draft is ready."); };
   const wrong = (name: string) => pressed === name ? <Problem text={error} /> : null;
   return (
     <>

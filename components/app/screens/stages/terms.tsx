@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { vectorApi } from "@/lib/app-data/client";
 import { dutiesOf, endOf, fileTitle, oneAtATime, sponsorText, turnsOf, wins } from "@/lib/app-data/judge";
 import { useLive } from "@/lib/app-data/live";
+import type { Phase } from "@/lib/competitive/lifecycle";
 import { fingerprint } from "@/lib/app-data/seal";
 import type { DiscoveryTask, TaskDetail } from "@/lib/app-data/types";
 import { count, day, full, list, lower, networkOf, noun, span } from "@/lib/app-data/words";
@@ -14,6 +15,7 @@ import { Button, Copy, Tray } from "../../ui/kit";
 import { Seal } from "../../ui/seal";
 import { Failed, Loading } from "../../ui/sheet";
 import { Address, WalletForm } from "../../ui/wallet";
+import { Opening } from "./opening";
 import { Problem, Reason, short, useAct, type StageProps } from "./shared";
 
 const FOREVER = { fresh: Infinity };
@@ -138,6 +140,8 @@ function Request({ id, task, say }: Pick<StageProps, "id" | "task" | "say">) {
   );
 }
 
+/** The phases in which an agreement is not open yet, or never was. */
+const CLOSED: Phase[] = ["awaiting-funding", "funding-unconfirmed", "funding-lapsed", "abandoned"];
 export function Terms(props: StageProps) {
   const { id, task, detail, role, visitor, funds, open, say } = props, [shown, setShown] = useState<{ print: string; title: string | null }>({ print: task.manifestHash, title: null }), onPrint = useCallback((print: string, title: string | null) => setShown({ print, title }), []);
   const record = task.sponsorRecord, begins = Boolean(task.materials?.length || task.feasibility?.count), unread = task.materials === null || visitor;
@@ -145,7 +149,7 @@ export function Terms(props: StageProps) {
     <div className="terms">
       <Contract task={task} funds={funds} role={role} network={networkOf(task.chainId)} title={shown.title ?? undefined} print={shown.print} work={begins && !unread ? <Link className="inline" to={`/agreements/${id}/work`} move="none">Look at the files</Link> : begins ? visitor && task.materials !== null ? "You can open them when you are signed in." : (task.materials?.length ?? task.feasibility?.count) === 1 ? "It opens for whoever takes part." : "They open for whoever takes part." : undefined} record={visitor ? undefined : <Record id={id} task={task} />} />
       <aside className="terms-side">
-        {role === "reviewer" ? <Request id={id} task={task} say={say} /> : role !== "sponsor" && <Part id={id} task={task} detail={detail} visitor={visitor} say={say} open={open} />}
+        {role === "sponsor" ? CLOSED.includes(props.phase) && <Opening id={id} task={task} phase={props.phase} say={say} /> : role === "reviewer" ? <Request id={id} task={task} say={say} /> : <Part id={id} task={task} detail={detail} visitor={visitor} say={say} open={open} />}
         <SealCheck id={id} task={task} visitor={visitor} onPrint={onPrint} />
         {record && role !== "sponsor" && <section><h3>This sponsor</h3><p>{sponsorText(record)}</p></section>}
       </aside>

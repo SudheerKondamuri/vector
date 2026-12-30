@@ -28,11 +28,11 @@ const UNSEEN = none("deposit not seen yet", "Vector has not seen a confirmed dep
 const RETURNABLE: Funds = { held: true, kind: "held", trouble: true, short: "can go back", text: "Nobody settled it in time. The reward is still in escrow, and anyone can send the transaction that returns it to the sponsor." };
 
 const PHASES: Record<Phase, (deadline: string | null) => Funds> = {
-  draft: () => none("nothing paid in", "Nothing is paid in. You do that when the agreement is fixed."),
+  draft: () => none("not paid in yet", "Nothing is paid in. You do that when the agreement is fixed."),
   "awaiting-funding": () => none("not paid in yet", "The reward is not in escrow yet. Nobody can take part before it is."),
   "funding-unconfirmed": () => UNSEEN,
   "funding-lapsed": () => none("never paid in", "The deadline passed before the reward was in escrow."),
-  abandoned: () => none("never paid in", "The agreement was cancelled before the reward was paid in."),
+  abandoned: () => none("never paid in", "The agreement was withdrawn before the reward was paid in."),
   open: () => held("The whole reward is in escrow."),
   "sponsor-review": () => held("The whole reward is in escrow."),
   challenge: () => held("The whole reward is in escrow."),

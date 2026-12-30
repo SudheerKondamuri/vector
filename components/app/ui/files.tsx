@@ -45,7 +45,7 @@ export function Shown({ file, title = file.name, note, still, code, mark, childr
 
 /** Where a project comes from, and how sure that is. */
 export function SourceNote({ source }: { source: SnapshotSource }) {
-  if (source.kind === "folder") return <>The sponsor uploaded it as a folder.</>;
+  if (source.kind === "folder") return <>Uploaded as a folder.</>;
   if (source.kind === "accepted") return <>It is the accepted work of an earlier agreement, put together by Vector.</>;
   const commit = <code title={source.commit}>{source.commit.slice(0, 12)}</code>, place = source.url ? <a className="inline" href={source.url} target="_blank" rel="noreferrer noopener">{source.url.replace(/^https:\/\//, "")}</a> : null, left = source.omitted ?? [];
   return <>{source.kind === "github" ? <>Vector took it from {place}, commit {commit}{source.onDefaultBranch ? ", which is on its main branch." : ". Vector could not confirm that this commit is on the main branch."}</> : <>The sponsor uploaded it and says that it is commit {commit}{place && <> of {place}</>}.</>}{left.length > 0 && ` Links and submodules are left out: ${left.slice(0, 5).join(", ")}${left.length > 5 ? ` and ${left.length - 5} more` : ""}.`}</>;

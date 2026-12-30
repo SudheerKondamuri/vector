@@ -234,7 +234,7 @@ async function requestManifest(url: string): Promise<{ manifest: Record<string, 
   return { manifest: JSON.parse(canonical) as Record<string, unknown>, manifestHash: response.headers.get("x-vector-manifest-sha256") ?? "", canonical };
 }
 
-async function downloadBinary(url: string, fallbackFilename: string): Promise<void> {
+async function readBinary(url: string): Promise<Blob> {
   let response: Response;
   try {
     response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
@@ -245,7 +245,11 @@ async function downloadBinary(url: string, fallbackFilename: string): Promise<vo
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
     throw new VectorApiError(response.status, payload?.error || `Download failed (${response.status}).`);
   }
-  const blob = await response.blob();
+  return response.blob();
+}
+
+async function downloadBinary(url: string, fallbackFilename: string): Promise<void> {
+  const blob = await readBinary(url);
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = objectUrl;
@@ -592,6 +596,11 @@ export const vectorApi = {
       `/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/inputs/${encodeURIComponent(inputId)}`,
       filename,
     );
+  },
+
+  /** The bytes of a file of the caller's own draft. */
+  async readTaskInput(taskId: string, inputId: string): Promise<Uint8Array> {
+    return new Uint8Array(await (await readBinary(`/api/marketplace/v2/tasks/${encodeURIComponent(taskId)}/inputs/${encodeURIComponent(inputId)}`)).arrayBuffer());
   },
 
   commitTask(taskId: string, revision: number): Promise<{ task: SponsoredTaskDetail }> {

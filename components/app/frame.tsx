@@ -3,6 +3,7 @@ import type { Row } from "@/lib/app-data/board";
 import { isTestnetChainId } from "@/lib/app-data/client";
 import { newsOf } from "@/lib/app-data/news";
 import { count, day, lower } from "@/lib/app-data/words";
+import { keeperOf } from "@/lib/app-data/keeper";
 import { useNow } from "@/lib/app-data/live";
 import { useVectorApp } from "./app-provider";
 import { useLists } from "./lists";
@@ -27,7 +28,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const { path, parts } = useRoute(), { user, access, notifications, refreshNotifications, markNotificationsRead, wallet, observedChainId, notify } = useVectorApp(), { rows } = useLists({ wanted: Boolean(user) }), now = useNow();
   const [tray, setTray] = useState<"news" | "find" | "keys" | null>(null), close = useCallback(() => setTray(null), []), help = useCallback(() => setTray("keys"), []);
   const known = useMemo(() => new Map<string, Row>((rows ?? []).map(row => [row.id, row])), [rows]), news = useMemo(() => newsOf(notifications, id => known.get(id)?.role ?? null), [notifications, known]), fresh = news.filter(item => item.fresh).length;
-  const here = parts[0] !== "agreements" ? path : parts[1] === "new" || known.has(parts[1] ?? "") ? "/workspace" : "/explore", chain = wallet?.network?.chainId ?? observedChainId;
+  const here = parts[0] !== "agreements" ? path : parts[1] === "new" || known.has(parts[1] ?? "") || keeperOf(parts[1] ?? "") ? "/workspace" : "/explore", chain = wallet?.network?.chainId ?? observedChainId;
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setTray(open => open === "find" ? null : "find"); return; }

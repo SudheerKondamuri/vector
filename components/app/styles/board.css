@@ -55,7 +55,7 @@
 .vector .board-line .cords { position: absolute; inset: 0; }
 .vector .board-seal { position: absolute; left: 0; top: 0; z-index: 1; border-radius: 50%; background: var(--v-ground); }
 .vector .board-list .board-pays .money { display: block; font-size: 17px; line-height: 1.3; }
-.vector .board-list .board-pays small { color: var(--v-text-3); font-size: 13px; line-height: 1.3; }
+.vector .board-list .board-pays small { color: var(--v-text-3); font-size: 13px; line-height: 1.3; white-space: nowrap; }
 .vector .board-list > li[data-turn] .board-pays small { color: var(--v-amber); }
 .vector .board-list > li[data-phase="paid"] .board-pays small { color: var(--v-mint); }
 .vector .board-act { position: absolute; z-index: 2; right: 0; top: 50%; display: grid; place-items: center; height: 36px; padding: 0 16px; border-radius: 18px; background: var(--v-cobalt); color: #fff; font-size: 14.5px; font-weight: 560; opacity: 0; pointer-events: none; transform: translateY(-50%); transition: opacity .12s; }

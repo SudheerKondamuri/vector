@@ -78,7 +78,7 @@
 .vector .contract > details .contract-dates code { overflow-wrap: anywhere; font: 14px/1.7 var(--v-mono); word-spacing: 0; }
 .vector .terms-side { position: sticky; top: 76px; display: grid; gap: 34px; }
 .vector .terms-side .agree { margin: 16px 0 0; }
-.vector .turns { margin-top: 16px; }
+.vector .terms-side .turns { display: block; margin: 20px 0 0; }
 .vector .turns dt { font-weight: 560; }
 .vector .turns dd { margin-top: 3px; color: var(--v-text-2); font-variant-numeric: tabular-nums; }
 .vector .terms-side details { margin-top: 14px; }

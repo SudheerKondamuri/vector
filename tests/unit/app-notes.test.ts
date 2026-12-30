@@ -30,7 +30,7 @@ describe("what stands under each stage", () => {
     assert.equal(notes("resolved", review("primary", "passed", "failed", { disputes: [{ id: "d", outcome: "dismissed", lapsed: false }] }))[4], "ruled");
   });
   it("promises nothing in an agreement that never opened", () => {
-    assert.equal(notes("abandoned")[0], "cancelled");
+    assert.equal(notes("abandoned")[0], "withdrawn");
     assert.equal(notes("funding-lapsed")[0], "never opened");
     for (const phase of ["abandoned", "funding-lapsed"] as Phase[]) assert.deepEqual(notes(phase).slice(5), [null], phase);
   });

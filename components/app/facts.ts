@@ -20,4 +20,4 @@ export const useDelivery = (submissionId: string | null, often?: Often) => useLi
 export const useChanges = (submissionId: string | null, name: string) => useLive(submissionId && `changes:${submissionId}/${name}`, () => workApi.changes(submissionId!, name), { fresh: Infinity });
 
 /** Something was done in an agreement: whatever shows it asks again. */
-export const changed = (id: string) => stale(LISTS, ...["review", "terms", "own", "offers", "seat"].map(kind => `${kind}:${id}`), "delivery:");
+export const changed = (id: string) => stale(LISTS, ...["review", "terms", "own", "offers", "seat", "funding"].map(kind => `${kind}:${id}`), "delivery:");

@@ -6,16 +6,17 @@ import { useVectorApp, VectorAppProvider } from "./app-provider";
 import { Earlier, earlierAddress, isBuilt } from "./earlier";
 import { Brand, Frame } from "./frame";
 import { Messages } from "./messages";
-import { Follow, go, onPrepare, useHistory, useRoute } from "./route";
+import { Follow, go, onPrepare, pageKey, useHistory, useRoute } from "./route";
 import { Missing, Notice, Offline, Waiting } from "./screens/states";
 import { comeIn, Field, settle } from "./ui/field";
 import { Button } from "./ui/kit";
 
-/** The code of every page, fetched when somebody is about to open it. */
+const agreement = () => import("./screens/agreement");
+/** The code of every page, fetched when somebody is about to open it. An agreement is written on the page on which it is read later. */
 const CODE: Partial<Record<Page, () => Promise<{ default: ComponentType }>>> = {
   entry: () => import("./screens/entry"),
   workspace: () => import("./screens/workspace"),
-  agreement: () => import("./screens/agreement"),
+  agreement, draft: agreement,
 };
 const ready = new Map<Page, ComponentType>(), coming = new Map<Page, Promise<void>>(), broken = new Set<Page>(), watchers = new Set<() => void>();
 const watch = (listener: () => void) => { watchers.add(listener); return () => { watchers.delete(listener); }; };
@@ -49,14 +50,14 @@ function Screen({ page }: { page: Page }) {
 function Application({ font }: { font: string }) {
   useHistory();
   const { at, path, parts, query } = useRoute(), { user, access, authLoading, unreachable, left, refreshSession } = useVectorApp();
-  const known = Boolean(at) && path !== "/", old = known ? oldAddress(path, query) : null, earlier = old !== null && (!isBuilt(old) || (query.get("view") === "compose" && !isBuilt("/agreements/new")));
+  const known = Boolean(at) && path !== "/", old = known ? oldAddress(path, query) : null, earlier = old !== null && !isBuilt(old);
   const place = !known ? { state: "waiting" as const } : placeFor(earlier ? "/workspace" : path, earlier ? new URLSearchParams() : query, { user, access, loading: authLoading, away: Boolean(unreachable), left });
   const page = "page" in place ? place.page : null, to = "to" in place ? place.to : page && !earlier && !isBuilt(path) ? earlierAddress(path) : null, before = earlier || (page !== null && to === null && !isBuilt(path));
-  const way = page === "entry" || page === "onboarding", spot = !page ? null : page === "agreement" ? `agreement/${parts[1]}` : way ? path : page, last = useRef<string | null>(null), came = useRef(false);
+  const way = page === "entry" || page === "onboarding", paper = page === "agreement" || page === "draft", spot = !page ? null : paper ? `agreement/${pageKey(parts[1])}` : way ? path : page, last = useRef<string | null>(null), came = useRef(false);
   useEffect(() => { if (to) go(to, "none", true); }, [to]);
   useLayoutEffect(() => { if (came.current && page && !way) comeIn(); if (page) came.current = way; }, [page, way]);
   // The workspace and an agreement say themselves when they are drawn, because the strands arrive on their line.
-  useEffect(() => { if (page && !way && page !== "workspace" && page !== "agreement") settle(); }, [page, way]);
+  useEffect(() => { if (page && !way && page !== "workspace" && !paper) settle(); }, [page, way, paper]);
   useEffect(() => {
     if (!spot || last.current === spot) return;
     const first = last.current === null; last.current = spot;
@@ -75,7 +76,7 @@ function Application({ font }: { font: string }) {
         {before ? null : to || !known || ("state" in place && place.state === "waiting") ? alone(<Waiting />)
           : "state" in place && place.state === "away" ? alone(<main id="main"><Offline what="It cannot tell who is signed in." retry={refreshSession} /></main>)
           : "state" in place ? user ? <Frame key={user.id}><main id="main"><Missing signedIn /></main></Frame> : alone(<main id="main"><Missing signedIn={false} /></main>)
-          : <Guard key={spot}>{way ? <Screen page={page!} /> : <Frame key={user?.id ?? "visitor"}><Screen page={page!} /></Frame>}</Guard>}
+          : <Guard key={spot}>{way ? <Screen page={page!} /> : <Frame key={user?.id ?? "visitor"}><Screen page={paper ? "agreement" : page!} /></Frame>}</Guard>}
         <Messages />
       </div>
       {before && <Earlier path={path} />}

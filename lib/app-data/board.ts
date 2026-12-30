@@ -78,7 +78,7 @@ function says(entry: Known, line: AgreementLine | null, items: InboxItem[], now:
   const act = (item: InboxItem) => `${item.label.replace(/\.$/, "")}${by(item.due)}.`;
 
   if (phase === "draft") return "A draft. Nobody else can see it yet.";
-  if (phase === "abandoned") return "Cancelled before it opened.";
+  if (phase === "abandoned") return "Withdrawn before it opened.";
   if (phase === "funding-lapsed" && !seat?.declined) return "The deadline passed before the reward was paid in.";
   if (offer) return offer.state === "open" && phase === "open" ? `You offered to do it. The sponsor chooses${by(closes)}.` : "The sponsor did not choose your offer.";
   if (place && !place.submissionId && place.state !== "active") return place.state === "released" ? "You gave your place back." : "Your time ended before you delivered.";

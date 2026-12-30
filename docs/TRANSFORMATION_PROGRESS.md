@@ -2,7 +2,7 @@
 
 Version 2 of the prototype was approved as the design direction on 2026-12-30. This file says how it becomes the real application, and where the work stands.
 
-- **Status:** repository read, mapping and plan written. **No application file has been changed yet.** Next step: slice 1.
+- **Status:** the frame, the way in, the workspace, the whole agreement page and the writing page run in the real application on real data. Explore, Money, Developers, Account and the first steps still show the earlier interface inside the new frame. Next step: slice 5.
 - **Branch:** `design/product-experience`, local only. Pushing, merging to `main` and deploying need the owner's approval.
 - **Recoverable versions (local tags):** `app-before-redesign` (`1dc9bdb`), `prototype-v1` (`a37ccaf`), `prototype-v2` (`461186b`). The reference is `prototype/`.
 
@@ -25,7 +25,7 @@ All API paths are under `/api/marketplace/v2/`. The server decides every permiss
 
 ## Decisions
 
-1. One route group with one client layout, so that the frame, the strands and the cords stay mounted from page to page. Pages use the Next router. Stages of one agreement use `history.pushState`, which Next supports, so nothing is loaded again.
+1. One route group with one client layout, so that the frame, the strands and the cords stay mounted from page to page. Inside it a small router of its own (`components/app/route.tsx`) changes the address with `history.pushState` and picks the page, so nothing is loaded again and every movement can be drawn. The pages of the Next router only carry the titles for the first load. Until everything is replaced an address is either entirely new or entirely as before (`components/app/earlier.tsx`).
 2. The data layer in `lib/app-data` stays. A small cache in front of it shows what is already known at once and refreshes it, so that an agreement opens with the line the board already drew.
 3. The landing page reaches the application with `next/link`, in the same document. Its classes all start with `vec-`; the application's do not. Element rules are scoped to the application's root. A test must show that no application rule matches anything on the landing page, plus a picture comparison.
 4. Instrument Sans is loaded by the application's layout only, not on the landing page.
@@ -42,13 +42,13 @@ All API paths are under `/api/marketplace/v2/`. The server decides every permiss
 
 ## Order of work
 
-- [ ] 1. Tokens, font, scoped styles, layout, cache, movement, frame, palette, tray
-- [ ] 2. Way in, email confirmation, invitation, landing transition
+- [x] 1. Tokens, font, scoped styles, layout, cache, movement, frame, palette, tray
+- [x] 2. Way in, email confirmation, invitation, landing transition
 - [ ] 3. Onboarding
-- [ ] 4. Workspace and board, with gaps 1, 2 and 3
+- [x] 4. Workspace and board, with gaps 1, 2 and 3
 - [ ] 5. Explore, with gap 4
-- [ ] 6. Agreement: terms, work, checks, decision, objections, payout
-- [ ] 7. Draft, materials, checks, reviewers, deposit
+- [x] 6. Agreement: terms, work, checks, decision, objections, payout
+- [x] 7. Draft, materials, checks, reviewers, deposit
 - [ ] 8. Money and accepted work
 - [ ] 9. Developers and keys
 - [ ] 10. Account, wallet, notifications, administration

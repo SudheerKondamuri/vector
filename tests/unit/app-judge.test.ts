@@ -135,7 +135,7 @@ describe("dates and duties of an agreement", () => {
     assert.match(wins(task({})), /The sponsor chooses/);
     assert.match(wins(task({}, { selection: { method: "best-measured", direction: "max" } })), /the highest measured result wins/);
     assert.match(wins(task({}, { policies: { participation: { mode: "claim" } } })), /One person works on it at a time/);
-    assert.equal(sponsorText({ funded: 4, paid: 2, returned: 1, unsettled: 0 }), "Four other agreements with a reward in escrow: 2 paid a winner, 1 returned the reward because nothing met the requirements and 1 is still open.");
+    assert.equal(sponsorText({ funded: 4, paid: 2, returned: 1, unsettled: 0 }), "Four other agreements with a reward in escrow: two paid a winner, one returned the reward because nothing met the requirements and one is still open.");
     assert.equal(recordText({ submitted: 0, won: 0, lapsed: 0 }), "New here. This would be their first agreement.");
     assert.equal(recordText({ submitted: 3, won: 1, lapsed: 1 }), "Won 1 of 3 agreements here. Let one place go unused.");
     assert.deepEqual([...numbers("Row 8 has 12.5, not 8")], ["8", "12.5"]);

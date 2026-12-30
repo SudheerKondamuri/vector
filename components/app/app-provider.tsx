@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { keepAll } from "@/lib/app-data/keeper";
 import { vectorApi, VectorApiError } from "@/lib/app-data/client";
 import { forget, onRefused } from "@/lib/app-data/live";
 import type { AccessTerms, NotificationItem, PilotUser, TokenDisplayConfig, WalletStatus } from "@/lib/app-data/types";
@@ -152,6 +153,8 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    // What somebody has just written is stored first, because it goes away with the account.
+    await keepAll();
     await vectorApi.logout();
     setLeft(true);
     become(null);
@@ -161,6 +164,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   }, [become, notify]);
 
   const logoutAll = useCallback(async () => {
+    await keepAll();
     await vectorApi.logoutAll();
     setLeft(true);
     become(null);
