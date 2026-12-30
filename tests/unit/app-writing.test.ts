@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import type { AgreementDraft, SponsoredTaskDetail } from "../../lib/app-data/types";
-import { AGAIN, amountOf, amountText, begun, beginningOf, BEGINNINGS, beginningsFor, BLANK, canGoWithout, canHide, changed, checksFor, continued, decides, fieldsOf, filesOf, fits, gapsOf, isUnwritten, kindOf, lasting, lengths, linked, measures, named, nameOf, newNeed, notesFor, plainNumber, renamed, schemaOf, settingsFor, textOf, toKeep, withMode, type Around, whoReads } from "../../lib/app-data/writing";
+import { AGAIN, amountOf, amountText, begun, beginningOf, BEGINNINGS, beginningsFor, BLANK, canBegin, canGoWithout, canHide, changed, checksFor, continued, decides, fieldsOf, filesOf, fits, gapsOf, isUnwritten, kindOf, lasting, lengths, linked, measures, named, nameOf, newNeed, notesFor, plainNumber, renamed, schemaOf, settingsFor, textOf, toKeep, withMode, type Around, whoReads } from "../../lib/app-data/writing";
 import { checkCriterionInputs, completeDraft, draftInput } from "../../lib/competitive/validation";
 import { capabilityList } from "../../lib/verification/adapters";
 
@@ -40,6 +40,15 @@ describe("writing an agreement", () => {
   it("names what is missing on an empty page, in the order of the page", () => {
     assert.deepEqual(texts(BLANK), ["A title", "Why you need it", "The limits: what may change, and what may not", "What to deliver", "The last day", "How you recognise good work", "How you choose between good works", "Two reviewers", "What it pays"]);
     assert.doesNotThrow(() => draftInput(toKeep(BLANK)));
+  });
+
+  it("offers the beginnings until one of them would replace what somebody wrote", () => {
+    const sentence = { ...BLANK, title: "Compare three parcel lockers for our shop front" };
+    // The first sentence of a new account is a draft that the server keeps, and any kind of work can still begin with it.
+    assert.doesNotThrow(() => draftInput(toKeep(sentence)));
+    for (const beginning of BEGINNINGS) assert.equal(begun(sentence, beginning, []).title, sentence.title);
+    for (const draft of [BLANK, sentence, begun(sentence, BEGINNINGS[0], [])]) assert.equal(canBegin(draft), true);
+    for (const part of [{ objective: "Because" }, { scope: "Not the door" }, { deliverables: [{ name: "report.md", format: "markdown" as const }] }, { criteria: [{ id: "a", method: "sponsor-review@1", deliverable: "report.md", description: "It is short." }] }]) assert.equal(canBegin({ ...sentence, ...part }), false, Object.keys(part)[0]);
   });
 
   const good = filled(begun(BLANK, BEGINNINGS.find(item => item.id === "text")!, []));

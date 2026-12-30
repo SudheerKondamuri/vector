@@ -83,7 +83,12 @@
 .vector .block pre { overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 16px 15px; font: 13.5px/1.65 var(--v-mono); word-spacing: 0; color: #dfe6fb; }
 .vector .step-body .block p, .vector .block p { max-width: none; padding: 7px 16px 15px; color: var(--v-text); font-size: 15px; }
 .vector .secret-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0; padding: 12px 18px; border: 1px solid var(--v-amber); border-radius: 12px; background: #0a0f1c; }
-.vector .secret-line code { overflow: hidden; color: #fff; text-overflow: ellipsis; }
+.vector .secret-line code { overflow: hidden; color: #fff; text-overflow: ellipsis; user-select: all; }
+.vector .secret:focus { outline: none; }
+.vector .step-body .reached { display: grid; grid-template-columns: 14px 1fr; gap: 0 11px; align-items: start; margin-top: 20px; }
+.vector .reached svg { margin-top: 5px; overflow: visible; }
+.vector .step-body .reached[data-seen] { color: var(--v-text); }
+.vector .reached[data-seen] .n-passed { fill: var(--v-mint); }
 @media (prefers-reduced-motion: no-preference) {
   .vector .entry-form > *, .vector .setup-head, .vector .steps li, .vector .setup-go, .vector .choose-text > *, .vector .entry-knot p { animation: rise-in .7s var(--v-out) backwards; }
   .vector .entry-form > :nth-child(2) { animation-delay: .05s; }
@@ -124,8 +129,9 @@
   .vector .steps button { min-height: 62px; gap: 0 12px; }
   .vector .steps i { top: 23px; }
   .vector .steps li:not(:last-child)::after { top: 42px; }
-  .vector .step-body { min-height: 0; margin-top: 18px; padding: 22px 0 0; border-top: 1px solid var(--v-line-2); }
-  .vector .setup-go { padding-left: 0; }
+  .vector .step-body { min-height: 0; margin: 18px calc(var(--v-side) * -1) 0; padding: 24px var(--v-side) 28px; border-top: 1px solid var(--v-line-2); background: linear-gradient(180deg, rgba(74, 110, 255, .11), transparent 200px); }
+  .vector .setup-go { padding: 6px 0 0; }
+  .vector .way-note[data-edge="end"] { margin-left: 4px; }
 }
 .vector .entry { overflow-x: clip; }
 @media (max-width: 520px) {

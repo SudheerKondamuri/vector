@@ -12,11 +12,11 @@ import { WorkspaceView } from "./workspace-view";
  * The interface from before, for the pages whose new form is not built yet. This file goes away with the last of them, and with it every
  * file that only it uses.
  */
-const BUILT: Page[] = ["entry", "workspace", "explore", "agreement", "draft", "money"];
+const BUILT: Page[] = ["entry", "onboarding", "workspace", "explore", "agreement", "draft", "money"];
 export const isBuilt = (address: string) => { const page = pageOf(address.split(/[?#]/)[0]); return page === null || BUILT.includes(page); };
 
 /** Where the page of a new address is for now. Null when it is at the same address. */
-export const earlierAddress = (path: string): string | null => ({ money: "/workspace?view=accepted", account: "/workspace?view=profile", onboarding: "/workspace" } as Partial<Record<Page, string>>)[pageOf(path)!] ?? null;
+export const earlierAddress = (path: string): string | null => ({ money: "/workspace?view=accepted", account: "/workspace?view=profile" } as Partial<Record<Page, string>>)[pageOf(path)!] ?? null;
 
 export function Earlier({ path }: { path: string }) {
   const { entering, enter } = useVectorApp();

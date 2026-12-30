@@ -7,6 +7,7 @@ import { useVectorApp } from "../app-provider";
 import { useLists } from "../lists";
 import { go, Link, useTitle } from "../route";
 import { useStart } from "../start";
+import { useKeys } from "../ui/agent";
 import { Board, type Look } from "../ui/board";
 import { useSettled } from "../ui/field";
 import { Button } from "../ui/kit";
@@ -32,20 +33,20 @@ function Calm({ rows, now }: { rows: Row[]; now: number }) {
 
 /** A new account: what to do first, and real work to read right away. */
 function Fresh() {
-  const { user, wallet, walletError } = useVectorApp(), { intent, brief } = useStart(user?.id), give = intent === "give";
-  const open = useLive("open-work", () => vectorApi.listDiscoveryTasks({ open: true, limit: 2 }), { fresh: 60_000 }).data?.tasks, keys = useLive(intent === "agent" ? "keys" : null, () => vectorApi.listApiCredentials(), { fresh: 30_000 }).data?.tokens;
-  const key = keys?.some(each => !each.revokedAt && Date.parse(each.expiresAt) > Date.now()), linked = Boolean(wallet?.address) || Boolean(walletError);
-  const left = [intent === "agent" && keys && !key && "give your agent a key", intent && !linked && (give ? "link the wallet that pays" : intent === "review" ? "link the wallet you sign with" : "say where rewards go")].filter(Boolean) as string[];
-  const [first, then] = !intent ? ["Nothing runs yet.", "What do you want to start with?"] : give ? brief ? ["Your first brief is started.", "Say how you will recognise good work."] : ["Write your first brief.", "One sentence is enough to begin."]
+  const { user, wallet, walletError } = useVectorApp(), { intent } = useStart(user?.id), give = intent === "give";
+  const open = useLive("open-work", () => vectorApi.listDiscoveryTasks({ open: true, limit: 2 }), { fresh: 60_000 }).data?.tasks, { active } = useKeys({ wanted: intent === "agent" });
+  const linked = Boolean(wallet?.address) || Boolean(walletError);
+  const left = [active && !active.length && "give your agent a key", intent === "review" && !user?.reviews && "get the right to review", intent && !linked && (give ? "link the wallet that pays" : intent === "review" ? "link the wallet you sign with" : "say where rewards go")].filter(Boolean) as string[];
+  const [first, then] = !intent ? ["Nothing runs yet.", "What do you want to start with?"] : give ? ["Write your first agreement.", "One sentence is enough to begin."]
     : left.length ? [intent === "agent" ? "Your agent can start soon." : "You are almost ready.", `Still to do: ${left.join(", ")}.`] : intent === "review" ? ["You are ready to review.", "You hear from us when somebody asks you."] : [intent === "agent" ? "Your agent can start." : "You can start.", "Choose a first agreement."];
-  const setup = !intent || (give && !brief) || (!give && left.length > 0), blank = (title: string, missing: string[], to: string): Work => ({ id: "brief", free: true, sign: "free", holds: ["none"], node: <Paper to={to} move="enter" wide><h3>{title}</h3><ul className="sheet-missing">{missing.map(each => <li key={each}>{each}</li>)}</ul></Paper> });
-  const works: Work[] = give || open?.length === 0 ? [blank(brief || "What do you need?", [...(brief ? [] : ["Why you need it, and who will use it"]), "What to deliver", "How you recognise good work", "What it pays, and by when"], brief ? "/agreements/new" : "/onboarding/give")]
+  const setup = !intent || give || left.length > 0, blank = (title: string, missing: string[], to: string): Work => ({ id: "brief", free: true, sign: "free", holds: ["none"], node: <Paper to={to} move="enter" wide><h3>{title}</h3><ul className="sheet-missing">{missing.map(each => <li key={each}>{each}</li>)}</ul></Paper> });
+  const works: Work[] = give || open?.length === 0 ? [blank("What do you need?", ["Why you need it, and who will use it", "What to deliver", "How you recognise good work", "What it pays, and by when"], "/onboarding/give")]
     : (open ?? []).map(item => ({ id: item.id, free: true, sign: "free", holds: item.criteria.map(() => "none" as const), node: <Paper to={`/agreements/${item.id}/terms`}><h3>{item.title}</h3><p className="sheet-note">{amount(item.reward)} {item.reward.symbol}, {lower(count(item.availableSlots, "place"))} free</p><div className="prose">{item.objective.split(/\n{2,}/).map((part, index) => <p key={index}>{part}</p>)}</div></Paper> }));
   return (
     <Lead label="Your start" print={null} name={give || open?.length === 0 ? "Your first agreement" : "Open work, ready to read"} pays="" works={works}>
       <h1 tabIndex={-1}>{first} <span>{then}</span></h1>
-      <p>{give ? "Vector asks you what is missing. Nobody sees the brief before you publish it, and you pay only when you do." : open?.length === 0 ? "No work is open right now. You can write an agreement yourself, or come back later." : "These agreements are open now. You can read every word of the terms before you decide anything."}</p>
-      <div className="lead-act"><Button look="main" onClick={() => go(give && brief ? "/agreements/new" : setup ? `/onboarding${intent ? `/${intent}` : ""}` : "/explore", "enter")}>{!intent ? "Choose how to start" : give ? brief ? "Go on writing" : "Write it now" : left.length ? "Go on" : "See all open work"}</Button>{setup && !give && <Button onClick={() => go("/explore")}>See all open work</Button>}</div>
+      <p>{give ? "Vector asks you what is missing. Nobody sees it before you publish it, and you pay only when you do." : open?.length === 0 ? "No work is open right now. You can write an agreement yourself, or come back later." : "These agreements are open now. You can read every word of the terms before you decide anything."}</p>
+      <div className="lead-act"><Button look="main" onClick={() => go(setup ? `/onboarding${intent ? `/${intent}` : ""}` : "/explore", "enter")}>{!intent ? "Choose how to start" : give ? "Write it now" : left.length ? "Go on" : "See all open work"}</Button>{setup && !give && <Button onClick={() => go("/explore")}>See all open work</Button>}</div>
     </Lead>
   );
 }

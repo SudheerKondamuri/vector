@@ -315,7 +315,11 @@ export function begun(draft: AgreementDraft, from: Beginning, environments: stri
 }
 
 /** Nobody wrote anything yet. */
-export const isUntouched = (draft: AgreementDraft) => !draft.title && !draft.objective && !draft.scope && !draft.criteria?.length && !draft.deliverables?.length;
+export const isUntouched = (draft: AgreementDraft) => !draft.title && isOpen(draft);
+/** There is a title at most, so any kind of work can still begin here. A first sentence comes from the first steps of a new account. */
+const isOpen = (draft: AgreementDraft) => !draft.objective && !draft.scope && !draft.criteria?.length && !draft.deliverables?.length;
+/** Whether to offer the beginnings: until somebody has written what one of them would replace. */
+export const canBegin = (draft: AgreementDraft) => isOpen(draft) || (!draft.objective && !draft.scope && beginningOf(draft) !== null);
 /** A follow-up starts with the work that was accepted. If that was a project, the next one is a change to it. */
 export const continued = (task: SponsoredTaskDetail): AgreementDraft => {
   const change = task.materials.some(item => item.kind === "repository") && BEGINNINGS[0].draft;

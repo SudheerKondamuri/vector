@@ -15,6 +15,7 @@ const agreement = () => import("./screens/agreement");
 /** The code of every page, fetched when somebody is about to open it. An agreement is written on the page on which it is read later. */
 const CODE: Partial<Record<Page, () => Promise<{ default: ComponentType }>>> = {
   entry: () => import("./screens/entry"),
+  onboarding: () => import("./screens/onboarding"),
   workspace: () => import("./screens/workspace"),
   explore: () => import("./screens/explore"),
   money: () => import("./screens/money"),

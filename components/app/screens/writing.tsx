@@ -7,7 +7,7 @@ import { stale, useLive } from "@/lib/app-data/live";
 import { fingerprint } from "@/lib/app-data/seal";
 import type { SetupCheck } from "@/lib/app-data/types";
 import { count, lower, shortDate } from "@/lib/app-data/words";
-import { asText, beginningOf, beginningsFor, begun, gapsOf, isUntouched, named, notesFor, placesText, runsCommands, toKeep, whoReads } from "@/lib/app-data/writing";
+import { asText, beginningOf, beginningsFor, begun, canBegin, gapsOf, isUntouched, named, notesFor, placesText, runsCommands, toKeep, whoReads } from "@/lib/app-data/writing";
 import { formatAmount } from "@/lib/competitive/lifecycle";
 import { useVectorApp } from "../app-provider";
 import { LISTS } from "../lists";
@@ -56,7 +56,7 @@ export function Writing({ keeper, terms, onDone }: { keeper: Keeper; terms: List
   const text = useMemo(() => asText(toKeep(draft)), [draft]), missing = useMemo(() => gapsOf(draft, { task, checks, attested: terms.attestor !== null, trial }), [draft, task, checks, terms, trial]);
   const course = useMemo(() => courseOf({ terms: { capacity: draft.capacity ?? 1, availableSlots: draft.capacity ?? 1, criteria: (draft.criteria ?? []).filter(item => item.description.trim()) }, phase: "awaiting-funding" }), [draft]);
   const { symbol, decimals } = terms.token, reward = draft.rewardAtomic ? { atomic: draft.rewardAtomic, display: formatAmount(draft.rewardAtomic, decimals, symbol), symbol, decimals } : null, pays = reward?.display.replace(/\.00(?= )/, "") ?? "the reward";
-  const beginning = beginningOf(draft), hints = beginning?.hints, choosing = !task?.continues && !draft.title && !draft.objective && !draft.scope && (isUntouched(draft) || beginning !== null), print = (fixed && task?.manifestHash) || live, mode = draft.participation?.mode ?? "open";
+  const beginning = beginningOf(draft), hints = beginning?.hints, choosing = !task?.continues && canBegin(draft), print = (fixed && task?.manifestHash) || live, mode = draft.participation?.mode ?? "open";
   useTitle(draft.title || "A new agreement"); useSettled(true);
 
   // Every letter ties another knot. It only closes when the text is fixed.
@@ -112,8 +112,8 @@ export function Writing({ keeper, terms, onDone }: { keeper: Keeper; terms: List
     <main id="main" className="agreement">
       <header className="agreement-head"><Link className="back" to="/workspace" move="open" aria-label="Back to the workspace"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.500 4.500L7 10L12.500 15.500" /></svg></Link>
         <div><h1 tabIndex={-1}>{fixed ? draft.title : "Write it as the others will read it."}</h1>
-          <p>{fixed ? "Fixed. From now on nobody can change a word." : choosing ? <>Begin with {beginningsFor(checks).map((item, at, all) => <span key={item.id}>{at ? at === all.length - 1 ? " or " : ", " : ""}<button type="button" className="inline" aria-pressed={beginning?.id === item.id} onClick={() => { keeper.change(from => begun(from, item, environments)); soon("w-title"); }}>{item.name}</button></span>)}, or just write.</>
-            : <>It saves itself. Nobody else sees it before you fix it. <span className="keeping" data-state={stored ? "stored" : undefined}>{stored ? "Stored" : keeping === "changed" || keeping === "saving" ? "Storing…" : ""}</span></>}</p></div></header>
+          <p>{fixed ? "Fixed. From now on nobody can change a word." : choosing ? <>Begin with {beginningsFor(checks).map((item, at, all) => <span key={item.id}>{at ? at === all.length - 1 ? " or " : ", " : ""}<button type="button" className="inline" aria-pressed={beginning?.id === item.id} onClick={() => { keeper.change(from => begun(from, item, environments)); soon("w-title"); }}>{item.name}</button></span>)}, or just write.</> : "It saves itself. Nobody else sees it before you fix it."}
+            {!fixed && <> <span className="keeping" data-state={stored ? "stored" : undefined}>{stored ? "Stored" : keeping === "changed" || keeping === "saving" ? "Storing…" : ""}</span></>}</p></div></header>
       <Kept keeper={keeper} sheet={sheet} />
       <CourseMap box={map} id={task?.id ?? "new"} course={course} print={print} loose={!fixed} tying={tying} stage={stage} notes={fixed ? ["fixed", ...notesFor(draft, null).slice(1)].map((note, at) => at === 1 && draft.submissionDeadline ? `until ${shortDate(draft.submissionDeadline)}` : note) : notesFor(draft, draft.submissionDeadline ? shortDate(draft.submissionDeadline) : null)} reward={reward} funds="not paid in yet" onStage={to => { setStage(to); goTo(FIELD[to]); }} entry={null} onEntry={() => undefined} thread={null} />
       <p className="sr" role="status">{says}</p>

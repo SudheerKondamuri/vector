@@ -2,7 +2,7 @@
 
 Version 2 of the prototype was approved as the design direction on 2026-12-30. This file says how it becomes the real application, and where the work stands.
 
-- **Status:** the frame, the way in, the workspace, the whole agreement page and the writing page run in the real application on real data. Developers, Account and the first steps still show the earlier interface. Next step: slice 3.
+- **Status:** the frame, the way in, the first steps, the workspace, Explore, the whole agreement page, the writing page and Money run in the real application on real data. Developers and Account still show the earlier interface. Next step: slice 9.
 - **Branch:** `design/product-experience`, local only. Pushing, merging to `main` and deploying need the owner's approval.
 - **Recoverable versions (local tags):** `app-before-redesign` (`1dc9bdb`), `prototype-v1` (`a37ccaf`), `prototype-v2` (`461186b`). The reference is `prototype/`.
 
@@ -38,13 +38,13 @@ All API paths are under `/api/marketplace/v2/`. The server decides every permiss
 3. `courseOf` and `rowOf` know only some phases and use a frozen time.
 4. **Explore** offers "kind of work" and "pays at least", which `discovery` refuses today. Add optional parameters with tests.
 5. **Functions the prototype does not show** and that must keep a place: administration, invitations, reading without an account, email confirmation, templates, GitHub, folder and file materials, hidden inputs, structured check settings, setup check, follow-up, copy, delete and abandon, reviewer replacement, change requests and revisions, retry and correction of checks, independent assessment, finalize, sign, announce, release, withdraw, timeout refund, reconcile, extend and release a place, withdraw a proposal, wallet replacement and several wallets, accepted work, evidence export and replay, decision history, "also possible" items, restored-from-backup notice, incomplete lists, paging.
-6. A credential has no recorded last use, so never say that an agent is connected.
+6. A credential had no recorded last use. It has one now (migration 034), so the first steps say when a key was used, and never that an agent is connected.
 
 ## Order of work
 
 - [x] 1. Tokens, font, scoped styles, layout, cache, movement, frame, palette, tray
 - [x] 2. Way in, email confirmation, invitation, landing transition
-- [ ] 3. Onboarding
+- [x] 3. Onboarding. The key comes after the wallet and right before the commands that need it, because it is shown only once. The first sentence becomes a draft on the server
 - [x] 4. Workspace and board, with gaps 1, 2 and 3
 - [x] 5. Explore, with gap 4
 - [x] 6. Agreement: terms, work, checks, decision, objections, payout

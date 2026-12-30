@@ -9,9 +9,11 @@ export function Button({ look = "quiet", busy, children, className = "", ...rest
 export const Money = ({ reward }: { reward: RewardDisplay }) => <span className="money">{amount(reward)}<small>{reward.symbol}</small></span>;
 
 export function Copy({ value, label = "Copy" }: { value: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => { if (!done) return; const timer = window.setTimeout(() => setDone(false), 1800); return () => window.clearTimeout(timer); }, [done]);
-  return <button type="button" className="copy" data-done={done || undefined} onClick={() => { void navigator.clipboard?.writeText(value).then(() => setDone(true)); }}><span aria-live="polite">{done ? "Copied" : label}</span></button>;
+  const [done, setDone] = useState<boolean | null>(null);
+  useEffect(() => { if (done === null) return; const timer = window.setTimeout(() => setDone(null), done ? 1800 : 5000); return () => window.clearTimeout(timer); }, [done]);
+  // Some browsers do not allow it, and then nobody may believe that they have it.
+  const copy = () => (navigator.clipboard?.writeText(value) ?? Promise.reject()).then(() => setDone(true), () => setDone(false));
+  return <button type="button" className="copy" data-done={done || undefined} onClick={() => void copy()}><span aria-live="polite">{done === null ? label : done ? "Copied" : "Not copied. Select it instead"}</span></button>;
 }
 
 export const Close = ({ onClick, label = "Close" }: { onClick: () => void; label?: string }) => <button type="button" className="close" aria-label={label} onClick={onClick}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2L12 12M12 2L2 12" /></svg></button>;

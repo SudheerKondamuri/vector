@@ -1,6 +1,7 @@
 import { generateStreamlineEnsemble, type Streamline } from "@/lib/convergence-field";
 import { blank, POINTS, STRANDS, type Scene } from "./field";
 import { knotOf } from "@/lib/app-data/seal";
+import type { Intent } from "../start";
 
 type Point = readonly [number, number]; type RGB = readonly [number, number, number];
 export interface Box { x: number; y: number; width: number; height: number }
@@ -103,7 +104,6 @@ export function knotted({ print, box, view, end, loose = 0, cut = false, open = 
   return weave(wires);
 }
 
-export type Intent = "give" | "agent" | "self" | "review";
 export type WaySign = { x: number; y: number; sign: "arrived" | "passed" | "failed" | "waiting" | "aside" | "paid" | "contested" | "free" | "you"; tall?: number };
 export interface Way { signs: WaySign[]; notes: { x: number; y: number; text: string; place: "below" | "above"; far?: number; main?: boolean }[]; scene: () => Scene }
 
@@ -127,7 +127,7 @@ export function way(intent: Intent, { x, y, width: w, height: h }: Box, print: s
     const yours = own && lane === 1, tint = yours ? COBALT : SLATE, light = yours ? .95 : own ? .4 : .66, wide = yours ? 1.35 : 1, options = { count: each, from: lane * each, of: all, tint, light, wide, flow: yours ? 1 : .35 };
     // The hairlines leave the text as one cord and part into three.
     for (let wire = 0; wire < each; wire++) { const a = lane * each + wire - (all - 1) / 2, b = wire - (each - 1) / 2, line = course([[cx + size * .5, py(.5) + a * tight * .62, 0], [px(.4), py(at) + b * tight * 1.25, 0]], 0); wires.push({ ...line, tint: tint === SLATE && wire % 3 === 1 ? SILVER : tint, light: s => light * ramp(0, .16, s), wide, flow: [0, options.flow] }); }
-    const free = intent === "self" && lane === 2, fails = intent === "self" ? lane === 0 : lane === (own ? 0 : 1), wins = own ? lane === 1 : lane === 0, go = { ...options, from: 0, of: each };
+    const free = intent === "take" && lane === 2, fails = intent === "take" ? lane === 0 : lane === (own ? 0 : 1), wins = own ? lane === 1 : lane === 0, go = { ...options, from: 0, of: each };
     signs.push({ x: px(.4), y: py(at), sign: free ? "free" : "arrived", tall: free ? 0 : each * tight * 1.25 });
     if (free) return;
     cord([[.4, at, 1.25], [.6, at, 1.25]], { ...go, tint: fails ? CORAL : tint, light: fails ? .7 : light }); signs.push({ x: px(.6), y: py(at), sign: fails ? "failed" : "passed" });
