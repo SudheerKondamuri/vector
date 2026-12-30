@@ -88,6 +88,23 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       await reserveSlot(reviewed.id, b.session, reviewed.manifestHash);
       expect(ids(await search({ open: "true", sort: "reward" }))).toEqual([large.id, small.id]);
 
+      // The share of free places decides, not their number.
+      expect(ids(await search({ sort: "places" }))).toEqual([large.id, small.id, reviewed.id]);
+      await reserveSlot(large.id, b.session, large.manifestHash);
+      expect(ids(await search({ sort: "places" }))).toEqual([small.id, large.id, reviewed.id]);
+
+      // A smallest reward includes the ones that pay exactly that.
+      expect(ids(await search({ minRewardAtomic: "5000000", sort: "reward" }))).toEqual([large.id, reviewed.id]);
+      expect(ids(await search({ minRewardAtomic: "9000001" }))).toEqual([]);
+      expect(ids(await search({ minRewardAtomic: "0", sort: "reward" }))).toEqual([large.id, reviewed.id, small.id]);
+      // One deliverable in one of the formats is enough.
+      const code = await listed({ title: `${tag} code`, rewardAtomic: "2000000", deliverables: [...deliverables, { name: "fix.diff", format: "unified-diff" }] });
+      expect(ids(await search({ format: "unified-diff" }))).toEqual([code.id]);
+      expect(ids(await search({ format: "change-set,unified-diff", minRewardAtomic: "2000001" }))).toEqual([]);
+      expect(ids(await search({ format: "json", sort: "reward" }))).toEqual([large.id, reviewed.id, code.id, small.id]);
+      expect(ids(await search({ format: "markdown,csv" }))).toEqual([]);
+      await pool.query("UPDATE vector_competitive_tasks SET state = 'abandoned' WHERE id = $1", [code.id]);
+
       const first = await search({ sort: "reward", limit: "2" });
       expect(ids(first)).toEqual([large.id, reviewed.id]);
       expect(first.nextCursor).toBe("o2");
@@ -95,7 +112,7 @@ describe.skipIf(!testDatabaseUrl)("competitive marketplace on PostgreSQL", () =>
       expect([ids(second), second.nextCursor]).toEqual([[small.id], null]);
 
       for (const [params, field] of [[{ sort: "cheapest" }, "sort"], [{ limit: "0" }, "limit"], [{ limit: "51" }, "limit"], [{ cursor: "2" }, "cursor"],
-        [{ mode: "manual" }, "mode"], [{ page: "1" }, "page"], [{ q: "x".repeat(201) }, "q"]] as const) {
+        [{ mode: "manual" }, "mode"], [{ format: "json,exe" }, "format"], [{ minRewardAtomic: "1.5" }, "minRewardAtomic"], [{ minRewardAtomic: "-1" }, "minRewardAtomic"], [{ page: "1" }, "page"], [{ q: "x".repeat(201) }, "q"]] as const) {
         expect(() => discoveryQuery(new URLSearchParams(params))).toThrow(expect.objectContaining({ status: 400, fields: expect.objectContaining({ [field]: expect.any(String) }) }));
       }
       expect(() => discoveryQuery(new URLSearchParams("sort=reward&sort=newest"))).toThrow(expect.objectContaining({ status: 400 }));

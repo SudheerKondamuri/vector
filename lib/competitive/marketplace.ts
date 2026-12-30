@@ -17,7 +17,7 @@ import { cursorStart } from "./reconcile.ts";
 import { lifecycleColumns, lifecycleOf, lifecycleRow, rewardDisplay, type LifecycleRow } from "./status.ts";
 import { linkedWallet, noWallet, requireWallet } from "./wallet.ts";
 import { testFunds } from "./network.ts";
-import { PARTICIPATION_MODES, type ParticipationMode } from "./types.ts";
+import { DELIVERABLE_FORMATS, PARTICIPATION_MODES, type DeliverableFormat, type ParticipationMode } from "./types.ts";
 import { ownProposal, type Proposal } from "./proposals.ts";
 
 export type Reservation = { id: string; taskId: string; payoutAddress: Address; createdAt: Date; expiresAt: Date; state: string };
@@ -199,9 +199,10 @@ export async function requireOpen<P>(client: PoolClient, task: MarketTask, chain
 }
 
 export type DiscoveryQuery = { q: string | null; mode: "automatic" | "sponsor-reviewed" | "hybrid" | null;
-  selection: "sponsor-choice" | "first-valid" | "best-measured" | null; participation: ParticipationMode | null; openSlots: boolean; sort: "newest" | "reward" | "deadline"; limit: number; offset: number };
+  selection: "sponsor-choice" | "first-valid" | "best-measured" | null; participation: ParticipationMode | null; openSlots: boolean; formats: DeliverableFormat[] | null; minRewardAtomic: string | null;
+  sort: keyof typeof discoveryOrder; limit: number; offset: number };
 
-const discoveryParams = ["q", "mode", "selection", "participation", "open", "sort", "limit", "cursor"];
+const discoveryParams = ["q", "mode", "selection", "participation", "open", "format", "minRewardAtomic", "sort", "limit", "cursor"];
 /** SQL: the last recorded state of the escrow of task `t`, or null while Vector has not looked at it yet. */
 export const recordedStatus = "(SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1)";
 /**
@@ -213,6 +214,8 @@ export const discoveryOrder = {
   newest: "t.created_at DESC, t.id",
   reward: "(t.draft->>'rewardAtomic')::numeric DESC, t.created_at DESC, t.id",
   deadline: "(t.draft->>'submissionDeadline')::timestamptz ASC, t.created_at DESC, t.id",
+  /** The largest share of free places first. */
+  places: "vector_competitive_slots_used(t.id)::numeric / (t.draft->>'capacity')::int ASC, t.created_at DESC, t.id",
 } as const;
 
 /** Parses discovery search parameters strictly: an unknown parameter or value is a 400, never silently ignored. */
@@ -234,7 +237,11 @@ export function discoveryQuery(params: URLSearchParams): DiscoveryQuery {
   const selection = pick("selection", ["sponsor-choice", "first-valid", "best-measured"] as const);
   const participation = pick("participation", PARTICIPATION_MODES);
   const openValue = pick("open", ["true", "false"] as const);
-  const sort = pick("sort", ["newest", "reward", "deadline"] as const) ?? "newest";
+  const formats = [...new Set(params.get("format")?.split(",").filter(Boolean) ?? [])] as DeliverableFormat[];
+  if (formats.some(format => !DELIVERABLE_FORMATS.includes(format))) fields.format = `Use one or more of these, with commas between them: ${DELIVERABLE_FORMATS.join(", ")}.`;
+  const minRewardAtomic = params.get("minRewardAtomic") || null;
+  if (minRewardAtomic && !/^[0-9]{1,78}$/.test(minRewardAtomic)) fields.minRewardAtomic = "Give a whole number in the smallest unit of the token, like rewardAtomic.";
+  const sort = pick("sort", ["newest", "reward", "deadline", "places"] as const) ?? "newest";
   const limitText = params.get("limit");
   const limit = limitText === null ? 20 : Number(limitText);
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) fields.limit = "Use a page size from 1 to 50.";
@@ -242,7 +249,7 @@ export function discoveryQuery(params: URLSearchParams): DiscoveryQuery {
   const offset = cursor === null ? 0 : Number(/^o([0-9]{1,4})$/.exec(cursor)?.[1] ?? NaN);
   if (!Number.isInteger(offset)) fields.cursor = "Use the nextCursor value from a previous page.";
   if (Object.keys(fields).length) throw new PilotError(400, "Check the discovery search parameters.", fields);
-  return { q, mode, selection, participation, openSlots: openValue === "true", sort, limit, offset };
+  return { q, mode, selection, participation, openSlots: openValue === "true", formats: formats.length ? formats : null, minRewardAtomic, sort, limit, offset };
 }
 
 /** Escapes LIKE wildcards so a search matches its text literally. */
@@ -267,6 +274,8 @@ export function discoveryFilter(query: DiscoveryQuery) {
   }
   if (query.participation) { values.push(query.participation); where.push(`coalesce(t.draft->'participation'->>'mode', 'open') = $${values.length}`); }
   if (query.openSlots) where.push("(t.draft->>'capacity')::int > vector_competitive_slots_used(t.id)");
+  if (query.formats) { values.push(query.formats); where.push(`EXISTS (SELECT FROM jsonb_array_elements(t.draft->'deliverables') d WHERE d->>'format' = ANY($${values.length}::text[]))`); }
+  if (query.minRewardAtomic) { values.push(query.minRewardAtomic); where.push(`(t.draft->>'rewardAtomic')::numeric >= $${values.length}::numeric`); }
   return { where, values };
 }
 

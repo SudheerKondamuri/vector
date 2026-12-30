@@ -75,7 +75,7 @@ vector profile challenge --request ADDRESS.json
 vector profile save --request SIGNED_PROFILE.json
 vector directory list
 vector task create --request TASK.json          Creates an immutable draft (alias: task post)
-vector task list [--query TEXT] [--mode MODE] [--selection METHOD] [--participation open|claim|assigned] [--open] [--sort newest|reward|deadline] [--limit N] [--cursor NEXT]
+vector task list [--query TEXT] [--format FORMAT[,FORMAT]] [--min-reward ATOMIC] [--mode MODE] [--selection METHOD] [--participation open|claim|assigned] [--open] [--sort newest|reward|deadline|places] [--limit N] [--cursor NEXT]
                                                 Competitive discovery: filters, sorting and paging (nextCursor)
 vector task inspect TASK_ID
 vector task consent TASK_ID --manifest-hash HASH
@@ -441,7 +441,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       "token list": [], "token create": ["--request", "--output"], "token revoke": [], "invitation create": ["--request", "--output"],
       "profile inspect": [], "profile challenge": ["--request"], "profile save": ["--request"], "directory list": [],
       "task create": ["--request"], "task post": ["--request"], "task consent": ["--manifest-hash"], "task manifest": ["--output"],
-      "task list": ["--query", "--mode", "--selection", "--participation", "--open", "--sort", "--limit", "--cursor"], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
+      "task list": ["--query", "--format", "--min-reward", "--mode", "--selection", "--participation", "--open", "--sort", "--limit", "--cursor"], "task inspect": [], "task sync": [], "task history": ["--output"], "task reserve": ["--manifest-hash", "--payout-address"], "task release": [], "task download": ["--output"],
       "submission create": ["--artifact", "--method", "--idempotency-key", "--manifest-hash", "--compute-usd", "--effort-minutes"], "submission status": ["--summary"], "submission upload": ["--request"], "submission retry": ["--reason"], "submission check": ["--request", "--materials", "--sandbox", "--require-complete"], "evidence export": ["--output"],
       "evidence replay": ["--output", "--expected-root", "--development-reference"], "evidence replay-competitive": ["--expected-root", "--repository", "--changes", "--archives", "--sandbox", "--require-complete", "--allow-evaluator-difference"], "evidence compare": [], "evidence import": ["--result"], "challenge open": ["--reason", "--criterion-id", "--target-submission", "--target-criterion"], "review status": [], "participation list": [],
       "transaction plan": ["--request"], "transaction record": ["--request"],
@@ -676,7 +676,7 @@ export async function runCli(args: string[], options: Options = {}): Promise<num
       emit({ taskId: id, status: task.status, role: data.role, phase: data.phase, chain: task.chain ?? null, syncError: task.syncError ?? null, settlement: manifest?.settlement, reviewers: manifest?.reviewers, deadlines: manifest?.deadlines, transactions: task.transactions, config: data.config });
     } else if (command === "task list") {
       // Discovery filters map one-to-one onto GET /discovery query parameters; the server validates them.
-      const names: Record<string, string> = { "--query": "q", "--mode": "mode", "--selection": "selection", "--participation": "participation", "--open": "open", "--sort": "sort", "--limit": "limit", "--cursor": "cursor" };
+      const names: Record<string, string> = { "--query": "q", "--format": "format", "--min-reward": "minRewardAtomic", "--mode": "mode", "--selection": "selection", "--participation": "participation", "--open": "open", "--sort": "sort", "--limit": "limit", "--cursor": "cursor" };
       const query = new URLSearchParams();
       for (const [flag, name] of Object.entries(names)) { const value = flags.get(flag); if (value !== undefined) query.set(name, value); }
       if (query.size && !competitive) throw new CliError("invalid_arguments", "Discovery filters require the competitive API");

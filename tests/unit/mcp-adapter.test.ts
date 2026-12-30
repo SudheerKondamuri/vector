@@ -148,6 +148,8 @@ describe("MCP adapter", () => {
     expect(JSON.parse(String(calls[5].init.body))).toEqual({ manifestHash: "a".repeat(64), message });
     expect(await adapter.callTool("get_inbox", {})).toMatchObject({ structuredContent: { path: "/inbox" } });
     expect(await adapter.callTool("list_tasks", { participation: "claim" })).toMatchObject({ structuredContent: { path: "/discovery?participation=claim" } });
+    expect(await adapter.callTool("list_tasks", { format: "json,csv", minRewardAtomic: "5000000", sort: "places" })).toMatchObject({ structuredContent: { path: "/discovery?format=json%2Ccsv&minRewardAtomic=5000000&sort=places" } });
+    expect(await adapter.callTool("list_tasks", { minRewardAtomic: "a lot" })).toMatchObject({ isError: true });
   });
 
   it("verifies the agreement and inputs against their committed digests and never returns hidden material", async () => {

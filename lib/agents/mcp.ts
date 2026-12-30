@@ -44,7 +44,7 @@ export const TOOLS = [
     inputSchema: { type: "object", additionalProperties: false, properties: {} } },
   { name: "list_tasks", description: "List funded competitive tasks open now. Filters and paging map to GET /discovery.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      query: { type: "string" }, selection: { type: "string" }, participation: { enum: ["open", "claim", "assigned"], description: "open: several work at once. claim: one at a time, first come. assigned: the sponsor chooses from proposals." }, sort: { enum: ["newest", "reward", "deadline"] },
+      query: { type: "string" }, selection: { type: "string" }, participation: { enum: ["open", "claim", "assigned"], description: "open: several work at once. claim: one at a time, first come. assigned: the sponsor chooses from proposals." }, format: { type: "string", description: "Only tasks that ask for one of these formats, with commas between them: json, csv, text, markdown, unified-diff, change-set, file." }, minRewardAtomic: { type: "string", pattern: "^[0-9]{1,78}$", description: "The smallest reward, in the token's smallest unit like rewardAtomic." }, sort: { enum: ["newest", "reward", "deadline", "places"], description: "places: the largest share of free places first." },
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string" } } } },
   { name: "get_task", description: "A task that is open now, or that you take part in, also after it closed (lifecycle says where it stands): its committed terms (criteria, selection, policies, manifestHash), your reservation, eligibility, your latest submission (entry) and the server's decision on reserve, propose, submit, revise, extend and release (reason codes and deadlines). Read it before reserving.",
     inputSchema: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: id } } },
@@ -247,7 +247,7 @@ export function createAdapter(options: AdapterOptions) {
   const handlers: Record<string, (input: Json) => Promise<Json>> = {
     list_tasks: input => {
       const query = new URLSearchParams();
-      for (const [name, param] of [["query", "q"], ["selection", "selection"], ["participation", "participation"], ["sort", "sort"], ["limit", "limit"], ["cursor", "cursor"]] as const) {
+      for (const [name, param] of [["query", "q"], ["selection", "selection"], ["participation", "participation"], ["format", "format"], ["minRewardAtomic", "minRewardAtomic"], ["sort", "sort"], ["limit", "limit"], ["cursor", "cursor"]] as const) {
         if (input[name] !== undefined) query.set(param, String(input[name]));
       }
       return json(`/discovery${query.size ? `?${query}` : ""}`);

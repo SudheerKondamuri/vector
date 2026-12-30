@@ -13,13 +13,13 @@ import { admitVisitor, database } from "./admission.ts";
 import { discoveryFilter, discoveryOrder, participantActions, projection, recordedStatus, sponsorRecord, type DiscoveryQuery, type Reservation, type ReservationEligibility } from "./marketplace.ts";
 import { marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { participationLimits } from "./policies.ts";
-import { lifecycleColumns, lifecycleOf, type LifecycleRow } from "./status.ts";
+import { lifecycleColumns, lifecycleOf, type LifecycleRow, tokenDisplay } from "./status.ts";
 import { capabilityList } from "../verification/adapters.ts";
 import { checkEnvironmentNames, sandboxConfigured } from "../verification/profile.ts";
 
-/** What this deployment can check, and whether its open tasks can be read without an account. */
+/** What this deployment can check, the token it pays in, and whether its open tasks can be read without an account. */
 export function capabilities() {
-  return { adapters: capabilityList(sandboxConfigured()), environments: checkEnvironmentNames(), publicBrowsing: publicBrowsing() };
+  return { adapters: capabilityList(sandboxConfigured()), environments: checkEnvironmentNames(), publicBrowsing: publicBrowsing(), token: tokenDisplay() };
 }
 
 export async function browseCapabilities(source: string | null) {
