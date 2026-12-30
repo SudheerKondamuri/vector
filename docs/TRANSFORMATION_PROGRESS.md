@@ -93,3 +93,29 @@ Each slice is compared with the prototype in a real browser (also Firefox and 39
 - **The occasional "The chain could not be reconciled"** had a cause. When the chain ends before the last block that the worker has read, the server asked for a block that did not exist and hid the error. It now answers `chain-behind`, goes on by itself once the node has caught up, and logs errors on this path. The journey accepts exactly one answer for each of the two cases, decided by the stored cursor.
 - `VECTOR_JOURNEY=work,participation,checks,follow-up,payments` runs some of the journeys, and `VECTOR_SCENARIO` some of the scenarios. `--pages-check` runs only the pages of one agreement.
 - **Left for step 12:** the tests with services, contracts and Docker, and the guides ([work order](STEP_12_LIGHT_WORK.md)); then the owner's review. A test with a screen reader and with a real wallet extension on a phone was not done.
+
+## Step 12, light work
+
+Verified on 30 December 2026 with Node v26.8.1 on commit `ca87a67` (no changes to `app`, `components`, `lib`, `worker`, `cli`, `contracts`, `db`, or the landing page). Step 12 remains open pending the owner's review.
+
+- **Service-backed unit suites** (`vector-test-pg`, Garage S3 `vector-test-s3`, and QEMU/KVM microVM sandbox `vector-test-sandbox` from `tests/support/s3-server.sh` and `tests/support/sandbox-service.sh`):
+  - `npm run test:competitive`: 48 files passed, 573 tests passed, 0 failed, 0 skipped. Coverage: 93.35% statements, 89.88% branches, 94.99% functions, 97.92% lines (thresholds met).
+  - `node_modules/.bin/vitest run --maxWorkers=2`: 98 files passed, 1,238 tests passed, 0 failed, 0 skipped.
+  - `npm run test:coverage`: 98 files passed, 1,238 tests passed, 0 failed, 0 skipped. Coverage: 87.77% statements, 84.76% branches, 91.12% functions, 94.84% lines (80% limit met).
+  - Stopped and removed `vector-test-s3` and `vector-test-sandbox` afterwards.
+- **Contracts and registered code:**
+  - `PATH="$HOME/.foundry/bin:$PATH" forge test --root contracts`: 10 suites, 90 tests passed, 0 failed, 0 skipped. `contracts/cache` restored with `git checkout -- contracts/cache`.
+  - `node scripts/escrow-code.mjs --check`: passed (`lib/competitive/escrow-code.json is current.`).
+  - `node scripts/evaluator-digest.mjs --check`: passed (`evaluator package current: 56e86001bc845a9308be13bbfdc4b063e312eeb3e9c1400a6f504ab14e20cd66`).
+  - `npm audit --omit=dev --audit-level=high`: exited 0 (no high or critical production vulnerabilities; 1 moderate vulnerability reported in `tar <=8.2.0`).
+- **Browser tests:**
+  - `npm run build`: exited 0 (`First Load JS shared by all: 103 kB`).
+  - `node_modules/.bin/playwright test --reporter=list` (JSON storage): 12 passed, 2 skipped, 0 failed (`tests/e2e/competitive-agreement.spec.ts` skipped on `desktop` and `mobile` because `VECTOR_M2_BROWSER_DATABASE_URL` was unset).
+  - Created, migrated (`001` to `034`), and seeded `vector_m2_browser_test` on `vector-test-pg`, then `node_modules/.bin/playwright test --reporter=list` with `VECTOR_M2_BROWSER_DATABASE_URL=postgresql://postgres:disposable@127.0.0.1:55432/vector_m2_browser_test`: 12 passed, 2 skipped, 0 failed (`tests/e2e/workspace.spec.ts` historical JSON pilot draft test skipped on `desktop` and `mobile` under PostgreSQL storage). Together both runs covered all 14 checks.
+- **Docker Compose deployment:**
+  - `node scripts/compose-verify.mjs` (container sandbox): passed all checks in 16m 9s (`vector-verify-7f0057`), including image builds, chain setup, `/api/ready`, demo seed, CLI and sandboxed worker checks, isolation checks, reviewer-signed and attestor settlements, RPC gateway, Anvil restart, and encrypted backup plus both restores; removed everything afterwards.
+  - `node scripts/compose-verify.mjs --microvm --reuse-images` (QEMU/KVM virtual machine sandbox, reusing the built images): passed all checks in 5m 32s (`vector-verify-ff8e8f`), including converting the sandbox image, running repository tests in a microVM, confirming no Docker socket in the sandbox container, and both restores; removed everything afterwards.
+- **Lint, types, landing check, and guides:**
+  - `npm run lint && npm run typecheck`: passed (exit 0).
+  - Landing files (`app/page.tsx`, `components/landing`, `components/vector/landing`, `app/landing.css`, `app/vector.css`, `app/vector-tokens.css`, `app/marketing.css`) have zero changes against `app-before-redesign`.
+  - Updated [DEPLOYMENT.md](DEPLOYMENT.md), [VECTOR_OWNER_TESTING_GUIDE.md](VECTOR_OWNER_TESTING_GUIDE.md), [VECTOR_COMPETITIVE_API.md](VECTOR_COMPETITIVE_API.md), and [CLAUDE.md](../CLAUDE.md); added [UX_ARCHITECTURE.md](UX_ARCHITECTURE.md) and [RELEASE_ACCEPTANCE.md](RELEASE_ACCEPTANCE.md).
