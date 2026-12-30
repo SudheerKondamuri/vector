@@ -176,11 +176,12 @@ export function dutiesOf({ criteria, selection, policies }: Pick<DiscoveryTask, 
 }
 
 /** What is recorded about the sponsor here. It is not a rating. */
-export function sponsorText({ funded, paid, returned, unsettled }: SponsorRecord): string {
+/** `what`: what is counted, which is every agreement but the one that somebody reads. */
+export function sponsorText({ funded, paid, returned, unsettled }: SponsorRecord, what = "other agreement"): string {
   if (!funded) return "This is the first agreement that this sponsor has paid in here.";
   const open = funded - paid - returned - unsettled, some = (value: number, what: string, one = what) => value ? [lower(count(value, one, what))] : [];
   const parts = [...some(paid, "paid a winner"), ...some(returned, "returned the reward because nothing met the requirements"), ...some(unsettled, "returned it because nobody settled in time"), ...some(open, "are still open", "is still open")];
-  return `${count(funded, "other agreement", "other agreements")} with a reward in escrow: ${list(parts)}.`;
+  return `${count(funded, what)} with a reward in escrow: ${list(parts)}.`;
 }
 /** What is recorded about the work of an account here. */
 export function recordText({ submitted, won, lapsed }: WorkRecord): string {

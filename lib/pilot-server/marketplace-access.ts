@@ -114,7 +114,7 @@ export function grantReviewer(value: unknown, token?: string) {
   return getPilotStore().mutate(state => {
     const actor = requireAdministrator(state, token);
     const target = state.users.find(user => user.email === email);
-    if (!target?.emailVerifiedAt || target.role === "admin") throw new PilotError(409, "Reviewer authorization requires a verified member account.");
+    if (!target?.emailVerifiedAt || target.role === "admin") throw new PilotError(409, "Nobody with this address can review: there is no confirmed account, or it belongs to an administrator.");
     if (!hasReviewerGrant(state, target.id)) {
       state.reviewerGrants.push({ userId: target.id, grantedBy: actor.id, grantedAt: new Date().toISOString() });
       audit(state, actor, "", "reviewer.granted", `Reviewer authorization granted to account ${target.id}.`);

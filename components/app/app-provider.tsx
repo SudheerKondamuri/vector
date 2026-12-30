@@ -82,11 +82,17 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // A slow request can finish after a new sign-in or a wallet change.
+  const sessionTurn = useRef(0), walletTurn = useRef(0);
   const refreshWallet = useCallback(async () => {
+    const turn = ++walletTurn.current;
     try {
-      setWallet(await vectorApi.getWallet());
+      const current = await vectorApi.getWallet();
+      if (turn !== walletTurn.current) return;
+      setWallet(current);
       setWalletError(null);
     } catch (err) {
+      if (turn !== walletTurn.current) return;
       setWallet(null);
       setWalletError(err instanceof Error ? err.message : "Unable to load wallet status.");
     }
@@ -104,34 +110,44 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   // Nothing that was read for one account may be there for the next one.
   const account = useRef<string | null>(null);
   const become = useCallback((next: PilotUser | null) => {
-    if (account.current !== (next?.id ?? null)) forget();
+    if (account.current !== (next?.id ?? null)) {
+      walletTurn.current++;
+      setWallet(null);
+      setWalletError(null);
+      setNotifications([]);
+      setMessages([]);
+      forget();
+    }
     account.current = next?.id ?? null;
     setUser(next);
   }, []);
 
   const refreshSession = useCallback(async (): Promise<PilotUser | null> => {
+    const turn = ++sessionTurn.current;
     try {
       const res = await vectorApi.getSession();
+      if (turn !== sessionTurn.current) return null;
       setUnreachable(null);
       become(res.user);
       setAccess(res.access);
       if (res.user) { enter(null); setLeft(false); }
       if (res.user && res.user.emailVerified !== false) {
-        void Promise.allSettled([refreshWallet(), refreshNotifications()]);
+        void refreshWallet();
       } else {
         setWallet(null);
         setNotifications([]);
       }
       return res.user;
     } catch (err) {
+      if (turn !== sessionTurn.current) return null;
       const signedOut = err instanceof VectorApiError && err.status === 401;
       if (signedOut) become(null);
       setUnreachable(signedOut ? null : { reason: err instanceof Error ? err.message : "The server did not answer." });
       return null;
     } finally {
-      setAuthLoading(false);
+      if (turn === sessionTurn.current) setAuthLoading(false);
     }
-  }, [become, refreshNotifications, refreshWallet]);
+  }, [become, refreshWallet]);
 
   useEffect(() => {
     void refreshSession();
@@ -156,20 +172,18 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     // What somebody has just written is stored first, because it goes away with the account.
     await keepAll();
     await vectorApi.logout();
+    sessionTurn.current++;
     setLeft(true);
     become(null);
-    setWallet(null);
-    setNotifications([]);
     notify("Signed out.");
   }, [become, notify]);
 
   const logoutAll = useCallback(async () => {
     await keepAll();
     await vectorApi.logoutAll();
+    sessionTurn.current++;
     setLeft(true);
     become(null);
-    setWallet(null);
-    setNotifications([]);
     notify("Signed out of all active sessions.");
   }, [become, notify]);
 

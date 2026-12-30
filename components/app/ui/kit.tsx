@@ -3,7 +3,7 @@ import type { RewardDisplay } from "@/lib/app-data/types";
 import { amount } from "@/lib/app-data/words";
 
 export function Button({ look = "quiet", busy, children, className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { look?: "main" | "quiet" | "text"; busy?: boolean }) {
-  return <button type="button" className={`button button-${look} ${className}`} aria-busy={busy || undefined} {...rest}>{children}</button>;
+  return <button type="button" className={`button button-${look} ${className}`} aria-busy={busy || undefined} {...rest} disabled={busy || rest.disabled}>{children}</button>;
 }
 
 export const Money = ({ reward }: { reward: RewardDisplay }) => <span className="money">{amount(reward)}<small>{reward.symbol}</small></span>;

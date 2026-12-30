@@ -383,7 +383,8 @@ export const vectorApi = {
   async showToken({ chainId, token }: WalletNetwork): Promise<void> {
     const ethereum = getEthereumProvider();
     await ensureWalletChain(ethereum, chainId);
-    await ethereum.request({ method: "wallet_watchAsset", params: { type: "ERC20", options: token } });
+    const added = await ethereum.request({ method: "wallet_watchAsset", params: { type: "ERC20", options: token } });
+    if (added === false) throw new VectorApiError(400, `Your wallet did not add ${token.symbol}. Try again or enter the token address by hand.`);
   },
 
   getWallet(): Promise<WalletStatus> {

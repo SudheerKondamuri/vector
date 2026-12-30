@@ -36,8 +36,8 @@ function Inside({ onClose, onHelp }: { onClose: () => void; onHelp: () => void }
         { id: "wallet", group: "Do", text: "Change the payout wallet", find: "wallet payout change link account", run: to("/settings#wallet") },
         { id: "out", group: "Do", text: "Sign out", find: "sign out log out leave", run: () => { onClose(); void logout(); } },
       ] : [{ id: "in", group: "Do", text: "Sign in", find: "sign in log in", run: to("/auth/sign-in", "enter") }]),
-      ...(user ? [page("/workspace", "Workspace")] : []), page("/explore", "Explore open work"), ...(user ? [page("/settlements", "Money")] : []), page("/developers", "Developers"),
-      ...(user ? [page("/settings", "Account")] : []), ...(user?.isAdmin ? [{ ...page("/settings#administration", "Administration"), find: "administration operate reviewers invitations health" }] : []),
+      ...(user ? [page("/workspace", "Workspace")] : []), page("/explore", "Explore open work"), ...(user ? [{ ...page("/activity", "What happened"), find: "what happened notifications news activity" }, page("/settlements", "Money")] : []), page("/developers", "Developers"),
+      ...(user ? [page("/settings", "Account")] : []), ...(user?.isAdmin ? [{ ...page("/settings/administration", "Administration"), find: "administration operate reviewers invitations health" }] : []),
       { id: "help", group: "Go to", text: "Keyboard shortcuts", find: "keyboard shortcuts help", key: "?", run: () => { onClose(); onHelp(); } },
     ];
   }, [rows, work, current, user, logout, onClose, onHelp]);

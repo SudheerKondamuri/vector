@@ -9,9 +9,9 @@ const old = (address: string) => { const url = new URL(address, "http://local");
 
 describe("the addresses of the application", () => {
   it("knows its pages and nothing else", () => {
-    assert.deepEqual(["/workspace", "/explore", "/agreements/new", "/agreements/a1", "/agreements/a1/checks", "/settlements", "/developers", "/settings", "/auth", "/auth/register", "/onboarding", "/onboarding/give"].map(pageOf),
-      ["workspace", "explore", "draft", "agreement", "agreement", "money", "developers", "account", "entry", "entry", "onboarding", "onboarding"]);
-    for (const path of ["/", "/agreements", "/agreements/a1/nothing", "/agreements/a1/checks/more", "/workspace/more", "/auth/other", "/onboarding/other", "/constructor", "/arena"]) assert.equal(pageOf(path), null, path);
+    assert.deepEqual(["/workspace", "/explore", "/agreements/new", "/agreements/a1", "/agreements/a1/checks", "/settlements", "/developers", "/settings", "/settings/administration", "/activity", "/auth", "/auth/register", "/onboarding", "/onboarding/give"].map(pageOf),
+      ["workspace", "explore", "draft", "agreement", "agreement", "money", "developers", "account", "administration", "workspace", "entry", "entry", "onboarding", "onboarding"]);
+    for (const path of ["/", "/agreements", "/agreements/a1/nothing", "/agreements/a1/checks/more", "/workspace/more", "/settings/other", "/settings/administration/more", "/activity/more", "/auth/other", "/onboarding/other", "/constructor", "/arena"]) assert.equal(pageOf(path), null, path);
   });
 
   it("only goes on to a page of its own after signing in", () => {
@@ -21,6 +21,12 @@ describe("the addresses of the application", () => {
     for (const next of [null, "", "https://example.com", "//example.com", "/\\example.com", "/\\/example.com", "\\\\example.com", "javascript:alert(1)", "/auth/sign-in", "/nowhere", "/workspace\\..\\..", "workspace"]) assert.equal(nextOf(next), null, String(next));
   });
 
+  it("shows the administration to administrators, and to nobody else that there is one", () => {
+    assert.deepEqual(at("/settings/administration", { ...signedIn, user: { emailVerified: true, isAdmin: true } }), { page: "administration" });
+    for (const isAdmin of [false, undefined]) assert.deepEqual(at("/settings/administration", { ...signedIn, user: { emailVerified: true, isAdmin } }), { state: "missing" });
+    assert.deepEqual(at("/settings/administration", visitor), { to: "/auth/sign-in?next=%2Fsettings%2Fadministration" });
+    assert.deepEqual(at("/settings/administration", { ...signedIn, user: { emailVerified: false, isAdmin: true } }), { to: "/auth/verify?next=%2Fsettings%2Fadministration" });
+  });
   it("asks visitors to sign in, and remembers where they wanted to go", () => {
     assert.deepEqual(at("/workspace", visitor), { to: "/auth/sign-in" });
     assert.deepEqual(at("/settlements", visitor), { to: "/auth/sign-in?next=%2Fsettlements" });
@@ -66,8 +72,8 @@ describe("the addresses of the application", () => {
     const table: Record<string, string | null> = {
       "/workspace?view=task&task=a1": "/agreements/a1", "/workspace?view=task&task=a1&tab=task": "/agreements/a1/terms", "/workspace?view=task&task=a1&tab=proposals": "/agreements/a1/work", "/workspace?view=task&task=a1&tab=evidence": "/agreements/a1/checks",
       "/workspace?view=task&task=a1&tab=review": "/agreements/a1/decision", "/workspace?view=task&task=a1&tab=settlement": "/agreements/a1/payout", "/workspace?view=task&task=a1&tab=other": "/agreements/a1", "/workspace?view=task&task=a1&tab=constructor": "/agreements/a1", "/workspace?view=compose&task=a1&step=reviewers": "/agreements/a1",
-      "/workspace?view=profile&appointment=a1": "/agreements/a1", "/explore?task=a1": "/agreements/a1", "/workspace?create=1": "/agreements/new", "/workspace?view=compose": "/agreements/new", "/workspace?view=profile": "/settings", "/workspace?view=administration": "/settings#administration",
-      "/workspace?view=accepted": "/settlements", "/workspace?view=notifications": "/workspace", "/workspace?verify=t%2B1": "/auth/verify?token=t%2B1", "/workspace?reset=t1": "/auth/reset?token=t1", "/workspace?invite=t1": "/auth/register?token=t1",
+      "/workspace?view=profile&appointment=a1": "/agreements/a1", "/explore?task=a1": "/agreements/a1", "/workspace?create=1": "/agreements/new", "/workspace?view=compose": "/agreements/new", "/workspace?view=profile": "/settings", "/workspace?view=administration": "/settings/administration",
+      "/workspace?view=accepted": "/settlements", "/workspace?view=notifications": "/activity", "/workspace?verify=t%2B1": "/auth/verify?token=t%2B1", "/workspace?reset=t1": "/auth/reset?token=t1", "/workspace?invite=t1": "/auth/register?token=t1",
       "/workspace?invite=t1&view=tasks&task=a1": "/auth/register?token=t1&next=%2Fagreements%2Fa1", "/workspace?view=task&task=..%2Fx": "/agreements/..%2Fx", "/workspace": null, "/explore": null, "/explore?q=logo": null, "/settings": null, "/workspace?other=1": null,
     };
     for (const [from, to] of Object.entries(table)) {

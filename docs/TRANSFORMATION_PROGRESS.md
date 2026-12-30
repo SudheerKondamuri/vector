@@ -2,7 +2,7 @@
 
 Version 2 of the prototype was approved as the design direction on 2026-12-30. This file says how it becomes the real application, and where the work stands.
 
-- **Status:** the frame, the way in, the first steps, the workspace, Explore, the whole agreement page, the writing page, Money and Developers run in the real application on real data. Account still shows the earlier interface. Next step: slice 10.
+- **Status:** the frame, the way in, the first steps, the workspace, Explore, the whole agreement page, the writing page, Money and Developers run in the real application on real data. Account, administration and the notification tray now use the same interface. Compatibility and journey checks are next.
 - **Branch:** `design/product-experience`, local only. Pushing, merging to `main` and deploying need the owner's approval.
 - **Recoverable versions (local tags):** `app-before-redesign` (`1dc9bdb`), `prototype-v1` (`a37ccaf`), `prototype-v2` (`461186b`). The reference is `prototype/`.
 
@@ -51,8 +51,13 @@ All API paths are under `/api/marketplace/v2/`. The server decides every permiss
 - [x] 7. Draft, materials, checks, reviewers, deposit
 - [x] 8. Money and accepted work
 - [x] 9. Developers and keys. The session on the page is a recording of real calls: `node scripts/record-session.mjs ACCESS.json` makes it again against a running demo stack
-- [ ] 10. Account, wallet, notifications, administration
+- [x] 10. Account, wallet, notifications, administration
 - [ ] 11. Old addresses, states, phones, accessibility, performance
 - [ ] 12. Journeys and browser tests moved to the new interface with the same assertions; full checks; owner's guide and design notes; owner's review
 
 Each slice is compared with the prototype in a real browser (also Firefox and 390 px), tested and committed before the next one.
+
+## Verification on 30 December 2026
+
+- Slice 10, Node 26.8.1. `vitest run tests/unit/app- --maxWorkers=2` passed 268 tests in 20 files. TypeScript reported no errors. Local demo on port 43900, Chromium and Firefox, reduced motion. Checked administration at 1440 and 390 px, account at 1440 and 390 px, and the activity tray at 390 px. The axe WCAG A/AA and best-practice scans returned no violations and the document widths fit. These scans do not cover a screen reader. The capture process exited 143 after writing all ten results.
+- A Chromium check delayed a real sponsor wallet response and switched the browser session to a participant. A simulated discovery 401 forced revalidation. The participant's wallet stayed visible after the earlier response arrived. The first test harness closed its route prematurely. Repeating with a persistent route completed. No real wallet or external chain used.

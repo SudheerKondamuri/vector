@@ -20,6 +20,8 @@ const CODE: Partial<Record<Page, () => Promise<{ default: ComponentType }>>> = {
   explore: () => import("./screens/explore"),
   money: () => import("./screens/money"),
   developers: () => import("./screens/developers"),
+  account: () => import("./screens/account"),
+  administration: () => import("./screens/administration"),
   agreement, draft: agreement,
 };
 const ready = new Map<Page, ComponentType>(), coming = new Map<Page, Promise<void>>(), broken = new Set<Page>(), watchers = new Set<() => void>();
@@ -70,7 +72,7 @@ function Application({ font }: { font: string }) {
     return () => window.cancelAnimationFrame(frame);
   }, [spot]);
   // Whoever works here opens the other pages too, so their code comes while nothing else happens.
-  useEffect(() => { if (!user) return; const timer = window.setTimeout(() => { for (const each of Object.keys(CODE) as Page[]) if (each !== "entry") void fetchPage(each); }, 2500); return () => window.clearTimeout(timer); }, [user]);
+  useEffect(() => { if (!user) return; const timer = window.setTimeout(() => { for (const each of Object.keys(CODE) as Page[]) if (each !== "entry" && (each !== "administration" || user.isAdmin)) void fetchPage(each); }, 2500); return () => window.clearTimeout(timer); }, [user]);
 
   const alone = (children: ReactNode) => <div className="app"><header className="bar"><Brand to="/" /></header>{children}</div>;
   return (

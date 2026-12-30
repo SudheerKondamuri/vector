@@ -34,12 +34,14 @@ const TOLD: Record<string, string | ((times: number, role: TaskRole | null) => s
   "outcome-executable": "The wait is over. The money can move now.",
   "release-requested": "The sponsor agreed to pay at once.",
   "release-ready": "The payment can be sent now.",
+  "announcement-disputed": "Somebody announced an outcome that the attestor does not confirm. Its transaction cancels that. Send it now.",
+  "attestor-withdrawn": "The attestor withdrew, and the announcement that was waiting is cancelled.",
   "settlement-recorded": "The money has moved.",
 };
 
 /** What makes older news about the same agreement untrue: a payment that was ready is sent, a time that was running is over. */
 const REPLACES: Record<string, string[]> = {
-  "settlement-recorded": ["settlement-authorized", "resolution-finalized", "outcome-signed", "outcome-announced", "outcome-executable", "release-requested", "release-ready", "review-window-open", "challenge-window-open", "resolution-overdue"],
+  "settlement-recorded": ["settlement-authorized", "resolution-finalized", "outcome-signed", "outcome-announced", "outcome-executable", "release-requested", "release-ready", "review-window-open", "challenge-window-open", "resolution-overdue", "announcement-disputed"], "announcement-disputed": ["outcome-announced", "outcome-signed"], "attestor-withdrawn": ["announcement-disputed", "outcome-announced", "outcome-signed"],
   "outcome-executable": ["outcome-signed", "outcome-announced", "resolution-finalized"], "outcome-announced": ["outcome-signed", "resolution-finalized"], "release-ready": ["release-requested", "outcome-signed", "resolution-finalized"],
   "resolution-finalized": ["review-window-open", "challenge-window-open", "review-escalated-backup", "sponsor-review-open"], "review-escalated-backup": ["review-window-open"], "dispute-ruled": ["dispute-countered"], "challenge-window-open": ["sponsor-review-open", "sponsor-review-overdue"],
 };

@@ -157,7 +157,62 @@
 .vector .line-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .vector .line-form input { flex: 0 1 320px; min-width: 0; height: 42px; padding: 0 14px; border: 1px solid var(--v-line-2); border-radius: 10px; background: var(--v-ground); }
 .vector .line-form input:hover { border-color: rgba(178, 194, 245, .5); }
+.vector .part .wallet-line code { min-width: 0; overflow-wrap: anywhere; }
+.vector .part .problem { margin-top: 12px; color: #ffb0a5; }
+.vector .part p + p { margin-top: 8px; }
+.vector .wallet-change { margin-top: 20px; padding: 18px 20px 20px; border: 1px solid rgba(255, 200, 104, .55); border-radius: 12px; }
+.vector .wallet-change strong { color: var(--v-text); font-weight: 570; }
+.vector .wallet-change .button { margin-top: 16px; }
+.vector .part .wallet-asks { margin-top: 18px; }
+.vector .part .network-said { margin-top: 12px; }
+.vector .replace .replace-lost { margin-top: 18px; }
+.vector .replace > .problem { margin-top: 16px; color: #ffb0a5; }
+.vector .wallets-before { margin-top: 24px; border-bottom: 1px solid var(--v-line); }
+.vector .wallets-before li { padding: 13px 0 14px; border-top: 1px solid var(--v-line); }
+.vector .wallets-before .wallet-line { margin-bottom: 0; color: var(--v-text-2); }
+.vector .by-hand { margin-top: 18px; }
+.vector .by-hand dl { margin: 12px 0 0; border-bottom: 1px solid var(--v-line); }
+.vector .by-hand dl > div { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 4px 16px; padding: 9px 0; border-top: 1px solid var(--v-line); }
+.vector .by-hand dt { color: var(--v-text-3); }
+.vector .by-hand dd { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin: 0; }
+.vector .by-hand code { min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
 .vector .account-side { position: sticky; top: 34px; }
+.vector .account-side section + section { margin-top: 38px; }
+.vector .account-side section h2 { margin-bottom: 8px; font-size: 16.5px; font-weight: 570; }
+.vector .account-side section > p { color: var(--v-text-2); }
+.vector .account-side section > .problem { margin-top: 10px; color: #ffb0a5; }
+.vector .account-side .line-form { margin-top: 14px; }
+.vector .account-side .line-form input { flex: 1 1 180px; }
+.vector .account-side .secret { margin-top: 16px; color: var(--v-text-2); }
+.vector .account-side .secret strong { color: var(--v-text); font-weight: 570; }
+.vector .account-side .sheet + p { margin-top: 12px; }
+.vector .account-side p + .sheet { margin-top: 26px; }
+.vector .grants { margin-top: 14px; border-bottom: 1px solid var(--v-line); }
+.vector .grants li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 14px; padding: 11px 0; border-top: 1px solid var(--v-line); }
+.vector .grants p { min-width: 0; overflow-wrap: anywhere; }
+.vector .grants span { display: block; color: var(--v-text-2); font-size: 14.5px; }
+.vector .grants strong { font-weight: 570; }
+.vector .grants .choices { width: 100%; margin: 8px 0 4px; }
+.vector .grants .problem { width: 100%; color: #ffb0a5; }
+.vector .admin .account-side { position: static; }
+.vector .admin-hint { margin-top: 18px; max-width: 62ch; color: var(--v-text-2); }
+.vector .admin-hint code { font: 14px var(--v-mono); word-spacing: 0; color: var(--v-text); }
+.vector .harness { position: relative; padding-left: 92px; }
+.vector .harness > svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.vector .harness g > path { fill: none; stroke: #6f83cc; stroke-width: 1; }
+.vector .harness g[data-state="attention"] > path { stroke: var(--v-coral); }
+.vector .harness g[data-state="off"] > path { stroke: #66739f; stroke-dasharray: 1.5 4; }
+.vector .harness > ul > li { padding: 16px 0 17px; border-bottom: 1px solid var(--v-line); }
+.vector .harness > ul > li > p { max-width: 68ch; color: var(--v-text-2); overflow-wrap: anywhere; }
+.vector .harness > ul > li > p:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; max-width: none; }
+.vector .harness strong { color: var(--v-text); font-size: 16px; font-weight: 570; }
+.vector .harness time { color: var(--v-text-3); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vector .harness li[data-state="attention"] > p { color: var(--v-text); }
+.vector .harness .harness-todo { margin-top: 8px; }
+.vector .harness li ul { margin-top: 8px; }
+.vector .harness li li { padding: 3px 0; color: var(--v-text-2); }
+.vector .harness li li code { font: 14px var(--v-mono); word-spacing: 0; color: var(--v-text); overflow-wrap: anywhere; }
+.vector .harness li li span { display: block; }
 .vector .account-side > h2 { margin-bottom: 14px; font-size: 16.5px; font-weight: 570; }
 .vector .account-side .sheet { padding: 24px 28px 26px; }
 .vector .account-side h3 { font-size: 21px; font-weight: 560; letter-spacing: -.015em; }
@@ -208,4 +263,7 @@
   .vector .ledger td:nth-child(2) { grid-row: 2; font-size: 14px; color: var(--v-text-2); }
   .vector .ledger td:last-child { display: none; }
   .vector .part { grid-template-columns: 1fr; }
+  .vector .harness { padding-left: 58px; }
+  .vector .harness > svg { transform: scaleX(.6); transform-origin: 0 0; }
+  .vector .by-hand dl > div { grid-template-columns: 1fr; }
 }

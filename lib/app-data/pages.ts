@@ -2,17 +2,18 @@
 import { STAGE_KEYS, type StageKey } from "./course.ts";
 import type { AccessTerms, PilotUser } from "./types";
 
-export type Page = "entry" | "onboarding" | "workspace" | "explore" | "agreement" | "draft" | "money" | "developers" | "account";
+export type Page = "entry" | "onboarding" | "workspace" | "explore" | "agreement" | "draft" | "money" | "developers" | "account" | "administration";
 export type Place = { page: Page } | { to: string } | { state: "waiting" | "away" | "missing" };
-export interface Session { user: Pick<PilotUser, "emailVerified"> | null; access: AccessTerms | null; loading: boolean; away: boolean; /** They signed out themselves. */ left: boolean; /** The part of the page that the address names, with its "#". */ hash?: string }
+export interface Session { user: Pick<PilotUser, "emailVerified" | "isAdmin"> | null; access: AccessTerms | null; loading: boolean; away: boolean; /** They signed out themselves. */ left: boolean; /** The part of the page that the address names, with its "#". */ hash?: string }
 
-const FIXED: Record<string, Page> = { workspace: "workspace", explore: "explore", settlements: "money", developers: "developers", settings: "account" };
+const FIXED: Record<string, Page> = { workspace: "workspace", explore: "explore", settlements: "money", developers: "developers", activity: "workspace" };
 export function pageOf(path: string): Page | null {
   const [first, second, third, ...more] = path.split("/").filter(Boolean);
   if (more.length) return null;
   if (first === "auth") return !third && (!second || ["sign-in", "register", "verify", "recover", "reset"].includes(second)) ? "entry" : null;
   if (first === "onboarding") return !third && (!second || ["give", "take", "agent", "review"].includes(second)) ? "onboarding" : null;
   if (first === "agreements") return second === "new" ? third ? null : "draft" : second && (!third || STAGE_KEYS.includes(third as StageKey)) ? "agreement" : null;
+  if (first === "settings") return third ? null : !second ? "account" : second === "administration" ? "administration" : null;
   return !second && first && Object.hasOwn(FIXED, first) ? FIXED[first] : null;
 }
 
@@ -35,6 +36,7 @@ export function placeFor(path: string, query: URLSearchParams, { user, access, l
   if (page === "entry") return { page };
   const search = query.toString(), here = path + (search ? `?${search}` : "") + hash;
   if (!user) return access?.browsing && readable(page) ? { page } : { to: `/auth/sign-in${left || here === "/workspace" ? "" : `?next=${encodeURIComponent(here)}`}` };
+  if (page === "administration" && !user.isAdmin) return { state: "missing" };
   return user.emailVerified === false ? { to: `/auth/verify${["/workspace", "/onboarding"].includes(here) ? "" : `?next=${encodeURIComponent(here)}`}` } : { page };
 }
 
@@ -52,8 +54,9 @@ export function oldAddress(path: string, query: URLSearchParams, hash = ""): str
   if (query.get("create") === "1" || view === "compose") return "/agreements/new";
   // The landing page has a link to the keys of an account, which were a part of its settings once.
   if (view === "profile" || view === "settings") return hash === "#credentials" ? "/developers#keys" : "/settings";
-  if (view === "administration") return "/settings#administration";
+  if (view === "administration") return "/settings/administration";
   if (view === "accepted") return "/settlements";
   if (view === "guide") return "/onboarding";
-  return view === "notifications" || view === "tasks" ? "/workspace" : null;
+  if (view === "notifications") return "/activity";
+  return view === "tasks" ? "/workspace" : null;
 }

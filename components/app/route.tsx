@@ -12,7 +12,7 @@ import { fly, keep } from "./motion/flight";
  */
 export type Move = /** out of the way in */ "enter" | /** along the cords of an agreement */ "open" | "fade" | "none";
 
-const PAGES = new Set(["workspace", "explore", "agreements", "settlements", "developers", "settings", "auth", "onboarding"]);
+const PAGES = new Set(["workspace", "explore", "agreements", "settlements", "developers", "settings", "activity", "auth", "onboarding"]);
 export const isOurs = (path: string) => PAGES.has(path.split("/")[1]);
 const listeners = new Set<() => void>(), scrolled = new Map<string, number>();
 const read = () => typeof window === "undefined" ? "" : window.location.pathname + window.location.search;

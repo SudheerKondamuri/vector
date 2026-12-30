@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "vitest";
+import { NOTIFICATION_KINDS } from "../../lib/competitive/notifications";
 import { newsOf } from "../../lib/app-data/news";
 import type { NotificationItem } from "../../lib/app-data/types";
 import { amount, article, count, day, left, list, lower, noun, size, span } from "../../lib/app-data/words";
@@ -57,6 +58,15 @@ describe("what happened to an agreement", () => {
   });
   it("falls back to the server's own words for what it does not know", () => {
     assert.equal(newsOf([item("1", "a", "something-new", "2026-12-30T10:00:00Z")])[0].text, "The message of something-new");
+  });
+  it("has a sentence of its own for everything that the server tells", () => {
+    // One sentence is so short that both use it.
+    const shared = "resolution-finalized";
+    for (const [kind, message] of Object.entries(NOTIFICATION_KINDS)) {
+      const [{ text }] = newsOf([{ ...item("1", "a", kind, "2026-12-30T10:00:00Z"), message }]);
+      if (kind !== shared) assert.notEqual(text, message, kind);
+      assert.match(text, /^[A-Z].+\.$/, kind);
+    }
   });
   it("does not repeat what later news made untrue", () => {
     assert.equal(newsOf(["settlement-recorded", "release-ready", "release-requested", "verification-complete"].map((kind, index) => item(String(index), "a", kind, "2026-12-30T10:00:00Z")))[0].text, "The money has moved. One delivery is checked.");
