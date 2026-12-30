@@ -99,7 +99,7 @@ Depositing a reward, paying without waiting, and signing as a reviewer need a br
 
 1. Use a new wallet with the public test phrase `test test test test test test test test test test test junk`. Never put anything of
    value there: everybody knows it. The accounts of the demo are its first seven addresses, in the order of the table above.
-2. Sign in, open **Workspace → Account & wallet** and choose **Add the network to my wallet**.
+2. Sign in, open **Account** from your initial at the top right, and choose **Add the network to the wallet** under **Network** (link a wallet under **Wallet** first if the account has none).
 3. Choose the address that belongs to the account you are signed in with.
 
 A person you created has an empty wallet. This gives it money for transactions and test tokens. `RPC` and `TOKEN` are `rpcUrl` and
@@ -132,7 +132,7 @@ cast rpc --rpc-url RPC evm_increaseTime 86400 && cast rpc --rpc-url RPC evm_mine
 
 ## Automatic checks
 
-On the product experience branch, start with the desktop and mobile Playwright suite and the account journey. The other browser journeys listed below still use controls from the previous interface. Their descriptions refer to the coverage intended for each command. See [the verification log](TRANSFORMATION_PROGRESS.md) for results on this branch.
+All browser journeys below use the current interface. See [the verification log](TRANSFORMATION_PROGRESS.md) for results on this branch.
 
 
 ```sh
@@ -200,9 +200,9 @@ npx playwright test
 | "This request came from another address" | Open the printed address with `127.0.0.1`. |
 | No wallet opens | The browser needs a wallet extension. |
 | The wallet refuses to sign or send | It must be on chain 31337 and on the address of the signed-in account. |
-| A deposit or payment stays unconfirmed | A new block comes every 5 seconds. Choose **Read the chain again** in the tab **Payment**. |
-| **Reserve slot** is missing | The page says why: your own task, you review it, it is full, no wallet is linked, or its limits apply to you. |
-| **The checks could not finish** | A technical problem of the server. This does not count against the work. **Run the checks again** repeats them, and the page has the details for whoever runs the server. |
+| A deposit or payment stays unconfirmed | A new block comes every 5 seconds. Choose **Read the chain again** under **On the chain** in the tab **Payout**. |
+| **Take a place** is missing | The page says why: your own task, you review it, it is full, no wallet is linked, or its limits apply to you. |
+| **… has no result yet** | A technical problem on this server stopped the checks. This does not count against the work. **Run the checks again** repeats them, and **For whoever runs this server** has the details. |
 | An error with a reference such as `1a2b3c4d` | The same reference is in the output of the server. [Operations](OPERATIONS.md#an-error-with-a-reference) says how to find it. |
 | "Too many requests" | An account has a number of requests per minute. Wait for the time the message names. |
 | An old address such as `/arena` | These pages were a simulation. They lead to the application now. |
