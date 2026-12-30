@@ -116,7 +116,7 @@ function Lines({ path, before, after, still }: { path: string; before: Side; aft
   }, FOREVER);
   const mode = before?.mode && after?.mode && before.mode !== after.mode ? after.mode === "755" ? "It can be run as a program now." : "It cannot be run as a program any more." : null;
   const rows = useMemo(() => {
-    if (!data || !("hunks" in data)) return [];
+    if (!data || !("hunks" in data) || !data.hunks.length) return [];
     const list: { kind: "added" | "removed" | "same" | "fold"; at?: number; text: string }[] = [];
     let end = 0;
     for (const hunk of data.hunks) {

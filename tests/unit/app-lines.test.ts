@@ -150,6 +150,8 @@ describe("what waits for somebody", () => {
   });
   it("only speaks of comparing when there is something to compare", () => {
     assert.equal(verbOf(item("judge"), line({ review: review([entry("s1", "passed", "pending-human-review")]) })), "Look at the design");
+    assert.deepEqual([verbOf(item("resubmit")), verbOf(item("resubmit"), null, true)], ["See what failed", "See what to change"], "a request of the sponsor is not a failed check");
+    assert.equal(verbOf({ ...item("send-transaction"), label: "Take the reward back" }), "Take the reward back", "the row names the transaction as the head of the page does");
     assert.equal(verbOf(item("judge"), line({ review: review([entry("s1", "passed", "pending-human-review"), entry("s2", "passed", "pending-human-review")]) })), "Compare the designs");
   });
 });

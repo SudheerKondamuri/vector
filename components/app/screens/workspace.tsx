@@ -80,6 +80,6 @@ export default function Workspace() {
   if (!rows || !data) return <main id="main">{error ? <Offline what="Your agreements could not be loaded." retry={again} /> : <Loading />}</main>;
   // An unfinished draft stands at the top only while there is nothing else.
   const waiting = rows.filter(row => row.turn).map(row => ({ row, item: row.items.find(item => item.expected)! })), draft = !waiting.length && rows.every(row => row.group === "draft") ? rows.flatMap(row => row.items.slice(0, 1).map(item => ({ row, item }))) : [], top = waiting.length ? waiting : draft;
-  const verb = (row: Row) => row.items.length ? { text: verbOf(row.items[0], row.line), to: hrefOf(row.items[0]) } : null;
+  const verb = (row: Row) => row.items.length ? { text: verbOf(row.items[0], row.line, row.place?.changesRequested), to: hrefOf(row.items[0]) } : null;
   return <main id="main" className="workspace"><Notes lists={data} away={away} now={now} />{top.length ? <Now rows={top} now={now} /> : rows.length ? <Calm rows={rows} now={now} /> : <Fresh />}{rows.length > 0 && <Board rows={rows} look={look} onLook={onLook} verb={verb} now={now} />}</main>;
 }

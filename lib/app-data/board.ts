@@ -176,9 +176,9 @@ export function ahead(row: Row, now: number) {
 export const nextDate = (row: Row, now: number) => row.due ?? ahead(row, now)[0]?.iso ?? null;
 
 /** What the viewer does next in an agreement, as a button says it. */
-export function verbOf(item: InboxItem, line?: Pick<AgreementLine, "deliverables" | "review"> | null): string {
+export function verbOf(item: InboxItem, line?: Pick<AgreementLine, "deliverables" | "review"> | null, asked?: boolean): string {
   const [one, many] = noun(line?.deliverables), compare = (line?.review?.candidates.length ?? 2) > 1 ? `Compare the ${many}` : `Look at the ${one}`;
-  return ({ commit: "Go on writing", fund: "Pay the reward in", "replace-reviewer": "Choose another reviewer", abandon: "Close it", "accept-appointment": "Read the terms", "choose-participant": "Read the offers", submit: "Start the work", resubmit: "See what failed",
+  return ({ commit: "Go on writing", fund: "Pay the reward in", "replace-reviewer": "Choose another reviewer", abandon: "Close it", "accept-appointment": "Read the terms", "choose-participant": "Read the offers", submit: "Start the work", resubmit: asked ? "See what to change" : "See what failed",
     "retry-check": "Run the checks again", judge: compare, "choose-winner": compare, "answer-challenges": "Answer the objection", challenge: "Look at the result", rule: "Open the case", finalize: "Make it final", "pay-now": "Pay it now",
-    "sign-payment": "Sign the payment", "sign-settlement": "Sign the outcome", "send-transaction": "Send the transaction" } as Record<string, string>)[item.action] ?? `Open ${article(one)}`;
+    "sign-payment": "Sign the payment", "sign-settlement": "Sign the outcome", "send-transaction": item.label } as Record<string, string>)[item.action] ?? `Open ${article(one)}`;
 }

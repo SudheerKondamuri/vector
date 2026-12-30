@@ -34,7 +34,7 @@ export function piecesOf(rows: Row[], entries: Pick<MoneyEntry, "taskId" | "even
     const state: PieceState | null = funds.kind === "paid" ? "paid" : funds.kind === "returned" ? "returned" : funds.held ? phase === "resolved" || funds.trouble ? "ready" : contested || DECIDING.includes(phase) ? "ruling" : "held" : role === "sponsor" && UNPAID.includes(phase) ? "unpaid" : null;
     if (!state) return [];
     const item = row.items.find(each => MOVES.includes(each.action));
-    return [{ act: item ? { to: hrefOf(item), text: verbOf(item, row.line), expected: item.expected } : null, id: row.id, title: row.title, role, phase, amount: BigInt(row.reward.atomic), state, contested, own: state === "paid" && place?.outcome === "won", when: state === "paid" || state === "returned" ? moved.get(row.id) ?? null : state === "unpaid" ? null : row.dates?.payout || null }];
+    return [{ act: item ? { to: hrefOf(item), text: verbOf(item, row.line, row.place?.changesRequested), expected: item.expected } : null, id: row.id, title: row.title, role, phase, amount: BigInt(row.reward.atomic), state, contested, own: state === "paid" && place?.outcome === "won", when: state === "paid" || state === "returned" ? moved.get(row.id) ?? null : state === "unpaid" ? null : row.dates?.payout || null }];
   });
 }
 

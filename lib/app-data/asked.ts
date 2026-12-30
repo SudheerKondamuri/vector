@@ -15,7 +15,7 @@ const SEND: Record<string, [first: string, then: string]> = {
 };
 
 export function askedOf(row: Row, item: InboxItem, now: number): Asked {
-  const { line, place, role } = row, [one, many] = noun(line?.deliverables), verb = verbOf(item, line), when = item.due ? day(item.due, now) : null, by = when ? ` by ${when}` : "";
+  const { line, place, role } = row, [one, many] = noun(line?.deliverables), verb = verbOf(item, line, place?.changesRequested), when = item.due ? day(item.due, now) : null, by = when ? ` by ${when}` : "";
   const entries = line?.review?.candidates ?? [], all = entries.length, open = entries.filter(each => each.eligibility !== "ineligible" && each.outcomes.some(outcome => outcome.status === "pending-human-review")).length;
   const contested = line?.review?.disputes.filter(each => !each.outcome && !each.lapsed).length || 1;
   switch (item.action) {
@@ -38,7 +38,7 @@ export function askedOf(row: Row, item: InboxItem, now: number): Asked {
     case "submit": return { first: place?.agent ? `Your agent ${place.agent} holds a place.` : "Your place is held.", then: `Deliver${by}.`, text: "If nothing comes in that time, the place is free for somebody else again.", verb };
     case "resubmit": {
       const own = entries.find(each => each.id === line?.review?.ownSubmission), failed = own?.outcomes.filter(each => each.status === "failed").length ?? 0;
-      return { first: place?.changesRequested ? "The sponsor asks for changes." : `Your ${one} fails ${failed ? lower(count(failed, "check")) : "a check"}.`, then: "Send a better version.", text: `It replaces this one, if you send it${by}.`, verb: place?.changesRequested ? "See what to change" : verb };
+      return { first: place?.changesRequested ? "The sponsor asks for changes." : `Your ${one} fails ${failed ? lower(count(failed, "check")) : "a check"}.`, then: "Send a better version.", text: `It replaces this one, if you send it${by}.`, verb };
     }
     case "retry-check": return { first: "The checks could not finish.", then: "Start them again.", text: "There was a technical problem. It does not count against your work.", verb };
     case "accept-appointment": return { first: "You are asked to review.", then: "Read the terms, then answer.", text: "The agreement cannot open before you say yes or no.", verb };
@@ -46,7 +46,7 @@ export function askedOf(row: Row, item: InboxItem, now: number): Asked {
     case "finalize": return { first: "Nothing is open any more.", then: "Make the outcome final.", text: "It can be signed after that, and then the money can move.", verb };
     case "sign-payment": return { first: "The outcome is final.", then: "Sign the payment.", text: `If neither you nor a reviewer signs${by}, the reward comes back to you and the winner is not paid.`, verb };
     case "sign-settlement": return { first: "The outcome is final.", then: "Sign it.", text: item.text, verb };
-    case "send-transaction": { const [first, then] = SEND[item.label] ?? ["A transaction is due.", "Send it."]; return { first, then, text: item.text, verb: item.label }; }
+    case "send-transaction": { const [first, then] = SEND[item.label] ?? ["A transaction is due.", "Send it."]; return { first, then, text: item.text, verb }; }
     // Nobody waits for these, so they never stand at the head of the workspace. They are said in short somewhere else.
     default: return { first: row.title, then: `${item.label}.`, text: item.text, verb };
   }

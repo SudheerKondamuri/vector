@@ -80,8 +80,8 @@
 .vector .more .setting { margin-top: 0; }
 .vector .give { display: inline; }
 .vector .which { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; }
-.vector .which label { display: inline-flex; align-items: baseline; gap: 7px; cursor: pointer; }
-.vector .which input[type="checkbox"] { width: 14px; height: 14px; margin: 0; accent-color: var(--v-cobalt); transform: translateY(2px); }
+.vector .which label { display: inline-flex; align-items: center; gap: 7px; min-height: 26px; cursor: pointer; }
+.vector .which input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--v-cobalt); }
 .vector .columns { margin: 4px 0; padding: 0; list-style: none; }
 .vector .columns li { position: relative; padding: 2px 30px 2px 0; }
 .vector .as-data { margin: 8px 0; }

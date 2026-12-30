@@ -118,7 +118,7 @@ function Offers({ id, task, entry, phase, now, say }: StageProps) {
         <article key={item.id} data-lit={lit || undefined} data-dim={(!lit && (Boolean(chosen) || item.state !== "open")) || undefined} data-asked={entry === item.id || undefined}>
           <header><h3>{item.participant}</h3><time dateTime={item.createdAt}>{day(item.createdAt, now)}</time><p>{recordText(item.record)}</p></header>
           <div className="sheet"><Words text={item.message} /></div>
-          {item.state === "open" && open && !data.taken && <div className="choices"><Button look="main" onClick={() => setAsked({ id: item.id, decision: "accept" })}>Choose {item.participant}</Button><Button look="text" onClick={() => setAsked({ id: item.id, decision: "decline" })}>Say no</Button></div>}
+          {item.state === "open" && open && <div className="choices">{!data.taken && <Button look="main" onClick={() => setAsked({ id: item.id, decision: "accept" })}>Choose {item.participant}</Button>}<Button look="text" onClick={() => setAsked({ id: item.id, decision: "decline" })}>Say no</Button></div>}
           {item.state !== "open" && <p className="settled"><Mark status={lit ? "passed" : "waiting"} /> {item.state === "declined" ? "You said no" : became(item)}</p>}
           {item.reply && <blockquote className="wrote"><p className="typed">{item.reply}</p><cite>You</cite></blockquote>}
         </article>); })}</div>}
