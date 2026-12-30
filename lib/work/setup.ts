@@ -46,7 +46,8 @@ export interface SetupCheck {
 
 export const SETUP_ATTEMPTS = 3;
 type Criteria = NonNullable<AgreementDraft["criteria"]>;
-const runs = (criteria: Criteria): CommittedCriterion[] => criteria.filter(item => checkNeeds(item));
+/** The checks that run commands. One whose settings are still being written cannot run yet. */
+const runs = (criteria: Criteria): CommittedCriterion[] => criteria.filter(item => !item.unfinished && checkNeeds(item));
 
 /**
  * What a setup check of this draft covers, or null when no check runs commands. The digest changes with everything that can
@@ -78,7 +79,7 @@ const BEYOND_TESTS = ["sponsor-review@1", "node-test@1", "program-output@1", "sc
 /** What the results mean for committing this draft. */
 export function judgeSetup(draft: AgreementDraft, results: SetupResult[]): Pick<SetupCheck, "problems" | "notices"> {
   const [problems, notices]: [string[], string[]] = [[], []];
-  const criteria = draft.criteria ?? [];
+  const all = draft.criteria ?? [], criteria = all.filter(item => !item.unfinished);
   // Only a result shows that a check works.
   for (const { id, method } of criteria) if (adapter(method).check && !results.some(item => item.criterion === id && (item.baseline || item.example))) problems.push(`${label(id)} was not run, because the worker stopped. Run the setup check again.`);
   for (const { criterion: id, absent, baseline, example } of results) {
@@ -97,7 +98,7 @@ export function judgeSetup(draft: AgreementDraft, results: SetupResult[]): Pick<
   const selection = draft.selection;
   if (tried.length && tried.every(item => item.baseline!.status === "passed")) {
     const measured = selection?.method === "best-measured" ? tried.find(item => item.criterion === selection.metric)?.baseline?.metric : undefined;
-    if (selection?.method === "first-valid" && tried.length === criteria.length) {
+    if (selection?.method === "first-valid" && tried.length === all.length) {
       problems.push("Every check already passes on the original repository, so the first submission would win whatever it changes. Add a check that fails until the work is done, or a criterion that a person judges.");
     } else if (measured !== undefined) {
       notices.push(`The original repository already qualifies with ${measured}. Set a limit that it does not reach, so that only better results qualify.`);

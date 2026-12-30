@@ -34,9 +34,9 @@ export async function marketTask(client: PoolClient, id: string) {
 }
 
 /** Reads a committed task without locking it, for operations that only read. */
-export async function marketSnapshot(client: PoolClient, id: string) {
+export async function marketSnapshot(client: PoolClient, id: string, /** Also finds what this sponsor withdrew before anybody could take part. */ sponsorId?: string) {
   const { rows: [task] } = await client.query<MarketTask>(`SELECT ${marketColumns} FROM ${marketTables} WHERE t.id = $1`, [id]);
-  if (!task || task.state !== "committed") throw notFound();
+  if (!task || (task.state !== "committed" && task.ownerId !== sponsorId)) throw notFound();
   return task;
 }
 
@@ -334,11 +334,11 @@ async function taskView(client: PoolClient, task: MarketTask, actorId: string, {
 
 /**
  * A task: for its insiders at any time, from what was last recorded about the chain, and for everybody else only while the chain
- * itself says that it is open.
+ * itself says that it is open. What was withdrawn before it opened is there only for its sponsor.
  */
 export async function discoverTask(id: string, token: string, human = false) {
   const own = await transaction(token, async (client, actor, accounts) => {
-    const task = await marketSnapshot(client, id);
+    const task = await marketSnapshot(client, id, human ? actor.id : undefined);
     const mine = await relation(client, task, actor.id, accounts, human);
     return mine.insider ? taskView(client, task, actor.id, mine, await lifecycleRow(client, id)) : null;
   }, "tasks:read");

@@ -27,7 +27,8 @@ export interface AgreementDraft {
   backupReviewerId?: string;
   rewardAtomic?: string;
   deliverables?: { name: string; format: DeliverableFormat }[];
-  criteria?: { id: string; description: string; deliverable: string; method: typeof CRITERION_METHODS[number]; config?: unknown }[];
+  /** `unfinished`: only in a draft, where the settings of a check are still being written. It says what is wrong with them. */
+  criteria?: { id: string; description: string; deliverable: string; method: typeof CRITERION_METHODS[number]; config?: unknown; unfinished?: string }[];
   selection?: { method: typeof SELECTION_METHODS[number]; rules?: string; metric?: string; direction?: "min" | "max" };
   /** U-8 (provisional): optional per-task terms, fixed at commitment. Absent means an open competition, no reservation limits, no extension and one submission. */
   participation?: { mode?: ParticipationMode; maxReservationsPerAccount?: number; cooldownMinutes?: number; reservationMinutes?: number; maxHoldMinutes?: number; maxRevisions?: number };

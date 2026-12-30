@@ -38,6 +38,8 @@ describe("setup check results", () => {
     expect(judge({ status: "passed", metric: 0.7 }, [score], measured, { example: { status: "passed", summary: "Scored 1." } })).toEqual({ problems: [], notices: [expect.stringContaining("already qualifies with 0.7")] });
     expect(judge({ status: "failed", metric: 0.7 }, [score], measured)).toEqual(clean);
     expect(judgeSetup(draft([tests(), { ...tests(), id: "more" }, person]), [{ criterion: "tests", baseline: { status: "passed", summary: "" } }, { criterion: "more", baseline: { status: "failed", summary: "", exit: 1 } }])).toEqual(clean);
+    // A check that is still being written has not been tried, and that is not the worker's fault. It may be the one that fails until the work is done.
+    expect(judgeSetup(draft([tests(), { ...tests(), id: "more", config: {}, unfinished: "commands must list 1 to 8 shell commands." }]), [{ criterion: "tests", baseline: { status: "passed", summary: "" } }]).problems).toEqual([]);
   });
 
   it("stops checks that cannot work for anybody", () => {

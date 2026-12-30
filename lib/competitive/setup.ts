@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { PilotError } from "../platform/errors.ts";
+import { adapter } from "../verification/adapters.ts";
 import { checksProblem } from "../work/checks.ts";
 import { setupPlan, setupState, type SetupCheck } from "../work/setup.ts";
 import { deploymentSandbox, draftFor, editableTask, transaction } from "./service.ts";
@@ -30,11 +31,13 @@ export async function requestSetupCheck(id: string, revision: number, token?: st
   // Limits are returned, not thrown, so the outdated check stays cancelled even if a new one has to wait.
   const outcome = await transaction(token, async (client, actor): Promise<SetupCheck | PilotError> => {
     const { draft } = await editableTask(client, id, actor.id, revision);
+    const criteria = (draft.criteria ?? []).filter(item => !item.unfinished), open = draft.criteria?.find(item => item.unfinished && adapter(item.method).check);
+    if (open) throw new PilotError(409, `Criterion ${open.id} (${open.method}): ${open.unfinished}`);
     const plan = await planned(client, id, draft);
     if (!plan) throw new PilotError(409, "None of these checks runs a command, so there is nothing to try.");
     const { rows: inputs } = await client.query<InputDescriptor>("SELECT name, format FROM vector_competitive_inputs WHERE task_id = $1", [id]);
-    checkCriterionInputs(draft.criteria!, inputs);
-    const problem = await checksProblem(client, id, draft.criteria!, draft.deliverables ?? [], plan.materials);
+    checkCriterionInputs(criteria, inputs);
+    const problem = await checksProblem(client, id, criteria, draft.deliverables ?? [], plan.materials);
     if (problem) throw new PilotError(400, problem);
     const current = await setupState(client, id, draft, plan.configuration);
     if (current.state === "queued" || current.state === "running") return current;

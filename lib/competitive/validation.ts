@@ -40,6 +40,26 @@ function list<T>(value: unknown, field: string, parse: (item: Record<string, unk
 /** Text that the sponsor may still have to write. A draft can be saved without it, and `completeDraft` asks for it. */
 const unwritten = (value: unknown) => value === undefined || (typeof value === "string" && !value.trim());
 
+/**
+ * The settings of a check. They have to be usable, unless whoever writes them says with `unfinished` that they are not done. The draft then
+ * keeps them as they are, together with what is wrong, and `completeDraft` refuses it.
+ */
+function checkSettings(id: string, method: typeof CRITERION_METHODS[number], { config: raw, unfinished }: Record<string, unknown>): { config?: unknown; unfinished?: string } {
+  const refuse = (message: string) => invalid(`Criterion ${id} (${method}): ${message}`);
+  if (unfinished !== undefined && typeof unfinished !== "string") refuse("unfinished must be a text.");
+  const stored = raw === undefined ? "" : JSON.stringify(raw);
+  if (stored.length > 40000) refuse("Configuration may be at most 40 KB.");
+  try {
+    const config = adapter(method).config(raw);
+    return config === undefined ? {} : { config };
+  } catch (error) {
+    const { message } = error as Error;
+    // The database cannot store a NUL character.
+    if (!unfinished || stored.includes("\\u0000")) refuse(message);
+    return { ...(raw === undefined ? {} : { config: raw }), unfinished: message.slice(0, 500) };
+  }
+}
+
 /** Refuses what no agreement could hold. A draft may be unfinished, so what is missing is refused by `completeDraft`. */
 export function draftInput(value: unknown): AgreementDraft {
   const raw = object(value);
@@ -71,17 +91,13 @@ export function draftInput(value: unknown): AgreementDraft {
     return { name: text(item.name, "deliverable name", 100, safeFilename), format: choice(item.format, DELIVERABLE_FORMATS, "deliverable format") };
   });
   if (raw.criteria !== undefined) draft.criteria = list(raw.criteria, "criteria", item => {
-    onlyKeys(item, ["id", "description", "method", "deliverable", "config"]);
+    onlyKeys(item, ["id", "description", "method", "deliverable", "config", "unfinished"]);
     const id = text(item.id, "criterion ID", 80, identifier);
     const method = choice(item.method, CRITERION_METHODS, "criterion method version");
-    let config: unknown;
-    try {
-      if (item.config !== undefined && JSON.stringify(item.config).length > 40000) throw new Error("Configuration may be at most 40 KB.");
-      config = adapter(method).config(item.config);
-    } catch (error) { invalid(`Criterion ${id} (${method}): ${(error as Error).message}`); }
+    const settings = checkSettings(id, method, item);
     return {
       id, description: unwritten(item.description) ? "" : text(item.description, "criterion description", 2000), method,
-      deliverable: text(item.deliverable, "criterion deliverable", 100, safeFilename), ...(config === undefined ? {} : { config }),
+      deliverable: text(item.deliverable, "criterion deliverable", 100, safeFilename), ...settings,
     };
   });
   if (raw.selection !== undefined) {
@@ -144,6 +160,8 @@ export function completeDraft(draft: AgreementDraft, attestor = false) {
   }
   const silent = criteria.find(item => !item.description);
   if (silent) invalid(`Criterion ${silent.id}: say what a submission has to meet.`);
+  const unfinished = criteria.find(item => item.unfinished);
+  if (unfinished) invalid(`Criterion ${unfinished.id} (${unfinished.method}): ${unfinished.unfinished}`);
   if (selection.method === "sponsor-choice" && !selection.rules) invalid("Say how you will choose the winner. Participants read it before they start, and can contest a choice that does not follow it.");
   if (selection.method === "best-measured" && !selection.direction) invalid("Say whether the lowest or the highest result wins.");
   if (Date.parse(submissionDeadline) <= Date.now()) invalid("Set a future submission deadline.");

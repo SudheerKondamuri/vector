@@ -129,6 +129,10 @@ describe.skipIf(!url)("M2 agreements on PostgreSQL", () => {
       expect(abandoned).toMatchObject({ state: "abandoned", manifestHash: committed.manifestHash, inputs: committed.inputs });
       expect(await (await request(path + "/manifest", "GET")).text()).toBe(manifest);
       expect((await request(path + "/commit", "POST", {}, sponsor, match(t))).status).toBe(409);
+      // The sponsor can still open what they withdrew. For everybody else it is gone, also for its reviewers.
+      const page = `/api/marketplace/v2/discovery/${t.id}`;
+      expect(await (await request(page, "GET")).json()).toMatchObject({ task: { id: t.id, manifestHash: committed.manifestHash }, lifecycle: { phase: "abandoned" }, eligibility: { role: "sponsor", canReserve: false }, actions: { reserve: { allowed: false } } });
+      for (const other of [accounts[1], accounts[3]]) expect((await request(page, "GET", undefined, other)).status).toBe(404);
       const audit = await poolFor(database).query("SELECT action FROM vector_competitive_audit WHERE task_id=$1 ORDER BY id", [t.id]);
       expect(audit.rows.map(row => row.action)).toEqual(["draft", "committed", "abandoned"]);
       for (const endpoint of ["/publish", "/reserve", "/submissions"]) {
@@ -219,5 +223,33 @@ describe.skipIf(!url)("M2 agreements on PostgreSQL", () => {
     const latest = await taskOf(await request(path, "GET"), 200);
     if (latest.state === "draft") expect(latest.draft.title).toBe("Revised brief");
     else expect(JSON.parse(await (await request(path + "/manifest", "GET")).text()).title).toBe(t.draft.title);
+  });
+
+  it("keeps a check whose settings are still being written, and does not fix the terms with it", async () => {
+    vi.stubEnv("VECTOR_COMPETITIVE_SETTLEMENT_PROFILE", profile);
+    const answer = { id: "answer", description: "Every number is right", deliverable: "result.json", method: "output-match@1" }, terms = draft("json", "result.json");
+    // Whoever does not say that it is unfinished gets the refusal that they always got.
+    expect((await request(api, "POST", { ...terms, criteria: [{ ...answer, config: {} }] })).status).toBe(400);
+    let t = await taskOf(await request(api, "POST", { ...terms, criteria: [{ ...answer, config: { ignoreOrder: true }, unfinished: "yes" }] }), 201);
+    const [kept] = t.draft.criteria!;
+    expect(kept).toEqual({ ...answer, config: { ignoreOrder: true }, unfinished: expect.stringContaining("expected") });
+    expect((await (await request(`${api}/${t.id}`, "GET")).json()).task.draft.criteria).toEqual([kept]);
+    const refused = await request(`${api}/${t.id}/commit`, "POST", {}, sponsor, match(t));
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toContain("Criterion answer (output-match@1): ");
+    // The mark goes away by itself once the settings can be used, and nothing of it reaches the agreement.
+    t = await taskOf(await request(`${api}/${t.id}`, "PATCH", { ...t.draft, criteria: [{ ...kept, config: { expected: "answer.json", ignoreOrder: true } }] }, sponsor, match(t)), 200);
+    expect(t.draft.criteria![0]).not.toHaveProperty("unfinished");
+    t = await taskOf(await request(`${api}/${t.id}/inputs`, "POST", Buffer.from("[1]"), sponsor, { ...match(t), "x-vector-input-name": "answer.json", "x-vector-input-format": "json", "x-vector-input-visibility": "hidden" }), 201);
+    t = await taskOf(await request(`${api}/${t.id}/commit`, "POST", {}, sponsor, match(t)), 200);
+    expect(await (await request(`${api}/${t.id}/manifest`, "GET")).text()).not.toContain("unfinished");
+  });
+
+  it("does not try checks on the project while one of them is still being written", async () => {
+    const tests = { id: "tests", description: "The tests pass", deliverable: "changes", method: "repository-tests@1", config: { environment: "node", commands: [] }, unfinished: "yes" };
+    const t = await taskOf(await request(api, "POST", { ...draft("json", "result.json"), deliverables: [{ name: "changes", format: "change-set" }], criteria: [tests] }), 201);
+    expect(await (await request(`${api}/${t.id}/setup-check`, "GET")).json()).toEqual({ setup: null });
+    const refused = await request(`${api}/${t.id}/setup-check`, "POST", {}, sponsor, match(t));
+    expect([refused.status, (await refused.json()).error]).toEqual([409, "Criterion tests (repository-tests@1): commands must list 1 to 8 shell commands."]);
   });
 });
