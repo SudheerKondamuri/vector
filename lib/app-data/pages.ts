@@ -1,0 +1,58 @@
+/** Which page an address shows, and to whom. The server still decides what somebody may read: this only spares people a page full of refusals. */
+import { STAGE_KEYS, type StageKey } from "./course.ts";
+import type { AccessTerms, PilotUser } from "./types";
+
+export type Page = "entry" | "onboarding" | "workspace" | "explore" | "agreement" | "draft" | "money" | "developers" | "account";
+export type Place = { page: Page } | { to: string } | { state: "waiting" | "away" | "missing" };
+export interface Session { user: Pick<PilotUser, "emailVerified"> | null; access: AccessTerms | null; loading: boolean; away: boolean; /** They signed out themselves. */ left: boolean }
+
+const FIXED: Record<string, Page> = { workspace: "workspace", explore: "explore", settlements: "money", developers: "developers", settings: "account" };
+export function pageOf(path: string): Page | null {
+  const [first, second, third, ...more] = path.split("/").filter(Boolean);
+  if (more.length) return null;
+  if (first === "auth") return !third && (!second || ["sign-in", "register", "verify", "recover", "reset"].includes(second)) ? "entry" : null;
+  if (first === "onboarding") return !third && (!second || ["give", "take", "agent", "review"].includes(second)) ? "onboarding" : null;
+  if (first === "agreements") return second === "new" ? third ? null : "draft" : second && (!third || STAGE_KEYS.includes(third as StageKey)) ? "agreement" : null;
+  return !second && first && Object.hasOwn(FIXED, first) ? FIXED[first] : null;
+}
+
+/** An address of this application to go to after signing in, or nothing. */
+export function nextOf(next: string | null): string | null {
+  if (!next || !/^\/[^/\\]/.test(next) || next.includes("\\")) return null;
+  const page = pageOf(next.split(/[?#]/)[0]);
+  return page && page !== "entry" ? next : null;
+}
+
+const readable = (page: Page) => page === "explore" || page === "developers" || page === "agreement";
+export function placeFor(path: string, query: URLSearchParams, { user, access, loading, away, left }: Session): Place {
+  const old = oldAddress(path, query);
+  if (old) return { to: old };
+  if (path === "/agreements") return { to: "/workspace" };
+  const page = pageOf(path);
+  if (!page) return { state: "missing" };
+  if (loading) return { state: "waiting" };
+  if (away && !user) return { state: "away" };
+  if (page === "entry") return { page };
+  const search = query.toString(), here = path + (search ? `?${search}` : "");
+  if (!user) return access?.browsing && readable(page) ? { page } : { to: `/auth/sign-in${left || here === "/workspace" ? "" : `?next=${encodeURIComponent(here)}`}` };
+  return user.emailVerified === false ? { to: `/auth/verify${["/workspace", "/onboarding"].includes(here) ? "" : `?next=${encodeURIComponent(here)}`}` } : { page };
+}
+
+const TABS: Record<string, StageKey> = { task: "terms", proposals: "work", evidence: "checks", review: "decision", settlement: "payout" };
+/** Where an address of the earlier interface leads now. Emails, bookmarks and other pages still use them. */
+export function oldAddress(path: string, query: URLSearchParams): string | null {
+  const id = query.get("task") ?? query.get("appointment"), view = query.get("view"), token = (name: string) => query.get(name) ? `token=${encodeURIComponent(query.get(name)!)}` : null;
+  const agreement = id && `/agreements/${encodeURIComponent(id)}`;
+  if (path === "/explore") return agreement ?? null;
+  if (path !== "/workspace" || ![...query.keys()].length) return null;
+  if (query.get("verify")) return `/auth/verify?${token("verify")}`;
+  if (query.get("reset")) return `/auth/reset?${token("reset")}`;
+  if (query.get("invite")) return `/auth/register?${token("invite")}${agreement ? `&next=${encodeURIComponent(agreement)}` : ""}`;
+  if (agreement) { const tab = query.get("tab"); return tab && Object.hasOwn(TABS, tab) ? `${agreement}/${TABS[tab]}` : agreement; }
+  if (query.get("create") === "1" || view === "compose") return "/agreements/new";
+  if (view === "profile" || view === "settings") return "/settings";
+  if (view === "administration") return "/settings#administration";
+  if (view === "accepted") return "/settlements";
+  if (view === "guide") return "/onboarding";
+  return view === "notifications" || view === "tasks" ? "/workspace" : null;
+}

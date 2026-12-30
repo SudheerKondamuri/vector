@@ -5,7 +5,8 @@ import { structuredPatch, type StructuredPatchHunk } from "diff";
 import { isPicture } from "@/lib/app-data/pictures";
 import { formatBytes, loadPicture, readText } from "@/lib/app-data/work";
 import type { ChangeKind } from "@/lib/work/changes";
-import { FormattedFile, readableKind, readAside } from "./formatted-file";
+import { readableKind, readAside } from "@/lib/app-data/aside";
+import { FormattedFile } from "./formatted-file";
 
 export interface ListedFile { path: string; sizeBytes: number; change?: ChangeKind }
 interface Folder { name: string; path: string; folders: Folder[]; files: ListedFile[]; count: number }

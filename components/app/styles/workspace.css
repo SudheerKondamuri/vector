@@ -1,0 +1,94 @@
+/* One agreement brought close: its line at the top, the works hanging on it, and what to do on the left. */
+.vector .lead { position: relative; display: grid; grid-template: "line line" auto "say works" 1fr / minmax(380px, 5fr) minmax(0, 8fr); gap: 0 clamp(30px, 4vw, 76px); min-height: 452px; padding: 26px var(--v-side) 30px; overflow: clip; }
+.vector .lead > .cords { position: absolute; left: 0; top: 0; pointer-events: none; }
+.vector .lead-line { position: relative; grid-area: line; display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; align-items: center; gap: 0 16px; height: 92px; }
+.vector .lead-seal { position: relative; z-index: 1; }
+.vector .lead-name { align-self: start; margin-top: -1px; font-size: 16px; font-weight: 580; line-height: 1.3; letter-spacing: -.008em; }
+.vector .lead-name a:hover { text-decoration: underline; text-decoration-color: var(--v-line-2); text-underline-offset: 4px; }
+.vector .lead-pays { position: relative; padding-left: 12px; font-size: 34px; line-height: 1; }
+.vector .lead-pays .money { font-weight: 520; letter-spacing: -.03em; }
+.vector .lead-pays small { font-size: 15px; letter-spacing: 0; }
+.vector .lead-none { color: var(--v-text-3); font-size: 15px; }
+.vector .lead-say { position: relative; grid-area: say; align-self: end; padding-bottom: 14px; }
+.vector .lead-say > h1, .vector .calm h1 { font-size: clamp(34px, 3.75vw, 56px); font-weight: 540; line-height: 1.03; letter-spacing: -.032em; word-spacing: .03em; }
+.vector .lead-say > h1 span, .vector .calm h1 span { color: var(--v-sky); }
+.vector .lead-say > p { max-width: 42ch; margin-top: 18px; color: var(--v-text-2); font-size: 16.5px; }
+.vector .lead-act { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 26px; }
+.vector .lead-turn { display: flex; align-items: center; gap: 2px; color: var(--v-text-2); font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.vector .lead-turn button { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 17px; transition: background-color .15s; }
+.vector .lead-turn button:hover { background: var(--v-lift); }
+.vector .lead-turn svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.vector .lead-works { position: relative; grid-area: works; display: flex; justify-content: flex-end; align-items: flex-start; gap: clamp(18px, 2vw, 30px); padding: 36px clamp(0px, 7.4vw, 118px) 0 0; }
+.vector .lead-works > div { flex: 1 1 0; min-width: 0; }
+.vector .lead-works > div:nth-child(2) { margin-top: 30px; }
+.vector .lead-works > div:nth-child(3) { margin-top: 60px; }
+.vector .lead-works > div:nth-child(n + 4) { margin-top: 90px; }
+.vector .lead-works[data-count="3"] > div { max-width: 222px; }
+.vector .lead-works[data-count="2"] > div { max-width: 372px; }
+.vector .lead-works[data-count="1"] > div { max-width: 660px; }
+.vector .print { display: block; }
+.vector .print img { display: block; width: 100%; height: auto; border-radius: 3px; background: #fff; box-shadow: 0 18px 44px -14px rgba(0, 0, 0, .8); }
+.vector .page { position: relative; height: 300px; overflow: hidden; padding: 24px 26px; font-size: 13.5px; }
+.vector .page::after { content: ""; position: absolute; inset: auto 0 0; height: 74px; background: linear-gradient(rgba(247, 248, 252, 0), var(--v-paper)); }
+.vector .page h3 { font-size: 17px; }
+.vector .page-code { height: auto; min-height: 200px; max-height: 320px; padding: 18px 0 22px; }
+.vector .page-code::after { height: 22px; }
+.vector .page-code h3 { padding: 0 20px 10px; font: 500 13px/1.4 var(--v-mono); word-spacing: 0; color: var(--v-ink-2); }
+.vector .page-says { display: flex; flex-direction: column; justify-content: space-between; height: auto; min-height: 236px; font-size: 19px; line-height: 1.36; letter-spacing: -.008em; }
+.vector .page-says::after { display: none; }
+.vector .page-says footer { margin-top: 22px; color: var(--v-ink-3); font-size: 14px; letter-spacing: 0; }
+.vector .page-needs { margin-top: 18px; font-size: 14.5px; }
+.vector .page-needs h4 { margin-bottom: 6px; font-weight: 580; }
+.vector .page-needs li { position: relative; padding: 3px 0 3px 18px; color: var(--v-ink-2); }
+.vector .page-needs li::before { content: ""; position: absolute; left: 0; top: 14px; width: 10px; height: 1px; background: #7f8db8; }
+.vector .sheet-missing { display: grid; gap: 8px; margin-top: 18px; color: var(--v-ink-3); font-size: 14.5px; }
+.vector .sheet-missing li { padding: 9px 12px; border: 1px dashed #b5bdd3; border-radius: 6px; }
+.vector .calm { padding: clamp(40px, 7vh, 84px) var(--v-side) 46px; }
+.vector .calm h1 { max-width: 20ch; }
+.vector .calm p { max-width: 62ch; margin-top: 18px; color: var(--v-text-2); font-size: 16.5px; }
+.vector .bone { display: block; height: 15px; border-radius: 6px; background: linear-gradient(100deg, #131a2e 30%, #1c2542 50%, #131a2e 70%) 0 0 / 300% 100%; }
+.vector .loading .bone + .bone { margin-top: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .vector .bone { animation: bone 1.8s linear infinite; }
+  .vector .lead .thread[pathLength] { animation: string .9s var(--v-out) backwards; }
+  .vector .lead .marks { animation: appear .3s .5s backwards; }
+  .vector .lead .guide { animation: appear .5s .45s backwards; }
+  .vector .lead-works > div { animation: hang .85s var(--v-out) backwards; transform-origin: 50% -140px; }
+  .vector .lead-works > div:nth-child(2) { animation-delay: .06s; }
+  .vector .lead-works > div:nth-child(3) { animation-delay: .12s; }
+  .vector .lead-say > * { animation: appear .45s .08s backwards; }
+}
+@keyframes bone { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes string { from { stroke-dasharray: 1 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1 1; stroke-dashoffset: 0; } }
+@keyframes hang { from { opacity: 0; transform: translateY(-22px) rotate(1.6deg); } to { opacity: 1; transform: none; } }
+@keyframes appear { from { opacity: 0; } }
+@media (max-width: 1080px) {
+  .vector .lead { grid-template: "say" auto "line" auto "works" auto / minmax(0, 1fr); }
+  .vector .lead-say { padding: 8px 0 38px; }
+  .vector .lead-works { justify-content: flex-start; }
+}
+@media (max-width: 640px) {
+  .vector .lead-line { grid-template: "name pays" auto "seal ." 64px / minmax(0, 1fr) auto; gap: 14px 16px; height: auto; }
+  .vector .lead-seal { grid-area: seal; justify-self: start; width: 64px; }
+  .vector .lead-seal .seal { width: 64px; height: 64px; }
+  .vector .lead-name { grid-area: name; margin: 0; align-self: center; }
+  .vector .lead-pays { grid-area: pays; font-size: 26px; }
+  .vector .lead-pays small { font-size: 13px; }
+  .vector .lead-works { gap: 12px; }
+  .vector .lead-works > div:nth-child(2) { margin-top: 14px; }
+  .vector .lead-works > div:nth-child(3) { margin-top: 28px; }
+  .vector .page { height: 220px; padding: 16px; font-size: 12px; }
+  .vector .page h3 { font-size: 14px; }
+  .vector .page-says { min-height: 200px; font-size: 15px; }
+}
+.vector .cut { display: block; width: 100%; height: 120px; margin-bottom: 34px; fill: none; stroke: #8b9ad0; stroke-width: 1.1; }
+.vector .cut .mend { stroke: var(--v-ice); stroke-dasharray: 1; stroke-dashoffset: 1; }
+.vector .offline[data-busy] .mend { stroke-dashoffset: 0; transition: stroke-dashoffset 1s var(--v-move); }
+.vector .calm-also { font-size: 15px; }
+/* What concerns the whole account. It stands above everything else, and does not shout. */
+.vector .notes { margin: 0 var(--v-side); border-bottom: 1px solid var(--v-line); }
+.vector .notes li { position: relative; padding: 11px 0 11px 24px; color: var(--v-text-2); font-size: 14.5px; }
+.vector .notes li + li { border-top: 1px solid var(--v-line); }
+.vector .notes li::before { content: ""; position: absolute; left: 4px; top: 17px; width: 9px; height: 9px; border: 1.6px solid var(--v-sky); border-radius: 50%; }
+.vector .notes li[data-tone="warn"]::before { border-color: var(--v-amber); border-radius: 0; transform: rotate(45deg) scale(.86); }
+.vector .notes strong { color: var(--v-text); font-weight: 580; }

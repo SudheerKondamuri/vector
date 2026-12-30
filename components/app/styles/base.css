@@ -1,0 +1,115 @@
+/*
+ * The look of the application. Everything lives under the class `vector`, because the landing page brings its own global styles along,
+ * and they stay loaded when somebody walks from one to the other. The values are explained in docs/DESIGN_SYSTEM.md.
+ */
+.vector {
+  /* The room: one dark ground and a few steps of light on it. */
+  --v-ground: #080b13;
+  --v-raise: #0f1423;
+  --v-lift: #19213a;
+  --v-lift-2: #222c4d;
+  --v-line: rgba(178, 194, 245, .13);
+  --v-line-2: rgba(178, 194, 245, .27);
+  --v-text: #f1f4fd;
+  --v-text-2: #b8c1dd;
+  --v-text-3: #8d98bb;
+  /* Every colour has one meaning, and always comes with a shape or a word. */
+  --v-cobalt: #2548e8;
+  --v-blue: #6a8aff;
+  --v-sky: #a8baff;
+  --v-ice: #d5defb;
+  --v-amber: #f4ba5c;
+  --v-coral: #ff8475;
+  --v-mint: #61d9a9;
+  /* Paper: the terms and the delivered work. */
+  --v-paper: #f7f8fc;
+  --v-paper-2: #ebeef7;
+  --v-ink: #141826;
+  --v-ink-2: #434b61;
+  --v-ink-3: #5f6780;
+  --v-rule: #dce1ee;
+  --v-sans: var(--font-instrument), "Instrument Sans", system-ui, sans-serif;
+  --v-mono: var(--font-vec-mono), ui-monospace, monospace;
+  --v-out: cubic-bezier(.16, 1, .3, 1);
+  --v-move: cubic-bezier(.62, 0, .14, 1);
+  --v-side: clamp(18px, 3.9vw, 64px);
+  --v-bar: 60px;
+}
+/* The whole window belongs to a page of the application, also where the browser draws: behind the page, its scrollbars, its fields. */
+:root:has(.vector[data-page]) { background: #080b13; color-scheme: dark; scroll-behavior: auto; scrollbar-color: #2c3760 transparent; }
+:root:has(.vector[data-page]) body { background: transparent; }
+.vector[data-page] { min-height: 100vh; min-height: 100dvh; }
+.vector .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.vector { font-family: var(--v-sans); font-size: 15px; line-height: 1.5; word-spacing: .06em; color: var(--v-text); overflow-wrap: break-word; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; font-synthesis: none; text-size-adjust: 100%; }
+.vector :is(*, *::before, *::after) { box-sizing: border-box; }
+.vector :where(h1, h2, h3, h4, h5, p, ul, ol, dl, dd, figure, blockquote, fieldset) { margin: 0; padding: 0; border: 0; }
+.vector :where(ul, ol) { list-style: none; }
+.vector :where(h1, h2, h3, h4) { font-weight: 560; letter-spacing: -.012em; line-height: 1.25; text-wrap: balance; }
+.vector :where(a) { color: inherit; text-decoration: none; }
+.vector :where(input, textarea, select, button) { font: inherit; color: inherit; letter-spacing: inherit; word-spacing: inherit; }
+.vector :where(button) { padding: 0; border: 0; background: none; text-align: inherit; cursor: pointer; }
+.vector :where(p) { text-wrap: pretty; }
+.vector ::selection { background: #3557ee; color: #fff; }
+.vector :focus-visible { outline: 2px solid var(--v-sky); outline-offset: 3px; border-radius: 6px; }
+.vector [tabindex="-1"]:focus-visible { outline: none; }
+.vector :where(input, textarea) { caret-color: var(--v-blue); }
+.vector .app { min-height: 100dvh; background: var(--v-ground); }
+.vector [hidden] { display: none !important; }
+/* ── Small parts ─────────────────────────────────────────────────────────── */
+.vector .button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 42px; padding: 0 20px; border-radius: 21px; font-weight: 560; font-size: 15px; line-height: 1.2; white-space: nowrap; transition: background-color .15s, border-color .15s, color .15s, transform .15s var(--v-out); }
+.vector .button:active { transform: scale(.975); }
+.vector .button[aria-busy="true"] { opacity: .78; }
+.vector .button-main { background: var(--v-cobalt); color: #fff; }
+.vector .button-main:hover { background: #3d60f8; }
+.vector .button-quiet { border: 1px solid var(--v-line-2); }
+.vector .button-quiet:hover { border-color: rgba(178, 194, 245, .5); background: rgba(178, 194, 245, .07); }
+.vector .button-text { min-height: 32px; padding: 0 2px; color: var(--v-sky); }
+.vector .button-text:hover { color: #d2dcff; }
+.vector .button kbd { font: 500 12.5px/1 var(--v-sans); opacity: .7; }
+.vector .key { display: inline-block; min-width: 21px; padding: 3px 6px; border-radius: 5px; background: var(--v-lift); color: var(--v-text-2); font: 500 12px/15px var(--v-sans); text-align: center; }
+.vector .inline { color: var(--v-sky); text-decoration: underline; text-decoration-color: rgba(168, 186, 255, .4); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.vector .inline:hover { text-decoration-color: currentColor; }
+.vector .money { font-weight: 540; letter-spacing: -.015em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vector .money small { margin-left: .2em; font-size: .58em; font-weight: 520; letter-spacing: .01em; color: var(--v-text-3); }
+.vector .copy { padding: 4px 9px; margin: -4px -5px; border-radius: 7px; color: var(--v-sky); font-size: 13.5px; font-weight: 560; white-space: nowrap; transition: background-color .15s; }
+.vector .copy:hover { background: rgba(168, 186, 255, .13); }
+.vector .mono { font-family: var(--v-mono); font-size: .9em; word-spacing: 0; }
+/* ── Cords ───────────────────────────────────────────────────────────────── */
+.vector .seal { display: block; flex: none; overflow: visible; fill: none; stroke: var(--v-ice); stroke-width: .9; stroke-linejoin: round; opacity: .92; }
+.vector .seal[data-small] { stroke-width: 1.15; }
+.vector .seal[data-open] { stroke: #5f6c9c; stroke-dasharray: 2.5 3.5; stroke-width: 1.2; }
+.vector .cords { display: block; overflow: visible; }
+.vector .cords path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.vector .sheath { stroke: rgba(126, 152, 255, .075); }
+.vector .thread { stroke: #b9c6f3; stroke-width: 1; opacity: .82; }
+.vector .lane, .vector .marks { transition: opacity .22s; }
+.vector .lane[data-tone="ahead"] .thread { stroke: #fff; stroke-width: 1.2; opacity: 1; }
+.vector .lane[data-tone="ahead"] .sheath { stroke: rgba(170, 190, 255, .16); }
+.vector .lane[data-tone="yours"] .thread { stroke: #7d9aff; stroke-width: 1.3; opacity: 1; }
+.vector .lane[data-tone="yours"] .sheath { stroke: rgba(74, 110, 255, .2); }
+.vector .lane[data-tone="aside"] .thread { opacity: .34; }
+.vector .lane[data-tone="free"] .thread { stroke: #7482b8; stroke-dasharray: 1 5; opacity: .8; }
+.vector .broken { stroke: var(--v-coral); stroke-width: 1.5; }
+.vector .thread[data-dim] { opacity: .16; }
+.vector .thread[data-lit] { stroke-width: 2; opacity: 1; }
+.vector .guide { stroke: #4a5687; stroke-width: 1.4; stroke-dasharray: .1 6; }
+.vector .again { stroke: var(--v-coral); stroke-width: 1.3; stroke-dasharray: 4 5; }
+.vector [data-dim].lane, .vector [data-dim].marks { opacity: .28; }
+.vector .mark[data-dim] { opacity: .2; }
+.vector .lane[data-lit] .sheath { stroke: rgba(126, 152, 255, .2); }
+.vector .n-knot { fill: var(--v-ice); }
+.vector .n-passed { fill: var(--v-ice); }
+.vector .n-waiting { fill: var(--v-ground); stroke: var(--v-ice); stroke-width: 1.5; }
+.vector .n-free { fill: var(--v-ground); stroke: #7482b8; stroke-width: 1.3; }
+.vector .n-failed { stroke: var(--v-coral); stroke-width: 2; }
+.vector .mark .n-contested { fill: var(--v-coral); }
+.vector .n-aside { stroke: #6a77a6; stroke-width: 1.8; }
+.vector .n-paid circle { fill: var(--v-mint); }
+.vector .n-paid path { stroke: var(--v-ground); stroke-width: 1.7; }
+.vector .marks[data-tone="yours"] :is(.n-knot, .n-passed) { fill: #8ea7ff; }
+.vector .marks[data-tone="ahead"] :is(.n-knot, .n-passed) { fill: #fff; }
+.vector .mark[data-turn] .n-waiting { stroke: var(--v-amber); stroke-width: 1.8; }
+@media (prefers-reduced-motion: no-preference) {
+  .vector .cords[data-live] :is(.thread, .sheath, .again) { transition: d .62s var(--v-move), opacity .22s, stroke .22s, stroke-width .15s; }
+  .vector .cords[data-live] .mark { transition: transform .62s var(--v-move), opacity .22s; }
+}

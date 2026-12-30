@@ -184,7 +184,7 @@ async function route(request: Request, token: string, external: boolean, path: s
     }
     // Authenticated like every other route: an unknown or revoked token is refused.
     if (resource === "capabilities" && !id && method === "GET") return json(await transaction(token, async () => capabilities(), "tasks:read"));
-    if (resource === "inbox" && !id && method === "GET") return json(await inbox(token, !external));
+    if (resource === "inbox" && !id && method === "GET") return json(await inbox(token, !external, !external && new URL(request.url).searchParams.get("lines") === "1"));
     if (resource === "accepted-work" && !id && method === "GET") return json(await acceptedWork(token, !external));
     if (resource === "operations" && !id && method === "GET") return json(await operations(token));
     if (resource === "notifications" && !action) {

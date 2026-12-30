@@ -333,6 +333,21 @@ async function whyAhead(client: PoolClient, task: MarketTask, { id, outcomes }: 
   }) };
 }
 
+/**
+ * What a viewer may know about how everybody stands. Participants (`full` false) see their own entry (`own`) only, and who is ahead only from
+ * the challenge window, when they may contest it: who leads a competition that is still open is not disclosed.
+ */
+export function disclosure({ initial, record, cases, entries, selected, supersession, current }: Awaited<ReturnType<typeof openReview>>, stage: ReviewStage,
+  { full, own, actorId }: { full: boolean; own: string | null; actorId: string }) {
+  const disclosed = full || Boolean(record) || !["submission", "sponsor-review"].includes(stage);
+  const relevant = (value: OutcomeDocument | null | undefined) => !value ? null : full ? value : {
+    status: disclosed ? value.status : "pending", winner: disclosed ? value.winner : null,
+    candidates: value.candidates.filter(item => item.id === own) };
+  return { disclosed, provisional: relevant(initial?.document), current: relevant(current), resolution: relevant(record?.document), nomination: full && selected ? { ...selected, ...supersession } : null,
+    // A participant sees its own entry (its outcomes and eligibility only) so the task page can show its evidence.
+    candidates: full ? entries : entries.filter(item => item.id === own), disputes: full ? cases : cases.filter(item => item.actorId === actorId) };
+}
+
 export function reviewView(taskId: string, token: string, human: boolean, includeAudit = false) {
   return chainTransaction(token, { scope: "submissions:read", taskId, readOnly: true }, async (client, actor, accounts, chain) => {
     const task = await marketSnapshot(client, taskId);
@@ -342,14 +357,9 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     if (!full && !entry) throw missing();
     const { stage, chainStatus, now, deadlines, observation } = await reviewClock(client, task, chain, false);
     const clock = { stage, now };
-    const { initial, record, cases, entries, selected, supersession, current, activeReviewer, choosing, lane, mode, maxRevisions, actions } = await openReview(client, task,
-      { actorId: actor.id, sponsor, full, participates: Boolean(entry) }, clock, chainStatus, Boolean(observation.attestorRetired));
-    // Participants see the provisional winner only from the challenge window, when they may contest it. Before that they
-    // see their own entry only: who leads a competition that is still open is not disclosed.
-    const disclosed = full || Boolean(record) || !["submission", "sponsor-review"].includes(stage);
-    const relevant = (value: OutcomeDocument | null | undefined) => !value ? null : full ? value : {
-      status: disclosed ? value.status : "pending", winner: disclosed ? value.winner : null,
-      candidates: value.candidates.filter(item => item.id === entry?.id) };
+    const review = await openReview(client, task, { actorId: actor.id, sponsor, full, participates: Boolean(entry) }, clock, chainStatus, Boolean(observation.attestorRetired));
+    const { initial, record, entries, selected, supersession, current, activeReviewer, choosing, lane, mode, maxRevisions, actions } = review;
+    const { disclosed, ...shown } = disclosure(review, stage, { full, own: entry?.id ?? null, actorId: actor.id });
     // The results of a measured competition. Other participants are not named, and see it from the challenge window on.
     const { method, direction } = task.draft.selection!;
     const standings = method !== "best-measured" || !disclosed ? null
@@ -376,12 +386,9 @@ export function reviewView(taskId: string, token: string, human: boolean, includ
     const deliveries = Object.fromEntries(Map.groupBy(delivered, item => item.submissionId).entries().map(([id, items]) => [id, items.map(({ submissionId: _id, ...item }) => item)]));
     return { stage, chainStatus, deliveries, choosing: full && choosing, choosesParticipant: sponsor && mode === "assigned", maxRevisions, revisions, chainTime: new Date(Number(now) * 1000).toISOString(), schedule: stageSchedule(task.draft), reviewed: Boolean(task.draft.primaryReviewerId), ...(deadlines.extendedTo ? { reviewersActUntil: new Date(Number(deadlines.extendedTo) * 1000).toISOString() } : {}), manifestHash: task.digest,
       ownSubmission: entry?.id ?? null, title: task.draft.title, selection: task.draft.selection, criteria: task.draft.criteria,
-      nomination: full && selected ? { ...selected, ...supersession } : null,
+      ...shown,
       role: sponsor ? "sponsor" : full ? "reviewer" : "participant", activeReviewer, actions,
-      provisional: relevant(initial?.document), provisionalRecorded: initial?.recorded ?? false,
-      current: relevant(current), resolution: relevant(record?.document), resolutionHash: record?.digest ?? null,
-      // A participant sees its own entry (its outcomes and eligibility only) so the task page can show its evidence.
-      candidates: full ? entries : entries.filter(item => item.id === entry?.id), leading, standings, disputes: full ? cases : cases.filter(item => item.actorId === actor.id), corrections,
+      provisionalRecorded: initial?.recorded ?? false, resolutionHash: record?.digest ?? null, leading, standings, corrections,
       lane, recovery: stage === "recovery-primary" || stage === "recovery-backup",
       policies: task.policies ? { correction: task.policies.correction, fallback: task.policies.fallback, settlement: task.policies.settlement,
         ...(task.policies.selection ? { selection: task.policies.selection } : {}) } : null,

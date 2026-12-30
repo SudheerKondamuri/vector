@@ -36,6 +36,7 @@ describe("mergeUnifiedWorkspaceTasks", () => {
         id: "t-shared",
         state: "committed",
         title: "Shared Protocol Audit",
+        manifestHash: "ab".repeat(32),
         createdAt: "2026-12-01T00:00:00Z",
         submissions: 2,
         proposals: 0,
@@ -58,6 +59,7 @@ describe("mergeUnifiedWorkspaceTasks", () => {
         id: "res-1",
         taskId: "t-shared",
         title: "Shared Protocol Audit",
+        manifestHash: "ab".repeat(32),
         payoutAddress: "0x1111111111111111111111111111111111111111",
         createdAt: "2026-12-02T00:00:00Z",
         expiresAt: "2026-12-03T00:00:00Z",
@@ -129,7 +131,7 @@ describe("classifyCriterionOutcome & splitCriteriaByVerificationType", () => {
 
   it("lists proposals until the sponsor's answer", () => {
     const lifecycle = (phase: string) => ({ phase, label: "", terminal: false, nextDeadline: null, resolution: null }) as unknown as ParticipationEntry["lifecycle"];
-    const sent = (taskId: string, state: SentProposal["state"], phase = "open"): SentProposal => ({ taskId, title: taskId, state, reply: null, createdAt: "", lifecycle: lifecycle(phase) });
+    const sent = (taskId: string, state: SentProposal["state"], phase = "open"): SentProposal => ({ taskId, title: taskId, manifestHash: "ab".repeat(32), state, reply: null, createdAt: "", lifecycle: lifecycle(phase) });
     const mine = mergeUnifiedWorkspaceTasks({ sponsored: [], appointments: [], participation: [], proposals: [sent("waiting", "open"), sent("no", "declined"), sent("yes", "accepted"), sent("closed", "open", "sponsor-review")] });
     assert.deepEqual(mine.map(item => [item.taskId, item.phaseLabel, item.terminal]), [["waiting", "Proposal sent", false], ["no", "Proposal declined", true]]);
   });

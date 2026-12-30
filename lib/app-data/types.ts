@@ -224,7 +224,7 @@ export interface ParticipantActions { extend?: { allowed: boolean; reason: strin
 /** One task as a participant sees it. */
 export interface TaskDetail { task: DiscoveryTask; lifecycle: Lifecycle; reservation: ReservationRecord | null; eligibility: ReservationEligibility; entry?: Entry; proposal?: Proposal; actions: ParticipantActions }
 /** The caller's latest proposal for a task, in their own list. */
-export interface SentProposal { taskId: string; title: string; state: Proposal["state"]; reply: string | null; createdAt: string; lifecycle: ParticipationEntry["lifecycle"] }
+export interface SentProposal { taskId: string; title: string; manifestHash: string; state: Proposal["state"]; reply: string | null; createdAt: string; lifecycle: ParticipationEntry["lifecycle"] }
 
 export interface ReservationRecord {
   id: string;
@@ -237,6 +237,7 @@ export interface ReservationRecord {
 
 export interface ParticipationEntry extends ReservationRecord {
   title: string;
+  manifestHash: string;
   submissionId: string | null;
   revision: number | null;
   /** The sponsor asked for changes to the latest submission. */
@@ -267,6 +268,8 @@ export interface SponsoredTaskSummary {
   id: string;
   state: "draft" | "committed" | "abandoned";
   title: string | null;
+  /** Null while the agreement is a draft. */
+  manifestHash: string | null;
   createdAt: string;
   submissions: number;
   /** Proposals that the sponsor can choose from now. */
@@ -674,8 +677,35 @@ export interface InboxItem {
   submissionId?: string;
   reward: RewardDisplay | null;
 }
+/**
+ * What the picture of one agreement needs (course.ts): its requirements, its places, and how everybody stands. The server tells a viewer
+ * in it what the review of the agreement tells them, in short.
+ */
+export interface AgreementLine {
+  taskId: string;
+  deliverables: { name: string; format: string }[];
+  selection: { method: string; direction?: string };
+  capacity: number;
+  availableSlots: number;
+  criteria: { id: string; method: string; description: string }[];
+  /** What becomes of a delivery that the sponsor does not judge in time, and whether an objection that nobody rules on lapses. */
+  rules: { silence: "accepted" | "open" | "reviewer"; lapses: boolean };
+  /** The viewer holds a place and has not delivered yet. */
+  place: { until: string } | null;
+  /** Who offers to do an assigned task and waits for an answer: everybody for the sponsor, one's own offer for a participant. */
+  proposals: { id: string; participant: string; own: boolean }[];
+  review: {
+    stage: ReviewStage; ownSubmission: string | null; criteria: { id: string; method: string }[];
+    candidates: { id: string; at: string; eligibility: CandidateView["eligibility"]; metric?: number; outcomes: { criterion: string; status: CriterionOutcomeStatus }[] }[];
+    revisions: Record<string, { id: string; createdAt: string }[]>;
+    nomination: { id: string; superseded: boolean } | null; current: { winner: string | null } | null; resolution: { winner: string | null } | null;
+    disputes: { submissionId: string; criterion: string | null; outcome: string | null; lapsed: boolean }[];
+  } | null;
+}
 export interface Inbox {
   items: InboxItem[];
+  /** Only when they were asked for. */
+  lines?: AgreementLine[];
   incomplete: boolean;
   /** Set for two weeks after the server was restored from a backup: what was recorded in this time is missing. */
   restored: { from: string; until: string; text: string } | null;

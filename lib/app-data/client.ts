@@ -419,8 +419,9 @@ export const vectorApi = {
     return requestJson("/api/marketplace/v2/accepted-work");
   },
 
-  listInbox(): Promise<Inbox> {
-    return requestJson("/api/marketplace/v2/inbox");
+  /** `lines`: with what the picture of every agreement needs. */
+  listInbox(lines = false): Promise<Inbox> {
+    return requestJson(`/api/marketplace/v2/inbox${lines ? "?lines=1" : ""}`);
   },
 
   listNotifications(unreadOnly = false): Promise<{ notifications: NotificationItem[] }> {

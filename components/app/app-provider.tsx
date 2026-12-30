@@ -1,11 +1,12 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { vectorApi, VectorApiError } from "@/lib/app-data/client";
+import { forget, onRefused } from "@/lib/app-data/live";
 import type { AccessTerms, NotificationItem, PilotUser, TokenDisplayConfig, WalletStatus } from "@/lib/app-data/types";
-import { WalletWaiting } from "./wallet-waiting";
 
-interface ToastEntry {
+/** A short message that goes again by itself. */
+interface Message {
   id: number;
   message: string;
   tone: "default" | "fail";
@@ -15,6 +16,8 @@ interface VectorAppContextValue {
   user: PilotUser | null;
   /** What this deployment allows without an account; null until the server has said so. */
   access: AccessTerms | null;
+  /** Whether this person just signed out themselves. */
+  left: boolean;
   /** Set while a visitor signs in or creates an account from a page they were reading. */
   entering: "login" | "register" | null;
   enter: (mode: "login" | "register" | null) => void;
@@ -34,6 +37,7 @@ interface VectorAppContextValue {
   refreshNotifications: () => Promise<void>;
   refreshWallet: () => Promise<void>;
   markNotificationsRead: (ids: string[]) => Promise<void>;
+  messages: Message[];
   notify: (message: string, tone?: "default" | "fail") => void;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
@@ -44,6 +48,7 @@ const VectorAppContext = createContext<VectorAppContextValue | null>(null);
 export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<PilotUser | null>(null);
   const [access, setAccess] = useState<AccessTerms | null>(null);
+  const [left, setLeft] = useState(false);
   const [entering, enter] = useState<"login" | "register" | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [unreachable, setUnreachable] = useState<{ reason: string } | null>(null);
@@ -53,14 +58,15 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [observedChainId, setObservedChainId] = useState<number | null>(null);
   const [tokenConfig, setTokenConfig] = useState<TokenDisplayConfig | null>(null);
-  const [toasts, setToasts] = useState<ToastEntry[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
 
   const notify = useCallback((message: string, tone: "default" | "fail" = "default") => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
-    setToasts(prev => [...prev.slice(-3), { id, message, tone }]);
+    setMessages(prev => [...prev.slice(-3), { id, message, tone }]);
+    // Long enough to be read: some say what went wrong, and what to do now.
     window.setTimeout(() => {
-      setToasts(prev => prev.filter(item => item.id !== id));
-    }, 4200);
+      setMessages(prev => prev.filter(item => item.id !== id));
+    }, Math.max(4200, message.length * 65));
   }, []);
 
   const reportChainId = useCallback((chainId: number | null | undefined) => {
@@ -94,13 +100,21 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Nothing that was read for one account may be there for the next one.
+  const account = useRef<string | null>(null);
+  const become = useCallback((next: PilotUser | null) => {
+    if (account.current !== (next?.id ?? null)) forget();
+    account.current = next?.id ?? null;
+    setUser(next);
+  }, []);
+
   const refreshSession = useCallback(async (): Promise<PilotUser | null> => {
     try {
       const res = await vectorApi.getSession();
       setUnreachable(null);
-      setUser(res.user);
+      become(res.user);
       setAccess(res.access);
-      if (res.user) enter(null);
+      if (res.user) { enter(null); setLeft(false); }
       if (res.user && res.user.emailVerified !== false) {
         void Promise.allSettled([refreshWallet(), refreshNotifications()]);
       } else {
@@ -110,16 +124,17 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       return res.user;
     } catch (err) {
       const signedOut = err instanceof VectorApiError && err.status === 401;
-      if (signedOut) setUser(null);
+      if (signedOut) become(null);
       setUnreachable(signedOut ? null : { reason: err instanceof Error ? err.message : "The server did not answer." });
       return null;
     } finally {
       setAuthLoading(false);
     }
-  }, [refreshNotifications, refreshWallet]);
+  }, [become, refreshNotifications, refreshWallet]);
 
   useEffect(() => {
     void refreshSession();
+    return onRefused(() => void refreshSession());
   }, [refreshSession]);
 
   // The page comes back by itself when the server does.
@@ -138,19 +153,21 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await vectorApi.logout();
-    setUser(null);
+    setLeft(true);
+    become(null);
     setWallet(null);
     setNotifications([]);
     notify("Signed out.");
-  }, [notify]);
+  }, [become, notify]);
 
   const logoutAll = useCallback(async () => {
     await vectorApi.logoutAll();
-    setUser(null);
+    setLeft(true);
+    become(null);
     setWallet(null);
     setNotifications([]);
     notify("Signed out of all active sessions.");
-  }, [notify]);
+  }, [become, notify]);
 
   const unreadCount = useMemo(() => notifications.filter(item => !item.readAt).length, [notifications]);
 
@@ -158,6 +175,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       access,
+      left,
       entering,
       enter,
       authLoading,
@@ -175,6 +193,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       refreshNotifications,
       refreshWallet,
       markNotificationsRead,
+      messages,
       notify,
       logout,
       logoutAll,
@@ -182,6 +201,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
     [
       user,
       access,
+      left,
       entering,
       authLoading,
       wallet,
@@ -198,6 +218,7 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
       refreshNotifications,
       refreshWallet,
       markNotificationsRead,
+      messages,
       notify,
       logout,
       logoutAll,
@@ -207,15 +228,6 @@ export function VectorAppProvider({ children }: { children: React.ReactNode }) {
   return (
     <VectorAppContext.Provider value={value}>
       {children}
-      {/* Always there: screen readers announce what changes in a region, not a region that arrives with its text. */}
-      <div className="va-toasts" aria-live="polite">
-        <WalletWaiting />
-        {toasts.map(toast => (
-          <div key={toast.id} className="va-toast" data-tone={toast.tone}>
-            <span>{toast.message}</span>
-          </div>
-        ))}
-      </div>
     </VectorAppContext.Provider>
   );
 }

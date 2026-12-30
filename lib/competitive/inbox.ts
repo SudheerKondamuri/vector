@@ -12,7 +12,7 @@ import { chainTimes, stageAt, stageEnd, type ReviewStage } from "./lifecycle.ts"
 import { activeReservation, extendedUntil } from "./marketplace.ts";
 import { marketColumns, marketTables, type MarketTask } from "./funding.ts";
 import { CHALLENGE_LAPSE_HOURS, participationLimits, standingTerms } from "./policies.ts";
-import { openReview, type Viewer } from "./review.ts";
+import { disclosure, openReview, type Viewer } from "./review.ts";
 import { entryState } from "./revisions.ts";
 import { recentRestore } from "./restores.ts";
 import { chainState, recordedObservation, type ChainState } from "./settlement.ts";
@@ -42,13 +42,41 @@ export interface InboxItem {
 }
 type Found = Omit<InboxItem, "taskId" | "title" | "role" | "reward">;
 
-const TASKS = 100;
+/**
+ * What the picture of one agreement needs (lib/app-data/course.ts): its requirements, its places, and how everybody stands. It tells a
+ * viewer exactly what the review of the agreement tells them (`disclosure`), and only in short.
+ */
+export interface AgreementLine {
+  taskId: string;
+  deliverables: { name: string; format: string }[];
+  selection: { method: string; direction?: string };
+  capacity: number;
+  availableSlots: number;
+  criteria: { id: string; method: string; description: string }[];
+  /** What becomes of a submission that the sponsor does not judge in time, and whether a challenge that nobody rules on lapses. */
+  rules: { silence: "accepted" | "open" | "reviewer"; lapses: boolean };
+  /** The viewer holds a place and has not delivered yet. */
+  place: { until: string } | null;
+  /** Who offers to do an assigned task and waits for an answer: everybody for the sponsor, one's own offer for a participant. */
+  proposals: { id: string; participant: string; own: boolean }[];
+  review: {
+    stage: ReviewStage; ownSubmission: string | null; criteria: { id: string; method: string }[];
+    candidates: { id: string; at: string; eligibility: "eligible" | "ineligible" | "pending"; metric?: number; outcomes: { criterion: string; status: Outcome["status"] }[] }[];
+    /** When each participant shown delivered first, by the ID of the latest submission: that is how participants are numbered. */
+    revisions: Record<string, { id: string; createdAt: string }[]>;
+    nomination: { id: string; superseded: boolean } | null; current: { winner: string | null } | null; resolution: { winner: string | null } | null;
+    disputes: { submissionId: string; criterion: string | null; outcome: string | null; lapsed: boolean }[];
+  } | null;
+}
+
+const TASKS = 100, FINISHED = 40;
 const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const earliest = (...times: string[]) => times.sort()[0];
 
 type Row = MarketTask & LifecycleRow & { accepted: string[]; declined: { id: string; name: string }[]; proposals: number };
 type Review = Awaited<ReturnType<typeof openReview>>;
+type Outcome = Review["entries"][number]["outcomes"][number];
 
 const SEND: Record<NonNullable<ChainState["next"]>["action"], [label: string, text: string]> = {
   "withdraw-attestor": ["Cancel a wrong announcement", "Somebody announced an outcome that is not the recorded one. The attestor signed its withdrawal, which cancels it. Send that transaction before the announcement can be executed."],
@@ -195,34 +223,60 @@ async function forReviewer(client: PoolClient, task: Row, actorId: string, phase
   return [...found, ...toSend(state, "other")];
 }
 
-/** Without a browser session (`human` false) an account acts as a participant only, so that is all it is told. */
-export function inbox(token: string, human: boolean) {
+async function lineOf(client: PoolClient, task: Row, { actorId, full, sponsor }: Viewer, stage: ReviewStage, review: Review | null): Promise<AgreementLine> {
+  const { rows: [facts] } = await client.query<{ used: number; own: string | null; until: Date | null; proposals: AgreementLine["proposals"]; started: Record<string, string> }>(`SELECT vector_competitive_slots_used($1) AS used,
+      (SELECT id FROM vector_competitive_entries WHERE task_id = $1 AND operator_id = $2) AS own,
+      (SELECT max(expires_at) FROM vector_competitive_reservations WHERE task_id = $1 AND operator_id = $2 AND state = 'active' AND expires_at > clock_timestamp()) AS until,
+      coalesce((SELECT json_agg(json_build_object('id', p.id, 'participant', a.name, 'own', p.operator_id = $2) ORDER BY p.created_at) FROM vector_proposals p JOIN vector_accounts a ON a.id = p.operator_id
+        WHERE p.task_id = $1 AND p.state = 'open' AND ($3 OR p.operator_id = $2)), '[]') AS proposals,
+      coalesce((SELECT json_object_agg(id, created_at) FROM vector_competitive_entries WHERE task_id = $1), '{}') AS started`, [task.id, actorId, sponsor]);
+  const criteria = task.draft.criteria!.map(({ id, method, description }) => ({ id, method, description }));
+  const shown = review && disclosure(review, stage, { full, own: facts.own, actorId });
+  const winner = (outcome: { winner: string | null } | null) => outcome && { winner: outcome.winner };
+  const { method, direction } = task.draft.selection!, terms = standingTerms(task.policies);
+  return { taskId: task.id, rules: { silence: terms?.silenceAccepts ? "accepted" : terms?.reviewed === false ? "open" : "reviewer", lapses: Boolean(terms) }, deliverables: task.draft.deliverables!.map(({ name, format }) => ({ name, format })), selection: { method, ...(direction ? { direction } : {}) }, capacity: task.draft.capacity!, availableSlots: Math.max(0, task.draft.capacity! - facts.used), criteria, place: facts.until && { until: facts.until.toISOString() }, proposals: facts.proposals,
+    review: shown && { stage, ownSubmission: facts.own, criteria: criteria.map(({ id, method }) => ({ id, method })),
+      candidates: shown.candidates.map(({ id, at, eligibility, metric, outcomes }) => ({ id, at, eligibility, ...(metric === undefined ? {} : { metric }), outcomes: outcomes.map(({ criterion, status }) => ({ criterion, status })) })),
+      revisions: Object.fromEntries(shown.candidates.map(({ id }) => [id, [{ id, createdAt: new Date(facts.started[id]).toISOString() }]])),
+      nomination: shown.nomination && { id: shown.nomination.id, superseded: shown.nomination.superseded }, current: winner(shown.current), resolution: winner(shown.resolution),
+      disputes: shown.disputes.map(({ submissionId, criterion, outcome, lapsed }) => ({ submissionId, criterion, outcome: outcome ?? null, lapsed })) } };
+}
+
+/**
+ * Without a browser session (`human` false) an account acts as a participant only, so that is all it is told. `lines`: also what the picture
+ * of every agreement needs, for the people who look at them. That covers what runs, and the newest that are over.
+ */
+export function inbox(token: string, human: boolean, lines = false) {
   return transaction(token, async (client, actor, accounts) => {
     const reviews = human && hasReviewerGrant(accounts, actor.id);
-    const { rows } = await client.query<Row>(`SELECT ${marketColumns}, ${lifecycleColumns},
+    const tasks = async (over: boolean, limit: number) => (await client.query<Row>(`SELECT ${marketColumns}, ${lifecycleColumns},
         coalesce((SELECT array_agg(a.user_id) FROM vector_competitive_appointments a WHERE a.task_id = t.id), '{}') AS accepted,
         coalesce((SELECT json_agg(json_build_object('id', d.user_id, 'name', p.name) ORDER BY d.declined_at) FROM vector_appointment_refusals d JOIN vector_accounts p ON p.id = d.user_id
           WHERE d.task_id = t.id AND NOT EXISTS (SELECT FROM vector_competitive_appointments a WHERE a.task_id = d.task_id AND a.user_id = d.user_id)), '[]') AS declined,
         CASE WHEN t.owner_id = $1 AND vector_competitive_slots_used(t.id) = 0 THEN (SELECT count(*)::int FROM vector_proposals p WHERE p.task_id = t.id AND p.state = 'open') ELSE 0 END AS proposals
       FROM ${marketTables} WHERE t.state = 'committed'
-        AND coalesce((SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1), 0) < 2
+        AND (coalesce((SELECT o.status FROM vector_competitive_chain_observations o WHERE o.task_id = t.id ORDER BY o.id DESC LIMIT 1), 0) >= 2) = $4
         AND (($2 AND t.owner_id = $1) OR ($3 AND $1 IN (t.draft->>'primaryReviewerId', t.draft->>'backupReviewerId'))
-          OR EXISTS (SELECT FROM vector_competitive_reservations r WHERE r.task_id = t.id AND r.operator_id = $1 AND (r.state = 'consumed' OR (r.state = 'active' AND r.expires_at > clock_timestamp()))))
-      ORDER BY t.created_at DESC, t.id LIMIT ${TASKS + 1}`, [actor.id, human, reviews]);
-    const items: InboxItem[] = [];
-    for (const task of rows.slice(0, TASKS)) {
+          OR EXISTS (SELECT FROM vector_competitive_reservations r WHERE r.task_id = t.id AND r.operator_id = $1 AND (r.state = 'consumed' OR (r.state = 'active' AND r.expires_at > clock_timestamp())))
+          OR ($5 AND EXISTS (SELECT FROM vector_proposals p WHERE p.task_id = t.id AND p.operator_id = $1 AND p.state = 'open')))
+      ORDER BY t.created_at DESC, t.id LIMIT ${limit}`, [actor.id, human, reviews, over, lines])).rows;
+    const rows = await tasks(false, TASKS + 1);
+    const items: InboxItem[] = [], drawn: AgreementLine[] = [];
+    for (const task of [...rows.slice(0, TASKS), ...(lines ? await tasks(true, FINISHED) : [])]) {
       const { phase, reward } = lifecycleOf(task);
       const role: InboxRole = task.ownerId === actor.id ? "sponsor" : reviews && [task.draft.primaryReviewerId, task.draft.backupReviewerId].includes(actor.id) ? "reviewer" : "participant";
       const observation = await recordedObservation(client, task, task);
+      const viewer: Viewer = { actorId: actor.id, sponsor: role === "sponsor", full: role === "sponsor" || (role === "reviewer" && task.accepted.includes(actor.id)), participates: role === "participant" };
       let review: Review | null = null;
       let state: ChainState | null = null;
       let stage: ReviewStage = "submission";
       if (observation) {
         stage = stageAt(task.draft, observation.timestamp, observation);
-        const viewer: Viewer = { actorId: actor.id, sponsor: role === "sponsor", full: role === "sponsor" || (role === "reviewer" && task.accepted.includes(actor.id)), participates: role === "participant" };
         review = await openReview(client, task, viewer, { stage, now: observation.timestamp }, observation.status, Boolean(observation.attestorRetired));
         state = await chainState(client, task, review.record, observation);
       }
+      if (lines) drawn.push(await lineOf(client, task, viewer, stage, review));
+      if (["paid", "refunded", "unresolved-refunded", "timeout-refunded"].includes(phase)) continue;
       const found = role === "sponsor" ? await forSponsor(client, task, phase, stage, review, state)
         : role === "reviewer" ? await forReviewer(client, task, actor.id, phase, stage, review, state) : await forParticipant(client, task, actor.id, phase, stage, review, state);
       items.push(...found.map(item => ({ taskId: task.id, title: task.draft.title!, role, ...item, reward })));
@@ -233,9 +287,10 @@ export function inbox(token: string, human: boolean) {
       items.push(...drafts.map((draft): InboxItem => ({ taskId: draft.id, title: draft.title || "Untitled draft", role: "sponsor", action: "commit", label: "Finish the draft", text: "Nobody sees this task before you commit it and put its reward in escrow.",
         due: null, expected: false, reward: draft.rewardAtomic ? rewardDisplay(draft.rewardAtomic) : null })));
     }
-    // What is expected first, and there what ends soonest. Without an end: last.
-    items.sort((a, b) => Number(b.expected) - Number(a.expected) || (a.due ?? "~").localeCompare(b.due ?? "~") || a.taskId.localeCompare(b.taskId));
-    return { items, /** More than ${TASKS} tasks are running; only the newest were looked at. */ incomplete: rows.length > TASKS, /** Set for two weeks after the server was restored from a backup. */ restored: await recentRestore(client) };
+    // What is expected first, and there what ends soonest. Without an end: last. Compared by character, because a collation puts "~" before digits.
+    const byText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+    items.sort((a, b) => Number(b.expected) - Number(a.expected) || byText(a.due ?? "~", b.due ?? "~") || byText(a.taskId, b.taskId));
+    return { items, /** More than ${TASKS} tasks are running; only the newest were looked at. */ incomplete: rows.length > TASKS, /** Set for two weeks after the server was restored from a backup. */ restored: await recentRestore(client), ...(lines ? { lines: drawn } : {}) };
   // It says how submissions were judged and where the reward is, as reviews and settlements do.
   }, "submissions:read");
 }

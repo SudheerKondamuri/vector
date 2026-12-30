@@ -533,17 +533,17 @@ export async function sponsorRecord(client: PoolClient, task: MarketTask) {
 
 export function participationHistory(token: string) {
   return transaction(token, async (client, actor) => {
-    const { rows } = await client.query<Reservation & LifecycleRow & { title: string; agent: string | null; submissionId: string | null; revision: number | null; changesRequested: boolean; taskState: LifecycleRow["state"];
+    const { rows } = await client.query<Reservation & LifecycleRow & { title: string; manifestHash: string; agent: string | null; submissionId: string | null; revision: number | null; changesRequested: boolean; taskState: LifecycleRow["state"];
       verification: string | null; escalated: boolean | null; winner: string | null }>(`SELECT r.id, r.task_id AS "taskId",
       r.payout_address AS "payoutAddress", r.created_at AS "createdAt", r.expires_at AS "expiresAt",
       CASE WHEN r.state = 'active' AND r.expires_at <= clock_timestamp() THEN 'expired' ELSE r.state END AS state,
-      CASE WHEN s.id IS NULL THEN r.agent ELSE (SELECT d.agent FROM vector_competitive_submissions d WHERE d.id = s.id) END AS agent, t.draft->>'title' AS title, t.draft, t.state AS "taskState", s.id AS "submissionId", s.revision, (SELECT count(*)::int FROM vector_change_requests c WHERE c.submission_id = s.id) > 0 AS "changesRequested", j.status AS verification, j.escalated_at IS NOT NULL AS escalated,
+      CASE WHEN s.id IS NULL THEN r.agent ELSE (SELECT d.agent FROM vector_competitive_submissions d WHERE d.id = s.id) END AS agent, t.draft->>'title' AS title, (SELECT m.digest FROM vector_competitive_manifests m WHERE m.task_id = t.id) AS "manifestHash", t.draft, t.state AS "taskState", s.id AS "submissionId", s.revision, (SELECT count(*)::int FROM vector_change_requests c WHERE c.submission_id = s.id) > 0 AS "changesRequested", j.status AS verification, j.escalated_at IS NOT NULL AS escalated,
       (SELECT convert_from(x.content, 'UTF8')::jsonb->>'winner' FROM vector_competitive_resolutions x WHERE x.task_id = t.id) AS winner, ${lifecycleColumns}
       FROM vector_competitive_reservations r JOIN vector_competitive_tasks t ON t.id=r.task_id
       LEFT JOIN vector_competitive_entries s ON s.reservation_id=r.id LEFT JOIN vector_competitive_jobs j ON j.submission_id = s.id
       WHERE r.operator_id = $1 ORDER BY r.created_at DESC LIMIT 100`, [actor.id]);
-    const { rows: proposals } = await client.query<LifecycleRow & { taskId: string; title: string; proposal: Proposal["state"]; reply: string | null; createdAt: Date }>(`SELECT DISTINCT ON (p.task_id) p.task_id AS "taskId",
-      t.draft->>'title' AS title, p.state AS proposal, p.reply, p.created_at AS "createdAt", t.draft, t.state, ${lifecycleColumns}
+    const { rows: proposals } = await client.query<LifecycleRow & { taskId: string; title: string; manifestHash: string; proposal: Proposal["state"]; reply: string | null; createdAt: Date }>(`SELECT DISTINCT ON (p.task_id) p.task_id AS "taskId",
+      t.draft->>'title' AS title, (SELECT m.digest FROM vector_competitive_manifests m WHERE m.task_id = t.id) AS "manifestHash", p.state AS proposal, p.reply, p.created_at AS "createdAt", t.draft, t.state, ${lifecycleColumns}
       FROM vector_proposals p JOIN vector_competitive_tasks t ON t.id = p.task_id
       WHERE p.operator_id = $1 AND p.state <> 'withdrawn' ORDER BY p.task_id, p.created_at DESC LIMIT 100`, [actor.id]);
     const { rows: [{ record }] } = await client.query<{ record: WorkRecord }>(`SELECT ${workRecord("$1::text")} AS record`, [actor.id]);

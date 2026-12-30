@@ -10,7 +10,7 @@ import { attest } from "../../lib/competitive/attestation";
 import { chainTimes, profileSetting } from "../../lib/competitive/funding";
 import { handleCompetitiveRequest } from "../../lib/competitive/http";
 import { sweepDeadlines } from "../../lib/competitive/deadlines";
-import { inbox, type InboxItem } from "../../lib/competitive/inbox";
+import { inbox, type AgreementLine, type InboxItem } from "../../lib/competitive/inbox";
 import { runCompetitiveJob } from "../../lib/competitive/jobs";
 import { DAY } from "../../lib/competitive/lifecycle";
 import { acceptAppointment, declineAppointment } from "../../lib/competitive/appointments";
@@ -306,6 +306,85 @@ describe.skipIf(!testDatabaseUrl)("the inbox", () => {
     for (const who of [early, late]) await sendProposal(task.id, who.session, { manifestHash: task.manifestHash, message: "I will read the rules, then add a test for each." });
     expect(await waiting(task, sponsor)).toMatchObject([{ action: "choose-participant", label: "Choose from 2 proposals", due: iso(task.submissionEnd) }]);
     expect(await everybody(task)).toEqual([["choose-participant"], [], [], [], []]);
+  });
+
+  /** The line of one task for somebody. It must never change what the list itself says. */
+  async function lineFor(task: { id: string }, who: typeof early): Promise<AgreementLine | undefined> {
+    const [plain, drawn] = [await inbox(who.session, true), await inbox(who.session, true, true)];
+    expect(plain).not.toHaveProperty("lines");
+    expect(drawn.items).toEqual(plain.items);
+    return drawn.lines!.find(line => line.taskId === task.id);
+  }
+
+  it("draws the line of an agreement for everybody who has a part in it, and says no more than its review does", async () => {
+    const task = await listed({ criteria: [automatic, human], selection: choice, capacity: 3 });
+    await reach(task, task.submissionEnd - DAY);
+    expect(await lineFor(task, sponsor)).toMatchObject({ capacity: 3, availableSlots: 3, place: null, proposals: [], criteria: [{ id: "shape" }, { id: "quality" }], review: { stage: "submission", ownSubmission: null, candidates: [] } });
+    // Nobody else hears of it, except its reviewers.
+    expect(await lineFor(task, early)).toBeUndefined();
+    expect(await lineFor(task, primary)).toMatchObject({ taskId: task.id });
+    const { reservation } = await reserveSlot(task.id, late.session, task.manifestHash);
+    expect(await lineFor(task, late)).toMatchObject({ availableSlots: 2, place: { until: reservation.expiresAt.toISOString() } });
+    const first = await enter(task, early);
+    const { submission: second } = await submitArtifacts(task.id, late.session, { manifestHash: task.manifestHash, artifacts: [{ name: "answer.json", base64: Buffer.from(JSON.stringify(bad)).toString("base64") }] });
+    await drain();
+    for (const viewer of [sponsor, primary]) {
+      const line = await lineFor(task, viewer);
+      expect(line).toMatchObject({ place: null, availableSlots: 1 });
+      expect(line!.review!.candidates.map(({ id, eligibility, outcomes }) => [id, eligibility, outcomes])).toEqual([
+        [first.id, "pending", [{ criterion: "shape", status: "passed" }, { criterion: "quality", status: "pending-human-review" }]],
+        [second.id, "ineligible", [{ criterion: "shape", status: "failed" }, { criterion: "quality", status: "pending-human-review" }]]]);
+      expect(Object.keys(line!.review!.revisions)).toEqual([first.id, second.id]);
+    }
+    // Participants see how they stand themselves, not that there are others.
+    for (const [viewer, own] of [[early, first], [late, second]] as const) {
+      const { review } = (await lineFor(task, viewer))!, shown = await reviewView(task.id, viewer.session, true);
+      expect(review).toMatchObject({ ownSubmission: own.id, nomination: null, current: { winner: null } });
+      expect([review!.candidates.map(item => item.id), Object.keys(review!.revisions)]).toEqual([[own.id], [own.id]]);
+      expect(review!.candidates.map(item => item.eligibility)).toEqual(shown.candidates.map(item => item.eligibility));
+    }
+    // What the line says is what the review says, at every stage and for everybody.
+    await reach(task, task.submissionEnd + SECOND);
+    await sponsorAssessment(task.id, sponsor.session, { submissionId: first.id, criterion: "quality", outcome: "passed", reason });
+    await reach(task, task.reviewEnd + SECOND);
+    for (const viewer of [sponsor, primary, backup, early, late]) {
+      const { review } = (await lineFor(task, viewer))!, shown = await reviewView(task.id, viewer.session, true);
+      expect(review).toMatchObject({ stage: shown.stage, current: shown.current && { winner: shown.current.winner }, resolution: shown.resolution && { winner: shown.resolution.winner } });
+      expect(review!.candidates.map(({ id, eligibility }) => [id, eligibility])).toEqual(shown.candidates.map(({ id, eligibility }) => [id, eligibility]));
+      expect(review!.disputes).toEqual(shown.disputes.map(({ submissionId, criterion, outcome, lapsed }) => ({ submissionId, criterion, outcome: outcome ?? null, lapsed })));
+    }
+    // Credentials of agents and people without a session get the list only.
+    const get = async (path: string, token: string, headers: Record<string, string>) => await (await handleCompetitiveRequest(new Request(`http://localhost/api/marketplace/v2/${path}`, { headers: { authorization: `Bearer ${token}`, ...headers } }))).json();
+    expect(await get("inbox?lines=1", early.credential, {})).not.toHaveProperty("lines");
+  });
+
+  it("draws an offer for the sponsor and for the one who made it, and keeps an agreement that is over", async () => {
+    const task = await listed({ participation: { mode: "assigned", reservationMinutes: 60 } });
+    await reach(task, task.submissionEnd - DAY);
+    for (const who of [early, late]) await sendProposal(task.id, who.session, { manifestHash: task.manifestHash, message: "I will read the rules, then add a test for each." });
+    expect((await lineFor(task, sponsor))!.proposals).toMatchObject([{ participant: early.id, own: false }, { participant: late.id, own: false }]);
+    expect((await lineFor(task, early))!.proposals).toMatchObject([{ participant: early.id, own: true }]);
+    expect(await waiting(task, early)).toEqual([]);
+    const over = await listed();
+    const work = await enter(over, early);
+    await reach(over, over.challengeEnd + SECOND);
+    await freezeEstablished(pool);
+    const { resolutionHash } = await reviewView(over.id, sponsor.session, true);
+    chain.settled(over.escrow, 2, block(), { recipient: work.payoutAddress as `0x${string}`, resolutionHash: `0x${resolutionHash}`, artifactHash: `0x${work.bundleHash}` });
+    await reach(over, over.challengeEnd + DAY);
+    for (const who of [sponsor, early]) {
+      expect(await lineFor(over, who)).toMatchObject({ review: { resolution: { winner: work.id } } });
+      expect(await waiting(over, who)).toEqual([]);
+    }
+  });
+
+  it("says in the line what happens when nobody acts, as the agreement sets it", async () => {
+    // This payment rule leaves the choice of silence to the agreement: an outcome stands on its own, with reviewers or without.
+    const reviewed = await listed({ criteria: [automatic, human], selection: choice }), checked = await listed({ reviewed: false });
+    for (const [task, rules] of [[reviewed, { lapses: true }], [checked, { silence: "open", lapses: true }]] as const) {
+      await reach(task, task.submissionEnd - DAY);
+      expect((await lineFor(task, sponsor))!.rules).toMatchObject(rules);
+    }
   });
 
   it("gives a credential only what its account does as a participant, puts what is due first, and needs a valid token", async () => {

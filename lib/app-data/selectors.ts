@@ -161,13 +161,14 @@ export function mergeUnifiedWorkspaceTasks(input: {
 }
 
 /** Whoever submitted first comes first. Another submission of somebody changes nothing about that. */
-export function byParticipant({ candidates, revisions }: Pick<ReviewView, "candidates" | "revisions">) {
-  const started = (item: CandidateView) => Date.parse(revisions[item.id]?.[0]?.createdAt ?? item.at);
+type Revised = Record<string, { id: string; createdAt: string }[]>;
+export function byParticipant<Entry extends { id: string; at: string }>({ candidates, revisions }: { candidates: Entry[]; revisions: Revised }) {
+  const started = (item: Entry) => Date.parse(revisions[item.id]?.[0]?.createdAt ?? item.at);
   return [...candidates].sort((x, y) => started(x) - started(y));
 }
 
 /** Participants stay unnamed while their work is judged, so they are numbered. */
-export function participantName(review: Pick<ReviewView, "candidates" | "ownSubmission" | "revisions">, submissionId: string) {
+export function participantName(review: { candidates: { id: string; at: string }[]; ownSubmission: string | null; revisions: Revised }, submissionId: string) {
   const entry = review.candidates.find(item => item.id === submissionId || review.revisions[item.id]?.some(earlier => earlier.id === submissionId));
   if (!entry) return `Submission ${submissionId.slice(0, 8)}`;
   if (entry.id === review.ownSubmission) return "Your submission";
