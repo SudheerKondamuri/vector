@@ -5,7 +5,7 @@ import { useLive } from "@/lib/app-data/live";
 import { amount, count, day, lower } from "@/lib/app-data/words";
 import { useVectorApp } from "../app-provider";
 import { useLists } from "../lists";
-import { go, Link, useTitle } from "../route";
+import { go, Link, useRoute, useTitle } from "../route";
 import { useStart } from "../start";
 import { useKeys } from "../ui/agent";
 import { Board, type Look } from "../ui/board";
@@ -34,19 +34,21 @@ function Calm({ rows, now }: { rows: Row[]; now: number }) {
 /** A new account: what to do first, and real work to read right away. */
 function Fresh() {
   const { user, wallet, walletError } = useVectorApp(), { intent } = useStart(user?.id), give = intent === "give";
-  const open = useLive("open-work", () => vectorApi.listDiscoveryTasks({ open: true, limit: 2 }), { fresh: 60_000 }).data?.tasks, { active } = useKeys({ wanted: intent === "agent" });
-  const linked = Boolean(wallet?.address) || Boolean(walletError);
+  const offers = useLive("open-work", () => vectorApi.listDiscoveryTasks({ open: true, limit: 2 }), { fresh: 60_000 }), open = offers.data?.tasks, { active, error: keyError } = useKeys({ wanted: intent === "agent" });
+  const linked = Boolean(wallet?.address);
+  const unknown = intent && !give && (!wallet || (intent === "agent" && !active));
+  const failed = walletError || (intent === "agent" && keyError);
   const left = [active && !active.length && "give your agent a key", intent === "review" && !user?.reviews && "get the right to review", intent && !linked && (give ? "link the wallet that pays" : intent === "review" ? "link the wallet you sign with" : "say where rewards go")].filter(Boolean) as string[];
   const [first, then] = !intent ? ["Nothing runs yet.", "What do you want to start with?"] : give ? ["Write your first agreement.", "One sentence is enough to begin."]
-    : left.length ? [intent === "agent" ? "Your agent can start soon." : "You are almost ready.", `Still to do: ${left.join(", ")}.`] : intent === "review" ? ["You are ready to review.", "You hear from us when somebody asks you."] : [intent === "agent" ? "Your agent can start." : "You can start.", "Choose a first agreement."];
-  const setup = !intent || give || left.length > 0, blank = (title: string, missing: string[], to: string): Work => ({ id: "brief", free: true, sign: "free", holds: ["none"], node: <Paper to={to} move="enter" wide><h3>{title}</h3><ul className="sheet-missing">{missing.map(each => <li key={each}>{each}</li>)}</ul></Paper> });
+    : unknown ? [failed ? "Your setup could not be checked." : "Checking your setup.", failed ? "Open the first steps to try again." : "This takes a moment."] : left.length ? [intent === "agent" ? "Your agent can start soon." : "You are almost ready.", `Still to do: ${left.join(", ")}.`] : intent === "review" ? ["You are ready to review.", "You hear from us when somebody asks you."] : [intent === "agent" ? "Your agent can start." : "You can start.", "Choose a first agreement."];
+  const setup = !intent || give || Boolean(unknown) || left.length > 0, blank = (title: string, missing: string[], to: string): Work => ({ id: "brief", free: true, sign: "free", holds: ["none"], node: <Paper to={to} move="enter" wide><h3>{title}</h3><ul className="sheet-missing">{missing.map(each => <li key={each}>{each}</li>)}</ul></Paper> });
   const works: Work[] = give || open?.length === 0 ? [blank("What do you need?", ["Why you need it, and who will use it", "What to deliver", "How you recognise good work", "What it pays, and by when"], "/onboarding/give")]
     : (open ?? []).map(item => ({ id: item.id, free: true, sign: "free", holds: item.criteria.map(() => "none" as const), node: <Paper to={`/agreements/${item.id}/terms`}><h3>{item.title}</h3><p className="sheet-note">{amount(item.reward)} {item.reward.symbol}, {lower(count(item.availableSlots, "place"))} free</p><div className="prose">{item.objective.split(/\n{2,}/).map((part, index) => <p key={index}>{part}</p>)}</div></Paper> }));
   return (
     <Lead label="Your start" print={null} name={give || open?.length === 0 ? "Your first agreement" : "Open work, ready to read"} pays="" works={works}>
       <h1 tabIndex={-1}>{first} <span>{then}</span></h1>
-      <p>{give ? "Vector asks you what is missing. Nobody sees it before you publish it, and you pay only when you do." : open?.length === 0 ? "No work is open right now. You can write an agreement yourself, or come back later." : "These agreements are open now. You can read every word of the terms before you decide anything."}</p>
-      <div className="lead-act"><Button look="main" onClick={() => go(setup ? `/onboarding${intent ? `/${intent}` : ""}` : "/explore", "enter")}>{!intent ? "Choose how to start" : give ? "Write it now" : left.length ? "Go on" : "See all open work"}</Button>{setup && !give && <Button onClick={() => go("/explore")}>See all open work</Button>}</div>
+      <p>{give ? "Vector asks you what is missing. Nobody sees it before you publish it, and you pay only when you do." : offers.error ? <>Open work could not be refreshed. <button type="button" className="inline" onClick={() => void offers.again()}>Try again</button></> : !open ? "Looking for open work…" : open.length === 0 ? "No work is open right now. You can write an agreement yourself, or come back later." : "These agreements are open now. You can read every word of the terms before you decide anything."}</p>
+      <div className="lead-act"><Button look="main" onClick={() => go(setup ? `/onboarding${intent ? `/${intent}` : ""}` : "/explore", "enter")}>{!intent ? "Choose how to start" : give ? "Write it now" : setup ? "Go on" : "See all open work"}</Button>{setup && !give && <Button onClick={() => go("/explore")}>See all open work</Button>}</div>
     </Lead>
   );
 }
@@ -73,7 +75,8 @@ const kept = (): Look => { try { return { ...FIRST, ...JSON.parse(window.localSt
 export default function Workspace() {
   const { rows, data, error, away, again, now } = useLists({ every: 60_000, fresh: 15_000 }), [look, setLook] = useState<Look>(kept);
   const onLook = useCallback((change: Partial<Look>) => setLook(from => { const to = { ...from, ...change }; try { window.localStorage.setItem(KEEP, JSON.stringify({ order: to.order, by: to.by, tight: to.tight })); } catch { /* Works without it. */ } return to; }), []);
-  useTitle("Workspace"); useSettled(Boolean(rows));
+  const { path } = useRoute();
+  useTitle(path === "/activity" ? "What happened" : "Workspace"); useSettled(Boolean(rows));
   if (!rows || !data) return <main id="main">{error ? <Offline what="Your agreements could not be loaded." retry={again} /> : <Loading />}</main>;
   // An unfinished draft stands at the top only while there is nothing else.
   const waiting = rows.filter(row => row.turn).map(row => ({ row, item: row.items.find(item => item.expected)! })), draft = !waiting.length && rows.every(row => row.group === "draft") ? rows.flatMap(row => row.items.slice(0, 1).map(item => ({ row, item }))) : [], top = waiting.length ? waiting : draft;

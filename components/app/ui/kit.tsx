@@ -28,7 +28,7 @@ export function Tray({ open, onClose, title, children, place = "side" }: { open:
     if (!open && dialog.open) dialog.close();
   }, [open]);
   return (
-    <dialog ref={box} className="tray" data-place={place} aria-labelledby={id} onClose={onClose} onClick={event => { if (event.target === box.current) onClose(); }}>
+    <dialog ref={box} className="tray" data-place={place} aria-labelledby={id} onClose={() => { if (open) onClose(); }} onClick={event => { if (event.target === box.current) onClose(); }}>
       {open && <div className="tray-body"><header data-quiet={place === "top" || undefined}><h2 id={id}>{title}</h2><Close onClick={onClose} /></header>{children}</div>}
     </dialog>
   );

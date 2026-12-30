@@ -18,34 +18,47 @@ const listeners = new Set<() => void>(), scrolled = new Map<string, number>();
 const read = () => typeof window === "undefined" ? "" : window.location.pathname + window.location.search;
 const agreement = (path: string) => /^\/agreements\/([^/?]+)/.exec(path)?.[1];
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let navigation = 0, motion = 0;
+let arriving: string | null = null;
 let here = "", prepare: (path: string) => Promise<unknown> | null = () => null;
 
 /** Says how the code of a page is fetched, so that a page is only left when the next one can be shown. */
 export function onPrepare(fetching: typeof prepare) { prepare = fetching; }
 
 function change(move: Move, top: number | string | null) {
+  const target = read(), turn = ++motion;
+  arriving = target;
   scrolled.set(here, window.scrollY);
+  const done = () => { if (turn === motion) delete document.documentElement.dataset.move; };
   const kept = move === "open" ? keep() : null;
   const update = () => { here = read(); listeners.forEach(each => each()); };
   const arrive = () => {
+    if (turn !== motion) return;
+    arriving = null;
+    if (target !== read()) return;
     flushSync(update);
     if (typeof top === "string") document.getElementById(top)?.scrollIntoView({ behavior: "instant" }); else if (top !== null) window.scrollTo({ top, behavior: "instant" });
     if (kept) fly(kept);
   };
   // The way in has its own movement: the strands go on from page to page.
-  if (move === "enter" && !still()) { document.documentElement.dataset.move = move; queueMicrotask(arrive); window.setTimeout(() => { delete document.documentElement.dataset.move; }, 1500); return; }
+  if (move === "enter" && !still()) { document.documentElement.dataset.move = move; queueMicrotask(arrive); window.setTimeout(done, 1500); return; }
   // Later in the same task, because a page may send somebody on while React is still working on it.
-  if (move === "none" || still() || !document.startViewTransition) { queueMicrotask(arrive); return; }
+  if (move === "none" || still() || !document.startViewTransition) { done(); queueMicrotask(arrive); return; }
   document.documentElement.dataset.move = move;
-  const done = () => { delete document.documentElement.dataset.move; };
-  document.startViewTransition(arrive).finished.then(done, done);
+  const transition = document.startViewTransition(arrive);
+  // A later navigation can skip the animation. The update still runs, but ready rejects.
+  void transition.ready.catch(() => {});
+  void transition.finished.then(done, done);
 }
 
 export function go(to: string, move: Move = "fade", replace = false) {
   const url = new URL(to, window.location.origin), target = url.pathname + url.search;
   if (url.origin !== window.location.origin || !isOurs(url.pathname)) { window.location.assign(url.href); return; }
-  if (target === read() && !url.hash) return;
+  // The most recent click wins even when a previous chunk is still loading.
+  const visit = ++navigation;
+  if (target === read() && !url.hash && !window.location.hash) return;
   const start = () => {
+    if (visit !== navigation) return;
     window.history[replace ? "replaceState" : "pushState"](null, "", target + url.hash);
     change(move, url.hash ? url.hash.slice(1) : move === "none" ? null : 0);
   };
@@ -81,18 +94,19 @@ export function useHistory() {
     here = read(); listeners.forEach(each => each());
     const before = window.history.scrollRestoration; window.history.scrollRestoration = "manual";
     const back = () => {
+      const visit = ++navigation;
       if (!isOurs(window.location.pathname)) return;
-      const [a, b] = [agreement(here), agreement(read())], move = () => change(a && a === b ? "none" : a || b ? "open" : "fade", scrolled.get(read()) ?? 0), wait = prepare(window.location.pathname);
+      const [a, b] = [agreement(here), agreement(read())], move = () => visit === navigation && change(a && a === b ? "none" : a || b ? "open" : "fade", scrolled.get(read()) ?? 0), wait = prepare(window.location.pathname);
       if (wait) void wait.then(move, move); else move();
     };
     window.addEventListener("popstate", back);
     // Who comes back from another part of the site starts anew.
-    return () => { window.removeEventListener("popstate", back); window.history.scrollRestoration = before; here = ""; };
+    return () => { navigation++; motion++; arriving = null; delete document.documentElement.dataset.move; window.removeEventListener("popstate", back); window.history.scrollRestoration = before; here = ""; };
   }, []);
 }
 export function Follow() {
   const path = usePathname(), query = useSearchParams();
-  useEffect(() => { if (isOurs(window.location.pathname) && read() !== here) change("fade", 0); }, [path, query]);
+  useEffect(() => { if (isOurs(window.location.pathname) && read() !== here && read() !== arriving) change("fade", 0); }, [path, query]);
   return null;
 }
 

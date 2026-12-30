@@ -18,7 +18,7 @@ describe("the addresses of the application", () => {
     assert.equal(nextOf("/agreements/a1/work?entry=2"), "/agreements/a1/work?entry=2");
     assert.equal(nextOf("/onboarding/take"), "/onboarding/take");
     // Another site, however it is written, and the door itself.
-    for (const next of [null, "", "https://example.com", "//example.com", "/\\example.com", "/\\/example.com", "\\\\example.com", "javascript:alert(1)", "/auth/sign-in", "/nowhere", "/workspace\\..\\..", "workspace"]) assert.equal(nextOf(next), null, String(next));
+    for (const next of [null, "", "https://example.com", "//example.com", "/\\example.com", "/\\/example.com", "\\\\example.com", "javascript:alert(1)", "/agreements/..", "/agreements/%2e%2E", "/agreements/a1/../terms", "/workspace?x=\n", "/auth/sign-in", "/nowhere", "/workspace\\..\\..", "workspace"]) assert.equal(nextOf(next), null, String(next));
   });
 
   it("shows the administration to administrators, and to nobody else that there is one", () => {
@@ -71,7 +71,7 @@ describe("the addresses of the application", () => {
   it("leads every earlier address to its new page", () => {
     const table: Record<string, string | null> = {
       "/workspace?view=task&task=a1": "/agreements/a1", "/workspace?view=task&task=a1&tab=task": "/agreements/a1/terms", "/workspace?view=task&task=a1&tab=proposals": "/agreements/a1/work", "/workspace?view=task&task=a1&tab=evidence": "/agreements/a1/checks",
-      "/workspace?view=task&task=a1&tab=review": "/agreements/a1/decision", "/workspace?view=task&task=a1&tab=settlement": "/agreements/a1/payout", "/workspace?view=task&task=a1&tab=other": "/agreements/a1", "/workspace?view=task&task=a1&tab=constructor": "/agreements/a1", "/workspace?view=compose&task=a1&step=reviewers": "/agreements/a1",
+      "/workspace?view=task&task=a1&tab=review": "/agreements/a1/decision", "/workspace?view=task&task=a1&tab=settlement": "/agreements/a1/payout", "/workspace?view=task&task=a1&tab=other": "/agreements/a1", "/workspace?view=task&task=a1&tab=constructor": "/agreements/a1", "/workspace?view=compose&task=a1&step=reviewers": "/agreements/a1?step=reviewers", "/workspace?view=compose&step=reviewers": "/agreements/new?step=reviewers", "/explore?task=..": null,
       "/workspace?view=profile&appointment=a1": "/agreements/a1", "/explore?task=a1": "/agreements/a1", "/workspace?create=1": "/agreements/new", "/workspace?view=compose": "/agreements/new", "/workspace?view=profile": "/settings", "/workspace?view=administration": "/settings/administration",
       "/workspace?view=accepted": "/settlements", "/workspace?view=notifications": "/activity", "/workspace?verify=t%2B1": "/auth/verify?token=t%2B1", "/workspace?reset=t1": "/auth/reset?token=t1", "/workspace?invite=t1": "/auth/register?token=t1",
       "/workspace?invite=t1&view=tasks&task=a1": "/auth/register?token=t1&next=%2Fagreements%2Fa1", "/workspace?view=task&task=..%2Fx": "/agreements/..%2Fx", "/workspace": null, "/explore": null, "/explore?q=logo": null, "/settings": null, "/workspace?other=1": null,

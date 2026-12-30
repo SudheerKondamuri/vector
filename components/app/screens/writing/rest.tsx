@@ -52,7 +52,7 @@ export function Pays({ part: { sheet: { draft }, keeper }, terms: { token, attes
     <section data-stage="payout"><h3>What it pays</h3><div className="says">
       <p className="pays"><Amount id="w-pays" label={`The reward in ${token.symbol}`} value={draft.rewardAtomic} decimals={token.decimals} placeholder="40" onValue={rewardAtomic => keeper.change({ rewardAtomic })} /> {token.symbol} <span>for one result</span></p>
       <p>I pay it into escrow before the agreement opens. If nobody wins, it comes back to me.</p>
-      <More title="What the sealed text will say about the money"><Rules draft={draft} attestor={attestor} /></More>
+      <More title="What the sealed text will say about the money">{draft.rewardAtomic && <p>Base units: {draft.rewardAtomic}</p>}<Rules draft={draft} attestor={attestor} /></More>
     </div></section>
   );
 }

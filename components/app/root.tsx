@@ -1,9 +1,8 @@
 "use client";
 
 import { Component, Suspense, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { oldAddress, pageOf, placeFor, type Page } from "@/lib/app-data/pages";
+import { pageOf, placeFor, type Page } from "@/lib/app-data/pages";
 import { useVectorApp, VectorAppProvider } from "./app-provider";
-import { Earlier, earlierAddress, isBuilt } from "./earlier";
 import { Brand, Frame } from "./frame";
 import { Messages } from "./messages";
 import { Follow, go, onPrepare, pageKey, useHistory, useRoute } from "./route";
@@ -56,9 +55,9 @@ function Screen({ page }: { page: Page }) {
 function Application({ font }: { font: string }) {
   useHistory();
   const { at, path, parts, query } = useRoute(), { user, access, authLoading, unreachable, left, refreshSession } = useVectorApp();
-  const known = Boolean(at) && path !== "/", hash = known ? window.location.hash : "", old = known ? oldAddress(path, query, hash) : null, earlier = old !== null && !isBuilt(old);
-  const place = !known ? { state: "waiting" as const } : placeFor(earlier ? "/workspace" : path, earlier ? new URLSearchParams() : query, { user, access, loading: authLoading, away: Boolean(unreachable), left, hash });
-  const page = "page" in place ? place.page : null, to = "to" in place ? place.to : page && !earlier && !isBuilt(path) ? earlierAddress(path) : null, before = earlier || (page !== null && to === null && !isBuilt(path));
+  const known = Boolean(at) && path !== "/", hash = known ? window.location.hash : "";
+  const place = !known ? { state: "waiting" as const } : placeFor(path, query, { user, access, loading: authLoading, away: Boolean(unreachable), left, hash });
+  const page = "page" in place ? place.page : null, to = "to" in place ? place.to : null;
   const way = page === "entry" || page === "onboarding", paper = page === "agreement" || page === "draft", spot = !page ? null : paper ? `agreement/${pageKey(parts[1])}` : way ? path : page, last = useRef<string | null>(null), came = useRef(false);
   useEffect(() => { if (to) go(to, "none", true); }, [to]);
   useLayoutEffect(() => { if (came.current && page && !way) comeIn(); if (page) came.current = way; }, [page, way]);
@@ -77,15 +76,15 @@ function Application({ font }: { font: string }) {
   const alone = (children: ReactNode) => <div className="app"><header className="bar"><Brand to="/" /></header>{children}</div>;
   return (
     <>
-      <div className={`${font} vector`} data-page={before ? undefined : ""}>
+      <div className={`${font} vector`} data-page="">
         <Field />
-        {before ? null : to || !known || ("state" in place && place.state === "waiting") ? alone(<Waiting />)
+        {to || !known || ("state" in place && place.state === "waiting") ? alone(<Waiting />)
           : "state" in place && place.state === "away" ? alone(<main id="main"><Offline what="It cannot tell who is signed in." retry={refreshSession} /></main>)
           : "state" in place ? user ? <Frame key={user.id}><main id="main"><Missing signedIn /></main></Frame> : alone(<main id="main"><Missing signedIn={false} /></main>)
-          : <Guard key={spot}>{way ? <Screen page={page!} /> : <Frame key={user?.id ?? "visitor"}><Screen page={paper ? "agreement" : page!} /></Frame>}</Guard>}
+          : way ? <Guard key={spot}><Screen page={page!} /></Guard>
+          : <Frame key={user?.id ?? "visitor"}><Guard key={spot}><Screen page={paper ? "agreement" : page!} /></Guard></Frame>}
         <Messages />
       </div>
-      {before && <Earlier path={path} />}
     </>
   );
 }

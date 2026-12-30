@@ -32,13 +32,14 @@ export function Frame({ children }: { children: ReactNode }) {
     // Nothing opened them, so there is nothing that the keyboard could go back to.
     rename("/workspace"); window.requestAnimationFrame(() => document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true }));
   }, []);
-  useEffect(() => { if (path === "/activity") setTray("news"); }, [path]);
+  useEffect(() => { setTray(path === "/activity" ? "news" : null); }, [path]);
   const known = useMemo(() => new Map<string, Row>((rows ?? []).map(row => [row.id, row])), [rows]), news = useNews(Boolean(user), known);
   const here = path === "/activity" ? "/workspace" : parts[0] !== "agreements" ? path : parts[1] === "new" || known.has(parts[1] ?? "") || keeperOf(parts[1] ?? "") ? "/workspace" : "/explore", chain = wallet?.network?.chainId ?? observedChainId;
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setTray(open => open === "find" ? null : "find"); return; }
-      if (event.metaKey || event.ctrlKey || event.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName) || document.querySelector("dialog[open]")) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName)) return;
       if (event.key === "?") { event.preventDefault(); setTray("keys"); }
       if (event.key === "/" && path !== "/workspace") { event.preventDefault(); setTray("find"); }
     };
@@ -49,7 +50,7 @@ export function Frame({ children }: { children: ReactNode }) {
       <a className="skip" href="#main">Skip to the content</a>
       <header className="bar">
         <Brand to={user ? "/workspace" : "/"} />
-        <nav aria-label="Main">{[...NAV.filter(([to]) => user || to === "/explore" || to === "/developers"), ...(user?.isAdmin ? [CARE] : [])].map(([to, label, icon]) => <Link key={to} to={to} aria-current={here === to ? "page" : undefined}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d={icon} /></svg><span>{label}</span></Link>)}</nav>
+        <nav aria-label="Main">{[...NAV.filter(([to]) => user || to === "/explore" || to === "/developers"), ...(user?.isAdmin ? [CARE] : [])].map(([to, label, icon]) => <Link key={to} to={to} aria-current={here === to ? "page" : undefined}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d={icon} /></svg><span>{to === CARE[0] ? <>Admin<span className="nav-long">istration</span></> : label}</span></Link>)}</nav>
         <div className="bar-end">
           <button type="button" className="bar-find" aria-label="Go to anything" onClick={() => setTray("find")}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.600" /><path d="M10.500 10.500L14 14" /></svg><span>Go to anything</span><kbd className="key">Ctrl K</kbd></button>
           {!user ? <><Link className="button button-quiet bar-in" to={`/auth/sign-in?next=${encodeURIComponent(path)}`} move="enter">Sign in</Link>{access?.signUp === "open" && <Link className="button button-main bar-in" to={`/auth/register?next=${encodeURIComponent(path)}`} move="enter" data-wide>Create an account</Link>}</> : <>

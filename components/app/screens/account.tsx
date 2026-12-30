@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { givenOf, rolesOf } from "@/lib/app-data/account";
 import { vectorApi } from "@/lib/app-data/client";
 import { recordText, sponsorText } from "@/lib/app-data/judge";
@@ -28,6 +28,9 @@ function useDo() {
 export default function Account() {
   const { user, wallet, logout, logoutAll } = useVectorApp(), { data, error, again } = useLists(), keys = useKeys({ wanted: Boolean(user) }), link = useDo(), leave = useDo(), [sent, setSent] = useState(false);
   useTitle("Account");
+  useEffect(() => {
+    if (window.location.hash === "#wallet") document.getElementById("wallet")?.scrollIntoView({ behavior: "instant" });
+  }, []);
   if (!user) return null;
   const roles = data ? rolesOf(data) : [], working = keys.active, last = working?.length ? latest(working) : null, used = last && usedWhen(last, keys.now);
   return (

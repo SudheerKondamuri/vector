@@ -16,11 +16,11 @@ interface Entry { id: string; group: string; text: string; note?: string; find: 
 export function Palette({ open, onClose, onHelp }: { open: boolean; onClose: () => void; onHelp: () => void }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => { const dialog = box.current; if (!dialog) return; if (open && !dialog.open) dialog.showModal(); if (!open && dialog.open) dialog.close(); }, [open]);
-  return <dialog ref={box} className="tray palette" data-place="top" aria-label="Go to anything" onClose={onClose} onClick={event => { if (event.target === box.current) onClose(); }}>{open && <Inside onClose={onClose} onHelp={onHelp} />}</dialog>;
+  return <dialog ref={box} className="tray palette" data-place="top" aria-label="Go to anything" onClose={() => { if (open) onClose(); }} onClick={event => { if (event.target === box.current) onClose(); }}>{open && <Inside onClose={onClose} onHelp={onHelp} />}</dialog>;
 }
 
 function Inside({ onClose, onHelp }: { onClose: () => void; onHelp: () => void }) {
-  const { user, logout } = useVectorApp(), { parts } = useRoute(), { rows } = useLists({ wanted: Boolean(user) }), work = useLive("open-work", () => vectorApi.listDiscoveryTasks({ limit: 20 }), { fresh: 30_000 }).data;
+  const { user, logout } = useVectorApp(), { parts } = useRoute(), { rows } = useLists({ wanted: Boolean(user) }), work = useLive("open-work:palette", () => vectorApi.listDiscoveryTasks({ open: true, limit: 20 }), { fresh: 30_000 }).data;
   const [text, setText] = useState(""), [at, setAt] = useState(0), list = useRef<HTMLUListElement>(null), current = parts[0] === "agreements" && parts[1] !== "new" ? parts[1] : null;
   const all = useMemo((): Entry[] => {
     const to = (path: string, move: Move = "fade") => () => { onClose(); go(path, move); }, mine = rows ?? [], ids = new Set(mine.map(row => row.id)), offers = (work?.tasks ?? []).filter(item => !ids.has(item.id));

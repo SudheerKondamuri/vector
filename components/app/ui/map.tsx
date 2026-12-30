@@ -27,7 +27,11 @@ export function CourseMap({ id, course, print, stage, notes, reward, funds, onSt
     return { x, middle: height / 2, gap, tight, open, from: sealed + 4, arrive: loose !== undefined && !small ? 26 : Math.min(112, (x[1] - x[0]) * .5), height };
   }, [width, small, wires, lanes, sealed, loose]);
   const drawing = useMemo(() => width ? draw(course, plan) : null, [course, plan, width]), step = plan.x[1] - plan.x[0], half = Math.min(98, step * .47), lit = near ?? entry;
-  useEffect(() => { if (small) tabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "center" }); }, [stage, small]);
+  useEffect(() => {
+    // Editing a field also selects its stage. Keep the tab in view without moving the form.
+    const row = tabs.current, selected = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (small && row && selected) row.scrollLeft = selected.offsetLeft + (selected.offsetWidth - row.clientWidth) / 2;
+  }, [stage, small, width]);
   function keys(event: KeyboardEvent) {
     const to = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? 5 : null;
     if (to === null || !STAGE_KEYS[to]) return;

@@ -19,11 +19,16 @@ test("manages scoped credentials on Developers and reviewer grants from an admin
   await page.context().addCookies([{ name: "vector_pilot_session", value: session, url: origin }]);
   await page.goto("/developers");
   const label = `Browser access ${test.info().project.name} ${randomUUID().slice(0, 6)}`;
-  await page.getByLabel("Credential label").fill(label);
+  const name = page.getByLabel("What do you call this agent?");
+  const another = page.getByRole("button", { name: "Make another key" });
+  await expect(name.or(another)).toBeVisible();
+  if (await another.isVisible()) await another.click();
+  await page.getByRole("combobox", { name: "What it can do" }).selectOption("own");
+  await name.fill(label);
   // Least privilege: drop the reservation scope from the defaults.
   await page.locator("label").filter({ hasText: "reservations:write" }).getByRole("checkbox").uncheck();
-  await page.getByRole("button", { name: "Create API credential" }).click();
-  const secret = (await page.locator("code").filter({ hasText: /^vec_ext_/ }).innerText()).trim();
+  await page.getByRole("button", { name: "Make a key" }).click();
+  const secret = (await page.locator(".secret-line code").innerText()).trim();
   expect(secret.startsWith("vec_ext_")).toBe(true);
   const headers = { authorization: `Bearer ${secret}` };
   const issued = await request.get("/api/pilot/auth/credential", { headers });
@@ -32,29 +37,33 @@ test("manages scoped credentials on Developers and reviewer grants from an admin
   expect(issuedScopes).not.toContain("reservations:write");
   // Agents can read their own verification results by default (the external agent demo found this missing).
   expect(issuedScopes).toContain("submissions:read");
-  await page.getByRole("button", { name: "I have stored this secret" }).click();
-  await expect(page.locator("code").filter({ hasText: /^vec_ext_/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "I have copied it" }).click();
+  await expect(page.locator(".secret-line")).toHaveCount(0);
+  // The identifying prefix remains. The full key must be gone, even in hidden text.
+  expect(await page.evaluate(value => document.body.textContent?.includes(value), secret)).toBe(false);
   // The CLI instructions name real commands (checked against vector --help in tests/unit/app-cli-commands.test.ts).
-  await page.getByRole("button", { name: "Connect an agent" }).click();
+  await page.getByRole("group", { name: "Your agent" }).getByRole("button", { name: "Command line" }).click();
   await expect(page.getByText("vector auth login --credential-file", { exact: false }).first()).toBeVisible();
-  await page.getByRole("navigation", { name: "Developer sections" }).getByRole("button", { name: "API credentials" }).click();
-  // Revocation asks for confirmation; dismissing keeps the credential.
-  page.once("dialog", dialog => void dialog.dismiss());
-  await page.getByRole("button", { name: `Revoke ${label}`, exact: true }).click();
+  // Revocation asks first. Keeping it must leave the key working.
+  const withdraw = page.getByRole("button", { name: `Withdraw ${label}`, exact: true });
+  await withdraw.click();
+  await page.getByRole("button", { name: "Keep it" }).click();
+  await expect(withdraw).toBeFocused();
   expect((await request.get("/api/pilot/auth/credential", { headers })).status()).toBe(200);
-  page.once("dialog", dialog => void dialog.accept());
-  await page.getByRole("button", { name: `Revoke ${label}`, exact: true }).click();
-  await expect(page.getByRole("row").filter({ hasText: label }).getByText("Revoked", { exact: true })).toBeVisible();
+  await withdraw.click();
+  await page.getByRole("button", { name: "Withdraw it" }).click();
+  await page.locator("summary").filter({ hasText: /key.*no longer work/ }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: label }).filter({ hasText: "was withdrawn" })).toBeVisible();
   expect((await request.get("/api/pilot/auth/credential", { headers })).status()).toBe(401);
 
   await page.goto("/workspace?view=administration");
-  await page.getByLabel("Email of the account to allow").fill(email);
-  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.getByLabel("The address of their account").fill(email);
+  await page.getByRole("button", { name: "Allow them", exact: true }).click();
   const grant = page.getByRole("listitem").filter({ hasText: email });
-  await grant.getByRole("button", { name: `Remove ${email} as a reviewer` }).click();
+  await grant.getByRole("button", { name: `Remove ${email}` }).click();
   // It asks first, because tasks that already name this person lose a reviewer.
-  await grant.getByRole("button", { name: "Keep" }).click();
-  await grant.getByRole("button", { name: `Remove ${email} as a reviewer` }).click();
-  await grant.getByRole("button", { name: "Remove this reviewer" }).click();
+  await grant.getByRole("button", { name: "Leave it" }).click();
+  await grant.getByRole("button", { name: `Remove ${email}` }).click();
+  await grant.getByRole("button", { name: "Take it away" }).click();
   await expect(grant).toHaveCount(0);
 });

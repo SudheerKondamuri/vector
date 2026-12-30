@@ -22,32 +22,41 @@ async function mailboxLink(request: APIRequestContext, email: string, type: stri
   return new URL(message.url);
 }
 
-const workspaceHeading = (page: Page) => page.getByRole("heading", { name: "Workspace", exact: true, level: 1 });
+const workspaceHeading = (page: Page) => page.getByRole("heading", {
+  name: process.env.VECTOR_M2_BROWSER_DATABASE_URL ? /Write your first agreement/ : /Your agreements could not be loaded/,
+  level: 1,
+});
 
 /** Signs up through an invitation link, then opens the link in the email. */
 async function signup(page: Page, request: APIRequestContext, email = uniqueEmail("sponsor"), name = "Pilot Sponsor") {
   await page.goto("/workspace");
   const invitationToken = await provisionInvitation(request, email, new URL(page.url()).origin);
   await page.goto(`/workspace?invite=${encodeURIComponent(invitationToken)}`);
-  await expect(page.getByRole("heading", { name: "Create account" })).toBeVisible();
-  await page.getByLabel("Full name").fill(name);
+  await expect(page.getByRole("heading", { name: "Create your account." })).toBeVisible();
+  await page.getByLabel("Your name").fill(name);
   await page.getByLabel("Email").fill(email);
-  await expect(page.getByLabel(/Invitation token/)).toHaveValue(invitationToken);
+  await expect(page.getByText(/Your invitation is filled in already/)).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("token") === invitationToken).toBe(true);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Confirm your email address" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Check your inbox." })).toBeVisible();
   await page.getByRole("button", { name: "I opened the link" }).click();
   await expect(page.getByText(/not confirmed yet/)).toBeVisible();
   const link = await mailboxLink(request, email, "email-verification");
   await page.goto(`${link.pathname}${link.search}`);
+  await expect(page.getByRole("heading", { name: "What brings you here?" })).toBeVisible();
+  await page.getByRole("link", { name: /I have work to give/ }).click();
+  await expect(page.getByRole("heading", { name: "What do you need?" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Link the wallet that pays" })).toBeVisible();
+  await page.getByRole("button", { name: "Finish this later" }).click();
   await expect(workspaceHeading(page)).toBeVisible();
   return email;
 }
 
 async function signOut(page: Page) {
-  await page.locator(".va-account-trigger").click();
-  await page.getByRole("menu").getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to Vector" })).toBeVisible();
+  if (new URL(page.url()).pathname !== "/settings") await page.getByRole("link", { name: "Your account" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
 }
 
 async function noOverflow(page: Page) {
@@ -58,31 +67,34 @@ test("landing leads to real signup, session restoration, navigation and login", 
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Autonomous work\.\s*Accountable by design\./);
   await page.locator('a[href="/workspace"]:visible').first().click();
-  await expect(page.getByRole("heading", { name: "Sign in to Vector" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
   await noOverflow(page);
   const email = await signup(page, request);
   await page.reload();
   await expect(workspaceHeading(page)).toBeVisible();
   if (process.env.VECTOR_M2_BROWSER_DATABASE_URL) {
-    // A new account sees the first-run checklist: email is verified, the wallet and a first task are still to do.
-    await expect(page.getByRole("heading", { name: /Get started · 2 steps left/ })).toBeVisible();
+    await page.getByRole("button", { name: "Write it now" }).click();
+    await expect(page.getByRole("button", { name: "Say what you need" })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("button", { name: "Link the wallet that pays" })).toHaveAttribute("aria-expanded", "false");
+    await page.goBack();
+    await expect(workspaceHeading(page)).toBeVisible();
   } else {
-    // Without PostgreSQL the competitive workspace says so instead of showing an empty or broken task list.
-    await expect(page.getByRole("heading", { name: "Your tasks are unavailable right now" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   }
   await noOverflow(page);
   await page.screenshot({ path: `test-results/workspace-${test.info().project.name}.png`, fullPage: true });
 
-  const nav = page.getByRole("navigation", { name: "Primary navigation" });
+  const nav = page.getByRole("navigation", { name: "Main" });
   await nav.getByRole("link", { name: "Explore" }).click();
-  await expect(page.getByRole("heading", { name: "Explore", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: process.env.VECTOR_M2_BROWSER_DATABASE_URL ? /Nothing is open now/ : /Open work could not be loaded/ })).toBeVisible();
   await noOverflow(page);
   await nav.getByRole("link", { name: "Developers" }).click();
-  await expect(page.getByRole("heading", { name: "Developers", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Create scoped credential" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Seven steps/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Give it a key" })).toBeVisible();
   await noOverflow(page);
   await nav.getByRole("link", { name: "Workspace" }).click();
-  await page.getByRole("tab", { name: "Account & wallet" }).click();
+  await expect(workspaceHeading(page)).toBeVisible();
+  await page.getByRole("link", { name: "Your account" }).click();
   await expect(page.getByRole("heading", { name: "Wallet", exact: true })).toBeVisible();
 
   await signOut(page);
@@ -98,16 +110,16 @@ test("landing leads to real signup, session restoration, navigation and login", 
 test("a verified account can recover access with an emailed single-use link", async ({ page, request }) => {
   const email = await signup(page, request);
   await signOut(page);
-  await page.getByRole("button", { name: "Forgot password" }).click();
+  await page.getByRole("link", { name: "Forgot your password?" }).click();
   await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send recovery email" }).click();
+  await page.getByRole("button", { name: "Send the link" }).click();
   await expect(page.getByRole("status")).toBeVisible();
   const link = await mailboxLink(request, email, "password-reset");
   await page.goto(link.pathname + link.search);
   await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
   await page.getByLabel("New password", { exact: true }).fill(`${password} changed`);
-  await page.getByRole("button", { name: "Update password" }).click();
-  await expect(page.getByRole("status").filter({ hasText: /Password updated/ })).toBeVisible();
+  await page.getByRole("button", { name: "Save the password" }).click();
+  await expect(page.getByRole("status").filter({ hasText: /new password is saved/ })).toBeVisible();
   const repeated = await request.post("/api/pilot/auth/reset-password", {
     headers: { origin: new URL(page.url()).origin }, data: { token: link.searchParams.get("reset"), password: `${password} repeated` },
   });
@@ -134,4 +146,42 @@ test("retired pilot writes stay refused while historical records remain readable
   const history = await page.request.get(`/api/pilot/tasks/${taskId}`);
   expect(history.ok()).toBe(true);
   expect((await history.json()).task).toMatchObject({ status: "draft", title: "Historical pilot record" });
+});
+
+test("bookmarks, keyboard shortcuts and notification recovery stay in the signed-in frame", async ({ page, baseURL }) => {
+  await page.context().addCookies([{ name: "vector_pilot_session", value: e2eAdminSessionToken, url: new URL(baseURL!).origin }]);
+  await page.goto("/workspace?view=settings#credentials");
+  await expect(page).toHaveURL(/\/developers#keys$/);
+  await expect(page.getByRole("heading", { name: "Connect your agent" })).toBeInViewport();
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "Go to anything" });
+  await expect(palette).toBeVisible();
+  await palette.getByRole("combobox").fill("keyboard shortcuts");
+  await page.keyboard.press("Enter");
+  const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(help).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+
+  const notices = "**/api/marketplace/v2/notifications*";
+  await page.route(notices, route => route.abort());
+  await page.goto("/workspace?view=notifications");
+  await expect(page).toHaveURL(/\/activity$/);
+  const news = page.getByRole("dialog", { name: "What happened" });
+  await expect(news.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(news.getByText(/Nothing yet/)).toHaveCount(0);
+  if (process.env.VECTOR_M2_BROWSER_DATABASE_URL) {
+    await page.unroute(notices);
+    await news.getByRole("button", { name: "Try again" }).click();
+    await expect(news.getByText(/Nothing yet/)).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/workspace$/);
+  await expect(news).toBeHidden();
+  await page.getByRole("link", { name: "Your account" }).click();
+  await expect(page.getByRole("heading", { name: "Wallet" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workspace$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await noOverflow(page);
 });

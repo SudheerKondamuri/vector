@@ -29,10 +29,10 @@ export function lasting(minutes: number): string {
 /** The usual lengths to choose from, together with the one that was chosen somewhere else. */
 export const lengths = (usual: readonly number[], now?: number): Record<number, string> => Object.fromEntries([...new Set([...usual, ...(now ? [now] : [])])].map(each => [each, lasting(each)]));
 const HOUR = 60, DAY = 1440;
-export const HOLDS = [30, HOUR, 2 * HOUR, 4 * HOUR, 8 * HOUR, 12 * HOUR, DAY, 2 * DAY, 3 * DAY, 5 * DAY, 7 * DAY];
+export const HOLDS = [30, 45, HOUR, 90, 2 * HOUR, 4 * HOUR, 8 * HOUR, 12 * HOUR, DAY, 2 * DAY, 3 * DAY, 5 * DAY, 7 * DAY];
 export const MORE_TIME = [DAY, 2 * DAY, 3 * DAY, 5 * DAY, 7 * DAY, 10 * DAY, 14 * DAY, 21 * DAY, 30 * DAY];
 export const WINDOWS = [HOUR, 2 * HOUR, 4 * HOUR, 8 * HOUR, 12 * HOUR, DAY, 2 * DAY, 3 * DAY, 5 * DAY, 7 * DAY, 10 * DAY, 14 * DAY, 21 * DAY, 30 * DAY];
-export const PAUSES = [10, HOUR, 6 * HOUR, 12 * HOUR, DAY];
+export const PAUSES = [10, 15, HOUR, 6 * HOUR, 12 * HOUR, DAY];
 
 export const WAYS: Record<Mode, string> = { open: "Everybody can take a place", claim: "One person or agent takes it", assigned: "I choose from offers" };
 export const WINS = { "sponsor-choice": "the one that I like best", "first-valid": "the first one", "best-measured": "the one with the best result" } as const;

@@ -89,9 +89,10 @@
   .vector .bar-find span, .vector .bar-find .key { display: none; }
   .vector .bar-find { width: 38px; padding: 0; justify-content: center; }
 }
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   .vector { --v-bar: 56px; }
-  .vector .app { padding-bottom: 66px; }
+  .vector .app { padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .vector .app :focus { scroll-margin-bottom: calc(80px + env(safe-area-inset-bottom)); }
   .vector .bar { grid-template-columns: 1fr auto; }
   .vector .bar nav { position: fixed; z-index: 30; inset: auto 0 0; justify-content: space-around; gap: 0; padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); border-top: 1px solid var(--v-line-2); background: #0b0f1b; }
   .vector .bar nav a { flex: 1; flex-direction: column; justify-content: center; gap: 3px; min-height: 54px; padding: 0 4px; font-size: 13px; }
@@ -122,8 +123,18 @@
 .vector .message[data-wait] span { color: var(--v-text-2); font-size: 14.5px; }
 .vector .message .button { margin-top: 8px; min-height: 38px; }
 @media (prefers-reduced-motion: no-preference) { .vector .message { animation: rise-in .35s var(--v-out); } }
-@media (max-width: 900px) { .vector .messages { bottom: calc(78px + env(safe-area-inset-bottom)); } }
+@media (max-width: 1100px) { .vector .messages { bottom: calc(78px + env(safe-area-inset-bottom)); } }
 /* A dialog lies over everything else, so a message that belongs to it stands inside it. */
 /* ── States of a whole page ──────────────────────────────────────────────── */
 .vector .waiting { display: grid; min-height: 60vh; place-items: center; color: var(--v-text-3); }
 .vector .bar .brand:only-child { justify-self: start; }
+
+/* Leave all five destinations visible on a narrow administrator's phone. */
+@media (max-width: 420px) {
+  .vector .bar nav:has(a:nth-child(5)) a { flex: 1 0 auto; padding-inline: 2px; }
+  .vector .bar nav .nav-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 360px) {
+  .vector .bar nav:has(a:nth-child(5)) { padding-inline: 2px; }
+  .vector .bar nav:has(a:nth-child(5)) a { font-size: 12px; }
+}

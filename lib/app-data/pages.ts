@@ -20,7 +20,10 @@ export function pageOf(path: string): Page | null {
 /** An address of this application to go to after signing in, or nothing. */
 export function nextOf(next: string | null): string | null {
   if (!next || !/^\/[^/\\]/.test(next) || next.includes("\\")) return null;
-  const page = pageOf(next.split(/[?#]/)[0]);
+  const path = next.split(/[?#]/)[0];
+  // URL parsing normalizes dot segments and control characters before navigation.
+  if (/[\t\r\n]/.test(next) || new URL(next, "https://local.invalid").pathname !== path) return null;
+  const page = pageOf(path);
   return page && page !== "entry" ? next : null;
 }
 
@@ -44,14 +47,16 @@ const TABS: Record<string, StageKey> = { task: "terms", proposals: "work", evide
 /** Where an address of the earlier interface leads now. Emails, bookmarks and other pages still use them. */
 export function oldAddress(path: string, query: URLSearchParams, hash = ""): string | null {
   const id = query.get("task") ?? query.get("appointment"), view = query.get("view"), token = (name: string) => query.get(name) ? `token=${encodeURIComponent(query.get(name)!)}` : null;
-  const agreement = id && `/agreements/${encodeURIComponent(id)}`;
+  const step = view === "compose" && query.get("step") === "reviewers" ? "?step=reviewers" : "";
+  const agreement = id && ![".", ".."].includes(id) ? `/agreements/${encodeURIComponent(id)}` : null;
   if (path === "/explore") return agreement ?? null;
   if (path !== "/workspace" || ![...query.keys()].length) return null;
   if (query.get("verify")) return `/auth/verify?${token("verify")}`;
   if (query.get("reset")) return `/auth/reset?${token("reset")}`;
   if (query.get("invite")) return `/auth/register?${token("invite")}${agreement ? `&next=${encodeURIComponent(agreement)}` : ""}`;
+  if (agreement && step) return agreement + step;
   if (agreement) { const tab = query.get("tab"); return tab && Object.hasOwn(TABS, tab) ? `${agreement}/${TABS[tab]}` : agreement; }
-  if (query.get("create") === "1" || view === "compose") return "/agreements/new";
+  if (query.get("create") === "1" || view === "compose") return "/agreements/new" + step;
   // The landing page has a link to the keys of an account, which were a part of its settings once.
   if (view === "profile" || view === "settings") return hash === "#credentials" ? "/developers#keys" : "/settings";
   if (view === "administration") return "/settings/administration";
