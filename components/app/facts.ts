@@ -1,7 +1,7 @@
 "use client";
 
 import { vectorApi } from "@/lib/app-data/client";
-import { stale, useLive } from "@/lib/app-data/live";
+import { known, read, stale, useLive } from "@/lib/app-data/live";
 import { workApi } from "@/lib/app-data/work";
 import { LISTS } from "./lists";
 
@@ -11,6 +11,8 @@ type Often = { every?: number; fresh?: number };
 export const useReview = (id: string | null, often?: Often) => useLive(id && `review:${id}`, () => vectorApi.getReviewHistory(id!), often);
 /** Its terms, and what the viewer may do as somebody who takes part. */
 export const useTerms = (id: string | null, often?: Often) => useLive(id && `terms:${id}`, () => vectorApi.getDiscoveryTask(id!), often);
+/** Somebody may open this agreement next. */
+export function foresee(id: string) { if (!known(`terms:${id}`)) void read(`terms:${id}`, () => vectorApi.getDiscoveryTask(id)); }
 /** What its author sees, also while it is a draft. */
 export const useOwn = (id: string | null, often?: Often) => useLive(id && `own:${id}`, () => vectorApi.getSponsoredTask(id!).then(answer => answer.task), often);
 export const useOffers = (id: string | null, often?: Often) => useLive(id && `offers:${id}`, () => vectorApi.listProposals(id!), often);

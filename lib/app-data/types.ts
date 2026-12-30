@@ -106,7 +106,10 @@ export interface DiscoveryQuery {
   selection?: "sponsor-choice" | "first-valid" | "best-measured";
   participation?: ParticipationMode;
   open?: boolean;
-  sort?: "newest" | "reward" | "deadline";
+  /** One or more deliverable formats, with commas between them. */
+  format?: string;
+  minRewardAtomic?: string;
+  sort?: "newest" | "reward" | "deadline" | "places";
   limit?: number;
   cursor?: string;
 }

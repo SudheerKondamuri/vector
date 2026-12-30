@@ -12,7 +12,7 @@ export const Paragraphs = ({ text, className }: { text: string; className?: stri
 export const When = ({ iso }: { iso: string }) => <time dateTime={iso} title={`${new Date(iso).toISOString().slice(0, 16).replace("T", " ")} UTC`}>{full(iso)}</time>;
 
 /** What somebody gets to start with, by name as far as the viewer may know it. */
-function start({ materials, feasibility }: DiscoveryTask): ReactNode {
+export function startOf({ materials, feasibility }: DiscoveryTask): ReactNode {
   const project = materials ? materials.find(item => item.repository)?.repository : feasibility?.repository, amount = materials?.length ?? feasibility?.count ?? 0, files = amount - (project ? 1 : 0);
   const named = materials && files < 5 ? materials.filter(item => !item.repository) : null;
   return amount ? <>{project && `A project with ${lower(count(project.fileCount, "file"))}${files ? named ? ", and " : ` and ${lower(count(files, "more file"))}` : ""}`}{named ? named.map((item, index) => <Fragment key={item.id}>{index > 0 && (index === named.length - 1 ? " and " : ", ")}<code>{item.name}</code></Fragment>) : !project && count(files, "file")}</> : null;
@@ -22,7 +22,7 @@ function start({ materials, feasibility }: DiscoveryTask): ReactNode {
 export function Contract({ task, funds, role, network, title, print = task.manifestHash, work, record }: {
   task: DiscoveryTask; funds: Funds; role: TaskRole | null; network: string; /** Another title and seal while somebody tries what a changed letter does. */ title?: string; print?: string; /** Leads to the files. */ work?: ReactNode; /** The same agreement as data. */ record?: ReactNode;
 }) {
-  const { policies, selection } = task, hidden = task.feasibility?.hiddenChecks ?? 0, begin = start(task);
+  const { policies, selection } = task, hidden = task.feasibility?.hiddenChecks ?? 0, begin = startOf(task);
   return (
     <article className="sheet contract" aria-label="The agreement">
       <div className="contract-seal" data-other={print !== task.manifestHash || undefined}><Seal print={print} size={116} wires={5} /></div>

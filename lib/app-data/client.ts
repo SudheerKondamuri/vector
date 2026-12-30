@@ -415,7 +415,7 @@ export const vectorApi = {
   },
 
   // ── Capabilities & Notifications ──────────────────────────────────────────
-  listCapabilities(): Promise<{ adapters: AdapterCapability[]; environments: string[]; publicBrowsing: boolean }> {
+  listCapabilities(): Promise<{ adapters: AdapterCapability[]; environments: string[]; publicBrowsing: boolean; token: TokenDisplayConfig }> {
     return requestJson("/api/marketplace/v2/capabilities");
   },
 

@@ -2,7 +2,7 @@
 
 Version 2 of the prototype was approved as the design direction on 2026-12-30. This file says how it becomes the real application, and where the work stands.
 
-- **Status:** the frame, the way in, the workspace, the whole agreement page and the writing page run in the real application on real data. Explore, Money, Developers, Account and the first steps still show the earlier interface inside the new frame. Next step: slice 5.
+- **Status:** the frame, the way in, the workspace, the whole agreement page and the writing page run in the real application on real data. Money, Developers, Account and the first steps still show the earlier interface. Next step: slice 8.
 - **Branch:** `design/product-experience`, local only. Pushing, merging to `main` and deploying need the owner's approval.
 - **Recoverable versions (local tags):** `app-before-redesign` (`1dc9bdb`), `prototype-v1` (`a37ccaf`), `prototype-v2` (`461186b`). The reference is `prototype/`.
 
@@ -46,7 +46,7 @@ All API paths are under `/api/marketplace/v2/`. The server decides every permiss
 - [x] 2. Way in, email confirmation, invitation, landing transition
 - [ ] 3. Onboarding
 - [x] 4. Workspace and board, with gaps 1, 2 and 3
-- [ ] 5. Explore, with gap 4
+- [x] 5. Explore, with gap 4
 - [x] 6. Agreement: terms, work, checks, decision, objections, payout
 - [x] 7. Draft, materials, checks, reviewers, deposit
 - [ ] 8. Money and accepted work
