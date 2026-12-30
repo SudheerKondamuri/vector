@@ -32,7 +32,7 @@ Follow [AGENTS.md](AGENTS.md) first. This file points Claude Code at the authori
 - `worker/competitive.ts` (jobs, deadlines, chain, email) with `worker/competitive-evaluate.ts` as its bounded child; `worker/attestor.ts`, the only process that reads the attestor's key.
 - `contracts/src`: escrow generation 4 (`vector-competition-escrow/4`). Earlier generations stay in `contracts/legacy/` for agreements funded on them; `lib/competitive/escrow-code.json` registers all of them.
 - `db/migrations`: applied in order, in one transaction, by `scripts/migrate.mjs`. `001` to `018` are released; do not edit them.
-- `components/app/*`: the application (`/workspace`, `/explore`, `/developers`). Fonts are bundled, so builds need no network.
+- `components/app/*` and `lib/app-data/*`: the interface (`/workspace`, `/explore`, `/agreements`, `/settlements`, `/developers`, `/settings`, `/onboarding`, `/auth`, `/activity`), mounted in `app/(app)/layout.tsx`. Fonts are bundled, so builds need no network.
 - `scripts/competitive-local.mjs` with `tests/support/competitive-*.mjs`: the full local stack and its journeys. `--demo` keeps it running with ten tasks from `scripts/competitive-seed.mjs`; the work in them is in `tests/support/demo-content.mjs`, which the journeys use too.
 - Deployment: `Dockerfile`, `docker-compose.yml`, `docker-compose.anvil.yml` (hosted test chain), `render.yaml`; checked by `scripts/compose-verify.mjs`. Nothing is deployed externally.
 - `/api/pilot` and `/api/vector` task writes are retired (410) unless `VECTOR_LEGACY_WRITES=enabled` outside production, for the legacy test suites.
