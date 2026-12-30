@@ -101,9 +101,10 @@ These specific codes replace the generic ones:
 | `setup-check-required` | 409 | The criteria that run commands have not been tried on the original repository as they are now, or the setup check has not finished. Request `POST /tasks/:id/setup-check` and wait for `done`. |
 | `setup-check-failed` | 409 | The setup check found that the checks cannot work, or that the original repository already passes them all. The message says which. |
 | `escrow-mismatch` | 503 | The deployed escrow contract at the settlement profile's address is not the registered contract: its runtime code (immutable values masked) does not match `lib/competitive/escrow-code.json`, or its `VERSION()` differs. Funding, reconciliation and settlement are refused until the configuration is corrected. |
+| `chain-behind` | 503 | The chain ends before the last block Vector read for a reconciliation (`POST /settlements/:id/reconcile`). `retryAfter` is `5` seconds. |
 | `legacy-retired` | 410 | A write to a retired legacy surface. See [Legacy surfaces](#legacy-surfaces). |
 
-Some `503` cases are transient and carry `retryAfter`: `1` if a concurrent request recorded a newer chain observation than the one this request read, `2` if the file storage did not complete a request, and `5` if the chain cannot be reached for a reconciliation. If the database, the chain or the deployment's configuration is unavailable, `503` is returned without `retryAfter`.
+Some `503` cases are transient and carry `retryAfter`: `1` if a concurrent request recorded a newer chain observation than the one this request read, `2` if the file storage did not complete a request, and `5` if the chain cannot be reached or is behind its reconciliation cursor during a reconciliation. If the database, the chain or the deployment's configuration is unavailable, `503` is returned without `retryAfter`.
 
 ## Amounts, lifecycle and reads
 
@@ -264,7 +265,7 @@ A retry is allowed only when the job is `unresolved`, a further round is permitt
 | Method and path | Scope | Class | Notes |
 |---|---|---|---|
 | `GET /capabilities` | `tasks:read` | read | `{ adapters: [{ id, name, version, title, description, capabilities, limits, configHelp, available, unavailableReason? }], environments: [name], publicBrowsing, token: { symbol, decimals } }`. `environments` are the names repository checks can use here. `token` is how rewards are written here, for example to find `minRewardAtomic` for `GET /discovery`. Execution methods such as `node-test@1` show `available: false` unless the deployment has a valid sandbox profile. Requires a valid human session or a credential with `tasks:read`; unknown, expired or revoked tokens are refused. |
-| `GET /inbox` | `submissions:read` | read | `{ items, incomplete, restored }`: everything that waits for the caller now. See below. |
+| `GET /inbox` | `submissions:read` | read | `{ items, incomplete, restored }`, and `lines` with `?lines=1` in a human session. See below. |
 | `GET /notifications` | `submissions:read` | read | `{ notifications: [{ id, taskId, taskTitle, kind, message, detail, createdAt, readAt }] }`, newest first, at most 100. Add `?unread=true` to list only unread ones. |
 | `POST /notifications/read` | `submissions:read` | write | Body `{ ids: ["12", …] }`: 1 to 100 decimal ID strings. Response: `{ marked: n }`. Only the caller's own unread notifications change. |
 
@@ -289,6 +290,7 @@ Each item says what to do, on which task, and until when:
 - The list follows from what the worker last recorded about the chain and never causes a chain request. It is advice: every action checks permissions and the chain's time again.
 - Only the 100 newest running tasks are looked at. `incomplete` is `true` when there are more.
 - `restored` is normally `null`. For two weeks after the server was restored from a backup it is `{ from, until, text }`: what was recorded in this time is missing. Check your submissions, and send again what is not there.
+- With `?lines=1` in a human session, the response also includes `lines` (external credentials never receive `lines`). It covers up to 100 running tasks and the 40 newest finished ones, including tasks with an open proposal. Each entry has `{ taskId, deliverables, selection, capacity, availableSlots, criteria, rules, place, proposals, review }`: `rules` is `{ silence: "accepted" | "open" | "reviewer", lapses }`, `place` is `{ until }` or `null`, `proposals` lists open offers (`{ id, participant, own }`), and `review` is present only when the viewer may read the review (`null` when they only hold a place or made an offer). `lines` does not include `manifestHash` (`GET /tasks`, `GET /participation`, `GET /appointments` and `GET /discovery/:taskId` include it).
 
 ### Settlement
 
@@ -326,7 +328,7 @@ The other fields:
 
 **Escrow generations.** Every settlement profile names one registered escrow generation, and the contract's deployed code is checked against it before any chain read is trusted (`escrow-mismatch`). New agreements need a version 4 profile (`vector-competition-escrow/4`, described in [VECTOR_SETTLEMENT_DESIGN.md](VECTOR_SETTLEMENT_DESIGN.md)). Profiles of version 1 to 3 only settle agreements that were funded on them. Version 3 uses generation 3, with authorization lanes and a refund five days after the challenge window. Profiles `local-competitive` v2 and `base-sepolia-competitive` v2 use generation 2 (`vector-competition-escrow/2`, with `refundAfterReviewerTimeout`). Agreements committed against the earlier local profile `local-competitive-v1` (generation 1) keep their committed semantics: reviewers settle them the same way, and their fallback is `legacy-unresolved-recovery@1`, which calls `recoverUnresolved` and opens 30 days after the backup reviewer's window. Its terminal status is reported as `timeout-refunded`. For those agreements `fallback.policy` names the legacy policy and `fallback-not-available` names its later time.
 
-`reconciliation` is `{ scannedThrough, complete, lastError, updatedAt }`, or `null`. Reconcile returns `409` when the task has no funding intent. It returns `503` when the chain is unavailable (with `retryAfter: 5`) or when a reorganization was detected below the cursor (no `retryAfter`; an operator must review it). If another process is already reconciling the task, the call still succeeds and returns the current view.
+`reconciliation` is `{ scannedThrough, complete, lastError, updatedAt }`, or `null`. Reconcile returns `409` when the task has no funding intent. It returns `503` when the chain is unavailable (with `retryAfter: 5`), when the chain ends before the last block Vector read (`code: "chain-behind"`, with `retryAfter: 5`), or when a reorganization was detected below the cursor (no `retryAfter`; an operator must review it). If another process is already reconciling the task, the call still succeeds and returns the current view.
 
 ### Review and history
 
