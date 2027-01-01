@@ -30,11 +30,14 @@ export function read<T>(key: string, load: () => Promise<T>, now = false): Promi
   const running = load().then(
     data => { if (own()) put(key, { data, error: null, at: Date.now(), running: null }); },
     error => { if (own()) put(key, { error, at: Date.now(), running: null }); if (error instanceof VectorApiError && error.status === 401) refused?.(); });
-  put(key, { turn, running });
+  // An error with no earlier data must not linger while a retry or post-commit refresh is on the way.
+  put(key, { turn, running, ...(from.data === undefined ? { error: null } : {}) });
   return running;
 }
 /** What is known without asking. */
 export const known = <T>(key: string) => kept.get(key)?.data as T | undefined;
+/** The last failure when nothing is known yet, or during a stale read. */
+export const problem = (key: string) => kept.get(key)?.error ?? null;
 /** Something is known already, for example from a list. The page that needs all of it still asks. */
 export function learn<T>(key: string, data: T) { if (kept.get(key)?.data === undefined) put(key, { data }); }
 const forgetting = new Set<() => void>();
@@ -43,7 +46,7 @@ export const onForget = (call: () => void) => { forgetting.add(call); };
 /** Everything of one account goes when somebody signs out. */
 export function forget() { forgetting.forEach(call => call()); for (const key of [...kept.keys()]) { kept.delete(key); watchers.get(key)?.forEach(call => call()); } }
 /** Things that a change touches are read again by the pages that show them. */
-export function stale(...prefixes: string[]) { for (const key of kept.keys()) if (prefixes.some(prefix => key.startsWith(prefix))) put(key, { at: 0 }); }
+export function stale(...prefixes: string[]) { for (const key of kept.keys()) if (prefixes.some(prefix => key.startsWith(prefix))) put(key, { at: 0, ...(kept.get(key)?.data === undefined ? { error: null } : {}) }); }
 
 export interface Live<T> { data: T | undefined; error: unknown; /** Nothing is known yet. */ loading: boolean; /** What is shown may be old, because the service does not answer. */ away: boolean; at: number; again: () => Promise<void> }
 
