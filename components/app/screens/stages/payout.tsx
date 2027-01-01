@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { vectorApi } from "@/lib/app-data/client";
+import { keeperFor } from "@/lib/app-data/keeper";
 import { eventText, moneyRules, movesOf, standsOf, wayOf, type Move } from "@/lib/app-data/payout";
+import type { SponsoredTaskDetail } from "@/lib/app-data/types";
 import { count, day, full, networkOf, noun, upper } from "@/lib/app-data/words";
 import { useDelivery } from "../../facts";
 import { go, Link } from "../../route";
@@ -26,7 +28,7 @@ export function Payout(props: StageProps) {
     const next = settlement!.next?.action;
     void act(item.kind, () => item.kind === "sign" ? vectorApi.signSettlementAuthorization(id) : item.kind === "sign-payment" ? vectorApi.signAnnouncement(id) : item.kind === "pay-now" ? vectorApi.releasePayment(id) : vectorApi.sendSettlement(id, next!), item.done, true);
   }
-  const again = (name: string, make: () => Promise<{ task: { id: string } }>) => { setPressed(name); void act(name, async () => { const { task: draft } = await make(); go(`/agreements/${draft.id}`, "open"); }, "The new draft is ready."); };
+  const again = (name: string, make: () => Promise<{ task: SponsoredTaskDetail }>) => { setPressed(name); void act(name, async () => { const { task: draft } = await make(); keeperFor(vectorApi, draft); go(`/agreements/${draft.id}`, "open"); }, "The new draft is ready."); };
   const wrong = (name: string) => pressed === name ? <Problem text={error} /> : null;
   return (
     <>
