@@ -146,7 +146,11 @@ export async function stage({ origin, scratch, chain, accounts, password }, name
     }
     await page.getByRole("heading", { name: "Nothing is missing" }).waitFor();
     await page.getByRole("button", { name: "Fix the text" }).click();
-    await page.locator(".opening").waitFor();
+    const opening = page.locator(".opening");
+    const failure = page.locator("main [role=alert]").first();
+    await opening.or(failure).first().waitFor();
+    if (await failure.isVisible()) throw new Error("Could not fix the agreement: " + await failure.innerText());
+    await opening.waitFor();
     const id = new URL(page.url()).pathname.split("/")[2];
     const { task } = await api(sponsor, "GET", `marketplace/v2/tasks/${id}`);
     assert.equal(task.draft.title, title);
