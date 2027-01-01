@@ -42,12 +42,12 @@ export default function AgreementPage() {
   const { parts } = useRoute(), id = parts[1] ?? "new", { user } = useVectorApp(), lists = useLists({ wanted: Boolean(user), fresh: 20_000 }), [, again] = useReducer((count: number) => count + 1, 0);
   // Somebody who opens a draft right after it was made in another window finds it before the lists have it.
   const [missed, setMissed] = useState<string | null>(null), open = id === "new" ? null : keeperOf(id), draft = lists.rows?.find(each => each.id === id)?.phase === "draft", own = useOwn(user && !open && id !== "new" && (draft || missed === id) ? id : null, { fresh: 0 });
-  const keeper = id === "new" ? newKeeper(vectorApi, task => { settleAs(task.id); stale(LISTS); }) : open ?? (own.data?.state === "draft" ? keeperFor(vectorApi, own.data) : null), onMissed = useCallback(() => setMissed(id), [id]);
+  const keeper = id === "new" ? newKeeper(vectorApi, task => { settleAs(task.id); stale(LISTS); }) : open ?? (own.data?.state === "draft" && own.at > 0 ? keeperFor(vectorApi, own.data) : null), onMissed = useCallback(() => setMissed(id), [id]);
   // Whoever has an account may have a part in it, and the page looks different for each part.
   if (user && !lists.data && !lists.error) return <Loading />;
   if (keeper && lists.data) return <Writing keeper={keeper} terms={lists.data.terms} onDone={again} />;
   if (keeper || draft) return lists.error && !lists.data || own.error && !own.data ? <main id="main"><Offline what="Your draft could not be loaded." retry={keeper ? lists.again : own.again} /></main> : <Loading />;
-  return <Agreed id={id} waits={Boolean(user) && missed === id && !own.data && !own.error} onMissed={onMissed} />;
+  return <Agreed id={id} waits={Boolean(user) && missed === id && (!own.data || !own.at) && !own.error} onMissed={onMissed} />;
 }
 
 /** One agreement from the terms to the payout. The map is its navigation, and the address names the stage and the delivery. */
