@@ -10,6 +10,7 @@ import { count, lower, shortDate } from "@/lib/app-data/words";
 import { asText, beginningOf, beginningsFor, begun, canBegin, gapsOf, isUntouched, named, notesFor, placesText, runsCommands, toKeep, whoReads } from "@/lib/app-data/writing";
 import { formatAmount } from "@/lib/competitive/lifecycle";
 import { useVectorApp } from "../app-provider";
+import { changed } from "../facts";
 import { LISTS } from "../lists";
 import { go, Link, useRoute, useTitle } from "../route";
 import { useSettled } from "../ui/field";
@@ -72,7 +73,7 @@ export function Writing({ keeper, terms, onDone }: { keeper: Keeper; terms: List
   // Another window fixed it, or this page did and the seal is tied.
   const gone = useRef(false);
   useEffect(() => () => { if (gone.current) dropKeeper(keeper); }, [keeper]);
-  const done = useCallback(() => { dropKeeper(keeper); stale(LISTS); onDone(); }, [keeper, onDone]);
+  const done = useCallback(() => { dropKeeper(keeper); const id = keeper.get().task?.id; if (id) changed(id); else stale(LISTS); onDone(); }, [keeper, onDone]);
   useEffect(() => { if (fixed && (wasFixed.current || !fixing)) done(); }, [fixed, fixing, done]);
   useEffect(() => { if (!tying) return; const timer = window.setTimeout(done, TIED); return () => window.clearTimeout(timer); }, [tying, done]);
   // Somebody comes from an agreement that a reviewer declined.
