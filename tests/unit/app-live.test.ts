@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { beforeEach, describe, it } from "vitest";
-import { forget, known, learn, read, stale } from "../../lib/app-data/live";
+import { forget, known, learn, problem, read, stale } from "../../lib/app-data/live";
 
 /** An answer that comes when the test says so. */
 function later<T>() { let give!: (value: T) => void; const answer = new Promise<T>(resolve => { give = resolve; }); return { load: () => answer, give }; }
@@ -35,5 +35,19 @@ describe("what the server said last", () => {
     assert.equal(known("b"), "guess");
     await assert.doesNotReject(read("a", async () => { throw new Error("away"); }));
     assert.equal(known("a"), "answer");
+  });
+  it("clears an earlier failure when retrying or marked stale without prior data", async () => {
+    const next = later<string>();
+    await read("missing", async () => { throw new Error("not found"); });
+    assert.ok(problem("missing") instanceof Error);
+    stale("missing");
+    assert.equal(problem("missing"), null);
+    await read("missing", async () => { throw new Error("still away"); });
+    assert.ok(problem("missing") instanceof Error);
+    const retry = read("missing", next.load, true);
+    assert.equal(problem("missing"), null);
+    next.give("found");
+    await retry;
+    assert.deepEqual([problem("missing"), known("missing")], [null, "found"]);
   });
 });
