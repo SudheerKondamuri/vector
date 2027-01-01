@@ -10,6 +10,8 @@ const policy = ["default-src 'self'", "script-src 'self' 'unsafe-inline'", "styl
 const nextConfig = {
   reactStrictMode: true,
   outputFileTracingRoot: process.cwd(),
+  // Next 15 minifies tar 8.2.4's `ustar\x0000` template literal into illegal `ustar\000`; keep tar external on Node.
+  serverExternalPackages: ["tar"],
   poweredByHeader: false,
   async headers() {
     return [{ source: '/(.*)', headers: [
