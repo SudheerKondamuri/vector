@@ -62,4 +62,12 @@ test("commits and abandons a private task without changing its manifest bytes", 
   await page.reload();
   await expect(page.getByRole("heading", { name: "You withdrew it." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Withdraw it" })).toHaveCount(0);
+
+  // Opening a copied draft directly by URL hits a 404 on /discovery before switching to the editor; fixing it must still open cleanly.
+  const copied = await page.request.post(`/api/marketplace/v2/tasks/${id}/copy`, { headers: { origin }, data: {} });
+  expect(copied.ok()).toBe(true);
+  const { task: copy } = await copied.json() as { task: { id: string } };
+  await page.goto(`/agreements/${copy.id}`);
+  await page.getByRole("button", { name: "Fix the text" }).click();
+  await expect(page.locator(".opening")).toBeVisible();
 });
