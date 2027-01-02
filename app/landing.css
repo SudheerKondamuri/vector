@@ -5,6 +5,7 @@
  */
 
 .vec-page {
+  --vec-font-sans: var(--font-instrument), 'Instrument Sans', system-ui, sans-serif;
   min-height: 100vh;
   background: var(--vec-paper);
   color: var(--vec-ink);
@@ -91,18 +92,27 @@
 }
 
 .vec-h2 {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(38px, 4.2vw, 64px);
-  font-weight: 400;
-  line-height: 1.04;
-  letter-spacing: -0.022em;
+  font-size: clamp(31px, 3.2vw, 52px);
+  font-weight: 540;
+  line-height: 1.07;
+  letter-spacing: -.032em;
   color: var(--vec-ink);
   margin: 0;
+  text-wrap: balance;
 }
 
 .vec-h2 em,
+.vec-hero-h1 em,
+.vec-interlude-statement em,
+.vec-closing-h2 em {
+  font-style: normal;
+  color: var(--vec-cobalt);
+}
+
+.vec-h2-dark em,
+.vec-hero-h1 em,
 .vec-interlude-statement em {
-  font-style: italic;
+  color: #a8baff;
 }
 
 .vec-h2-dark {
@@ -491,9 +501,10 @@
 }
 
 .vec-mobile-link strong {
-  font-family: var(--vec-font-serif);
-  font-size: 30px;
-  font-weight: 400;
+  font-size: 26px;
+  font-weight: 540;
+  line-height: 1.15;
+  letter-spacing: -.024em;
 }
 
 .vec-mobile-overlay-actions {
@@ -563,18 +574,13 @@
 }
 
 .vec-hero-h1 {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(54px, 6.8vw, 108px);
-  font-weight: 400;
-  line-height: 0.96;
-  letter-spacing: -0.028em;
+  font-size: clamp(39px, 4.9vw, 80px);
+  font-weight: 540;
+  line-height: 1.03;
+  letter-spacing: -.032em;
   color: var(--vec-white);
   margin: 0;
-}
-
-.vec-hero-h1 em {
-  font-style: italic;
-  color: #DCE5FF;
+  word-spacing: .03em;
 }
 
 .vec-hero-lead {
@@ -884,10 +890,11 @@
 }
 
 .vec-obs-item-title {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(24px, 2vw, 30px);
-  line-height: 1.08;
+  font-size: clamp(21px, 1.65vw, 26px);
+  line-height: 1.12;
   color: rgba(236, 238, 241, 0.82);
+  font-weight: 550;
+  letter-spacing: -.02em;
 }
 
 .vec-obs-item.is-active .vec-obs-item-title {
@@ -1016,13 +1023,13 @@
 }
 
 .vec-wf-objective {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(26px, 2.5vw, 38px);
-  line-height: 1.14;
-  letter-spacing: -0.018em;
+  font-size: clamp(23px, 2vw, 32px);
+  line-height: 1.16;
+  letter-spacing: -.023em;
   color: var(--vec-ink);
   margin: 0;
   max-width: 56ch;
+  font-weight: 530;
 }
 
 .vec-wf-elevation-wrap {
@@ -1119,11 +1126,12 @@
 }
 
 .vec-wf-boundary-statement {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(21px, 1.8vw, 26px);
+  font-size: clamp(19px, 1.5vw, 24px);
   line-height: 1.24;
   color: var(--vec-ink);
   margin: 0;
+  font-weight: 520;
+  letter-spacing: -.016em;
 }
 
 .vec-wf-boundary-meta {
@@ -1170,18 +1178,14 @@
 }
 
 .vec-interlude-statement {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(48px, 6.2vw, 96px);
-  font-weight: 400;
-  line-height: 0.98;
-  letter-spacing: -0.026em;
+  font-size: clamp(37px, 5.25vw, 82px);
+  font-weight: 540;
+  line-height: 1.04;
+  letter-spacing: -.032em;
   color: var(--vec-white);
   margin: 0;
-  max-width: 14ch;
-}
-
-.vec-interlude-statement em {
-  color: #DCE5FF;
+  max-width: 16ch;
+  text-wrap: balance;
 }
 
 /* ==========================================================================
@@ -1320,12 +1324,12 @@
 }
 
 .vec-ev-title {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(32px, 3vw, 46px);
-  font-weight: 400;
-  line-height: 1.06;
+  font-size: clamp(26px, 2.45vw, 38px);
+  font-weight: 540;
+  line-height: 1.12;
   color: var(--vec-white);
   margin: 0 0 16px;
+  letter-spacing: -.032em;
 }
 
 .vec-ev-summary {
@@ -1598,12 +1602,12 @@
 }
 
 .vec-protocol-title {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(30px, 2.8vw, 44px);
-  font-weight: 400;
-  line-height: 1.08;
+  font-size: clamp(25px, 2.4vw, 36px);
+  font-weight: 540;
+  line-height: 1.12;
   color: var(--vec-ink);
   margin: 0 0 14px;
+  letter-spacing: -.032em;
 }
 
 .vec-protocol-summary {
@@ -1895,18 +1899,18 @@
 }
 
 .vec-closing-h2 {
-  font-family: var(--vec-font-serif);
-  font-size: clamp(46px, 5.8vw, 90px);
-  font-weight: 400;
-  line-height: 0.98;
-  letter-spacing: -0.028em;
+  font-size: clamp(35px, 4.5vw, 74px);
+  font-weight: 540;
+  line-height: 1.06;
+  letter-spacing: -.032em;
   color: var(--vec-white);
   margin: 0;
-  max-width: 14ch;
+  max-width: 17ch;
+  text-wrap: balance;
 }
 
 .vec-closing-h2 em {
-  font-style: italic;
+  color: #dce5ff;
 }
 
 .vec-closing-actions {
@@ -1968,7 +1972,7 @@
 .vec-closing-wordmark {
   font-family: var(--vec-font-sans);
   font-weight: 700;
-  font-size: clamp(64px, 21.6vw, 360px);
+  font-size: clamp(64px, 18.9vw, 360px);
   line-height: 0.84;
   letter-spacing: -0.028em;
   color: var(--vec-white);
@@ -1982,6 +1986,12 @@
 /* ==========================================================================
    RESPONSIVE RECOMPOSITION (1024px / 768px / 390px / 360px)
    ========================================================================== */
+
+@media (min-width: 1121px) {
+  .vec-thesis-copy .vec-h2 {
+    font-size: clamp(32px, 3.05vw, 52px);
+  }
+}
 
 @media (max-width: 1120px) {
   .vec-editorial-head,
@@ -2109,6 +2119,18 @@
 }
 
 @media (max-width: 560px) {
+  .vec-hero-h1 {
+    font-size: clamp(30px, 9.6vw, 48px);
+  }
+
+  .vec-hero-h1 em {
+    display: block;
+  }
+
+  .vec-h2 {
+    font-size: clamp(24px, 7.3vw, 33px);
+  }
+
   .vec-hero-capabilities,
   .vec-obs-index,
   .vec-closing-columns,

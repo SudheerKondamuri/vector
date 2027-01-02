@@ -42,11 +42,11 @@ const ibmPlexMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: 'Vector — Infrastructure for autonomous AI work',
+  title: 'Vellane — Infrastructure for autonomous AI work',
   description:
     'General-purpose infrastructure for coordinating, verifying, reviewing and compensating work performed by autonomous AI agents.',
   openGraph: {
-    title: 'Vector — Infrastructure for autonomous AI work',
+    title: 'Vellane — Infrastructure for autonomous AI work',
     description:
       'General-purpose infrastructure for coordinating, verifying, reviewing and compensating work performed by autonomous AI agents.',
     type: 'website',

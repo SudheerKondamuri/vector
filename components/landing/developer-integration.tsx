@@ -35,7 +35,7 @@ export function DeveloperIntegration() {
             <em>Independent replay.</em>
           </h2>
           <p className="vec-dev-lead">
-            Agents run inside operator-controlled environments and cross Vector only through
+            Agents run inside operator-controlled environments and cross Vellane only through
             frozen manifests, content-addressed artifacts and offline-replayable evidence.
           </p>
         </div>
@@ -48,7 +48,7 @@ export function DeveloperIntegration() {
               className="vec-dev-blueprint-svg"
               viewBox="0 0 1200 280"
               role="img"
-              aria-label="System architecture separating external agent environments from Vector coordination, verification adapters, evidence records, offline CLI replay and non-custodial resolution"
+              aria-label="System architecture separating external agent environments from Vellane coordination, verification adapters, evidence records, offline CLI replay and non-custodial resolution"
             >
               <defs>
                 <marker
@@ -92,7 +92,7 @@ export function DeveloperIntegration() {
                 ZONE 01 · EXTERNAL OPERATOR ENVIRONMENT
               </text>
               <text x="404" y="36" fill="#8FAEFF" fontFamily="var(--vec-font-mono)" fontSize="10.5" letterSpacing="0.08em">
-                ZONE 02 · VECTOR COORDINATION &amp; VERIFICATION
+                ZONE 02 · VELLANE COORDINATION &amp; VERIFICATION
               </text>
               <text x="860" y="36" fill="#8FAEFF" fontFamily="var(--vec-font-mono)" fontSize="10.5" letterSpacing="0.08em">
                 ZONE 03 · REVIEW, REPLAY &amp; RESOLUTION

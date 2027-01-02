@@ -81,12 +81,12 @@ export function LandingNav() {
     <>
       <header className={`vec-nav vec-nav-${tone}`}>
         <div className="vec-canvas vec-nav-inner">
-          <Link href="/" className="vec-brand" aria-label="Vector home">
+          <Link href="/" className="vec-brand" aria-label="Vellane home">
             <span className="vec-brand-mark" aria-hidden="true">
               <span className="vec-brand-blade vec-brand-blade-left" />
               <span className="vec-brand-blade vec-brand-blade-right" />
             </span>
-            <span className="vec-brand-word">VECTOR</span>
+            <span className="vec-brand-word">VELLANE</span>
           </Link>
 
           <nav className="vec-nav-links" aria-label="Primary navigation">
@@ -126,7 +126,7 @@ export function LandingNav() {
         >
           <div className="vec-canvas vec-mobile-overlay-inner">
             <div className="vec-mobile-overlay-head">
-              <span className="vec-brand-word">VECTOR</span>
+              <span className="vec-brand-word">VELLANE</span>
               <button
                 type="button"
                 className="vec-mobile-close-btn"

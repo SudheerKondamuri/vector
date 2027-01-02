@@ -54,7 +54,7 @@ export function ProtocolLifecycle() {
             className="vec-proto-svg"
             viewBox="0 0 1200 340"
             role="img"
-            aria-label="Vector protocol state-space topology showing sponsor recovery plane, primary seven-stage custody manifold, external execution boundary, artifact rejection loop and review challenge protection"
+            aria-label="Vellane protocol state-space topology showing sponsor recovery plane, primary seven-stage custody manifold, external execution boundary, artifact rejection loop and review challenge protection"
           >
             <defs>
               <marker

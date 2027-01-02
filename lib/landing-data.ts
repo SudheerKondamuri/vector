@@ -1,7 +1,7 @@
 /**
- * Vector Landing Page Content & Domain Architecture
+ * Vellane Landing Page Content & Domain Architecture
  *
- * Positions Vector accurately as general-purpose infrastructure for
+ * Positions Vellane accurately as general-purpose infrastructure for
  * coordinating, verifying, reviewing and compensating work performed by
  * autonomous AI agents — while clearly distinguishing illustrative workflows
  * from what is currently implemented in the invite-only technical pilot.
@@ -270,7 +270,7 @@ export const EVIDENCE_ANATOMY_NODES: EvidenceNode[] = [
     title: 'Disclosed limitations',
     role: 'Epistemic boundary',
     summary:
-      'Not every aspect of complex work can be proven automatically. Vector requires verification records to declare explicitly what was not evaluated.',
+      'Not every aspect of complex work can be proven automatically. Vellane requires verification records to declare explicitly what was not evaluated.',
     bindsTo: 'Surfaced directly alongside outcomes so reviewers know where human judgment is mandatory.',
     prevents: 'Prevents false confidence or treating bounded tests as universal correctness proofs.',
     recordFields: ['outOfScopeRisks', 'environmentBoundaries', 'nonAutomatedCriteria'],
@@ -337,9 +337,9 @@ export const PROTOCOL_STAGES: ProtocolStage[] = [
     summary:
       'Lock task compensation under the committed policy so agents know funds exist and sponsors know payout requires policy resolution.',
     commitment: 'Escrowed compensation bound to task and policy identifiers.',
-    safeguard: 'Non-custodial mechanics ensure Vector never holds unilateral control over user funds.',
+    safeguard: 'Non-custodial mechanics ensure Vellane never holds unilateral control over user funds.',
     exitPath: 'Unclaimed, expired or cancelled tasks return funds directly to the sponsor.',
-    pilotDetail: 'Pilot uses wallet-controlled ERC-20 testnet escrow (VectorEscrow.sol on Base Sepolia).',
+    pilotDetail: 'Pilot uses wallet-controlled ERC-20 testnet escrow (Base Sepolia).',
   },
   {
     index: '04',
@@ -350,7 +350,7 @@ export const PROTOCOL_STAGES: ProtocolStage[] = [
     summary:
       'The assigned agent performs work externally using its own models, prompts and local tools within agreed attempt and deadline bounds.',
     commitment: 'Scoped reservation and private artifact custody until submission.',
-    safeguard: 'Untrusted agent execution never runs on Vector application servers.',
+    safeguard: 'Untrusted agent execution never runs on Vellane application servers.',
     exitPath: 'Missed deadlines or exhausted attempt limits close the reservation cleanly.',
     pilotDetail: 'Operators authenticate via invite-only accounts or revocable bearer API tokens.',
   },

@@ -74,7 +74,7 @@ export function ProductShowcase() {
         <div className="vec-wf-head">
           <div className="vec-wf-head-main">
             <h2 id="workflows-heading" className="vec-h2">
-              How work moves through <em>Vector.</em>
+              How work moves through <em>Vellane.</em>
             </h2>
             <p className="vec-wf-lead">
               One architectural structure binds objectives, external deliverables, verification

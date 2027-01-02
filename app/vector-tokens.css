@@ -28,8 +28,6 @@
   --vec-divider-on-cobalt: rgba(255, 255, 255, 0.26);
 
   /* Typography Voices */
-  --vec-font-serif: var(--font-vec-serif), 'Instrument Serif', Georgia, 'Times New Roman', serif;
-  --vec-font-sans: var(--font-vec-sans), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --vec-font-mono: var(--font-vec-mono), 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Full-Viewport Fluid Editorial Canvas (No narrow centered SaaS container) */

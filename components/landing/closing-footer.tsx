@@ -60,7 +60,7 @@ export function ClosingFooter() {
       {/* Monumental Full-Bleed Cobalt Wordmark */}
       <div className="vec-closing-wordmark-band" aria-hidden="true">
         <div className="vec-canvas">
-          <div className="vec-closing-wordmark">VECTOR</div>
+          <div className="vec-closing-wordmark">VELLANE</div>
         </div>
       </div>
     </footer>

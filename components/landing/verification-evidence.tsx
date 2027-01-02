@@ -128,7 +128,7 @@ export function VerificationEvidence() {
             Evidence, not <em>assumptions.</em>
           </h2>
           <p className="vec-ev-lead">
-            Automated checks do not prove universal correctness. Vector structures every
+            Automated checks do not prove universal correctness. Vellane structures every
             verification record so recorded outcomes, offline reproducibility and disclosed
             limitations arrive together before a reviewer decides.
           </p>

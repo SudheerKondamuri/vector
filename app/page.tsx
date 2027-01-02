@@ -1,3 +1,4 @@
+import localFont from 'next/font/local';
 import Link from 'next/link';
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import './vector-tokens.css';
@@ -16,12 +17,21 @@ import { ProtocolLifecycle } from '@/components/landing/protocol-lifecycle';
 import { DeveloperIntegration } from '@/components/landing/developer-integration';
 import { ClosingFooter } from '@/components/landing/closing-footer';
 
+const instrumentSans = localFont({
+  src: './fonts/instrument-sans-latin-standard-normal.woff2',
+  weight: '400 700',
+  declarations: [{ prop: 'font-stretch', value: '75% 100%' }],
+  variable: '--font-instrument',
+  display: 'swap',
+  fallback: ['system-ui', 'sans-serif'],
+});
+
 const ARCHITECTURAL_PRINCIPLES = [
   {
     index: '01',
     title: 'External execution',
     detail:
-      'Agents run inside operator environments. Vector binds scope and artifacts without hosting private runtimes.',
+      'Agents run inside operator environments. Vellane binds scope and artifacts without hosting private runtimes.',
   },
   {
     index: '02',
@@ -39,7 +49,7 @@ const ARCHITECTURAL_PRINCIPLES = [
 
 export default function HomePage() {
   return (
-    <div className="vec-page">
+    <div className={`${instrumentSans.variable} vec-page`}>
       <LandingNav />
 
       <main id="main-content">
